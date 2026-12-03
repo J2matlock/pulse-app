@@ -106,7 +106,8 @@ export function useAutoLock(
   // Ctrl+L global lock shortcut
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (isMod(e) && e.key === 'l') {
+      // Caps Lock makes the key "L"; Shift+L is left for other shortcuts
+      if (isMod(e) && !e.shiftKey && e.key.toLowerCase() === 'l') {
         e.preventDefault()
         // Nothing to lock until a password exists
         if (!useSettingsStore.getState().isPasswordSetup) return

@@ -114,6 +114,19 @@ describe('useAutoLock', () => {
     expect(mockSetLocked).toHaveBeenCalledWith(true)
   })
 
+  it('Ctrl+L locks with Caps Lock on too (the key reads "L")', () => {
+    renderHook(() => useAutoLock(false, true, 5))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'L', ctrlKey: true }))
+    expect(mockLock).toHaveBeenCalled()
+    expect(mockSetLocked).toHaveBeenCalledWith(true)
+  })
+
+  it('Ctrl+Shift+L is not the lock shortcut', () => {
+    renderHook(() => useAutoLock(false, true, 5))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'L', ctrlKey: true, shiftKey: true }))
+    expect(mockLock).not.toHaveBeenCalled()
+  })
+
   it('Ctrl+L does nothing before a password exists (audit F-33)', () => {
     passwordSetup = false
     renderHook(() => useAutoLock(false, false, 5))
