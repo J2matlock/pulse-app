@@ -102,10 +102,13 @@ export type GuideNeed = typeof GUIDE_NEEDS[number]
 
 export type QuickActionKind =
   | 'create-starter-list'
+  | 'add-dropdown-column'
   | 'add-stage-column'
   | 'switch-board-view'
   | 'add-date-column'
   | 'add-amount-column'
+  | 'add-starter-record'
+  | 'open-first-record'
   | 'open-link-setup'
   | 'open-deadline-rule'
   | 'open-new-form'
@@ -118,6 +121,8 @@ export interface GuideQuickAction {
   kind: QuickActionKind
   summary: string
   feature?: FeatureKey
+  featureKey?: FeatureKey
+  label?: string
 }
 
 /** One step of "Show me", in the three short parts the bubble shows */

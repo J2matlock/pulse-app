@@ -7,14 +7,18 @@
 import React, { useEffect, useState } from 'react'
 import { CheckCircle2, ChevronDown, ChevronRight, Circle, Compass, MousePointer2, Route, Wand2 } from 'lucide-react'
 import toast from 'react-hot-toast'
+import { FEATURES, isOn } from '../../../shared/features'
 import { useVocab } from '../../hooks/useVocab'
+import { useEverydayMode } from '../../stores/everydayModeStore'
 import { useHelpStore } from '../../stores/helpStore'
 import { useGridStore } from '../../stores/gridStore'
+import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { HELP_PATHS, helpTopic } from '../../../shared/help/topics'
 import { summarizePath } from '../../../shared/help/pathProgress'
 import type { SetupSummary } from '../../../shared/help/setup'
 import type { GuideQuickAction } from '../../../shared/help/types'
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
+import { EverydayModeBanner } from './everydayModeHelp'
 import { runQuickAction } from './quickActions'
 
 interface Props {
@@ -133,7 +137,10 @@ function nextLaunchpadStep(setup: SetupSummary, listCount: number): LaunchpadNex
 
 export function BuildPathsSection({ compact = false, startOpen = false }: Props): React.ReactElement {
   const { f } = useVocab(null)
+  const everydayMode = useEverydayMode()
   const setup = useHelpStore(s => s.setup)
+  const features = useWorkspaceStore(s => s.features)
+  const vocab = useWorkspaceStore(s => s.vocab)
   const rowsCount = useGridStore(s => s.rows.length)
   const listCount = useGridStore(s => s.grids?.length ?? 0)
   const { openTopic, startGuide, flashPip } = useHelpStore.getState()
@@ -230,8 +237,10 @@ export function BuildPathsSection({ compact = false, startOpen = false }: Props)
   )
 
   const renderCard = (p: (typeof HELP_PATHS)[number]) => {
-    const prog = summarizePath(p, setup, rowsCount, listCount)
+    const prog = summarizePath(p, setup, rowsCount, listCount, { features, vocab })
     const nextTopic = prog.nextTopicId ? helpTopic(prog.nextTopicId) : undefined
+    const offFeature = nextTopic?.feature && !isOn(features, nextTopic.feature) ? nextTopic.feature : null
+    const offFeatureDef = offFeature ? FEATURES.find(x => x.key === offFeature) : undefined
     const badge = prog.trackableCount === 0
       ? 'Design guide'
       : prog.doneCount === 0
@@ -272,7 +281,7 @@ export function BuildPathsSection({ compact = false, startOpen = false }: Props)
           })}
         </ul>
         {nextTopic && (
-          <div className="pt-1">
+          <div className="pt-1 flex items-center gap-2 flex-wrap">
             <SecondaryButton
               size="compact"
               icon={<MousePointer2 className="w-4 h-4" />}
@@ -281,6 +290,24 @@ export function BuildPathsSection({ compact = false, startOpen = false }: Props)
             >
               Next step: Show me
             </SecondaryButton>
+            {offFeature && offFeatureDef && (
+              <SecondaryButton
+                size="compact"
+                icon={<Wand2 className="w-4 h-4" />}
+                disabled={quickBusy}
+                onClick={() =>
+                  void runLaunchpadQuick({
+                    kind: 'enable-feature',
+                    feature: offFeature,
+                    featureKey: offFeature,
+                    label: `Turn on ${offFeatureDef.label}`,
+                    summary: `Turns on ${offFeatureDef.label} for this workspace.`,
+                  })
+                }
+              >
+                Turn on {f(offFeatureDef.label)}
+              </SecondaryButton>
+            )}
           </div>
         )}
       </div>
@@ -308,6 +335,7 @@ export function BuildPathsSection({ compact = false, startOpen = false }: Props)
                 ? 'Follow these in order to build a setup of your own. Steps light up green as you add each piece.'
                 : 'Want to customize this setup or add something new? Green checks show what is already in place.'}
             </p>
+            {everydayMode && <EverydayModeBanner />}
             {launchpadCard}
             {goalsBlock}
             <div className="space-y-2">
@@ -327,6 +355,7 @@ export function BuildPathsSection({ compact = false, startOpen = false }: Props)
           ? 'Follow these in order and you end up with a working setup of your own, the same pieces a template file brings.'
           : 'Want to customize this setup or add something new? Green checks show what is already in place.'}
       </p>
+      {everydayMode && <EverydayModeBanner />}
       {launchpadCard}
       {goalsBlock}
       <div className="grid gap-3 sm:grid-cols-2">

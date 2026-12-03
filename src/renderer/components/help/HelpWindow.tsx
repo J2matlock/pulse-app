@@ -4,13 +4,17 @@
  * modal), remembers its size and place, and steps aside while a guide runs so
  * it never covers what the guide points at.
  */
-import React, { useEffect } from 'react'
+import React, { useEffect, useMemo } from 'react'
 import { HelpCircle, Minus, X, ChevronUp, Grip } from 'lucide-react'
 import { useHelpStore, findTopic, type HelpRect } from '../../stores/helpStore'
+import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useVocab } from '../../hooks/useVocab'
+import { isOn } from '../../../shared/features'
+import { suggestFeature, suggestionMessage } from '../../../shared/featureSuggestions'
 import type { HelpScreen } from '../../../shared/help/types'
 import { IconButton } from '../ui/Button'
 import { LAYER } from '../ui/layers'
+import { FeatureOffer } from '../shared/FeatureOffer'
 import { HelpAsk } from './HelpAsk'
 import { SetupSection } from './SetupSection'
 import { BuildPathsSection } from './BuildPathsSection'
@@ -41,6 +45,7 @@ export function fitRect(r: HelpRect, vw: number, vh: number): HelpRect {
 
 export function HelpWindow(): React.ReactElement | null {
   const { f } = useVocab(null)
+  const features = useWorkspaceStore(s => s.features)
   const open = useHelpStore(s => s.open)
   const minimized = useHelpStore(s => s.minimized)
   const topicId = useHelpStore(s => s.topicId)
@@ -51,12 +56,16 @@ export function HelpWindow(): React.ReactElement | null {
   const hasLists = useHelpStore(s => s.setup.lists.length > 0)
   const noteDraft = useHelpStore(s => s.noteDraft)
   const pipFlash = useHelpStore(s => s.pipFlash)
-  const { setQuery, openTopic, backToResults, close, minimize, restore, setRect } = useHelpStore.getState()
+  const { setQuery, openTopic, backToResults, close, minimize, restore, setRect, loadRuntime } = useHelpStore.getState()
   const screen = useHereScreen()
   const hits = useHelpResults(query)
   const [vp, setVp] = React.useState({ w: window.innerWidth, h: window.innerHeight })
 
   const searching = query.trim().length > 0
+  const suggested = useMemo(
+    () => searching ? suggestFeature({ trigger: 'help', query, fill: f }, k => !isOn(features, k)) : null,
+    [searching, query, f, features],
+  )
   const pipMood = (
     pipFlash ? pipFlash :
     noteDraft || topicId ? 'eureka' :
@@ -160,6 +169,14 @@ export function HelpWindow(): React.ReactElement | null {
           <TopicView topicId={topic.id} section={section} onBack={backToResults} />
         ) : (
           <div className="space-y-4">
+            {suggested && (
+              <FeatureOffer
+                feature={suggested}
+                always
+                message={f(suggestionMessage(suggested, 'help'))}
+                onDone={() => void loadRuntime()}
+              />
+            )}
             <HelpAsk query={query} onQuery={setQuery} onPick={(id, section) => openTopic(id, section)} autoFocus>
               <ScreenSuggestions screen={screen} onPick={id => openTopic(id)} />
             </HelpAsk>

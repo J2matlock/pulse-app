@@ -15,6 +15,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { MousePointer2, Wand2 } from 'lucide-react'
 import { useHelpStore, findTopic, GLIDE_MS, AUTO_STEP_MS, BUBBLE_SCALE_MAX, BUBBLE_SCALE_MIN, type GuideState } from '../../stores/helpStore'
 import { useGridStore } from '../../stores/gridStore'
+import { useEverydayMode } from '../../stores/everydayModeStore'
 import { useVocab } from '../../hooks/useVocab'
 import { featureNow } from '../../hooks/useFeature'
 import { motionReduced } from '../../utils/reducedMotion'
@@ -24,12 +25,13 @@ import type { GuideQuickAction, GuideStep, HelpPlace, HelpTopic, NamedTarget } f
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
 import { Toggle } from '../ui/Toggle'
 import { LAYER } from '../ui/layers'
+import { EVERYDAY_MODE_HELP_TEXT, isEverydayLockedTarget, turnOffEverydayModeFromHelp } from './everydayModeHelp'
 import { atPlace, bestGridForTopic, ensureFirstRecordOpen, findTarget, gridNamed, isNamed, namedProblem, normLabel, placeHash, prepareNamed, resolveGuideTarget, screenOfHash, type GridFeatureNeed, type ResolveContext } from './findTarget'
 import { goToPlace } from './TopicView'
 import { FEATURE_TOPIC } from '../../../shared/help/needs'
 import { pointerSpot, placeBubble, type Box, type Side } from './guidePlacement'
 import { PipMascot, type PipMood } from './PipMascot'
-import { runQuickAction } from './quickActions'
+import { OPENS_BUILDER_ACTIONS, runQuickAction } from './quickActions'
 
 /** The bubble's width at its normal size */
 const BUBBLE_W = 380
@@ -132,6 +134,7 @@ export function GuideOverlay(): React.ReactElement | null {
 
 function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
   const { f, t } = useVocab()
+  const everydayMode = useEverydayMode()
   const speed = useHelpStore(s => s.speed)
   const scale = useHelpStore(s => s.bubbleScale)
   const { next, back, again, stop, setAuto, setPaused, setSpeed, setBubbleAt, setBubbleScale } = useHelpStore.getState()
@@ -163,7 +166,8 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
   const advanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const stepPlace = step.place ?? (guide.index === 0 ? topic?.go : undefined)
   const stepKey = `${guide.topicId ?? ''}:${guide.index}:${guide.replay}`
-  const stepQuickAction = step.quickAction ?? (guide.steps.length === 1 ? topic?.quickAction : undefined)
+  const hasAnyStepQuickAction = guide.steps.some(s => !!s.quickAction)
+  const stepQuickAction = step.quickAction ?? (guide.index === 0 && !hasAnyStepQuickAction ? topic?.quickAction : undefined)
 
   const flashLocalPip = useCallback((mood: 'thumbs-up' | 'celebrate', ms = 1100) => {
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
@@ -367,7 +371,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
         elObserver?.disconnect()
         stopSettle()
         setTarget(null)
-        if (Date.now() - started > MISSING_AFTER_MS) setMissing(true)
+        if ((everydayMode && isEverydayLockedTarget(step.target, f)) || Date.now() - started > MISSING_AFTER_MS) setMissing(true)
       }
     }
 
@@ -408,7 +412,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
       window.removeEventListener('resize', scheduleSync)
       window.removeEventListener('hashchange', scheduleSync)
     }
-  }, [guide.index, guide.replay, guide.steps, step, stepPlace, stepKey, f, topic, next, flashLocalPip])
+  }, [guide.index, guide.replay, guide.steps, step, stepPlace, stepKey, f, topic, next, flashLocalPip, everydayMode])
 
   // The pointer glides to the target (jumps with reduced motion), then the step counts as shown
   useEffect(() => {
@@ -568,8 +572,13 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
         setQuickErrMsg(res.message)
         return
       }
-      setQuickDoneMsg('Done — want to see where it went?')
-      if (last) {
+      if (OPENS_BUILDER_ACTIONS.has(action.kind)) {
+        useHelpStore.getState().flashPip('thumbs-up', 1800)
+        useHelpStore.getState().completeGuide()
+        return
+      }
+      setQuickDoneMsg(action.kind === 'enable-feature' ? res.message : 'Done — want to see where it went?')
+      if (last || guide.topicId !== 'start-what-first') {
         flashLocalPip('celebrate', 1100)
         useHelpStore.getState().flashPip('celebrate', 1800)
       } else {
@@ -578,7 +587,11 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
       if (advanceTimerRef.current) clearTimeout(advanceTimerRef.current)
       advanceTimerRef.current = setTimeout(() => {
         advanceTimerRef.current = null
-        next()
+        if (guide.topicId === 'start-what-first' && guide.index === 0) {
+          next()
+        } else {
+          useHelpStore.getState().completeGuide()
+        }
       }, 1100)
     } finally {
       setQuickBusy(false)
@@ -592,7 +605,16 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
     const feature = topic?.feature
     if (feature && !featureNow(feature)) {
       const name = f(FEATURES.find(x => x.key === feature)?.label ?? '')
-      return { text: `This is switched off. Turn on "${name}" in Settings, Words & features, first.`, action: { label: 'Show me how to do that first', run: () => useHelpStore.getState().startGuide(FEATURE_TOPIC, { then: [guide.topicId ?? '', ...(guide.then ?? [])].filter(Boolean) }) } }
+      return {
+        text: `This is switched off. Turn on "${name}" in Settings, Words & features, first.`,
+        action: {
+          label: 'Show me how to do that first',
+          run: () =>
+            guide.topicId
+              ? useHelpStore.getState().startGuide(guide.topicId, { then: guide.then })
+              : useHelpStore.getState().startGuide(FEATURE_TOPIC, { then: (guide.then ?? []).filter(Boolean) }),
+        },
+      }
     }
     const needs = topic?.needs ?? []
     const onProfile = window.location.hash.startsWith('#/profile/')
@@ -641,6 +663,15 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
           text: `The "${step.target.stage}" lane is in Board view.`,
           action: { label: 'Switch to Board view', run: () => useGridStore.getState().setViewMode('board') },
         }
+      }
+    }
+    if (everydayMode) {
+      return {
+        text: EVERYDAY_MODE_HELP_TEXT,
+        action: {
+          label: 'Turn off Everyday mode',
+          run: () => { void turnOffEverydayModeFromHelp() },
+        },
       }
     }
     if (isNamed(step.target)) return { text: `I can't see ${namedWords(step.target)} on the screen yet. It may have been renamed or removed: press Next to carry on, or do the step before it first.` }
@@ -761,7 +792,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
                 onClick={() => void handleStepQuickAction(stepQuickAction)}
                 onMouseDown={e => e.preventDefault()}
               >
-                Do this step for me
+                {stepQuickAction.label ? f(stepQuickAction.label) : 'Do this step for me'}
               </SecondaryButton>
             )}
             <div className="flex items-center gap-2 flex-wrap">

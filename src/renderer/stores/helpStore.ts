@@ -7,15 +7,15 @@
  * since it can throw); nothing here is ever record data.
  */
 import { create } from 'zustand'
-import { SECTION_KINDS, type GuideStep, type HelpTopic, type SectionKind, type TemplateTip } from '../../shared/help/types'
+import { SECTION_KINDS, type GuideQuickAction, type GuideStep, type HelpTopic, type SectionKind, type TemplateTip } from '../../shared/help/types'
 import { helpTopic } from '../../shared/help/topics'
 import { catalogTopic } from '../../shared/help/catalog'
 import { EMPTY_SETUP, asSetupSummary, setupTopics, tipTopic, type SetupSummary } from '../../shared/help/setup'
 import { IPC } from '../../shared/ipc-channels'
 import { safeInvoke } from '../utils/safeInvoke'
 import { draftFromNote, emptyDraft, type NoteDraft } from '../../shared/help/noteDraft'
-import { needStateOf, prereqTopic, unmetPrereqs, type NeedState } from '../../shared/help/needs'
-import { FEATURES, isOn, type FeatureMap } from '../../shared/features'
+import { FEATURE_TOPIC, needStateOf, prereqTopic, unmetPrereqs, type NeedState } from '../../shared/help/needs'
+import { FEATURES, isOn, type FeatureKey, type FeatureMap } from '../../shared/features'
 import { useWorkspaceStore } from './workspaceStore'
 import { useGridStore } from './gridStore'
 import { pulseEvents } from '../events'
@@ -96,6 +96,7 @@ interface HelpStore {
   back: () => void
   again: () => void
   stop: () => void
+  completeGuide: () => void
   setAuto: (on: boolean) => void
   setPaused: (on: boolean) => void
   setSpeed: (s: PointerSpeed) => void
@@ -188,6 +189,25 @@ export const useHelpStore = create<HelpStore>((set, get) => ({
     const then = opts?.then ?? []
     // Something it needs isn't there yet: the guide that makes it first, then back to this one
     const [first] = unmetPrereqs(topic, needStateNow())
+    if (first && 'feature' in first && then.length < MAX_CHAIN) {
+      const def = FEATURES.find(f => f.key === first.feature)
+      const featLabel = def?.label ?? first.feature
+      set({
+        guide: {
+          topicId: FEATURE_TOPIC,
+          title: `Turn on ${featLabel}`,
+          steps: featurePrereqSteps(first.feature),
+          index: 0,
+          auto: false,
+          paused: false,
+          bubbleAt: null,
+          bubbleAtStep: -1,
+          replay: 0,
+          then: [topicId, ...then],
+        },
+      })
+      return
+    }
     const pre = first ? prereqTopic(first) : null
     if (pre && pre !== topicId && then.length < MAX_CHAIN && findTopic(pre)?.guide.length) {
       get().startGuide(pre, { then: [topicId, ...then] })
@@ -238,6 +258,12 @@ export const useHelpStore = create<HelpStore>((set, get) => ({
     if (g) set({ guide: { ...g, replay: g.replay + 1 } })
   },
   stop: () => set({ guide: null }),
+  completeGuide: () => {
+    const g = get().guide
+    if (!g) return
+    set({ guide: null })
+    if (g.then?.length) void carryOn(g.topicId, g.then)
+  },
   setAuto: (on) => {
     const g = get().guide
     if (g) set({ guide: { ...g, auto: on, paused: false } })
@@ -282,6 +308,37 @@ export const useHelpStore = create<HelpStore>((set, get) => ({
 
 /** Most prerequisites one guide leads through before its own steps (a list, a date column, a rule …) */
 const MAX_CHAIN = 8
+
+/** Two-step tailored prerequisite guide that spotlights the exact feature checkbox and offers a 1-click switch */
+export function featurePrereqSteps(key: FeatureKey): GuideStep[] {
+  const def = FEATURES.find(f => f.key === key)
+  const featLabel = def?.label ?? key
+  const quickAction: GuideQuickAction = {
+    kind: 'enable-feature',
+    feature: key,
+    featureKey: key,
+    label: `Turn on ${featLabel}`,
+    summary: `Turns on ${featLabel} for this workspace.`,
+  }
+  return [
+    {
+      target: { css: '[data-settings-tab="workspace"]' },
+      do: 'Click "Words & features" in the Settings list.',
+      why: `"${featLabel}" is switched off right now, and features are turned on here.`,
+      next: 'Scroll to Features on the right, or click the button below to turn it on right now.',
+      place: { screen: 'settings', tab: 'workspace' },
+      quickAction,
+    },
+    {
+      target: { css: `#feature-${key}` },
+      do: `Tick "${featLabel}" under Features.`,
+      why: def?.description ?? `Turns on "${featLabel}" so its menus and pages appear.`,
+      next: `"${featLabel}" turns on at once. Click "Done, carry on" to continue.`,
+      place: { screen: 'settings', tab: 'workspace' },
+      quickAction,
+    },
+  ]
+}
 
 /** What is there now, for a topic's needs: this setup, the features on, the open list's records */
 export function needStateNow(): NeedState {

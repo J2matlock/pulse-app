@@ -123,7 +123,11 @@ export const BOARD_TOPICS: HelpTopic[] = [
     go: GRID,
     needs: ['list'],
     quickAction: { kind: 'add-stage-column', summary: 'Turns on Stages and board, adds a Status stage column (New, Waiting, Done), and saves the board.' },
-    guide: [...columnSettings, { ...step(label('Use as the {stage}…'), 'Choose "Use as the {stage}…".', 'This column\'s choices become the {stage:many} of a board.', 'A box opens to order them and say what each does.'), quickAction: { kind: 'add-stage-column', summary: 'Adds a starter Status stage column for you.' } }],
+    guide: [
+      { ...columnSettings[0]!, quickAction: { kind: 'add-stage-column', summary: 'Adds a starter Status stage column for you.' } },
+      ...columnSettings.slice(1),
+      step(label('Use as the {stage}…'), 'Choose "Use as the {stage}…".', 'This column\'s choices become the {stage:many} of a board.', 'A box opens to order them and say what each does.'),
+    ],
     sections: {
       options: [
         { label: 'Order of the {stage:many}', does: 'The order of the lanes on the board, first to last.', when: 'Always.' },
@@ -275,7 +279,11 @@ export const FORM_TOPICS: HelpTopic[] = [
     go: GRID,
     needs: ['list'],
     quickAction: { kind: 'open-new-form', summary: 'Turns on Forms if needed and opens the new form builder for your open list.' },
-    guide: [...formsDialog, { ...step(label('New form'), 'Click "New form".', 'The form builder opens with every column on the left.', 'Add what to ask, then save.'), quickAction: { kind: 'open-new-form', summary: 'Opens the new form builder directly.' } }],
+    guide: [
+      { ...formsDialog[0]!, quickAction: { kind: 'open-new-form', summary: 'Opens the new form builder directly.' } },
+      ...formsDialog.slice(1),
+      step(label('New form'), 'Click "New form".', 'The form builder opens with every column on the left.', 'Add what to ask, then save.'),
+    ],
     sections: {
       why: ['A form asks only the questions that matter for one job, in order, so nothing is missed and everyone does it the same way.'],
       fits: [

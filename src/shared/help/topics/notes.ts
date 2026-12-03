@@ -229,7 +229,7 @@ export const NOTE_TOPICS: HelpTopic[] = [
     screens: ['settings', 'dashboard'],
     feature: 'requirements',
     go: settings('alerts'),
-    needs: [],
+    needs: ['list'],
     guide: [tabStep('alerts', 'Deadlines & reminders', '{Requirement:many} are set up here.'), step(label('Set up…'), 'Click "Set up…" next to the {list}.', 'It says how many {activity:many} each {record} needs per period.', 'A box opens with ready-made choices.', settings('alerts'))],
     sections: {
       options: [

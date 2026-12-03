@@ -9,6 +9,7 @@ import toast from 'react-hot-toast'
 import { useVocab } from '../../hooks/useVocab'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useGridStore } from '../../stores/gridStore'
+import { useEverydayMode } from '../../stores/everydayModeStore'
 import { useHelpStore, findTopic, needStateFrom } from '../../stores/helpStore'
 import { prereqWords, unmetPrereqs } from '../../../shared/help/needs'
 import { modHelp } from '../../utils/keys'
@@ -16,6 +17,7 @@ import { FEATURES, isOn } from '../../../shared/features'
 import { HELP_AREA_LABELS, TIP_WHEN_LABELS, type GuideQuickAction, type HelpPlace, type SectionKind } from '../../../shared/help/types'
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
 import { featureOnMessage } from '../shared/FeatureOffer'
+import { EverydayModeBanner, isSetupBuilderTopic } from './everydayModeHelp'
 import { bestGridForTopic, ensureFirstRecordOpen, gridNamed, placeHash, type GridFeatureNeed } from './findTarget'
 import { faqFor } from './helpSearch'
 import { TopicSections } from './TopicSections'
@@ -67,6 +69,7 @@ export function TopicView({ topicId, section, onBack }: Props): React.ReactEleme
   const setup = useHelpStore(s => s.setup)
   const rows = useGridStore(s => s.rows.length)
   const sidebarLists = useGridStore(s => s.grids?.length ?? 0)
+  const everydayMode = useEverydayMode()
   const topic = findTopic(topicId)
 
   useEffect(() => {
@@ -77,6 +80,7 @@ export function TopicView({ topicId, section, onBack }: Props): React.ReactEleme
 
   if (!topic) return null
   const off = topic.feature && !isOn(features, topic.feature) ? topic.feature : null
+  const showEverydayBanner = everydayMode && isSetupBuilderTopic(topic, f)
   // What it needs that isn't here yet (a list, a date column, a record …); a feature is said below
   const missing = unmetPrereqs(topic, needStateFrom(setup, features, rows, sidebarLists)).filter(p => 'need' in p)
   const firstMissingNeed = missing[0] && 'need' in missing[0] ? missing[0].need : null
@@ -86,6 +90,7 @@ export function TopicView({ topicId, section, onBack }: Props): React.ReactEleme
   async function turnOn(key: NonNullable<typeof off>) {
     try {
       await updateWorkspace({ features: { [key]: true } })
+      void useHelpStore.getState().loadRuntime()
       toast.success(featureOnMessage(key, f))
     } catch {
       toast.error("We couldn't turn that on. Try Settings → Words & features.")
@@ -149,6 +154,8 @@ export function TopicView({ topicId, section, onBack }: Props): React.ReactEleme
           Only a template file brings this: there is no way to make it by hand in Pulse yet.
         </p>
       )}
+
+      {showEverydayBanner && <EverydayModeBanner />}
 
       {off && (
         <div className="rounded-lg border border-slate-300 dark:border-slate-600 px-3 py-2 space-y-2">
@@ -219,10 +226,12 @@ export function TopicView({ topicId, section, onBack }: Props): React.ReactEleme
           {topic.guide.length > 0 && (
             <PrimaryButton icon={<MousePointer2 className="w-4 h-4" />} onClick={() => startGuide(topic.id)}>Show me</PrimaryButton>
           )}
-          <SecondaryButton icon={<MapPin className="w-4 h-4" />} onClick={() => void takeMeThere()}>Take me there</SecondaryButton>
+          {!off && (
+            <SecondaryButton icon={<MapPin className="w-4 h-4" />} onClick={() => void takeMeThere()}>Take me there</SecondaryButton>
+          )}
           {topic.quickAction && (
             <SecondaryButton icon={<Wand2 className="w-4 h-4" />} disabled={quickBusy} onClick={() => void handleQuickAction(topic.quickAction!)}>
-              Do this step for me
+              {topic.quickAction.label ? f(topic.quickAction.label) : 'Do this step for me'}
             </SecondaryButton>
           )}
         </div>

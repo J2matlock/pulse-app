@@ -70,7 +70,11 @@ export const DEADLINE_TOPICS: HelpTopic[] = [
     go: GRID,
     needs: ['dateColumn'],
     quickAction: { kind: 'open-deadline-rule', summary: 'Opens the deadline rule editor for a date column (adding Due date first if needed).' },
-    guide: [...ruleSteps, { ...step(label('Choose a rule'), 'Click "Choose a rule" and pick one, or "New rule…".', 'The column\'s dates then follow that rule.', 'The cells change color at once.'), quickAction: { kind: 'open-deadline-rule', summary: 'Opens the deadline rule editor directly.' } }],
+    guide: [
+      { ...ruleSteps[0]!, quickAction: { kind: 'open-deadline-rule', summary: 'Opens the deadline rule editor directly.' } },
+      ...ruleSteps.slice(1),
+      step(label('Choose a rule'), 'Click "Choose a rule" and pick one, or "New rule…".', 'The column\'s dates then follow that rule.', 'The cells change color at once.'),
+    ],
     related: ['dl-make-rule', 'dl-recipes'],
   },
   {
@@ -251,8 +255,12 @@ export const DEADLINE_TOPICS: HelpTopic[] = [
     id: 'dl-kind-usage',
     area: 'deadlines',
     title: 'A deadline by miles, hours or other use',
-    intro: '"By usage" is due after so much use, like every 5,000 miles or 250 hours, or after a time limit, whichever comes first.',
-    steps: ['Add number columns for the current reading and the reading at the last service.', 'Open the rule editor and choose "By usage".', 'Pick those columns, how much use, and a time limit.'],
+    intro: '"By usage" is due after so much use, like every 5,000 miles or 250 hours, or after a time limit, whichever comes first. Your {list} needs two number columns first (one for the current reading and one for the reading at the last service) so "By usage" is enabled.',
+    steps: [
+      'Make sure this {list} has two "Number" columns — one for the current reading and one for the reading at the last service — so "By usage" is enabled.',
+      'Open the rule editor and choose "By usage".',
+      'Pick those columns, how much use, and a time limit.',
+    ],
     asks: ['service every 5000 miles', 'due by hours used', 'oil change by mileage', 'whichever comes first miles or months', 'odometer reading deadline'],
     words: ['meter', 'usage', 'miles', 'hours', 'odometer', 'reading', 'service'],
     screens: ['grid'],
@@ -301,7 +309,7 @@ export const DEADLINE_TOPICS: HelpTopic[] = [
     words: ['missing', 'not entered', 'paperwork', 'certificate', 'nag', 'bugging', 'remind until', 'filled in', 'grace', 'hand in', 'turn in', 'give us', 'weeks to', 'blank'],
     screens: ['grid', 'dashboard'],
     go: GRID,
-    needs: ['list'],
+    needs: ['dateColumn'],
     guide: [...newRuleSteps, kindStep('Due while this is empty'), step(label('Days allowed'), 'Type the days allowed after "Allow", and choose what they count from.', 'Without days allowed it is late from the day the {record} was added.', 'The preview shows when it comes due.')],
     sections: {
       why: [
@@ -525,8 +533,12 @@ export const DEADLINE_TOPICS: HelpTopic[] = [
     id: 'dl-days-off',
     area: 'deadlines',
     title: 'Skip weekends and holidays',
-    intro: 'A deadline can count only working days, and move off a weekend or day off. Your weekend and days off are set once for every rule.',
-    steps: ['Go to Settings > "Deadlines & reminders" and open "Days off".', 'Set the weekend, and add single days or breaks.', 'In a rule, open "More settings" and choose under "If it lands on a weekend or day off".'],
+    intro: 'A deadline can count only working days, or roll its due date back or forward when it lands on a weekend or holiday. Your weekend and days off are set once in Settings for every rule.',
+    steps: [
+      'Go to Settings > "Deadlines & reminders" and open "Days off".',
+      'Set the weekend, and add single days or breaks.',
+      'In a rule, open "More settings" and under "If it lands on a weekend or day off" choose "Move it to the working day before", "Move it to the next working day", or "Leave it on that day".',
+    ],
     asks: ['skip weekends', 'add holidays', 'count working days only', 'school days', 'business days'],
     words: ['holiday', 'weekend', 'business days', 'working days', 'vacation', 'school days'],
     screens: ['settings', 'grid'],

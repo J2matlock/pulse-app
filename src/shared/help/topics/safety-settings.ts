@@ -557,7 +557,7 @@ export const TEMPLATE_TOPICS: HelpTopic[] = [
     id: 'tpl-file-only',
     area: 'templates',
     title: 'What only a template file can bring',
-    intro: 'Almost everything in a template file can be built by hand. A few things can\'t yet: sample {record:many} (with their {activity:many}, links, earlier values and {appointment:many}), a column that starts filled in, has a description or is shown at the top of the {record}\'s page, and its name, version, change notes, "made for" and the choice between its versions when it is opened.',
+    intro: 'Almost everything in a template file can be built by hand — including starting values and column descriptions in "Column settings…". Only a few things come solely from a .pulse template file: sample {record:many} (with their {activity:many}, links, earlier values and {appointment:many}), a column marked as an identifier at the top of the {record}\'s page, and the template\'s own name, version, change notes, "made for" line and the choice between its versions when it is opened.',
     steps: ['Open the template file to get these.', 'Everything else, follow the "Build it yourself" paths in Help.'],
     asks: ['what can only a template file do', 'can I build the template myself', 'sample data with history', 'things I cannot make by hand'],
     words: ['file only', 'template', 'sample', 'build myself'],
@@ -566,6 +566,7 @@ export const TEMPLATE_TOPICS: HelpTopic[] = [
     needs: [],
     guide: [tabStep('workspace', 'Words & features', 'Template files are opened here.')],
     fileOnly: true,
+    related: ['col-default', 'col-description', 'col-default-description'],
   },
   {
     id: 'tpl-sample-data',

@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react'
 import { useGridStore } from '../../stores/gridStore'
 import { useFormStore } from '../../stores/formStore'
 import { useHelpStore } from '../../stores/helpStore'
+import { useEverydayModeStore } from '../../stores/everydayModeStore'
 import { stageColumnOf, stageConfigOf } from '../../../shared/stages'
 import { isWorkedOutType } from '../../../shared/workedOut'
 import { takesDeadlineRule } from '../../../shared/types'
@@ -76,8 +77,16 @@ function namesOf(el: Element, closedContainer?: boolean | Element): string[] {
     const firstLine = bodyText.split(/\r?\n/).map(s => s.trim()).find(Boolean)
     if (firstLine && firstLine !== bodyText.trim()) names.push(firstLine)
   }
-  // A label's own text is its control's name
-  if (el instanceof HTMLLabelElement && el.control) names.push(el.control.getAttribute('aria-label'))
+  // A <label> wrapping a <select> has no space before <option> text in textContent ("Before each eventNo reminder…")
+  if (el instanceof HTMLLabelElement) {
+    const directLabelText = Array.from(el.childNodes)
+      .filter(n => n.nodeType === Node.TEXT_NODE || (n instanceof HTMLElement && n.tagName !== 'SELECT' && n.tagName !== 'INPUT' && n.tagName !== 'TEXTAREA'))
+      .map(n => n.textContent?.trim() ?? '')
+      .filter(Boolean)
+      .join(' ')
+    if (directLabelText) names.push(directLabelText)
+    if (el.control) names.push(el.control.getAttribute('aria-label'))
+  }
   return names.filter((n): n is string => !!n && !!n.trim())
 }
 
@@ -105,6 +114,11 @@ function wantVariants(label: string, fill: (text: string) => string = t => t): s
     if (stageWord) out.push(`use as the ${stageWord}`, `${stageWord} settings`)
     out.push('use as the stage', 'stage settings', 'use as the status', 'status settings')
     return [...new Set(out)]
+  }
+
+  const apptEvent = normLabel(fill('Before each {appointment} or event'))
+  if (want === 'before each event' || want === apptEvent || want === 'before each appointment or event') {
+    return [...new Set([want, 'before each event', apptEvent, 'before each appointment or event'])]
   }
 
   if (want === 'make a recovery key' || want === 'make a new recovery key' || want === 'regenerate') {
@@ -329,19 +343,20 @@ function findInsideClosed(target: GuideTarget, container: Element, fill: (text: 
 }
 
 function foldedToolbarLabel(target: GuideTarget, fill: (text: string) => string): string | null {
+  const everyday = useEverydayModeStore.getState().everydayMode
   if ('tour' in target) {
     if (target.tour === 'archived-toggle') return 'Show'
-    if (target.tour === 'add-column') return 'Add a column'
+    if (target.tour === 'add-column' && !everyday) return 'Add a column'
     return null
   }
   if ('label' in target) {
     const want = normLabel(fill(target.label))
     if (want === 'show') return 'Show'
     if (want === 'reports') return 'Reports'
-    if (want === 'add column' || want === 'add a column') return 'Add a column'
+    if ((want === 'add column' || want === 'add a column') && !everyday) return 'Add a column'
     if (want === 'export for your bookkeeper' || want === 'export for your bookkeeper…') return 'Export for your bookkeeper…'
     const listSettings = fill('{List} settings')
-    if (want === normLabel(listSettings)) return listSettings
+    if (want === normLabel(listSettings) && !everyday) return listSettings
   }
   return null
 }

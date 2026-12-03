@@ -92,4 +92,27 @@ describe('a blank, fresh workspace', () => {
     expect(unmetPrereqs(helpTopic('dl-add-rule')!, one)).toEqual([])
     expect(unmetPrereqs(helpTopic('rec-edit')!, one)).toEqual([{ need: 'record' }])
   })
+
+  it('declares accurate feature switches, column prerequisites, and all 21 column types in col-add', () => {
+    expect(helpTopic('report-monthly')?.feature).toBe('requirements')
+    expect(helpTopic('report-totals')?.feature).toBe('timeTracking')
+    expect(helpTopic('req-setup')?.needs).toEqual(['list'])
+    expect(helpTopic('col-age')?.needs).toEqual(['dateColumn'])
+    expect(helpTopic('dl-kind-missing')?.needs).toEqual(['dateColumn'])
+
+    const colAddOptions = (helpTopic('col-add')?.sections?.options ?? []).map(o => o.label)
+    expect(colAddOptions.length).toBe(21)
+    expect(colAddOptions).toEqual(
+      expect.arrayContaining([
+        'Email',
+        'Web link',
+        'Address',
+        'Age',
+        'Days until',
+        'Link to another {list}…',
+        'Files (how many)',
+        'Summary of linked {record:many}',
+      ]),
+    )
+  })
 })

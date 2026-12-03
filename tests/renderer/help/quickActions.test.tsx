@@ -23,9 +23,11 @@ Object.defineProperty(window, 'api', {
 
 import { IPC } from '../../../src/shared/ipc-channels'
 import { EMPTY_SETUP } from '../../../src/shared/help/setup'
-import { runQuickAction } from '../../../src/renderer/components/help/quickActions'
+import { helpTopic } from '../../../src/shared/help/topics'
+import { quickActionForNeed, runQuickAction } from '../../../src/renderer/components/help/quickActions'
 import { TopicView } from '../../../src/renderer/components/help/TopicView'
 import { BuildPathsSection } from '../../../src/renderer/components/help/BuildPathsSection'
+import { useEverydayModeStore } from '../../../src/renderer/stores/everydayModeStore'
 import { useGridStore } from '../../../src/renderer/stores/gridStore'
 import { useHelpStore } from '../../../src/renderer/stores/helpStore'
 import { useWorkspaceStore } from '../../../src/renderer/stores/workspaceStore'
@@ -175,6 +177,54 @@ describe('runQuickAction', () => {
     expect(window.location.hash).toBe('#/reports?new=1')
     expect(loadRuntime).toHaveBeenCalled()
   })
+
+  it('add-dropdown-column creates a real dropdown column with starter options and wires col-dropdown', async () => {
+    expect(helpTopic('col-dropdown')?.quickAction?.kind).toBe('add-dropdown-column')
+    useGridStore.setState({
+      grids: [{ id: 12, name: 'Inventory' }],
+      activeGridId: 12,
+      loadedGridId: 12,
+      columns: [{ id: 1, grid_id: 12, name: 'Item', column_type: 'text', config: null, position: 0, is_visible: 1 }],
+    } as never)
+
+    const res = await runQuickAction({ kind: 'add-dropdown-column', summary: 'Add dropdown' })
+    expect(res.ok).toBe(true)
+    expect(addColumn).toHaveBeenCalledWith(
+      'Category',
+      'dropdown',
+      JSON.stringify({ options: ['Option 1', 'Option 2', 'Option 3'] }),
+    )
+  })
+
+  it('enable-feature turns on a switched-off feature via feature or featureKey', async () => {
+    const res = await runQuickAction({ kind: 'enable-feature', featureKey: 'forms', summary: 'Turn on Forms' })
+    expect(res.ok).toBe(true)
+    expect(updateWorkspace).toHaveBeenCalledWith({ features: { forms: true } })
+    expect(res.message).toContain('Forms')
+  })
+
+  it('auto-minimizes HelpWindow when a modal/editor quickAction runs while HelpWindow is open', async () => {
+    useHelpStore.setState({ open: true, minimized: false } as never)
+    useGridStore.setState({
+      grids: [{ id: 3, name: 'Customers' }],
+      activeGridId: 3,
+      loadedGridId: 3,
+      columns: [{ id: 10, grid_id: 3, name: 'Due date', column_type: 'date', config: null, position: 0, is_visible: 1 }],
+    } as never)
+
+    const listRes = await runQuickAction({ kind: 'add-dropdown-column', summary: 'Add dropdown' })
+    expect(listRes.ok).toBe(true)
+    expect(useHelpStore.getState().minimized).toBe(false)
+
+    const modalRes = await runQuickAction({ kind: 'open-deadline-rule', summary: 'Open rule editor' })
+    expect(modalRes.ok).toBe(true)
+    expect(useHelpStore.getState().minimized).toBe(true)
+  })
+
+  it('provides safe starter quick actions for record and recordPage prerequisites', () => {
+    expect(quickActionForNeed('record')?.kind).toBe('add-starter-record')
+    expect(quickActionForNeed('recordPage')?.kind).toBe('open-first-record')
+  })
 })
 
 describe('TopicView quick actions and prerequisites', () => {
@@ -231,6 +281,51 @@ describe('TopicView quick actions and prerequisites', () => {
     expect(screen.getByRole('button', { name: 'Show me how to do that first' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Set up a starter one for me' })).toBeTruthy()
   })
+
+  it('hides "Take me there" when a topic feature is switched off and shows it once turned on', async () => {
+    setFeatures({ letters: false })
+    useWorkspaceStore.setState({
+      update: vi.fn(async (patch: { features?: Record<string, boolean> }) => {
+        useWorkspaceStore.setState(s => ({ features: { ...s.features, ...(patch.features ?? {}) } }))
+      }),
+    } as never)
+
+    render(
+      <MemoryRouter>
+        <TopicView topicId="letter-template" section={null} />
+      </MemoryRouter>,
+    )
+
+    expect(screen.queryByRole('button', { name: 'Take me there' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Turn on Letters and documents/i }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Take me there' })).toBeTruthy()
+    })
+  })
+
+  it('shows the Everyday mode banner on setup topics and turns off Everyday mode in 1 click', async () => {
+    useEverydayModeStore.setState({
+      everydayMode: true,
+      setEverydayMode: vi.fn(async (on: boolean) => {
+        useEverydayModeStore.setState({ everydayMode: on })
+        return true
+      }),
+    })
+
+    render(
+      <MemoryRouter>
+        <TopicView topicId="col-add" section={null} />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByTestId('help-everyday-mode-banner').textContent).toContain('Everyday mode is on')
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off Everyday mode' }))
+
+    await waitFor(() => {
+      expect(useEverydayModeStore.getState().everydayMode).toBe(false)
+    })
+  })
 })
 
 describe('BuildPathsSection launchpad & goal picker', () => {
@@ -238,6 +333,7 @@ describe('BuildPathsSection launchpad & goal picker', () => {
     vi.clearAllMocks()
     setWords()
     setFeatures()
+    useEverydayModeStore.setState({ everydayMode: false })
     useGridStore.setState({ grids: [], rows: [] } as never)
     useHelpStore.setState({ setup: EMPTY_SETUP, topicId: null } as never)
   })
@@ -261,5 +357,19 @@ describe('BuildPathsSection launchpad & goal picker', () => {
 
     fireEvent.click(payGoal)
     expect(useHelpStore.getState().topicId).toBe('start-blueprint-customers-payments')
+  })
+
+  it('shows Everyday mode banner and switched-off feature quick action on DIY path cards', () => {
+    setFeatures({ timeTracking: false, forms: false })
+    useEverydayModeStore.setState({ everydayMode: true })
+
+    render(
+      <MemoryRouter>
+        <BuildPathsSection />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByTestId('help-everyday-mode-banner')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Turn on Forms/i })).toBeTruthy()
   })
 })

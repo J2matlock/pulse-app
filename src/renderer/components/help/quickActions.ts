@@ -4,28 +4,45 @@
  * only standard workspace structures via existing stores/IPC and refreshes
  * helpStore.loadRuntime() so checklists and prerequisites update immediately.
  */
-import type { FeatureKey } from '../../../shared/features'
-import { isOn } from '../../../shared/features'
+import { FEATURES, isOn, type FeatureKey } from '../../../shared/features'
 import { IPC } from '../../../shared/ipc-channels'
 import { stageColumnOf } from '../../../shared/stages'
 import { takesDeadlineRule } from '../../../shared/types'
-import type { GuideNeed, GuideQuickAction } from '../../../shared/help/types'
+import { fillVocab } from '../../../shared/vocab'
+import type { GuideNeed, GuideQuickAction, QuickActionKind } from '../../../shared/help/types'
 import { pulseEvents, queueGridAction } from '../../events'
 import { useGridStore } from '../../stores/gridStore'
 import { useHelpStore } from '../../stores/helpStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { safeInvoke } from '../../utils/safeInvoke'
+import { vocabNow, wordNow } from '../../utils/vocab'
 
 export interface QuickActionResult {
   ok: boolean
   message: string
 }
 
+/**
+ * Quick actions that open a modal dialog (z-[200]) or full-screen builder/editor.
+ * When run while HelpWindow (z-[1000]) is open, HelpWindow auto-minimizes so the
+ * newly opened builder is completely unobstructed.
+ */
+export const OPENS_BUILDER_ACTIONS: ReadonlySet<QuickActionKind> = new Set<QuickActionKind>([
+  'open-link-setup',
+  'open-deadline-rule',
+  'open-new-form',
+  'open-new-checklist',
+  'open-new-letter',
+  'open-new-report',
+])
+
 const STARTER_STAGE_OPTIONS = [
   { value: 'New', color: '#3b82f6' },
   { value: 'Waiting', color: '#eab308' },
   { value: 'Done', color: '#22c55e', done: true },
 ]
+
+const STARTER_DROPDOWN_OPTIONS = ['Option 1', 'Option 2', 'Option 3']
 
 function pickFreeListName(preferred?: string): string {
   const existing = new Set(useGridStore.getState().grids.map(g => g.name.trim().toLowerCase()))
@@ -89,6 +106,42 @@ async function ensureActiveGrid(): Promise<number | null> {
   return newId
 }
 
+async function ensureStarterRecord(): Promise<{ ok: true; rowId: number } | { ok: false; message: string }> {
+  const gridId = await ensureActiveGrid()
+  if (gridId == null) {
+    return { ok: false, message: `Could not open or create ${wordNow('list', { article: true })} first.` }
+  }
+  const existing = useGridStore.getState().rows[0]
+  if (existing) return { ok: true, rowId: existing.row_id }
+
+  const gs = useGridStore.getState()
+  if (typeof gs.addRow === 'function') {
+    await gs.addRow()
+  }
+  let rowId = useGridStore.getState().lastAddedRowId ?? useGridStore.getState().rows[0]?.row_id ?? null
+  if (rowId == null) {
+    const created = await safeInvoke<number>(IPC.ROW_CREATE, gridId)
+    if (!created.ok || typeof created.data !== 'number') {
+      return { ok: false, message: `Could not add ${wordNow('record', { article: true })} right now.` }
+    }
+    rowId = created.data
+    await useGridStore.getState().loadGrid(gridId)
+  }
+  const nameCol = useGridStore.getState().columns.find(c => c.column_type === 'text')
+  if (nameCol) {
+    const cur = useGridStore.getState().rows.find(r => r.row_id === rowId)?.[`col_${nameCol.id}`]
+    if (cur == null || String(cur).trim() === '') {
+      const updateCell = useGridStore.getState().updateCell
+      if (typeof updateCell === 'function') {
+        await updateCell(rowId, nameCol.id, 'Example')
+      } else {
+        await safeInvoke(IPC.CELL_UPDATE, rowId, nameCol.id, 'Example')
+      }
+    }
+  }
+  return { ok: true, rowId }
+}
+
 async function addStarterStageColumn(): Promise<QuickActionResult> {
   await ensureFeature('stages')
   const gridId = await ensureActiveGrid()
@@ -138,8 +191,9 @@ export function quickActionForNeed(need: GuideNeed): GuideQuickAction | null {
     case 'rule':
       return { kind: 'open-deadline-rule', summary: 'Open the deadline rule editor for a date column.' }
     case 'record':
+      return { kind: 'add-starter-record', summary: 'Add a starter entry to your open list.' }
     case 'recordPage':
-      return null
+      return { kind: 'open-first-record', summary: 'Add a starter entry if needed and open its page.' }
   }
 }
 
@@ -162,6 +216,24 @@ export async function runQuickAction(
         await useGridStore.getState().loadGrid(id)
         window.location.hash = '#/grid'
         result = { ok: true, message: `Created "${name}" and opened it.` }
+        break
+      }
+
+      case 'add-dropdown-column': {
+        const gridId = await ensureActiveGrid()
+        if (gridId == null) {
+          result = { ok: false, message: 'Could not open or create a list first.' }
+          break
+        }
+        const name = pickFreeColumnName(['Category', 'Choice'])
+        const config = JSON.stringify({ options: STARTER_DROPDOWN_OPTIONS })
+        const colId = await useGridStore.getState().addColumn(name, 'dropdown', config)
+        if (colId == null) {
+          result = { ok: false, message: 'Could not add the dropdown column.' }
+          break
+        }
+        window.location.hash = '#/grid'
+        result = { ok: true, message: `Added the "${name}" dropdown column (Option 1, Option 2, Option 3).` }
         break
       }
 
@@ -224,6 +296,28 @@ export async function runQuickAction(
         }
         window.location.hash = '#/grid'
         result = { ok: true, message: `Added the "${name}" money column.` }
+        break
+      }
+
+      case 'add-starter-record': {
+        const ensured = await ensureStarterRecord()
+        if (!ensured.ok) {
+          result = ensured
+          break
+        }
+        window.location.hash = '#/grid'
+        result = { ok: true, message: `Added ${wordNow('record', { article: true })} to your ${wordNow('list')}.` }
+        break
+      }
+
+      case 'open-first-record': {
+        const ensured = await ensureStarterRecord()
+        if (!ensured.ok) {
+          result = ensured
+          break
+        }
+        window.location.hash = `#/profile/${ensured.rowId}`
+        result = { ok: true, message: `Opened the ${wordNow('record')}'s page.` }
         break
       }
 
@@ -299,14 +393,21 @@ export async function runQuickAction(
       }
 
       case 'enable-feature': {
-        if (!action.feature) {
+        const key = action.feature ?? action.featureKey
+        if (!key) {
           result = { ok: false, message: 'No feature was specified.' }
           break
         }
-        await ensureFeature(action.feature)
-        result = { ok: true, message: 'Turned that feature on.' }
+        await ensureFeature(key)
+        const def = FEATURES.find(x => x.key === key)
+        const label = def ? fillVocab(def.label, vocabNow(null)) : null
+        result = { ok: true, message: label ? `Turned on ${label}.` : 'Turned that feature on.' }
         break
       }
+    }
+
+    if (result.ok && OPENS_BUILDER_ACTIONS.has(action.kind) && useHelpStore.getState().open) {
+      useHelpStore.getState().minimize()
     }
 
     await useHelpStore.getState().loadRuntime()

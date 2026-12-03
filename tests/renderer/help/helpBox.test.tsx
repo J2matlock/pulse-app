@@ -17,9 +17,12 @@ Object.defineProperty(window, 'api', { value: { invoke: vi.fn(async () => ({ ok:
 
 import { HelpHost } from '../../../src/renderer/components/help/HelpHost'
 import { ExplainOptions } from '../../../src/renderer/components/help/ExplainOptions'
+import { findTarget } from '../../../src/renderer/components/help/findTarget'
+import { useEverydayModeStore } from '../../../src/renderer/stores/everydayModeStore'
 import { useHelpStore } from '../../../src/renderer/stores/helpStore'
 import { useGridStore } from '../../../src/renderer/stores/gridStore'
 import { useSettingsStore } from '../../../src/renderer/stores/settingsStore'
+import { useWorkspaceStore } from '../../../src/renderer/stores/workspaceStore'
 import { setWords, setFeatures } from '../vocabFixture'
 import { expectNoAxeViolations } from '../a11y/axe'
 
@@ -294,5 +297,117 @@ describe('this setup', () => {
     act(() => useHelpStore.getState().startSteps('Gone', [{ target: { list: 'Lockers', column: 'Size' }, do: 'Look.', why: 'Why.', next: 'Then.' }]))
     await settle()
     expect(screen.getByRole('dialog', { name: /^Show me:/ }).textContent).toContain('There\'s no list called "Lockers" in this setup any more. You can carry on with Next.')
+  })
+})
+
+describe('blank-workspace switched-off features, Everyday mode, and multi-step quick actions', () => {
+  beforeEach(() => {
+    useEverydayModeStore.setState({ everydayMode: false })
+  })
+
+  it('offers FeatureOffer inside HelpWindow (F1) when searching for a switched-off feature', async () => {
+    setFeatures({ forms: false, stages: false })
+    render(<App />)
+    act(() => useHelpStore.getState().ask())
+    await settle()
+
+    const win = screen.getByRole('dialog', { name: 'How do I…?' })
+    fireEvent.change(within(win).getByLabelText('What do you want to do?'), { target: { value: 'forms' } })
+    expect(within(win).getByRole('button', { name: 'Turn on' })).toBeTruthy()
+  })
+
+  it('builds a 2-step tailored feature prerequisite guide with 1-click Turn on and continues to the topic', async () => {
+    setFeatures({ forms: false })
+    useWorkspaceStore.setState({
+      update: vi.fn(async (patch: { features?: Record<string, boolean> }) => {
+        useWorkspaceStore.setState(s => ({ features: { ...s.features, ...(patch.features ?? {}) } }))
+      }),
+    } as never)
+
+    render(
+      <App>
+        <button type="button" data-settings-tab="workspace">Words &amp; features</button>
+        <input type="checkbox" id="feature-forms" aria-label="Forms" />
+      </App>,
+    )
+
+    act(() => useHelpStore.getState().startGuide('form-make'))
+    await settle()
+
+    const bubble = screen.getByRole('dialog', { name: 'Show me: Turn on Forms' })
+    expect(within(bubble).getByText('Step 1 of 2')).toBeTruthy()
+    expect(useHelpStore.getState().guide?.steps[1]?.target).toEqual({ css: '#feature-forms' })
+
+    const turnOnBtn = within(bubble).getByRole('button', { name: 'Turn on Forms' })
+    await act(async () => {
+      fireEvent.click(turnOnBtn)
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+
+    expect(useWorkspaceStore.getState().features?.forms).toBe(true)
+    expect(useHelpStore.getState().guide?.topicId).toBe('form-make')
+  })
+
+  it('surfaces "Do this step for me" on Step 1 of multi-step creation guides in GuideOverlay', async () => {
+    setFeatures({ stages: true, forms: true, links: true })
+    useGridStore.setState({
+      grids: [{ id: 1, name: 'Customers' }, { id: 2, name: 'Payments' }],
+      activeGridId: 1,
+      rows: [{ row_id: 1 }],
+    } as never)
+
+    render(<App />)
+
+    for (const id of ['col-dropdown', 'col-status', 'col-date', 'col-number', 'stage-setup', 'form-make', 'col-link']) {
+      act(() => useHelpStore.getState().startGuide(id))
+      await settle()
+      const bubble = screen.getByRole('dialog', { name: /^Show me:/ })
+      expect(within(bubble).getByRole('button', { name: 'Do this step for me' }), id).toBeTruthy()
+      act(() => useHelpStore.getState().stop())
+    }
+  })
+
+  it('explains Everyday mode in GuideOverlay when a setup control is hidden and unlocks in 1 click', async () => {
+    useEverydayModeStore.setState({
+      everydayMode: true,
+      setEverydayMode: vi.fn(async (on: boolean) => {
+        useEverydayModeStore.setState({ everydayMode: on })
+        return true
+      }),
+    })
+
+    render(<App />)
+    act(() => useHelpStore.getState().startGuide('col-add'))
+    await settle()
+
+    const bubble = screen.getByRole('dialog', { name: /^Show me:/ })
+    expect(bubble.textContent).toContain('Everyday mode is on')
+    await act(async () => {
+      fireEvent.click(within(bubble).getByRole('button', { name: 'Turn off Everyday mode' }))
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    expect(useEverydayModeStore.getState().everydayMode).toBe(false)
+  })
+
+  it('resolves "Before each event" whether Appointments is off or on', () => {
+    const { rerender } = render(
+      <label>
+        Before each event
+        <select defaultValue="0">
+          <option value="0">No reminder</option>
+        </select>
+      </label>,
+    )
+    expect(findTarget({ label: 'Before each event' })).toBeTruthy()
+
+    rerender(
+      <label>
+        Before each appointment or event
+        <select defaultValue="0">
+          <option value="0">No reminder</option>
+        </select>
+      </label>,
+    )
+    expect(findTarget({ label: 'Before each event' }, s => s.replace('{appointment}', 'appointment'))).toBeTruthy()
   })
 })
