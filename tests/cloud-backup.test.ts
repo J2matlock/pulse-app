@@ -39,7 +39,7 @@ vi.mock('../src/main/database', () => ({
   getPortableDataDir: () => testRoot,
   resolveDatabasePath: () => join(testRoot, 'pulse.db'),
   setEncryptionKey: () => {},
-  latestSchemaVersion: () => 55,
+  latestSchemaVersion: () => 56,
 }))
 
 vi.mock('../src/main/auth', () => ({

@@ -62,6 +62,7 @@ import { up as migration052 } from './migrations/052_template_provenance'
 import { up as migration053 } from './migrations/053_template_tips'
 import { up as migration054 } from './migrations/054_required_from_settings'
 import { up as migration055 } from './migrations/055_help_notes'
+import { up as migration056 } from './migrations/056_cell_history_changed_index'
 
 export interface Migration {
   version: number
@@ -176,4 +177,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 53, up: migration053 },
   { version: 54, up: migration054 },
   { version: 55, up: migration055 },
+  { version: 56, up: migration056 },
 ]

@@ -361,8 +361,6 @@ export function openDatabase(): void {
     db = null
     throw asOpenError(err, 'migration')
   }
-  // Ensure index for meter-history and stage-duration scans without bumping schema version
-  try { db.exec('CREATE INDEX IF NOT EXISTS idx_cell_history_col_changed ON cell_history(column_id, changed_at)') } catch (err) { logNonFatal('database', 'ensure idx_cell_history_col_changed', err) }
   // Remove leftover system alert rules from earlier app versions (migration cleanup)
   try { db.prepare('DELETE FROM alert_rules WHERE is_system = 1').run() } catch (err) { logNonFatal('database', 'delete system alert rules', err) }
   // Defer non-critical cleanup so unlock is not blocked on large databases

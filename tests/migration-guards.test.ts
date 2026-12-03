@@ -167,3 +167,40 @@ describe('the scan itself', () => {
     expect(addColumnProblems(wrap('  db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} TEXT`)'))[0]).toMatch(/cannot read/)
   })
 })
+
+/**
+ * Schema changes belong in the ladder: a CREATE INDEX run on every open had
+ * no schema_version, ran before no pre-migration backup, and test databases
+ * built from MIGRATIONS never had it. Only runMigrations' own app_meta
+ * bootstrap and per-connection TEMP tables may sit outside migrations/.
+ */
+describe('no schema changes outside migrations', () => {
+  const DDL_RE = /\b(?:CREATE\s+(?:UNIQUE\s+)?(?:INDEX|TABLE|TRIGGER|VIEW)|ALTER\s+TABLE|DROP\s+(?:INDEX|TABLE|TRIGGER|VIEW))\b/gi
+  const ALLOWED_OUTSIDE: Array<[file: string, pattern: RegExp]> = [
+    ['database.ts', /CREATE TABLE IF NOT EXISTS app_meta/],
+  ]
+
+  function walk(d: string): string[] {
+    return readdirSync(d, { withFileTypes: true }).flatMap(e => {
+      const p = join(d, e.name)
+      if (e.isDirectory()) return e.name === 'migrations' ? [] : walk(p)
+      return /\.ts$/.test(e.name) ? [p] : []
+    })
+  }
+
+  it('src/main creates no tables, indexes, triggers or views outside migrations/', () => {
+    const main = join(__dirname, '../src/main')
+    const problems: string[] = []
+    for (const file of walk(main)) {
+      const src = stripComments(readFileSync(file, 'utf8'))
+      for (const m of src.matchAll(DDL_RE)) {
+        const line = src.slice(src.lastIndexOf('\n', m.index) + 1, src.indexOf('\n', m.index))
+        const rel = file.slice(main.length + 1)
+        if (/CREATE\s+TEMP(?:ORARY)?\s+TABLE/i.test(line)) continue
+        if (ALLOWED_OUTSIDE.some(([f, re]) => rel === f && re.test(src.slice(m.index, m.index + 80)))) continue
+        problems.push(`${rel}: ${line.trim().slice(0, 100)}`)
+      }
+    }
+    expect(problems).toEqual([])
+  })
+})
