@@ -11,7 +11,7 @@ import { stageColumnOf, stageConfigOf } from '../shared/stages'
 import { describeAutoMove } from '../shared/autoMoves'
 import { alsoList, alsoPhrase, choicesPhrase, clearPhrase, movePhrase, onPhrase, startPhrase, whenPhrase, type FormWhen } from '../shared/forms'
 import { formulaText } from '../shared/formula'
-import { formulaColumns, formulaConfigOf, summaryConfigOf } from '../shared/workedOut'
+import { formulaColumns, formulaConfigOf, isWorkedOutType, summaryConfigOf } from '../shared/workedOut'
 import { parseVocab, resolveVocab } from '../shared/vocab'
 import {
   describeThresholds, scanLetterPlaceholders, summarizeReportConfig,
@@ -128,7 +128,8 @@ export function setupSummary(): SetupSummary {
         })).join(' ')
         : undefined
       rules.push({
-        column: c.name, rule: rule.name, summary: ruleSummary(rule, nameOf),
+        column: c.name, rule: rule.name, summary: ruleSummary(rule, nameOf), kind: engine.kind,
+        ...(isWorkedOutType(c.column_type) ? { workedOut: true } : {}),
         ...(engine.kind === 'missing' ? { missing: true } : {}),
         ...(engine.condition ? { when: conditionWords(engine.condition, nameOf) } : {}),
         ...(timing ? { timing } : {}),

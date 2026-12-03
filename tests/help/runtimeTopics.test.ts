@@ -64,6 +64,26 @@ describe('"This setup", made from the workspace', () => {
     expect(byPrefix('setup:letter:').intro).toContain('written for Units')
   })
 
+  it("names the toolbar's Add button with the list's own word, not the workspace's", () => {
+    expect(byPrefix('setup:list:').steps.join(' ')).toContain('Click "Add Unit"')
+    expect(byPrefix('setup:list:').steps.join(' ')).not.toContain('{Record}')
+  })
+
+  it('says what is done about each kind of rule in the words its card uses', () => {
+    const withRules = (rules: SetupSummary['lists'][number]['rules']): string[] =>
+      setupTopics({ ...SETUP, lists: [{ ...SETUP.lists[0]!, rules }] }).filter(t => t.id.startsWith('setup:rule:')).map(t => `${t.intro} ${t.steps.join(' ')}`)
+    const [quota] = withRules([{ column: 'Visits', rule: 'Monthly visits', summary: '4 visits', kind: 'quota' }])
+    expect(quota).not.toContain('Mark one done')
+    expect(quota).not.toContain('turns yellow, orange and red')
+    expect(quota).toContain('Renew…')
+    const [meter] = withRules([{ column: 'Service', rule: 'Oil', summary: 'every 5000 miles', kind: 'meter' }])
+    expect(meter).toContain('asks for the reading')
+    const [worked] = withRules([{ column: 'Covered through', rule: 'Rent', summary: 'this date is the deadline', kind: 'interval', workedOut: true }])
+    expect(worked).toContain('nothing to mark done')
+    const [plain] = withRules([{ column: 'Paid through', rule: 'Rent due', summary: 'this date is the deadline', kind: 'interval' }])
+    expect(plain).toContain('Mark one done')
+  })
+
   it('is found by search alongside the built-in topics', () => {
     const index = buildIndex([...topicDocs(topics), ...topicDocs(HELP_TOPICS)])
     expect(rankTopics(index, 'take a payment form')[0]?.id).toBe('setup:form:units:take-a-payment')

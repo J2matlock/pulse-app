@@ -15,10 +15,11 @@ import {
   OPERATOR_LABELS, filterNeedsValue, formatYmd, isFilterActive, parseThresholds, presetWords,
   type DateBucket, type DatePreset, type ReportOperator, type ValueFn,
 } from '../reports'
-import { describeFormula, describeSummary, type SummaryConfig } from '../workedOut'
+import { describeFormula, describeSummary, isWorkedOutType, type SummaryConfig } from '../workedOut'
 import { portableFormulaSchema, portableLinkTarget, portableSummarySchema, workedOutColumnProblem } from '../workedOutPortable'
 import { conditionWords, ruleSummary } from '../ruleSummary'
-import { engineRuleFrom } from '../deadlineEngine'
+import { engineRuleFrom, type RuleKind } from '../deadlineEngine'
+import { unhandledCase } from '../assertNever'
 import { alsoPhrase, choicesPhrase, clearPhrase, movePhrase, onPhrase, type AlsoHow, type FormOn } from '../forms'
 
 export interface SetupStage {
@@ -54,6 +55,10 @@ export interface SetupList {
   /** Each column with a deadline rule: the rule in plain words */
   rules: Array<{
     column: string; rule: string; summary: string
+    /** The rule's kind, for what is done about it (a quota is renewed, a meter asks for a reading …) */
+    kind?: RuleKind
+    /** On a worked-out column: it follows the working-out, nothing to mark done */
+    workedOut?: boolean
     /** "Due while this is empty": filled in clears it, nothing to mark done */
     missing?: boolean
     /** Its "only when…" in words, with the columns named */
@@ -257,6 +262,25 @@ export function summarizeReportConfig(config: ReportConfigLike, fieldLabel: (id:
   }
 }
 
+/** What is done about one rule's deadline, in the words its card uses */
+function ruleDoneStep(r: SetupList['rules'][number], one: string): string {
+  if (r.workedOut) return `${r.column} is worked out, so it updates by itself: there is nothing to mark done.`
+  const kind = r.kind ?? 'interval'
+  switch (kind) {
+    case 'quota': return `Each note logged on the ${one} counts toward it. When it runs out or ends, "Renew…" on the dashboard opens the ${one} to set new dates and how many are allowed.`
+    case 'meter': return `Mark it done on the dashboard or the ${one}'s page when it is done; Pulse asks for the reading.`
+    case 'sequence': return `Mark each step done on the dashboard or the ${one}'s page as it happens; the next step comes due after it.`
+    case 'missing': return `Fill in ${r.column} on the ${one}: it stops being due by itself. There is no Done for it; Extend… gives more time.`
+    case 'interval':
+    case 'relative':
+    case 'calendar':
+      return `Mark one done on the dashboard or the ${one}'s page when it is done.`
+    default:
+      unhandledCase(kind)
+      return `Mark one done on the dashboard or the ${one}'s page when it is done.`
+  }
+}
+
 /** Every runtime topic for one setup, in the order "This setup" lists them */
 export function setupTopics(s: SetupSummary): HelpTopic[] {
   const out: HelpTopic[] = []
@@ -267,7 +291,8 @@ export function setupTopics(s: SetupSummary): HelpTopic[] {
       id, area: 'setup',
       title: `The ${l.name} list`,
       intro: [`${l.name} holds ${holds}: each line is one ${l.one}.`, l.description ?? '', l.columns.length ? `Its columns: ${andList(l.columns)}.` : ''].filter(Boolean).join(' '),
-      steps: [`Click "${l.name}" in the sidebar.`, `Click "Add {Record}" to add ${l.one.match(/^[aeiou]/i) ? 'an' : 'a'} ${l.one}, or click a line to change it.`],
+      // The toolbar's button uses this list's own word, not the workspace's
+      steps: [`Click "${l.name}" in the sidebar.`, `Click "Add ${l.one.charAt(0).toUpperCase()}${l.one.slice(1)}" to add ${l.one.match(/^[aeiou]/i) ? 'an' : 'a'} ${l.one}, or click a line to change it.`],
       asks: [l.name, `open ${l.name}`, `where are my ${l.many}`, `${l.name} list`],
       words: [l.one, l.many, ...l.columns],
       screens: ['grid'],
@@ -332,7 +357,9 @@ export function setupTopics(s: SetupSummary): HelpTopic[] {
     }
     for (const r of l.rules) {
       const isMissing = !!r.missing || r.summary.toLowerCase().includes('missing')
-      const timingSentence = r.timing ? `It ${r.timing}, and shows on the dashboard.` : 'It turns yellow, orange and red as it comes near, and shows on the dashboard.'
+      const timingSentence = r.timing ? `It ${r.timing}, and shows on the dashboard.`
+        : r.kind === 'quota' ? 'It shows on the dashboard as it runs low or its end date comes near.'
+          : 'It turns yellow, orange and red as it comes near, and shows on the dashboard.'
       const ruleFits = [
         r.when ? `Applies ${r.when}.` : '',
         r.timing ? `Color timing: ${r.timing}.` : '',
@@ -346,7 +373,7 @@ export function setupTopics(s: SetupSummary): HelpTopic[] {
           : `${r.column} on ${l.name} follows the deadline rule "${r.rule}": ${r.summary}${r.when ? `, ${r.when}` : ''}. ${timingSentence}${r.autoMove ? ` ${r.autoMove}` : ''}`,
         steps: r.missing
           ? [`Open ${l.name} and find the ${r.column} column.`, `Fill in ${r.column} on the ${l.one}: it stops being due by itself. There is no Done for it; Extend… gives more time.`]
-          : [`Open ${l.name} and find the ${r.column} column.`, `Mark one done on the dashboard or the ${l.one}'s page when it is done.`],
+          : [`Open ${l.name} and find the ${r.column} column.`, ruleDoneStep(r, l.one)],
         asks: [
           `when is ${r.column} due`,
           `${r.column} deadline`,
@@ -656,6 +683,8 @@ function starterRules(l: Record<string, unknown>, recordOne: string): SetupList[
       column: colName,
       rule: ruleName,
       summary: ruleSummary(resolvedRule, nameOf),
+      kind: engine.kind,
+      ...(isWorkedOutType(strOf(c.column_type)) ? { workedOut: true } : {}),
       ...(engine.kind === 'missing' ? { missing: true } : {}),
       ...(engine.condition ? { when: conditionWords(engine.condition, nameOf) } : {}),
       ...(timing ? { timing } : {}),
