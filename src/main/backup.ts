@@ -886,9 +886,27 @@ export function setScheduledConfig(config: PersistentScheduledConfig): void {
   store.set('scheduledBackup', config)
 }
 
+/**
+ * The scheduled backup being written, if any. A large database on a slow
+ * folder takes minutes, and lastRunISO is written only at the end, so a tick
+ * on unlock or "Run now" in that time would start a second one: twice the
+ * disk work, and two runs in the same second would write one .tmp file.
+ */
+let scheduledRunning: Promise<string> | null = null
+
+/** One scheduled backup at a time: a call while one is writing gets that one */
+function performScheduledOnce(config: PersistentScheduledConfig): Promise<string> {
+  if (!scheduledRunning) {
+    scheduledRunning = performScheduledBackup(config).finally(() => { scheduledRunning = null })
+  }
+  return scheduledRunning
+}
+
 export async function checkAndRunScheduled(): Promise<void> {
   const config = getScheduledConfig()
   if (!config.enabled) return
+  // Already writing one (a tick on unlock while a long run goes on): that one counts
+  if (scheduledRunning) return
 
   const dbPath = getStoredDbPath()
   if (!dbPath || !existsSync(dbPath)) return
@@ -902,7 +920,7 @@ export async function checkAndRunScheduled(): Promise<void> {
   }
 
   try {
-    const destPath = await performScheduledBackup(config)
+    const destPath = await performScheduledOnce(config)
     logger.info('backup', `Scheduled backup saved: ${destPath}`)
   } catch (err) {
     logger.error('backup', 'Scheduled backup failed', err)
@@ -1118,7 +1136,7 @@ export function describeBackupError(err: unknown): string {
 /** "Run now" in Settings: back up to the scheduled folder straight away. */
 export async function runScheduledBackupNow(): Promise<{ ran: boolean; destPath?: string; lastRunISO?: string | null; error?: string }> {
   try {
-    const destPath = await performScheduledBackup(getScheduledConfig())
+    const destPath = await performScheduledOnce(getScheduledConfig())
     logger.info('backup', `Scheduled backup (run now) saved: ${destPath}`)
     return { ran: true, destPath, lastRunISO: getScheduledConfig().lastRunISO }
   } catch (err) {

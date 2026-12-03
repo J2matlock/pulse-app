@@ -109,6 +109,7 @@ import {
   getBackupHealth,
   recordOffsiteBackup,
   runAutoBackupOnLock,
+  runScheduledBackupNow,
   type DatabaseBridge,
 } from '../src/main/backup'
 
@@ -742,6 +743,21 @@ describe('Scheduled backups', () => {
     setScheduledConfig({ enabled: true, intervalHours: 24, destinationDir: dest, lastRunISO: null })
     await checkAndRunScheduled()
     expect(scheduledFiles(dest)).toHaveLength(1)
+  })
+
+  it('writes one backup at a time: "Run now" and a tick during a run share it', async () => {
+    seedGrid(t.db, { rowCount: 3, columnCount: 1 })
+    const dest = join(t.tmpDir, 'scheduled-once')
+    setScheduledConfig({ enabled: true, intervalHours: 24, destinationDir: dest, lastRunISO: null })
+    const [a, b] = await Promise.all([runScheduledBackupNow(), runScheduledBackupNow(), checkAndRunScheduled()])
+    expect(a.ran).toBe(true)
+    expect(b).toEqual(a)
+    expect(scheduledFiles(dest)).toHaveLength(1)
+    // Finished: the next one is a new backup again
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.now() + 2000)
+    expect((await runScheduledBackupNow()).ran).toBe(true)
+    expect(scheduledFiles(dest)).toHaveLength(2)
   })
 
   it('never runs while turned off', async () => {
