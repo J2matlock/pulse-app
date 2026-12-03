@@ -159,6 +159,7 @@ const PLAIN = new Set<string>([
   "${word('activity', { many: true, cap: true })} older than ${CASE_NOTE_DELETE_WINDOW_MINUTES} minutes can't be deleted. Void it instead: it's kept but hidden.",
   "That ${word('contact')} no longer exists.",
   "That backup couldn't be opened, and Pulse couldn't put your previous data back on its own. A copy of it is saved at ${safetyPath}. Close Pulse, open it again, and restore that copy from Settings → Backup.",
+  'Pulse locked before it could open the restored data. Sign in to open it. Your data from before the restore is saved at ${safetyPath}.',
   "That backup couldn't be opened, so Pulse put your previous data back. Nothing was lost.",
   "That backup couldn't be opened. Close Pulse and open it again. If your data is missing, restore a different backup from Settings → Backup.",
   "That can't be undone any more.",

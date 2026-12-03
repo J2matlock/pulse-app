@@ -92,6 +92,7 @@ const mockCredentialsUnreadable = vi.fn(() => false)
 const mockRestoreOnNewInstall = vi.fn(async (_opts: unknown) => ({ schemaVersion: 31 }))
 const mockLockBackup = vi.fn()
 const mockCopyBeforeClosing = vi.fn()
+const mockRestoreDone = vi.fn(async () => {})
 vi.mock('../src/main/backup', () => ({
   setDatabaseBridge: () => {},
   runPreMigrationBackup: () => {},
@@ -100,6 +101,7 @@ vi.mock('../src/main/backup', () => ({
   runAutoBackupOnLock: () => mockLockBackup(),
   copyBeforeClosingIfSet: async (ms: number) => mockCopyBeforeClosing(ms),
   LOCK_COPY_MS: 5000,
+  restoreDone: () => mockRestoreDone(),
 }))
 vi.mock('../src/main/auth', () => ({
   areCredentialsUnreadable: () => mockCredentialsUnreadable(),
@@ -459,6 +461,20 @@ describe('AUTH_LOCK', () => {
 
     await new Promise(resolve => setImmediate(resolve))
     expect(mockLockBackup).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([undefined, 'idle'])('waits for a restore under way before locking (how: %s)', async (how) => {
+    mockLockApp.mockClear()
+    let finish!: () => void
+    mockRestoreDone.mockImplementationOnce(() => new Promise<void>(r => { finish = r }))
+    const locking = invoke(IPC.AUTH_LOCK, how)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(mockLockApp).not.toHaveBeenCalled()
+    finish()
+    expect((await locking as any).ok).toBe(true)
+    expect(mockLockApp).toHaveBeenCalledTimes(1)
+    // The idle lock's backup runs on the next turn; let it go before the next test
+    await new Promise(resolve => setImmediate(resolve))
   })
 
   it("on 'idle' when the database is already closed, does not schedule a local backup", async () => {

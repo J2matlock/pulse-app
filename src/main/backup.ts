@@ -1261,6 +1261,29 @@ export function runPreMigrationBackup(
 // Restore
 // ──────────────────────────────────────────────────────────────────────────────
 
+let restoreRunning: Promise<unknown> | null = null
+
+/**
+ * Run a restore from Settings. A lock asked for meanwhile (the idle timer,
+ * Ctrl+L, sleep, the tray) waits for it through restoreDone(): a restore
+ * closes the database and reopens it with the key at the end, so a lock in
+ * between left nothing to open it with, rolled the restore back and said the
+ * previous data couldn't be put back; and a restore of another Pulse's backup
+ * set the key again behind the lock screen.
+ */
+export async function whileRestoring<T>(fn: () => Promise<T>): Promise<T> {
+  const run = fn()
+  restoreRunning = run
+  try { return await run } finally { if (restoreRunning === run) restoreRunning = null }
+}
+
+/** Resolves once no restore is running (at once when none is) */
+export async function restoreDone(): Promise<void> {
+  while (restoreRunning) {
+    try { await restoreRunning } catch { /* the restore reports its own failure */ }
+  }
+}
+
 /**
  * Restore from a .db file (Layer 1 or Layer 2 backup).
  * Creates a safety backup of the current DB first, then overwrites.
@@ -1554,7 +1577,8 @@ export function moveAsideExistingDatabase(dbPath: string): string | null {
   return dest
 }
 
-export const NEWER_BACKUP = 'This backup was made by a newer version of Pulse. Update Pulse on this computer first, then restore it.'
+export const LOCKED_DURING_RESTORE = 'Pulse locked before the restore finished, so nothing was changed. Sign in and try the restore again.'
+export const NEWER_BACKUP ='This backup was made by a newer version of Pulse. Update Pulse on this computer first, then restore it.'
 
 interface StagedBackupRestore {
   tmpDir: string
@@ -1723,6 +1747,9 @@ export async function restoreOtherPulseBackup(opts: {
     const safetyPath = join(safetyDir, `pulse-pre-restore-${nowTimestamp()}.pulse-backup`)
     await createPulseBackup(dbPath, safetyPath, 'pre-restore')
     prunePreRestoreCopies(safetyDir)
+    // Locked while the safety copy was written (a lock that didn't wait): replacing the
+    // data now would set a key again behind the lock screen, so nothing is changed
+    try { getDbKey() } catch { throw new Error(LOCKED_DURING_RESTORE) }
     closeDatabaseIfOpen()
     await commitStagedBackup(staged, { newPassword: opts.newPassword, hint: opts.hint, dropOrphan: true })
     logger.info('backup', 'Backup from another Pulse restored', { schemaVersion: staged.schemaVersion })

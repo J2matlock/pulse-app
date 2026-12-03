@@ -11,7 +11,7 @@ import { join, normalize, resolve, sep } from 'path'
 import { pathToFileURL } from 'url'
 import { initDatabase, closeDatabase, getDb, registerCloseHook } from './database'
 import { registerIpcHandlers } from './ipc-handlers'
-import { runAutoBackup, checkAndRunScheduled, recordAutoBackupFailure, runAutoBackupOnLock, describeBackupError, cleanCrashLeftovers, copyBeforeClosingIfSet, LOCK_COPY_MS, QUIT_COPY_MS } from './backup'
+import { runAutoBackup, checkAndRunScheduled, recordAutoBackupFailure, runAutoBackupOnLock, describeBackupError, cleanCrashLeftovers, copyBeforeClosingIfSet, LOCK_COPY_MS, QUIT_COPY_MS, restoreDone } from './backup'
 import { checkSecondPlace, noteDatabaseClosed, startSecondPlaceCopies } from './backup-second-place'
 import { checkCloudBackup, noteCloudBackupDbClosed } from './cloud-backup'
 import { FLUSH_WAIT_MS, makeLockers } from './lockers'
@@ -156,6 +156,7 @@ const { forceLock, lockNow } = makeLockers({
   copyBeforeClosing: () => copyBeforeClosingIfSet(LOCK_COPY_MS),
   autoBackupOnLock: () => runAutoBackupOnLock(),
   lockAndClose: lockAndCloseNow,
+  restoreDone: () => restoreDone(),
   log: (msg) => logger.info('auto-lock', msg),
 })
 

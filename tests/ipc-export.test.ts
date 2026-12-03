@@ -72,7 +72,7 @@ vi.mock('../src/main/index', () => ({ startScheduledBackup: () => {}, stopSchedu
 
 vi.mock('../src/main/auth', () => ({
   isPasswordSetup: () => true,
-  getDbKey: () => Buffer.from('a'.repeat(64), 'hex'),
+  getDbKey: () => { if (backupMock.locked) throw new Error('Database is locked'); return Buffer.from('a'.repeat(64), 'hex') },
   getAutoLockMinutes: () => 30,
   lockApp: vi.fn(),
 }))
@@ -83,8 +83,9 @@ vi.mock('../src/main/backup', () => ({
   listAutoBackups: () => [],
   listAutoBackupsRich: () => [{ timestamp: new Date(), path: '/tmp/backup.db', sizeBytes: 1024 }],
   runManualBackup: async (path: string) => ({ destPath: path, sizeBytes: 1024 }),
-  restoreFromDb: async () => { if (backupMock.restoreError) throw backupMock.restoreError; return '/tmp/safety.db' },
-  restoreFromPulseBackup: async () => { if (backupMock.restoreError) throw backupMock.restoreError; return '/tmp/safety.db' },
+  restoreFromDb: async () => { if (backupMock.restoreError) throw backupMock.restoreError; if (backupMock.lockDuringRestore) backupMock.locked = true; return '/tmp/safety.db' },
+  restoreFromPulseBackup: async () => { if (backupMock.restoreError) throw backupMock.restoreError; if (backupMock.lockDuringRestore) backupMock.locked = true; return '/tmp/safety.db' },
+  whileRestoring: <T,>(fn: () => Promise<T>) => fn(),
   getBackupInfo: () => ({ layer1: { count: 1 }, lastAutoBackupFailed: false, lastAutoBackupError: null }),
   verifyBackup: async () => ({ valid: true, rowCount: 10 }),
   getScheduledConfig: () => ({ enabled: false, intervalHours: 24, destinationDir: '/old/dest', lastRunISO: '2026-10-01T09:00:00.000Z' }),
@@ -98,7 +99,7 @@ vi.mock('../src/main/backup', () => ({
   describeBackupError: () => 'The backup couldn\'t be saved.',
   runPreMigrationBackup: () => {},
 }))
-const backupMock = vi.hoisted(() => ({ lastSet: null as unknown, restoreOther: null as null | ((opts: unknown) => Promise<unknown>), restoreError: null as Error | null, openError: null as Error | null, opened: 0 }))
+const backupMock = vi.hoisted(() => ({ lastSet: null as unknown, restoreOther: null as null | ((opts: unknown) => Promise<unknown>), restoreError: null as Error | null, openError: null as Error | null, opened: 0, locked: false, lockDuringRestore: false }))
 
 vi.mock('../src/main/export', () => ({
   exportCsv: vi.fn(async () => '/tmp/export.csv'),
@@ -403,6 +404,22 @@ describe('a restored backup that will not open (AUDIT-162)', () => {
     expect(result.ok).toBe(false)
     expect(result.error).toBe("That backup couldn't be opened. Close Pulse and open it again. If your data is missing, restore a different backup from Settings → Backup.")
     expect(result.error).not.toMatch(/Restore failed|database/i)
+  })
+})
+
+describe('Pulse locks while a restore is under way', () => {
+  const path = join(tmpdir(), 'pulse-test-export', 'temp', 'old.pulse-backup')
+  afterEach(() => { backupMock.locked = false; backupMock.lockDuringRestore = false })
+
+  it.each([IPC.BACKUP_RESTORE_FILE, IPC.BACKUP_RESTORE_AUTO])('%s leaves the restored data in place and says so truthfully, without rolling back', async (channel) => {
+    backupMock.lockDuringRestore = true
+    backupMock.opened = 0
+    const result = await invoke(channel, path) as { ok: false; error: string }
+    expect(result.ok).toBe(false)
+    expect(result.error).toBe('Pulse locked before it could open the restored data. Sign in to open it. Your data from before the restore is saved at /tmp/safety.db.')
+    expect(result.error).not.toMatch(/couldn't put your previous data back/)
+    // Nothing tried to open the database without a key, or copied the safety file back
+    expect(backupMock.opened).toBe(0)
   })
 })
 

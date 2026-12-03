@@ -13,6 +13,10 @@
  * hibernation file) for seconds. It never waits behind a forceLock already
  * under way; a copy that was running is abandoned when the database closes
  * (backup-second-place.ts), never left looking like a good copy.
+ *
+ * Both wait for a restore under way (backup.ts whileRestoring): the restore
+ * needs the key to open what it put in place, and the window shows only the
+ * restoring screen meanwhile.
  */
 
 export interface LockerDeps {
@@ -24,6 +28,8 @@ export interface LockerDeps {
   autoBackupOnLock: () => void
   /** Wipe the key, close the database, stop timers and tell the window */
   lockAndClose: () => void
+  /** Resolves once no restore is running */
+  restoreDone: () => Promise<void>
   log: (msg: string) => void
 }
 
@@ -40,6 +46,7 @@ export function makeLockers(deps: LockerDeps): { forceLock: (reason: string) => 
     if (lockNowInFlight) return lockNowInFlight
     lockNowInFlight = (async () => {
       try {
+        await deps.restoreDone()
         await deps.flushRenderer(SHORT_FLUSH_WAIT_MS)
         if (!deps.isUnlocked()) return
         deps.log(`Locking now: ${reason}`)
@@ -56,6 +63,7 @@ export function makeLockers(deps: LockerDeps): { forceLock: (reason: string) => 
     if (lockInFlight) return lockInFlight
     lockInFlight = (async () => {
       try {
+        await deps.restoreDone()
         await deps.flushRenderer(FLUSH_WAIT_MS)
         // The window may have locked itself meanwhile
         if (!deps.isUnlocked()) return

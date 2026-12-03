@@ -62,7 +62,7 @@ import { allMigrations, seedGrid } from './helpers'
 import { createProdFormatDb } from './backupTestUtils'
 import { seedWorkspace } from './seedWorkspace'
 import bcrypt from 'bcryptjs'
-import { runManualBackup, restoreBackupOnNewInstall, moveAsideExistingDatabase, withBackupDbFile, runScheduledBackupNow, setScheduledConfig, getScheduledConfig, describeBackupError, getBackupHealth, checkAndRunScheduled, runAutoBackupOnLock, setMaxBackupBytesForTests, MAX_BACKUP_BYTES, verifyBackup, restoreOtherPulseBackup, getBackupMadeInfo } from '../src/main/backup'
+import { runManualBackup, restoreBackupOnNewInstall, moveAsideExistingDatabase, withBackupDbFile, runScheduledBackupNow, setScheduledConfig, getScheduledConfig, describeBackupError, getBackupHealth, checkAndRunScheduled, runAutoBackupOnLock, setMaxBackupBytesForTests, MAX_BACKUP_BYTES, verifyBackup, restoreOtherPulseBackup, getBackupMadeInfo, LOCKED_DURING_RESTORE } from '../src/main/backup'
 
 function openWithKey(path: string, hex: string) {
   const db = new BetterSqlite3(path)
@@ -363,6 +363,23 @@ describe('Restoring another Pulse\'s backup from Settings', { timeout: 60_000 },
     expect(readdirSync(state.dir).filter(f => f.startsWith('pulse-orphaned-'))).toEqual([])
     lockApp()
     await verifyAndUnlock(NEW_PWD)
+  })
+
+  it('changes nothing, and sets no key behind the lock screen, when Pulse locks during the safety copy', async () => {
+    const { backupPath } = await makeBackupOnOldComputer()
+    wipeToFreshInstall()
+    const newKey = await setUpNewComputerWithData()
+    const restoring = restoreOtherPulseBackup({ backupPath, secret: PWD, newPassword: 'Chosen-After-Restore-1', hint: '' })
+    // A lock that didn't wait for the restore
+    lockApp()
+    await expect(restoring).rejects.toThrow(LOCKED_DURING_RESTORE)
+    expect(() => getDbKey()).toThrow()
+    const db = openWithKey(join(state.dir, 'pulse.db'), newKey)
+    expect(personNames(db)).toEqual(['Sam New'])
+    db.close()
+    expect(readdirSync(state.dir).filter(f => f.startsWith('pulse-orphaned-'))).toEqual([])
+    await verifyAndUnlock(NEW_PWD)
+    expect(getDbKey().toString('hex')).toBe(newKey)
   })
 
   it('changes nothing when the password is wrong', async () => {

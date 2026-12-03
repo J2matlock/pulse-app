@@ -9,7 +9,7 @@ import { checkNewPassword } from '../../shared/passwordPolicy'
 import { openDatabase, closeDatabase, resolveDatabasePath, checkCloudSyncPath, getDb, DatabaseOpenError } from '../database'
 import { dbOpenFailedCode } from '../../shared/dbOpen'
 import { KEYRING_UNAVAILABLE } from '../../shared/authErrors'
-import { moveAsideExistingDatabase, restoreBackupOnNewInstall, runAutoBackupOnLock, getBackupMadeInfo, copyBeforeClosingIfSet, LOCK_COPY_MS } from '../backup'
+import { moveAsideExistingDatabase, restoreBackupOnNewInstall, runAutoBackupOnLock, getBackupMadeInfo, copyBeforeClosingIfSet, LOCK_COPY_MS, restoreDone } from '../backup'
 import { recordRestore } from '../restore-history'
 import { describeRestoreError } from '../restore-errors'
 import { stopScheduledBackup, startScheduledBackup } from '../index'
@@ -231,6 +231,8 @@ export function registerAuthHandlers(): void {
   })
 
   secureWrap(IPC.AUTH_LOCK, 'ipc-auth', async (_e, how?: unknown) => {
+    // A restore under way needs the key to open what it put in place: lock when it's done
+    await restoreDone()
     stopScheduledBackup()
     // The idle auto-lock (nobody at the computer): the key goes at once, like
     // sleep (security sweep L1). No copy to the second place first (one under

@@ -15,6 +15,7 @@ function setUp(over: Partial<LockerDeps> = {}) {
     copyBeforeClosing: () => { calls.push('copy'); return new Promise<void>(() => {}) },
     autoBackupOnLock: () => { calls.push('backup') },
     lockAndClose: () => { calls.push('lock'); unlocked = false },
+    restoreDone: async () => {},
     log: () => {},
     ...over,
   }
@@ -56,5 +57,21 @@ describe('forceLock (inactivity, closing to the tray)', () => {
     const { calls, lockers } = setUp({ copyBeforeClosing: async () => { calls.push('copy') } })
     await lockers.forceLock('inactivity')
     expect(calls).toEqual(['flush 1000', 'copy', 'backup', 'lock'])
+  })
+})
+
+describe('a restore under way (it needs the key to open what it put in place)', () => {
+  it.each(['lockNow', 'forceLock'] as const)('%s waits for it, then locks', async (which) => {
+    let finish!: () => void
+    const restoring = new Promise<void>(r => { finish = r })
+    const { calls, lockers, isUnlocked } = setUp({ restoreDone: () => restoring, copyBeforeClosing: async () => {} })
+    const locking = lockers[which]('system is going to sleep')
+    await new Promise(r => setTimeout(r, 20))
+    expect(isUnlocked()).toBe(true)
+    expect(calls).toEqual([])
+    finish()
+    await locking
+    expect(isUnlocked()).toBe(false)
+    expect(calls).toContain('lock')
   })
 })

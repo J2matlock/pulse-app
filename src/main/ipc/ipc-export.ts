@@ -18,7 +18,7 @@ import {
   listAutoBackupsRich, runManualBackup,
   restoreFromDb, restoreFromPulseBackup, getBackupInfo,
   verifyBackup, getScheduledConfig, setScheduledConfig, withBackupDbFile, runScheduledBackupNow,
-  describeBackupError, getBackupHealth, getBackupMadeInfo, restoreOtherPulseBackup, NEWER_BACKUP,
+  describeBackupError, getBackupHealth, getBackupMadeInfo, restoreOtherPulseBackup, NEWER_BACKUP, whileRestoring,
   type PersistentScheduledConfig
 } from '../backup'
 import { getDbKey, lockApp } from '../auth'
@@ -129,6 +129,13 @@ function atomicCopyFileSync(src: string, dest: string): void {
  * Returns a plain failure to send to the renderer, or null when all is well.
  */
 function openRestoredOrRollBack(corrId: string, safetyPath: string): ReturnType<typeof fail> | null {
+  // Locks wait for a restore, but a quit or "Erase everything" can still take the key.
+  // Then nothing can open either file, and rolling back would undo the restore for
+  // nothing: the restored data stays in place and opens at the next sign-in
+  try { getDbKey() } catch {
+    logger.warn('ipc-export', `[${corrId}] Pulse locked before the restored database was opened; it stays in place`)
+    return fail(`Pulse locked before it could open the restored data. Sign in to open it. Your data from before the restore is saved at ${safetyPath}.`)
+  }
   try {
     openDatabase()
     return null
@@ -215,7 +222,8 @@ export function registerExportHandlers(): void {
   // A restore replaces every piece of data, so it is the first write a
   // read-only mode (e.g. viewing a backup) must stop; leave that mode first
   define(IPC.BACKUP_RESTORE_AUTO, [z.custom<string>()], async (backupDbPath) => {
-    return withCorrelation('backup-restore-auto', async (corrId) => {
+    // A lock asked for during the restore waits for it (whileRestoring)
+    return whileRestoring(() => withCorrelation('backup-restore-auto', async (corrId) => {
       assertSafePath(backupDbPath)
       logger.info('ipc-export', `[${corrId}] restoring from auto backup: ${backupDbPath}`)
       const unusable = await refuseUnusableBackup(backupDbPath)
@@ -232,13 +240,13 @@ export function registerExportHandlers(): void {
       recordRestore(trace.madeAt, trace.carried)
       logger.info('ipc-export', `[${corrId}] restore complete, safety backup at ${safetyPath}`)
       return ok({ safetyPath })
-    })
+    }))
   }, { write: true })
 
   // A restore replaces every piece of data, so it is the first write a
   // read-only mode (e.g. viewing a backup) must stop; leave that mode first
   define(IPC.BACKUP_RESTORE_FILE, [z.custom<string>()], async (backupPath) => {
-    return withCorrelation('backup-restore-file', async (corrId) => {
+    return whileRestoring(() => withCorrelation('backup-restore-file', async (corrId) => {
       assertSafePath(backupPath)
       logger.info('ipc-export', `[${corrId}] restoring from file: ${backupPath}`)
       const isPulseBak = backupPath.endsWith('.pulse-backup')
@@ -256,14 +264,14 @@ export function registerExportHandlers(): void {
       recordRestore(trace.madeAt, trace.carried)
       logger.info('ipc-export', `[${corrId}] restore complete, safety backup at ${safetyPath}`)
       return ok({ safetyPath })
-    })
+    }))
   }, { write: true })
 
   // A backup made by another Pulse: unlocked with that Pulse's password or recovery key.
   // Stays on secureWrap: it sends AUTH_FORCE_LOCK back through the event's sender (D-047)
   secureWrap(IPC.BACKUP_RESTORE_OTHER, 'ipc-export', async (_e, backupPath: string, secret: string, newPassword: string, hint: string) => {
     const guard = enforceWritable(); if (guard) return guard
-    return withCorrelation('backup-restore-other', async (corrId) => {
+    return whileRestoring(() => withCorrelation('backup-restore-other', async (corrId) => {
       if (typeof backupPath !== 'string' || backupPath.length === 0 || backupPath.length > 4096) return fail('Choose a backup file')
       if (typeof secret !== 'string' || secret.length === 0 || secret.length > 1024) return fail('Enter the password or recovery key used with this backup')
       if (typeof newPassword !== 'string' || newPassword.length > 1024) return fail('Passwords can be up to 1,024 characters.')
@@ -295,7 +303,7 @@ export function registerExportHandlers(): void {
       recordRestore(trace.madeAt, trace.carried)
       logger.info('ipc-export', `[${corrId}] restored another Pulse's backup, safety copy at ${result.safetyPath}`)
       return ok({ safetyPath: result.safetyPath })
-    })
+    }))
   })
 
   define(IPC.BACKUP_VERIFY, [z.custom<string>()], async (backupPath) => {

@@ -110,6 +110,8 @@ import {
   recordOffsiteBackup,
   runAutoBackupOnLock,
   runScheduledBackupNow,
+  restoreDone,
+  whileRestoring,
   type DatabaseBridge,
 } from '../src/main/backup'
 
@@ -1004,6 +1006,22 @@ describe('backup files are owner-only (security sweep L4)', () => {
     mkdirSync(out, { recursive: true })
     const { destPath } = await runManualBackup(join(out, 'my-backup'))
     expect(statSync(destPath).mode & 0o777).toBe(0o600)
+  })
+})
+
+describe('restoreDone: a lock waits for a restore', () => {
+  it('resolves at once with no restore, and only after a running one ends (even a failed one)', async () => {
+    await restoreDone()
+    let finish!: (v: string) => void
+    const running = whileRestoring(() => new Promise<string>((_r, rej) => { finish = () => rej(new Error('damaged')) }))
+    let waited = false
+    const lock = restoreDone().then(() => { waited = true })
+    await new Promise(r => setTimeout(r, 10))
+    expect(waited).toBe(false)
+    finish('x')
+    await expect(running).rejects.toThrow('damaged')
+    await lock
+    expect(waited).toBe(true)
   })
 })
 
