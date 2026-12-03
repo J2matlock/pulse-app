@@ -15,6 +15,7 @@ import fs from 'fs'
 import { z } from 'zod'
 import { textLength } from '../shared/textLength'
 import { getDb } from './database'
+import { invalidateColumnCache } from './column-cache'
 import { logger } from './logger'
 import { usesHumanServicesWords } from './vocab'
 import { freshAutoNumberConfig } from './auto-number'
@@ -646,6 +647,8 @@ export function applyPulseToExistingGrid(pulse: PulseFile, gridId: number): void
     if (!stageColumnOf(db.prepare('SELECT column_type, config FROM columns WHERE grid_id = ?').all(gridId) as Array<{ column_type: string; config: string | null }>)) applyFileStage(db, gridId, listName)
     else db.prepare("UPDATE columns SET config = json_remove(config, '$.stage_portable') WHERE grid_id = ? AND json_extract(config, '$.stage_portable') IS NOT NULL").run(gridId)
   })()
+  // Existing columns may have new settings now: value edits read them afresh
+  invalidateColumnCache()
 }
 
 // ──────────────────────────────────────────────────────────────────────────────

@@ -21,6 +21,7 @@
 import { randomUUID } from 'crypto'
 import type { Database } from 'better-sqlite3-multiple-ciphers'
 import { getDb, registerCloseHook } from './database'
+import { invalidateColumnCache } from './column-cache'
 import { word } from './vocab'
 
 /** The setup tables an update may write, children before the tables they point at */
@@ -159,4 +160,6 @@ export function revertSetupChange(token: string, direction: 'undo' | 'redo', db:
       }
     }
   })()
+  // Columns got their old names and settings back: value edits read them afresh
+  invalidateColumnCache()
 }

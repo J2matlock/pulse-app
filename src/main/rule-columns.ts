@@ -7,6 +7,7 @@
  * against the list the rule lands on, after its columns exist.
  */
 import type { Database } from 'better-sqlite3-multiple-ciphers'
+import { invalidateColumnCache } from './column-cache'
 import { parseRuleConfig, conditionSchema, RULE_KINDS, type RuleKind } from '../shared/deadlineEngine'
 
 /** Settings keys that hold a column id, across every kind */
@@ -144,7 +145,7 @@ export function convertDateColumnsToDeadline(db: Database, ruleId?: number, only
     // An update only ever converts the columns it just added (6c: an existing column's type never changes)
     .filter(id => !only || only.has(id))
   const set = db.prepare("UPDATE columns SET column_type = 'deadline' WHERE id = ?")
-  for (const id of ids) set.run(id)
+  for (const id of ids) { set.run(id); invalidateColumnCache(id) }
   return ids
 }
 

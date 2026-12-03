@@ -47,6 +47,7 @@ import { setCellWithHistory } from '../src/main/cell-write'
 import { getForm } from '../src/main/forms'
 import { listTemplateTips } from '../src/main/template-tips'
 import type { UpdatePlan } from '../src/shared/starters/update'
+import { getCachedColMeta, setCachedColMeta } from '../src/main/column-cache'
 
 const DIR = join(__dirname, 'fixtures', 'templates')
 const V1 = { filePath: join(DIR, 'hillside-lockers-v1.pulse') }
@@ -111,6 +112,20 @@ function fillIn(rent: number): void {
   db().prepare("INSERT INTO deadline_done (row_id, column_id, done_for) VALUES (?, ?, '2026-11-30')").run(a, rent)
   db().prepare("INSERT INTO deadline_extensions (row_id, column_id, original_due, new_due, reason) VALUES (?, ?, '2026-10-15', '2026-10-22', 'Away')").run(b, col('Notice sent')!.id)
 }
+
+describe('the column details kept for editing values', () => {
+  it('are forgotten after an update and after its Undo, so a change note never names a column by its old name', () => {
+    oldWorkspace()
+    const rent = renameTheOldWay()
+    const prime = () => { getCachedColMeta(db(), rent); setCachedColMeta(rent, { name: 'Rent Due Date', column_type: 'date', config: {} }) }
+    prime()
+    const out = applyStarterUpdate(loadStarter(V2), { take: [PAIR], pairs: { [PAIR]: rent } })
+    expect(getCachedColMeta(db(), rent)).toBeUndefined()
+    prime()
+    revertSetupChange(out.undoToken, 'undo')
+    expect(getCachedColMeta(db(), rent)).toBeUndefined()
+  })
+})
 
 describe('updating an older workspace whose column was renamed', () => {
   it('without a pairing would add a second column; the plan offers "This is the same as…" with a likely pair, never applied by itself', () => {

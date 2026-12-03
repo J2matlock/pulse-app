@@ -37,6 +37,7 @@
  */
 import type { Database } from 'better-sqlite3-multiple-ciphers'
 import { getDb } from './database'
+import { invalidateColumnCache } from './column-cache'
 import { logger } from './logger'
 import { word } from './vocab'
 import type { Starter, StarterList, ApplyResult } from '../shared/starters/schema'
@@ -767,7 +768,7 @@ export interface UpdateOutcome extends Omit<UpdateResult, 'backupPath'> {
 export function applyStarterUpdate(s: Starter, opts: UpdateOptions): UpdateOutcome {
   const db = getDb()
   const take = new Set(opts.take)
-  return db.transaction((): UpdateOutcome => {
+  const outcome = db.transaction((): UpdateOutcome => {
     const before = snapshotSetup(db)
     const names = fileNamesFor(db, s, opts.variant, opts.pairs)
     const warnings: string[] = [...names.badPairs]
@@ -777,6 +778,9 @@ export function applyStarterUpdate(s: Starter, opts: UpdateOptions): UpdateOutco
     logger.info('starters', 'Setup updated from template', { id: s.id, version: s.version ?? null, added: result.added, changed: result.changed, copies: result.copies, paired: names.pairs.size })
     return { undoToken, ...result, warnings, workspaceChanged: result.workspaceChanged || result.activityTypesChanged }
   })()
+  // Columns may be renamed or get new settings ("Keep a history of changes"): value edits read them afresh
+  invalidateColumnCache()
+  return outcome
 }
 
 /** The update itself, with the file's names in place (applyStarterUpdate) */

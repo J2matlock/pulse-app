@@ -617,6 +617,8 @@ export function applyStarter(src: StarterSource, opts: ApplyOptions): ApplyResul
     // Which of these came from the file, and what they looked like, so a newer version can update them (6c)
     recordTemplateItems(db, s, opts.variant ?? null, chosen.map(l => l.key), result.gridIds, result.renamed, before)
   })()
+  // A new column can take the id of one deleted for good: value edits read columns afresh
+  invalidateColumnCache()
 
   // 8. Sample data separately, so the setup stays even if this part fails
   const sample = starterSampleData(s, opts.variant)
