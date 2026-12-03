@@ -118,12 +118,12 @@ export const createContactActivitySlice = (set: SetState, get: GetState): Contac
       pushContactUndo(
         providerName ? `Linked "${providerName}" to ${wordNow('record')}` : `Linked ${wordNow('contact', {}, null)} to ${wordNow('record')}`, 'link',
         async () => {
-          await storeInvoke(IPC.CONTACTS_UNLINK_CLIENT, currentLinkId)
+          await storeInvoke(IPC.CONTACTS_UNLINK_CLIENT, currentLinkId, true)
           await get().loadClientLinks({ providerId })
           pulseEvents.emit('linkedproviders:changed', { rowId })
         },
         async () => {
-          const r = await storeInvoke<ProviderClientLink & { sysLogId: number | null }>(IPC.CONTACTS_LINK_CLIENT, providerId, rowId, gridId, notes)
+          const r = await storeInvoke<ProviderClientLink & { sysLogId: number | null }>(IPC.CONTACTS_LINK_CLIENT, providerId, rowId, gridId, notes, true)
           currentLinkId = r.id
           await get().loadClientLinks({ providerId: providerId })
           pulseEvents.emit('linkedproviders:changed', { rowId })
@@ -133,6 +133,8 @@ export const createContactActivitySlice = (set: SetState, get: GetState): Contac
     } catch (err) {
       rlog.error('contactsStore', 'linkClient failed', err)
       await get().loadClientLinks({ providerId })
+      // The picker stays open and says it didn't work
+      throw err
     }
   },
 
@@ -150,14 +152,14 @@ export const createContactActivitySlice = (set: SetState, get: GetState): Contac
         pushContactUndo(
           providerName ? `Unlinked "${providerName}" from ${wordNow('record')}` : `Unlinked ${wordNow('contact', {}, null)} from ${wordNow('record')}`, 'unlink',
           async () => {
-            const r = await storeInvoke<ProviderClientLink & { sysLogId: number | null }>(IPC.CONTACTS_LINK_CLIENT, link.provider_id, link.row_id, link.grid_id, link.notes ?? undefined)
+            const r = await storeInvoke<ProviderClientLink & { sysLogId: number | null }>(IPC.CONTACTS_LINK_CLIENT, link.provider_id, link.row_id, link.grid_id, link.notes ?? undefined, true)
             restoredLinkId = r.id
             await get().loadClientLinks({ providerId: link.provider_id })
             pulseEvents.emit('linkedproviders:changed', { rowId: link.row_id })
           },
           async () => {
             if (restoredLinkId !== null) {
-              await storeInvoke(IPC.CONTACTS_UNLINK_CLIENT, restoredLinkId)
+              await storeInvoke(IPC.CONTACTS_UNLINK_CLIENT, restoredLinkId, true)
               await get().loadClientLinks({ providerId: link.provider_id })
               pulseEvents.emit('linkedproviders:changed', { rowId: link.row_id })
               restoredLinkId = null

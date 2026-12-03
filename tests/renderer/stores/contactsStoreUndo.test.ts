@@ -314,6 +314,18 @@ describe('contactsStore tags and categories', () => {
     expect(deletedFields).toEqual([])
   })
 
+  it('undoing an unlink brings the link back with its note, and neither step writes a new note on the record', async () => {
+    useContactsStore.setState({
+      selectedProviderId: 5,
+      clientLinks: [{ id: 3, provider_id: 5, row_id: 8, grid_id: 2, linked_at: '', notes: 'Primary therapist' }] as never,
+    })
+    await useContactsStore.getState().unlinkClient(3)
+    await undo()
+    expect(mockInvoke).toHaveBeenCalledWith('contacts:link-client', 5, 8, 2, 'Primary therapist', true)
+    await redo()
+    expect(mockInvoke.mock.calls.filter(c => c[0] === 'contacts:unlink-client').at(-1)!.slice(2)).toEqual([true])
+  })
+
   it('renaming or recolouring a category reloads the contacts and the open contact', async () => {
     const id = seed({})
     await useContactsStore.getState().selectProvider(id)

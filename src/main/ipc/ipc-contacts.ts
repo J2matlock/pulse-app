@@ -129,7 +129,9 @@ export function registerContactHandlers(): void {
     return ok(getClientLinks(safe))
   })
 
-  define(IPC.CONTACTS_LINK_CLIENT, [idArg(), idArg(), idArg(), z.custom<string | undefined>().optional()], (providerId, rowId, gridId, notes) => {
+  // silent: an undo or redo step putting back a link; the note the first link or unlink wrote is voided or
+  // brought back by that step, so it writes no new one
+  define(IPC.CONTACTS_LINK_CLIENT, [idArg(), idArg(), idArg(), z.custom<string | undefined>().optional(), z.boolean().optional()], (providerId, rowId, gridId, notes, silent) => {
     const db = getDb()
     const okTarget = db.prepare('SELECT 1 FROM rows r JOIN grids g ON g.id = r.grid_id WHERE r.id = ? AND r.grid_id = ? AND r.deleted_at IS NULL AND g.is_active = 1').get(rowId, gridId)
     const okProv = db.prepare('SELECT 1 FROM providers WHERE id = ?').get(providerId)
@@ -137,6 +139,7 @@ export function registerContactHandlers(): void {
     const result = db.transaction(() => {
       const link = linkClient(providerId, rowId, gridId, notes)
       let sysLogId: number | null = null
+      if (silent) return { ...link, sysLogId }
       const providerName = db.prepare('SELECT name FROM providers WHERE id = ?').pluck().get(providerId) as string | undefined
       const providerLabel = providerName ?? `${word('contact', { cap: true })} #${providerId}`
       const logResult = db.prepare(`
@@ -150,7 +153,7 @@ export function registerContactHandlers(): void {
     return ok(result)
   }, { write: true })
 
-  define(IPC.CONTACTS_UNLINK_CLIENT, [idArg()], (linkId) => {
+  define(IPC.CONTACTS_UNLINK_CLIENT, [idArg(), z.boolean().optional()], (linkId, silent) => {
     const db = getDb()
     let notifyRowId: number | null = null
     const result = db.transaction(() => {
@@ -158,7 +161,7 @@ export function registerContactHandlers(): void {
         { provider_id: number; row_id: number } | undefined
       unlinkClient(linkId)
       let sysLogId: number | null = null
-      if (link) {
+      if (link && !silent) {
         notifyRowId = link.row_id
         const providerName = db.prepare('SELECT name FROM providers WHERE id = ?').pluck().get(link.provider_id) as string | undefined
         const providerLabel = providerName ?? `${word('contact', { cap: true })} #${link.provider_id}`

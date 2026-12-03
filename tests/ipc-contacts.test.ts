@@ -579,6 +579,18 @@ describe('CONTACTS_LINK_CLIENT / UNLINK_CLIENT', () => {
     expect(unlinkResult.data.sysLogId).toBeTypeOf('number')
   })
 
+  it('an undo or redo step (silent) links and unlinks without writing a new note, and keeps the link\'s note', async () => {
+    const p = await createProvider('Quiet')
+    const notes = () => testDb.db.prepare('SELECT COUNT(*) FROM case_log').pluck().get()
+    const before = notes()
+    const link = await invoke(IPC.CONTACTS_LINK_CLIENT, p.data.id, rowId, gridId, 'Primary therapist', true) as any
+    expect(link.data.sysLogId).toBeNull()
+    expect(link.data.notes).toBe('Primary therapist')
+    const unlink = await invoke(IPC.CONTACTS_UNLINK_CLIENT, link.data.id, true) as any
+    expect(unlink.data.sysLogId).toBeNull()
+    expect(notes()).toBe(before)
+  })
+
   it('link fails for invalid IDs', async () => {
     const r = await invoke(IPC.CONTACTS_LINK_CLIENT, -1, rowId, gridId) as any
     expect(r.ok).toBe(false)

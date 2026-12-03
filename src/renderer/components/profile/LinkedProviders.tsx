@@ -145,12 +145,12 @@ export function LinkedProviders({ rowId, gridId, onCount }: Props) {
           icon: 'link',
           sideEffects,
           undo: async () => {
-            await mustInvoke(IPC.CONTACTS_UNLINK_CLIENT, currentLinkId)
+            await mustInvoke(IPC.CONTACTS_UNLINK_CLIENT, currentLinkId, true)
             void loadLinks()
             pulseEvents.emit('linkedproviders:changed', { rowId })
           },
           redo: async () => {
-            const r = await mustInvoke<ProviderClientLink & { sysLogId: number | null }>(IPC.CONTACTS_LINK_CLIENT, providerId, rowId, gridId)
+            const r = await mustInvoke<ProviderClientLink & { sysLogId: number | null }>(IPC.CONTACTS_LINK_CLIENT, providerId, rowId, gridId, undefined, true)
             if (r.ok) currentLinkId = r.data.id
             void loadLinks()
             pulseEvents.emit('linkedproviders:changed', { rowId })
@@ -180,7 +180,8 @@ export function LinkedProviders({ rowId, gridId, onCount }: Props) {
             icon: 'unlink',
             sideEffects,
             undo: async () => {
-              const r = await mustInvoke<ProviderClientLink & { sysLogId: number | null }>(IPC.CONTACTS_LINK_CLIENT, link.provider_id, rowId, gridId)
+              // The link's note comes back with it
+              const r = await mustInvoke<ProviderClientLink & { sysLogId: number | null }>(IPC.CONTACTS_LINK_CLIENT, link.provider_id, rowId, gridId, link.notes ?? undefined, true)
               if (r.ok) {
                 restoredLinkId = r.data.id
                 void loadLinks()
@@ -189,7 +190,7 @@ export function LinkedProviders({ rowId, gridId, onCount }: Props) {
             },
             redo: async () => {
               if (restoredLinkId !== null) {
-                await mustInvoke(IPC.CONTACTS_UNLINK_CLIENT, restoredLinkId)
+                await mustInvoke(IPC.CONTACTS_UNLINK_CLIENT, restoredLinkId, true)
                 void loadLinks()
                 pulseEvents.emit('linkedproviders:changed', { rowId })
                 restoredLinkId = null

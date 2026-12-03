@@ -562,8 +562,8 @@ export interface IPCContract {
   'contacts:add-tag':                   { args: [providerId: number, tag: string];                                                      return: true }
   'contacts:remove-tag':                { args: [providerId: number, tag: string];                                                      return: true }
   'contacts:get-client-links':          { args: [params: { providerId?: number; rowId?: number }];                                      return: ProviderClientLink[] }
-  'contacts:link-client':               { args: [providerId: number, rowId: number, gridId: number, notes?: string];                    return: ProviderClientLink & { sysLogId: number | null } }
-  'contacts:unlink-client':             { args: [linkId: number];                                                                       return: { sysLogId: number | null } }
+  'contacts:link-client':               { args: [providerId: number, rowId: number, gridId: number, notes?: string, silent?: boolean];  return: ProviderClientLink & { sysLogId: number | null } }
+  'contacts:unlink-client':             { args: [linkId: number, silent?: boolean];                                                     return: { sysLogId: number | null } }
   'contacts:add-interaction':           { args: [providerId: number, contactType: string, content: string, createdAt?: string];         return: ProviderInteraction }
   'contacts:update-interaction':        { args: [id: number, data: { content?: string; contact_type?: string }];                        return: true }
   'contacts:delete-interaction':        { args: [id: number];                                                                           return: true }

@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Users, Plus, X, Search, ExternalLink } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -8,6 +8,11 @@ import { useGridStore } from '../../stores/gridStore'
 import { getClientName } from '../../utils/clientName'
 import { useVocab } from '../../hooks/useVocab'
 import { parseDbTimestamp } from '../../../shared/dates'
+import { IPC } from '../../../shared/ipc-channels'
+import type { CrossGridSearchResult } from '../../../shared/ipc-contract'
+import { safeInvoke } from '../../utils/safeInvoke'
+
+type Pick = { rowId: number; gridId: number; name: string; gridName?: string }
 
 interface Props {
   providerId: number
@@ -31,7 +36,10 @@ export function ContactLinkedClients({ providerId }: Props) {
   const [showPicker, setShowPicker] = useState(false)
   const [search, setSearch] = useState('')
   const [notes, setNotes] = useState('')
-  const [selectedRowId, setSelectedRowId] = useState<number | null>(null)
+  const [selected, setSelected] = useState<Pick | null>(null)
+  const selectedRowId = selected?.rowId ?? null
+  // Typing searches every list, not only the one last open in the grid
+  const [found, setFound] = useState<Pick[] | null>(null)
   const [hoveredLinkId, setHoveredLinkId] = useState<number | null>(null)
 
   // Links for this provider
@@ -46,22 +54,36 @@ export function ContactLinkedClients({ providerId }: Props) {
     [links]
   )
 
-  const availableClients = useMemo(() => {
+  const availableClients = useMemo((): Pick[] => {
+    if (activeGridId === null) return []
     return rows
       .filter(r => r.is_active === 1 && !linkedRowIds.has(r.row_id))
       .map(r => ({
         rowId: r.row_id,
+        gridId: activeGridId,
         name: getClientName(r, columns),
       }))
       .sort((a, b) => a.name.localeCompare(b.name))
-  }, [rows, columns, linkedRowIds])
+  }, [rows, columns, linkedRowIds, activeGridId])
 
-  // Filtered by search
+  const query = search.trim()
+  useEffect(() => {
+    if (query.length < 2) { setFound(null); return }
+    let stale = false
+    void safeInvoke<CrossGridSearchResult[]>(IPC.SEARCH_CLIENTS_CROSS_GRID, query).then(r => {
+      if (stale) return
+      setFound(r.ok ? r.data.map(x => ({ rowId: x.rowId, gridId: x.gridId, name: x.clientName, gridName: x.gridName })) : [])
+    })
+    return () => { stale = true }
+  }, [query])
+
+  // Filtered by search: the open list's matches straight away, then every list's
   const filteredClients = useMemo(() => {
-    if (!search.trim()) return availableClients
-    const q = search.toLowerCase()
+    if (!query) return availableClients
+    if (found) return found.filter(c => !linkedRowIds.has(c.rowId))
+    const q = query.toLowerCase()
     return availableClients.filter(c => c.name.toLowerCase().includes(q))
-  }, [availableClients, search])
+  }, [availableClients, query, found, linkedRowIds])
 
   // Current grid name for display
   const currentGridName = useMemo(
@@ -70,10 +92,10 @@ export function ContactLinkedClients({ providerId }: Props) {
   )
 
   async function handleLink() {
-    if (selectedRowId === null || activeGridId === null) return
+    if (selected === null) return
     try {
-      await linkClient(providerId, selectedRowId, activeGridId, notes.trim() || undefined)
-      setSelectedRowId(null)
+      await linkClient(providerId, selected.rowId, selected.gridId, notes.trim() || undefined)
+      setSelected(null)
       setNotes('')
       setSearch('')
       setShowPicker(false)
@@ -122,7 +144,9 @@ export function ContactLinkedClients({ providerId }: Props) {
         <div className="border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 overflow-hidden">
           <div className="p-3 border-b border-slate-200 dark:border-slate-700">
             <div className="text-sm text-slate-500 dark:text-slate-400 mb-2">
-              Select {t('record', { article: true })} from: <span className="font-medium text-slate-700 dark:text-slate-300">{currentGridName}</span>
+              {found
+                ? <>Matches in every {t('list')}</>
+                : <>Showing {currentGridName}. Type a name to search every {t('list')}.</>}
             </div>
             <div className="relative">
               <Search size={16} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
@@ -150,7 +174,7 @@ export function ContactLinkedClients({ providerId }: Props) {
               filteredClients.map(client => (
                 <button
                   key={client.rowId}
-                  onClick={() => setSelectedRowId(client.rowId === selectedRowId ? null : client.rowId)}
+                  onClick={() => setSelected(client.rowId === selectedRowId ? null : client)}
                   className={`w-full text-left px-3 py-2 flex items-center gap-2 transition-colors ${
                     selectedRowId === client.rowId
                       ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300'
@@ -160,6 +184,7 @@ export function ContactLinkedClients({ providerId }: Props) {
                 >
                   <Users size={14} className="text-slate-500 dark:text-slate-400 flex-shrink-0" />
                   <span className="truncate">{client.name}</span>
+                  {client.gridName && <span className="ml-auto flex-shrink-0 text-sm text-slate-500 dark:text-slate-400">{client.gridName}</span>}
                 </button>
               ))
             )}
@@ -192,7 +217,7 @@ export function ContactLinkedClients({ providerId }: Props) {
                 </button>
                 <button
                   onClick={() => {
-                    setSelectedRowId(null)
+                    setSelected(null)
                     setNotes('')
                     setShowPicker(false)
                   }}
