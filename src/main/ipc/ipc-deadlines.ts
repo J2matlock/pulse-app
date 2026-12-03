@@ -7,6 +7,7 @@ import { IPC } from '../../shared/ipc-channels'
 import { ok, fail, validId, notifyCaseLogChanged } from './ipc-utils'
 import { handlersFor, idArg, textArg } from './ipc-define'
 import { loadDeadlines, loadGridDeadlineContext } from '../deadlines'
+import { RULE_KINDS, type RuleKind } from '../../shared/deadlineEngine'
 import { DeadlineActionError, markMeterDone, markStepDone, undoStep, reanchorProgress, markDone, undoMarkDone, type DoneChoice, extendDeadline, revokeExtension, setExtensionActive } from '../deadline-actions'
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/
@@ -32,10 +33,11 @@ export function registerDeadlineHandlers(): void {
     if (o.rowIds != null && (!Array.isArray(o.rowIds) || o.rowIds.length > 5000 || !o.rowIds.every(validId))) return fail('Invalid records')
     for (const k of ['from', 'to'] as const) if (o[k] != null && (typeof o[k] !== 'string' || !YMD.test(o[k] as string))) return fail('Invalid date')
     if (o.limit != null && (!Number.isInteger(o.limit) || (o.limit as number) < 1 || (o.limit as number) > 10_000)) return fail('Invalid limit')
+    if (o.kinds != null && (!Array.isArray(o.kinds) || !o.kinds.every(k => (RULE_KINDS as readonly unknown[]).includes(k)))) return fail('Invalid kinds')
     return ok(loadDeadlines({
       gridId: o.gridId as number | undefined, rowIds: o.rowIds as number[] | undefined,
       from: o.from as string | undefined, to: o.to as string | undefined, limit: o.limit as number | undefined,
-      includeDone: o.includeDone === true,
+      includeDone: o.includeDone === true, kinds: o.kinds as RuleKind[] | undefined,
     }))
   })
 

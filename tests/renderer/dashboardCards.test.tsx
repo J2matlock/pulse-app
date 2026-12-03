@@ -80,6 +80,8 @@ describe('cards that load their own deadlines', () => {
     const loads = () => invoke.mock.calls.filter(c => c[0] === 'deadlines:get').length
     await act(async () => { await new Promise(r => setTimeout(r, 0)) })
     expect(loads()).toBe(1)
+    // Only its own kind is worked out in main
+    expect(invoke.mock.calls.find(c => c[0] === 'deadlines:get')![1]).toMatchObject({ kinds: ['meter'] })
     await act(async () => { pulseEvents.emit('deadline:changed'); await new Promise(r => setTimeout(r, 0)) })
     expect(loads()).toBe(2)
     await act(async () => { pulseEvents.emit('sample-data:changed'); await new Promise(r => setTimeout(r, 0)) })

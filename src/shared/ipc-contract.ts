@@ -962,6 +962,8 @@ export interface DeadlinesQuery {
   limit?: number
   /** Also list deadlines already done */
   includeDone?: boolean
+  /** Only rules of these kinds (the dashboard's meter and quota cards) */
+  kinds?: RuleKind[]
 }
 
 /** deadlines:get — one deadline, worked out */

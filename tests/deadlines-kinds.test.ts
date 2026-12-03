@@ -51,6 +51,18 @@ describe('relative rules in the loader', () => {
   it('filters by records', () => {
     expect(loadDeadlines({ today: '2026-10-02', rowIds: [rowIds[2]!] })).toEqual([])
   })
+
+  it('filters by rule kind, leaving other rules out (plain intervals too)', () => {
+    const yearly = Number(t.db.prepare("INSERT INTO alert_rules (name, thresholds, interval_months) VALUES ('Yearly', '[]', 12)").run().lastInsertRowid)
+    const review = Number(t.db.prepare("INSERT INTO columns (grid_id, name, column_type, position, config) VALUES (?, 'Review', 'date', 9, ?)").run(gridId, JSON.stringify({ alert_rule_id: yearly })).lastInsertRowid)
+    t.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(rowIds[0], review, '2026-01-01')
+    const kinds = (k: Parameters<typeof loadDeadlines>[0]) => [...new Set(loadDeadlines({ today: '2026-10-02', ...k }).map(d => d.rule_kind))].sort()
+    expect(kinds({})).toEqual(['interval', 'relative'])
+    expect(kinds({ kinds: ['relative'] })).toEqual(['relative'])
+    expect(kinds({ kinds: ['interval'] })).toEqual(['interval'])
+    expect(kinds({ kinds: ['meter'] })).toEqual([])
+    expect(kinds({ kinds: [] })).toEqual([])
+  })
 })
 
 describe('calendar rules on a deadline column', () => {

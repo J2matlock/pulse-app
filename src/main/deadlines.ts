@@ -64,6 +64,8 @@ export interface DeadlineQuery {
   includeArchived?: boolean
   /** Only these columns' deadlines (automatic stage moves, the "next due" summary) */
   columnIds?: number[]
+  /** Only rules of these kinds (the dashboard's "Due for service" and "Running low" cards), so other rules aren't worked out */
+  kinds?: RuleKind[]
 }
 
 type RuleFields = { kind: string | null; rule_config: string | null; rule_condition: string | null; business_days: number | null }
@@ -100,7 +102,9 @@ export function loadDeadlines(q: DeadlineQuery = {}): DeadlineItem[] {
   const cal = loadWorkCalendar()
   const rowFilter = q.rowIds?.length ? `AND r.id IN (${q.rowIds.map(() => '?').join(',')})` : ''
   const rowState = q.includeArchived ? NOT_TRASHED_ROW : LIVE_ROW
-  const colFilter = q.columnIds?.length ? `AND col.id IN (${q.columnIds.map(id => Math.trunc(id)).filter(id => id > 0).join(',') || '0'})` : ''
+  const kinds = q.kinds?.filter(k => (RULE_KINDS as readonly string[]).includes(k))
+  const colFilter = (q.columnIds?.length ? `AND col.id IN (${q.columnIds.map(id => Math.trunc(id)).filter(id => id > 0).join(',') || '0'})` : '')
+    + (kinds ? ` AND COALESCE(ar.kind, 'interval') IN (${kinds.map(k => `'${k}'`).join(', ') || "''"})` : '')
   // Plain interval rules need only the filled-in cell: one query for all of them
   const rows = getDb().prepare(`
     SELECT r.id AS row_id, r.grid_id, g.name AS grid_name, col.id AS column_id, col.name AS column_name,
