@@ -548,6 +548,16 @@ describe('4. SMB/trade isNameHeader & non-date fallback', () => {
     )
     expect(fallback.map(m => m.action)).toEqual(['create', 'create', columnIds[0]])
   })
+
+  it('IMPORT_DETECT_COLUMNS uses the preview\'s column types, as the wizard sends them', async () => {
+    const { gridId, columnIds } = makeGrid('Jobs', [{ name: 'Name', isName: true }])
+    const res = await invokeIpc(IPC.IMPORT_DETECT_COLUMNS, gridId, ['Order Date', 'Amount', 'Subcontractor'], [
+      { index: 0, detectedType: 'date' }, { index: 1, detectedType: 'currency' }, { index: 2, detectedType: 'text' },
+    ]) as { ok: boolean; data: Array<{ action: unknown }> }
+    expect(res.ok).toBe(true)
+    expect(res.data.map(m => m.action)).toEqual(['create', 'create', columnIds[0]])
+    expect((await invokeIpc(IPC.IMPORT_DETECT_COLUMNS, gridId, ['A'], [{ index: -1, detectedType: 'text' }]) as { ok: boolean }).ok).toBe(false)
+  })
 })
 
 describe('5. Hidden .xlsx sheets and header coverage weighting', () => {

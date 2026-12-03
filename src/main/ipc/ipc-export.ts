@@ -4,6 +4,7 @@
 
 import { BrowserWindow } from 'electron'
 import { z } from 'zod'
+import { textLength } from '../../shared/textLength'
 import { IPC } from '../../shared/ipc-channels'
 import { applyCipherSettings } from '../cipher-settings'
 import { logger } from '../logger'
@@ -659,10 +660,17 @@ export function registerExportHandlers(): void {
     return ok(preview)
   })
 
+  // The preview's column types, so the name column isn't matched to a date or amount column
+  const detectedTypesSchema = z.array(z.object({
+    index: z.number().int().min(0).max(199),
+    detectedType: z.string().check(textLength({ min: 1, max: 30 })),
+  }), 'Invalid column types').max(200, 'Too many headers (max 200)').optional()
+
   define(IPC.IMPORT_DETECT_COLUMNS, [
     idArg('Invalid grid ID'), z.array(z.custom<string>(), 'Headers must be an array').max(200, 'Too many headers (max 200)'),
-  ], (gridId, headers) => {
-    const mappings = autoMatchColumns(gridId, headers)
+    schemaArg(detectedTypesSchema, 'Invalid column types'),
+  ], (gridId, headers, types) => {
+    const mappings = autoMatchColumns(gridId, headers, types)
     return ok(mappings)
   })
 

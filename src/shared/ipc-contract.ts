@@ -503,7 +503,7 @@ export interface IPCContract {
   'export:pdf-directory':     { args: [filterParams: Record<string, unknown>]; return: string | null }
   'import:file':              { args: [options: Record<string, unknown>];  return: unknown }
   'import:file-preview':      { args: [filePath: string, sheetIndex?: number, headerRowIndex?: number]; return: ImportFilePreview }
-  'import:detect-columns':    { args: [gridId: number, headers: string[]]; return: unknown }
+  'import:detect-columns':    { args: [gridId: number, headers: string[], types?: Array<{ index: number; detectedType: string }>]; return: unknown }
 
   // ── Templates ───────────────────────────────────────────────────────────
   'setup-template:get-all': { args: [];                                                                                  return: unknown[] }

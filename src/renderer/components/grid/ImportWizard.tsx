@@ -216,10 +216,12 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
     }
   }
 
-  async function detectMappings(headers: string[]): Promise<ColumnMapping[]> {
+  async function detectMappings(p: ImportPreview): Promise<ColumnMapping[]> {
+    const headers = p.headers
     try {
+      // The types read from the file, so a date or amount column isn't guessed as the names
       const res = await safeInvoke<ColumnMapping[]>(
-        IPC.IMPORT_DETECT_COLUMNS, gridId, headers
+        IPC.IMPORT_DETECT_COLUMNS, gridId, headers, p.detectedColumns.map(c => ({ index: c.index, detectedType: c.detectedType }))
       )
       if (res.ok) return res.data
     } catch { /* fall through */ }
@@ -300,7 +302,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
   /** The quick path's guesses for this preview, then the summary (or the import, then the summary) */
   async function toSummary(p: ImportPreview, ctx?: { columns: Column[]; rowCount: number }, path: string | null = filePath) {
     const { columns, rowCount } = ctx ?? { columns: existingColumns, rowCount: gridRowCount }
-    const plan = planImport(p, await detectMappings(p.headers), columns, rowCount)
+    const plan = planImport(p, await detectMappings(p), columns, rowCount)
     setMappings(plan.mappings)
     setCombineNamesState(plan.combineNames)
     setDuplicateStrategy(plan.duplicateStrategy)
@@ -380,7 +382,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
     const p = preview
     if (!p) return
     const ctx = await loadExistingColumns()
-    const guessed = guessMappings(p, await detectMappings(p.headers), ctx.columns)
+    const guessed = guessMappings(p, await detectMappings(p), ctx.columns)
     setCombineNamesState(guessed.combineNames)
     setMappings(guessed.mappings)
     setDuplicateStrategy(guessDuplicates(p, guessed.mappings, ctx.rowCount))
