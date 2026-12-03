@@ -708,7 +708,7 @@ export function registerExportHandlers(): void {
     // Preview of the chosen sheet (types and name flipping come from it)
     const preview = await parseImportFile(options.filePath, 0, options.headerRowIndex, options.sheetName)
     const result = await executeImport({ ...options, createMissingLinks: options.createMissingLinks === true, skipHiddenRows: options.skipHiddenRows === true }, preview, onProgress)
-    if (typeof invalidateGridStmtCache === 'function') invalidateGridStmtCache()
+    invalidateGridStmtCache()
     return ok(result)
   }, { write: true })
 
