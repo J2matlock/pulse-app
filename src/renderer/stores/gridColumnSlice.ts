@@ -148,7 +148,8 @@ export const createColumnSlice = (set: Set, get: Get) => ({
     try {
       await invoke(IPC.COLUMN_UPDATE, columnId, updates)
       set(s => ({
-        columns: s.columns.map(c => c.id === columnId ? { ...c, ...updates } : c)
+        columns: s.columns.map(c => c.id === columnId ? { ...c, ...updates } : c),
+        hiddenColumns: s.hiddenColumns.map(c => c.id === columnId ? { ...c, ...updates } : c),
       }))
       const gridId = get().activeGridId
       if (typeChange && gridId) await reloadIfActive(get, gridId)

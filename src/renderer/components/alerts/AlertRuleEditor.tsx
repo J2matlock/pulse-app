@@ -239,7 +239,8 @@ export function AlertRuleEditor({ rule, columnId, onClose }: Props): React.React
   const [draft, setDraft] = useState<RuleDraft>(() => {
     const d = draftFromRule(rule)
     // A deadline column has no date of its own, so "after the date in this column" can't apply
-    const onDeadlineColumn = useGridStore.getState().columns.find(c => c.id === columnId)?.column_type === 'deadline'
+    const gs = useGridStore.getState()
+    const onDeadlineColumn = gs.columns.concat(gs.hiddenColumns).find(c => c.id === columnId)?.column_type === 'deadline'
     return !rule && onDeadlineColumn ? { ...d, kind: 'calendar' } : d
   })
   // 0 = leave the date, 1 = a day off moves to the working day before, 2 = to the next one

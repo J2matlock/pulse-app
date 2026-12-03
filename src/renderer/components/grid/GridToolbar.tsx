@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router-dom'
+import toast from 'react-hot-toast'
 import React, { useCallback, useState, useRef, useEffect, useMemo } from 'react'
 import { edgeAwareRefCallback } from '../../utils/domHelpers'
 import { AnimatePresence, motion } from 'motion/react'
@@ -101,6 +102,16 @@ const MENU_ITEM = 'flex items-center gap-2 w-full px-4 py-2.5 text-base text-sla
 const MENU_HEADING = 'px-4 pt-2 pb-1 text-sm font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400'
 const TOOLBAR_BTN: React.CSSProperties = { minHeight: 36, padding: '0 12px', fontSize: 15 }
 
+/** The deadline rule a column of the open list uses, shown or hidden */
+function columnRuleId(columnId: number): number | null {
+  const gs = useGridStore.getState()
+  const col = gs.columns.concat(gs.hiddenColumns).find(c => c.id === columnId)
+  try {
+    const id = (JSON.parse(col?.config || '{}') as { alert_rule_id?: unknown }).alert_rule_id
+    return typeof id === 'number' ? id : null
+  } catch { return null }
+}
+
 export function GridToolbar(): React.ReactElement {
   const { t } = useVocab()
   const navigate = useNavigate()
@@ -132,8 +143,12 @@ export function GridToolbar(): React.ReactElement {
   const [report, setReport] = useState<'compliance' | 'missing' | 'audit' | 'time' | null>(null)
   const closeReport = useCallback(() => setReport(null), [])
   const [showAcuityPanel, setShowAcuityPanel] = useState(false)
-  // "More options…": the full rule editor for the column just added
-  const [ruleEditorFor, setRuleEditorFor] = useState<number | null>(null)
+  // The full rule editor for one column ("More options…", a help quick action). A column that
+  // already has a rule opens on that rule, so saving never swaps it for another unseen
+  const [ruleEditorFor, setRuleEditorFor] = useState<{ columnId: number; ruleId: number | null } | null>(null)
+  const openRuleEditor = useCallback((columnId: number) => setRuleEditorFor({ columnId, ruleId: columnRuleId(columnId) }), [])
+  const alertRules = useAlertStore(s => s.rules)
+  const ruleEditorRule = ruleEditorFor?.ruleId != null ? alertRules.find(r => r.id === ruleEditorFor.ruleId) : undefined
   const updateColumn = useGridStore(s => s.updateColumn)
   const addColumn = useGridStore(s => s.addColumn)
   const [showBoardSetup, setShowBoardSetup] = useState(false)
@@ -163,7 +178,7 @@ export function GridToolbar(): React.ReactElement {
   useEffect(() => {
     const pending = consumePendingGridAction(activeGridId)
     if (pending?.kind === 'link-setup') setLinkSetup(true)
-    else if (pending?.kind === 'rule-editor') setRuleEditorFor(pending.columnId)
+    else if (pending?.kind === 'rule-editor') openRuleEditor(pending.columnId)
     else if (pending?.kind === 'open-import') setShowImportWizard(true)
     const offLink = pulseEvents.on('grid:open-link-setup', () => {
       consumePendingGridAction()
@@ -171,10 +186,10 @@ export function GridToolbar(): React.ReactElement {
     })
     const offRule = pulseEvents.on('grid:open-rule-editor', ({ columnId }) => {
       consumePendingGridAction()
-      setRuleEditorFor(columnId)
+      openRuleEditor(columnId)
     })
     return () => { offLink(); offRule() }
-  }, [activeGridId])
+  }, [activeGridId, openRuleEditor])
   const [batchDocs, setBatchDocs] = useState(false)
   // A list with a date and a number or money column can make a file for the bookkeeper
   const [bookkeeper, setBookkeeper] = useState(false)
@@ -198,7 +213,7 @@ export function GridToolbar(): React.ReactElement {
     handleExportCsvStart, handleExportPdfStart, handleExportWithColumns,
   } = useGridExport({ activeGridId, closeMenu: () => setShowMoreMenu(false) })
   const addColumnDraft = useAddColumnDraft({
-    open: showAddColumn, rowCount, onAdded: () => setShowAddColumn(false), onMoreOptions: setRuleEditorFor,
+    open: showAddColumn, rowCount, onAdded: () => setShowAddColumn(false), onMoreOptions: openRuleEditor,
   })
 
   const toolbarRef = useRef<HTMLDivElement | null>(null)
@@ -699,16 +714,26 @@ export function GridToolbar(): React.ReactElement {
       </div>
 
       {ruleEditorFor !== null && (
-        <AlertRuleEditor columnId={ruleEditorFor} onClose={async createdRuleId => {
-          const colId = ruleEditorFor
+        <AlertRuleEditor columnId={ruleEditorFor.columnId} rule={ruleEditorRule} onClose={async createdRuleId => {
+          const colId = ruleEditorFor.columnId
+          const openedOn = ruleEditorRule?.id ?? null
           setRuleEditorFor(null)
           if (!createdRuleId) return
-          const col = useGridStore.getState().columns.find(c => c.id === colId)
+          // A hidden column too: its own settings (required, date only, notes …) are kept
+          const gs = useGridStore.getState()
+          const col = gs.columns.concat(gs.hiddenColumns).find(c => c.id === colId)
+          if (!col) return
           let cfg: Record<string, unknown> = {}
-          try { cfg = JSON.parse(col?.config || '{}') as Record<string, unknown> } catch { /* start fresh */ }
+          try { cfg = JSON.parse(col.config || '{}') as Record<string, unknown> } catch { /* start fresh */ }
+          // The column has a rule the editor wasn't showing: keep it and say so, never swap it unseen
+          const current = columnRuleId(colId)
+          if (current !== null && current !== openedOn) {
+            toast(`Saved the new rule. "${col.name}" keeps the rule it has; choose the new one from the column's menu to switch.`, { duration: 8000 })
+            return
+          }
           const rule = useAlertStore.getState().rules.find(r => r.id === createdRuleId)
           // A rule that reads the done date needs a Deadline column (Decision E1)
-          const toDeadline = col?.column_type === 'date' && !!rule && needsDeadlineColumn(engineRuleFrom(rule))
+          const toDeadline = col.column_type === 'date' && !!rule && needsDeadlineColumn(engineRuleFrom(rule))
           await updateColumn(colId, { config: JSON.stringify({ ...cfg, alert_rule_id: createdRuleId }), ...(toDeadline ? { column_type: 'deadline' } : {}) }, { skipConfirm: true })
         }} />
       )}

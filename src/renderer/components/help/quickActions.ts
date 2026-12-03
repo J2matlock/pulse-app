@@ -7,7 +7,7 @@
 import { FEATURES, isOn, type FeatureKey } from '../../../shared/features'
 import { IPC } from '../../../shared/ipc-channels'
 import { stageColumnOf } from '../../../shared/stages'
-import { takesDeadlineRule } from '../../../shared/types'
+import { takesDeadlineRule, type Column } from '../../../shared/types'
 import { fillVocab } from '../../../shared/vocab'
 import type { GuideNeed, GuideQuickAction, QuickActionKind } from '../../../shared/help/types'
 import { pulseEvents, queueGridAction } from '../../events'
@@ -78,6 +78,10 @@ function pickFreeColumnName(bases: readonly string[]): string {
     if (!existing.has(candidate.toLowerCase())) return candidate
   }
   return `${root} ${Date.now()}`
+}
+
+function hasRule(col: Column): boolean {
+  try { return typeof (JSON.parse(col.config || '{}') as { alert_rule_id?: unknown }).alert_rule_id === 'number' } catch { return false }
 }
 
 async function ensureFeature(key: FeatureKey): Promise<void> {
@@ -342,7 +346,12 @@ export async function runQuickAction(
           break
         }
         const gs = useGridStore.getState()
-        const existingDate = gs.columns.concat(gs.hiddenColumns).find(c => takesDeadlineRule(c.column_type))
+        // A shown date column without a rule first; one that has a rule opens on that rule, never a blank one over it
+        const dates = gs.columns.concat(gs.hiddenColumns).filter(c => takesDeadlineRule(c.column_type))
+        const existingDate = dates.find(c => c.is_visible !== 0 && !hasRule(c))
+          ?? dates.find(c => !hasRule(c))
+          ?? dates.find(c => c.is_visible !== 0)
+          ?? dates[0]
         let columnId = existingDate?.id ?? null
         if (columnId == null) {
           const name = pickFreeColumnName(['Due date'])
@@ -355,7 +364,9 @@ export async function runQuickAction(
         queueGridAction({ kind: 'rule-editor', columnId })
         window.location.hash = '#/grid'
         pulseEvents.emit('grid:open-rule-editor', { columnId })
-        result = { ok: true, message: 'Opened the deadline rule editor.' }
+        result = { ok: true, message: existingDate && hasRule(existingDate)
+          ? `Opened the deadline rule "${existingDate.name}" already uses.`
+          : 'Opened the deadline rule editor.' }
         break
       }
 

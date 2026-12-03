@@ -100,6 +100,16 @@ vi.mock('../../../../src/renderer/components/grid/AcuityConfigPanel', () => ({
 vi.mock('../../../../src/renderer/components/grid/SavedViewsDropdown', () => ({
   SavedViewsDropdown: () => null,
 }))
+// The rule editor: says which rule it opened on, and "saves" as the test asks
+const ruleEditorSaves = { id: 77 as number | undefined }
+vi.mock('../../../../src/renderer/components/alerts/AlertRuleEditor', () => ({
+  AlertRuleEditor: ({ rule, onClose }: { rule?: { id: number }; onClose: (id?: number) => void }) => (
+    <div data-testid="rule-editor-stub">
+      <span>{rule ? `Editing rule ${rule.id}` : 'New rule'}</span>
+      <button type="button" onClick={() => void onClose(ruleEditorSaves.id)}>Save stub rule</button>
+    </div>
+  ),
+}))
 vi.mock('../../../../src/renderer/components/shared/ColumnSelectDialog', () => ({
   ColumnSelectDialog: ({ open, onConfirm }: { open: boolean; onConfirm: (ids: number[]) => void }) =>
     open ? <button type="button" onClick={() => onConfirm([1])}>Confirm columns</button> : null,
@@ -386,5 +396,57 @@ describe('GridToolbar', () => {
     expect(screen.getByText('1 hidden')).toBeTruthy()
     fireEvent.click(screen.getByText('Show or hide columns…'))
     expect(screen.getByText('Hidden Col')).toBeTruthy()
+  })
+})
+
+describe('GridToolbar: the rule editor opened for a column (quick action, More options…)', () => {
+  const hiddenDate = (config: Record<string, unknown>): Column => ({
+    ...makeColumn(5, 'Review date', 'date'), is_visible: 0, config: JSON.stringify(config),
+  } as Column)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ruleEditorSaves.id = 77
+    useAlertStore.setState({ rules: [
+      { id: 5, name: 'Annual review', description: null, is_system: 0, thresholds: [], interval_days: null, interval_months: 12, end_of_month: 0, kind: 'interval', created_at: '' },
+      { id: 77, name: 'New one', description: null, is_system: 0, thresholds: [], interval_days: null, interval_months: 6, end_of_month: 0, kind: 'interval', created_at: '' },
+    ] } as never)
+  })
+
+  it("keeps a hidden column's own settings when a new rule is saved on it", async () => {
+    const updateColumn = vi.fn().mockResolvedValue(true)
+    setupStores({ updateColumn, hiddenColumns: [hiddenDate({ required: true, date_only: false, note_updates: ['visit'], log_changes: true })] })
+    render(<GridToolbar />)
+    act(() => { pulseEvents.emit('grid:open-rule-editor', { columnId: 5 }) })
+    expect(screen.getByText('New rule')).toBeTruthy()
+    await act(async () => { fireEvent.click(screen.getByText('Save stub rule')) })
+    expect(updateColumn).toHaveBeenCalledTimes(1)
+    const [colId, updates] = updateColumn.mock.calls[0] as [number, { config: string }]
+    expect(colId).toBe(5)
+    expect(JSON.parse(updates.config)).toEqual({ required: true, date_only: false, note_updates: ['visit'], log_changes: true, alert_rule_id: 77 })
+  })
+
+  it('opens on the rule a column already has, so saving never swaps it out unseen', async () => {
+    const updateColumn = vi.fn().mockResolvedValue(true)
+    setupStores({ updateColumn, hiddenColumns: [hiddenDate({ alert_rule_id: 5, required: true })] })
+    render(<GridToolbar />)
+    act(() => { pulseEvents.emit('grid:open-rule-editor', { columnId: 5 }) })
+    expect(screen.getByText('Editing rule 5')).toBeTruthy()
+    // An edit of that rule closes without a new id: the column is left as it is
+    ruleEditorSaves.id = undefined
+    await act(async () => { fireEvent.click(screen.getByText('Save stub rule')) })
+    expect(updateColumn).not.toHaveBeenCalled()
+  })
+
+  it('does not replace a rule the column got while the editor was open', async () => {
+    const toast = (await import('react-hot-toast')).default
+    const updateColumn = vi.fn().mockResolvedValue(true)
+    setupStores({ updateColumn, hiddenColumns: [hiddenDate({})] })
+    render(<GridToolbar />)
+    act(() => { pulseEvents.emit('grid:open-rule-editor', { columnId: 5 }) })
+    act(() => { useGridStore.setState({ hiddenColumns: [hiddenDate({ alert_rule_id: 5 })] }) })
+    await act(async () => { fireEvent.click(screen.getByText('Save stub rule')) })
+    expect(updateColumn).not.toHaveBeenCalled()
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining('Review date'), expect.anything())
   })
 })

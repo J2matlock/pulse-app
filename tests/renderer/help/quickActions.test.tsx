@@ -31,6 +31,7 @@ import { useEverydayModeStore } from '../../../src/renderer/stores/everydayModeS
 import { useGridStore } from '../../../src/renderer/stores/gridStore'
 import { useHelpStore } from '../../../src/renderer/stores/helpStore'
 import { useWorkspaceStore } from '../../../src/renderer/stores/workspaceStore'
+import { pulseEvents } from '../../../src/renderer/events'
 import { setWords, setFeatures } from '../vocabFixture'
 
 describe('runQuickAction', () => {
@@ -219,6 +220,41 @@ describe('runQuickAction', () => {
     const modalRes = await runQuickAction({ kind: 'open-deadline-rule', summary: 'Open rule editor' })
     expect(modalRes.ok).toBe(true)
     expect(useHelpStore.getState().minimized).toBe(true)
+  })
+
+  it('open-deadline-rule picks a shown date column without a rule over a hidden one or one that has a rule', async () => {
+    const opened = vi.fn()
+    const off = pulseEvents.on('grid:open-rule-editor', opened)
+    useGridStore.setState({
+      grids: [{ id: 3, name: 'Members' }],
+      activeGridId: 3,
+      loadedGridId: 3,
+      columns: [
+        { id: 10, grid_id: 3, name: 'Annual review', column_type: 'date', config: JSON.stringify({ alert_rule_id: 4 }), position: 0, is_visible: 1 },
+        { id: 11, grid_id: 3, name: 'Lease end', column_type: 'date', config: null, position: 1, is_visible: 1 },
+      ],
+      hiddenColumns: [{ id: 12, grid_id: 3, name: 'Review date', column_type: 'date', config: JSON.stringify({ required: true }), position: 2, is_visible: 0 }],
+    } as never)
+    const res = await runQuickAction({ kind: 'open-deadline-rule', summary: 'Open rule editor' })
+    expect(res.ok).toBe(true)
+    expect(opened).toHaveBeenCalledWith({ columnId: 11 })
+    expect(addColumn).not.toHaveBeenCalled()
+    off()
+  })
+
+  it('open-deadline-rule on a column that has a rule says it opened that rule', async () => {
+    const opened = vi.fn()
+    const off = pulseEvents.on('grid:open-rule-editor', opened)
+    useGridStore.setState({
+      grids: [{ id: 3, name: 'Members' }],
+      activeGridId: 3,
+      loadedGridId: 3,
+      columns: [{ id: 10, grid_id: 3, name: 'Annual review', column_type: 'date', config: JSON.stringify({ alert_rule_id: 4 }), position: 0, is_visible: 1 }],
+    } as never)
+    const res = await runQuickAction({ kind: 'open-deadline-rule', summary: 'Open rule editor' })
+    expect(opened).toHaveBeenCalledWith({ columnId: 10 })
+    expect(res.message).toBe('Opened the deadline rule "Annual review" already uses.')
+    off()
   })
 
   it('provides safe starter quick actions for record and recordPage prerequisites', () => {
