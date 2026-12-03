@@ -12,7 +12,11 @@ vi.mock('../src/main/database', async () => {
 import { buildGridQuery } from '../src/main/database'
 import { saveLinkType, addLink } from '../src/main/links'
 import { loadGridData } from '../src/main/export-shared'
-import { parseLinkValue, linkColumnSpecs, linkSpecKey } from '../src/shared/links'
+import { exportCsv } from '../src/main/export-csv'
+import { exportPdfGrid, exportPdfProfile } from '../src/main/export-pdf'
+import { parseLinkValue, linkColumnSpecs, linkSpecKey, linkValueText } from '../src/shared/links'
+import { readFileSync } from 'fs'
+import { join } from 'path'
 import type { Column, GridRow } from '../src/shared/types'
 
 let customers: { gridId: number; rowIds: number[] }
@@ -72,11 +76,27 @@ describe('link columns in the grid query', () => {
     expect(load(vehicles.gridId).find(r => r.row_id === civic)![`col_${vehicles.columnIds[1]}`]).toBe('Blue')
   })
 
-  it('exports show names', () => {
+  it('exports show names, one link or several, in the CSV, the list PDF and the record PDF', async () => {
     addLink(typeId, vehicles.rowIds[0]!, customers.rowIds[0]!)
     addLink(typeId, vehicles.rowIds[1]!, customers.rowIds[0]!)
+    // The loader keeps the stored form; the exporters turn it into names, once
     const { rows } = loadGridData(customers.gridId)
-    expect(rows.find(r => r.row_id === customers.rowIds[0])![`col_${vehiclesCol}`]).toBe('2017 Civic, 2019 F-150')
+    expect(linkValueText(rows.find(r => r.row_id === customers.rowIds[0])![`col_${vehiclesCol}`] as string)).toBe('2017 Civic, 2019 F-150')
+
+    const csv = join(t.tmpDir, 'links.csv')
+    await exportCsv({ gridId: customers.gridId, columnIds: [vehiclesCol], activeRowIds: [customers.rowIds[0]!], destPath: csv })
+    expect(readFileSync(csv, 'utf8')).toContain('"2017 Civic, 2019 F-150"')
+    const csv2 = join(t.tmpDir, 'owner.csv')
+    await exportCsv({ gridId: vehicles.gridId, columnIds: [ownerCol], activeRowIds: [vehicles.rowIds[0]!], destPath: csv2 })
+    expect(readFileSync(csv2, 'utf8')).toContain('Jane Smith')
+
+    const listPdf = join(t.tmpDir, 'links.pdf')
+    await exportPdfGrid({ gridId: customers.gridId, columnIds: [vehiclesCol], activeRowIds: [customers.rowIds[0]!], destPath: listPdf })
+    expect(readFileSync(listPdf).toString('latin1')).toContain('2017 Civic, 2019 F-150')
+    const recordPdf = join(t.tmpDir, 'vehicle.pdf')
+    const sections = { deadlines: false, checklist: false, caseLog: false, scratchPad: false, contactInfo: false, gridData: true }
+    await exportPdfProfile({ rowId: vehicles.rowIds[0]!, gridId: vehicles.gridId, destPath: recordPdf, includeSections: sections })
+    expect(readFileSync(recordPdf).toString('latin1')).toContain('(Jane Smith)')
   })
 
   it('500 records with 3 link columns load in one query, quickly', () => {

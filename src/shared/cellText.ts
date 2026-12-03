@@ -25,8 +25,10 @@ export function formatDateAs(value: string, fmt: DateFormat): string {
 const USD = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 /** The text of a cell; deadline columns need their worked-out result (see deadlineText) */
-export function cellText(columnType: string, value: string | null, opts: { dateFormat?: DateFormat } = {}): string {
-  if (value === null || value === '') return ''
+export function cellText(columnType: string, raw: string | number | null, opts: { dateFormat?: DateFormat } = {}): string {
+  if (raw === null || raw === undefined || raw === '') return ''
+  // Counts (file counts, summaries) come from the query as numbers
+  const value = String(raw)
   switch (columnType) {
     case 'checkbox': return (value === 'true' || value === '1') ? 'Yes' : 'No'
     case 'date': return formatDateAs(value, opts.dateFormat ?? 'iso')

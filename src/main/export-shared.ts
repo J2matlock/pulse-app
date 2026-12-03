@@ -9,7 +9,7 @@ import { join } from 'path'
 import type { Column, GridRow, Grid } from '../shared/types'
 import { getDb, buildGridQuery } from './database'
 import { gridWorkedOut } from './worked-out'
-import { parseLinkValue, linkColumnSpecs } from '../shared/links'
+import { linkColumnSpecs } from '../shared/links'
 import { fileCountColumnIds } from '../shared/attachments'
 import { logNonFatal } from './ipc/ipc-utils'
 import { word } from './vocab'
@@ -262,7 +262,7 @@ const NUMBER_TEXT = /^[-+]?\$?[-+]?(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?
  * A cell as a PDF or printout shows it: the same text as copying the cell (G-08),
  * with nothing added. Dates follow the date format setting unless one is given.
  */
-export function cellDisplayText(value: string | null, columnType: string, dateFormat: DateFormat = savedDateFormat()): string {
+export function cellDisplayText(value: string | number | null, columnType: string, dateFormat: DateFormat = savedDateFormat()): string {
   return cellText(columnType, value, { dateFormat })
 }
 
@@ -272,7 +272,7 @@ export function cellDisplayText(value: string | null, columnType: string, dateFo
  * what it couldn't read, a type change keeps the old text), so only text that
  * really is a number skips the guard (AUDIT-008).
  */
-export function formatCellValue(value: string | null, columnType: string, dateFormat: DateFormat = savedDateFormat()): string {
+export function formatCellValue(value: string | number | null, columnType: string, dateFormat: DateFormat = savedDateFormat()): string {
   const text = cellDisplayText(value, columnType, dateFormat)
   if (!text) return ''
   if (NON_TEXT_TYPES.has(columnType) && NUMBER_TEXT.test(text)) return text
@@ -391,12 +391,8 @@ export function loadGridData(gridId: number, opts: { includeHidden?: boolean; in
   const links = linkColumnSpecs(columns)
   // A calculation works from every column of the list, shown or not (worked-out.ts reads them itself)
   const rows = db.prepare(buildGridQuery(columns.map(c => c.id), opts.includeArchived ?? false, links, fileCountColumnIds(columns), gridWorkedOut(db, columns, gridId))).all(gridId) as GridRow[]
-  // Exports show linked records by name
-  for (const l of links) {
-    const key = `col_${l.columnId}` as const
-    for (const row of rows) row[key] = parseLinkValue(row[key]).map(x => x.name).join(', ') || null
-  }
-
+  // Link cells keep their stored form: cellText('link') turns them into names, once,
+  // for every export (turning them into names here too made every export blank)
   return { grid, columns, rows }
 }
 
