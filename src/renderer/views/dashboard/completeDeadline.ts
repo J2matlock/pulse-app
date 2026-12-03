@@ -178,8 +178,8 @@ export async function completeDeadlines(
         if (d.isStep) {
           await mustInvoke(IPC.DEADLINE_STEP_UNDO, d.rowId, d.columnId, d.step)
         } else if (d.previous) {
-          // Meter: put back the date and both readings
-          for (const [col, value] of Object.entries(d.previous)) await mustInvoke(IPC.CELL_UPDATE, d.rowId, Number(col), value)
+          // Meter: put back the date and both readings, without new change notes (Undo puts a value back)
+          for (const [col, value] of Object.entries(d.previous)) await mustInvoke(IPC.CELL_UPDATE, d.rowId, Number(col), value, { silent: true })
         } else if (d.snap) {
           await storeInvoke(IPC.DEADLINE_MARK_DONE_UNDO, d.rowId, d.columnId, d.snap)
           await mustInvoke(IPC.CASE_LOG_VOID, d.snap.sysLogId, 'Undone action')
