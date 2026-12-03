@@ -58,7 +58,7 @@ export function computedColumnText(col: Column, row: GridRow, columns: readonly 
  * highlight rules that compare it ("Age greater than 65"). The same row when
  * there are none, so memos downstream don't change. `sources` is where their
  * dates are looked up: every column, hidden ones included, or a hidden date
- * with a deadline rule would be counted to its last-done date (GRD-04).
+ * with a deadline rule would be counted to its last-done date.
  */
 export function withComputedValues(row: GridRow, columns: readonly Column[], rules: Rules, sources: readonly Column[] = columns): GridRow {
   let out: GridRow | null = null
