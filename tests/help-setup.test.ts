@@ -53,6 +53,20 @@ describe('this setup, from the workspace', () => {
     expect(topics.flatMap(x => runtimeTopicProblems(x, s).map(p => `${x.id}: ${p}`))).toEqual([])
   })
 
+  it("counts a template's sample records as records for a guide, but not as ones the person added", async () => {
+    const { applyStarter } = await import('../src/main/starters')
+    applyStarter({ filePath: join(__dirname, 'fixtures/templates/puppet-workshop-v2.pulse') }, { lists: ['puppets', 'puppeteers', 'shows'], applyWords: false, applyFeatures: true, sampleData: true })
+    const withSamples = setupSummary().lists.filter(l => (l.records ?? 0) > 0)
+    expect(withSamples.length).toBeGreaterThan(0)
+    for (const l of withSamples) expect(l.ownRecords, l.name).toBe(0)
+    const puppets = setupSummary().lists.find(l => l.name === 'Puppets')!
+    const own = t.db.prepare('INSERT INTO rows (grid_id, position) VALUES ((SELECT id FROM grids WHERE name = ?), 999)').run('Puppets')
+    expect(Number(own.lastInsertRowid)).toBeGreaterThan(0)
+    const after = setupSummary().lists.find(l => l.name === 'Puppets')!
+    expect(after.records).toBe((puppets.records ?? 0) + 1)
+    expect(after.ownRecords).toBe(1)
+  })
+
   it("shows a template's stored tips in This setup and finds them by search (library fixture)", async () => {
     const { applyStarter } = await import('../src/main/starters')
     const res = applyStarter({ filePath: join(__dirname, 'fixtures/templates/library.pulse') }, { lists: ['books', 'members', 'desk-log'], applyWords: false, applyFeatures: true, sampleData: false })

@@ -81,6 +81,10 @@ export interface SetupList {
   dates?: string[]
   links?: string[]
   records?: number
+  /** Its choice columns (Dropdown, Status), for "Build it yourself" progress */
+  choices?: string[]
+  /** Live records that aren't made-up samples: what "Add a record" progress counts */
+  ownRecords?: number
 }
 
 export interface SetupSummary {

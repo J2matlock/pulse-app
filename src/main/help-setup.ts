@@ -208,6 +208,9 @@ export function setupSummary(): SetupSummary {
       dates: cols.filter(c => c.column_type === 'date').map(c => c.name),
       links: cols.filter(c => c.column_type === 'link').map(c => c.name),
       records: (db.prepare(`SELECT COUNT(*) AS n FROM rows r WHERE r.grid_id = ? AND ${liveRow('r')}`).get(gr.id) as { n: number }).n,
+      choices: cols.filter(c => c.column_type === 'dropdown' || c.column_type === 'status').map(c => c.name),
+      // A template's sample records don't count as the person having added one
+      ownRecords: (db.prepare(`SELECT COUNT(*) AS n FROM rows r WHERE r.grid_id = ? AND ${liveRow('r')} AND r.id NOT IN (SELECT row_id FROM sample_rows)`).get(gr.id) as { n: number }).n,
     }
   })
 

@@ -67,15 +67,16 @@ export function pathStepDone(
 ): boolean | null {
   const lists = setup.lists
   const totalLists = Math.max(listCount, lists.length)
-  const totalRows = Math.max(rowsCount, lists.reduce((n, l) => n + (l.records ?? 0), 0))
+  const totalRows = Math.max(rowsCount, lists.reduce((n, l) => n + (l.ownRecords ?? l.records ?? 0), 0))
   const features = opts?.features
 
   switch (topicId) {
     case 'list-new':
       return opts?.pathId === 'path-two-lists' ? totalLists >= 2 : totalLists > 0
     case 'col-add':
-    case 'col-dropdown':
       return lists.some(l => l.columns.length >= 2)
+    case 'col-dropdown':
+      return lists.some(l => (l.choices?.length ?? 0) > 0)
     case 'col-status':
       return lists.some(l => !!l.stage)
     case 'col-date':
@@ -84,9 +85,12 @@ export function pathStepDone(
       return lists.some(l => (l.workedOut ?? []).some(w => w.kind === 'summary'))
     case 'col-calculated':
       return lists.some(l => (l.workedOut ?? []).some(w => w.kind === 'formula'))
-    case 'import-spreadsheet':
     case 'rec-add':
       return totalRows > 0
+    // Nothing in the setup says whether a spreadsheet was brought in, or a requirement set
+    case 'import-spreadsheet':
+    case 'req-setup':
+      return null
     case 'dl-add-rule':
     case 'dl-make-rule':
       return lists.some(l => l.rules.length > 0)
@@ -119,8 +123,6 @@ export function pathStepDone(
       return isOn(features, 'timeTracking')
     case 'note-measures':
       return isOn(features, 'measures')
-    case 'req-setup':
-      return isOn(features, 'requirements') && totalLists > 0
     case 'report-totals':
       return totalLists > 0 && (isOn(features, 'timeTracking') || isOn(features, 'mileage') || isOn(features, 'measures'))
     case 'set-words':

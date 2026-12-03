@@ -23,6 +23,22 @@ describe('pathProgress', () => {
     }
   })
 
+  it('marks no step done that was not: a date column is not a dropdown, sample records are not added ones, Requirements on is not a requirement', () => {
+    const setup: SetupSummary = {
+      ...EMPTY_SETUP,
+      lists: [{
+        name: 'Members', kind: null, one: 'member', many: 'members', description: null,
+        columns: ['Name', 'Due date'], dates: ['Due date'], choices: [], records: 4, ownRecords: 0,
+        stage: null, rules: [], forms: [],
+      }],
+    }
+    expect(pathStepDone('col-add', setup, 0, 1)).toBe(true)
+    expect(pathStepDone('col-dropdown', setup, 0, 1)).toBe(false)
+    expect(pathStepDone('rec-add', setup, 0, 1)).toBe(false)
+    expect(pathStepDone('req-setup', setup, 0, 1, { features: { requirements: true } })).toBeNull()
+    expect(pathStepDone('rec-add', { ...setup, lists: [{ ...setup.lists[0]!, ownRecords: 1 }] }, 0, 1)).toBe(true)
+  })
+
   it('tracks progressive completion as lists, columns, records, links, forms, workedOut, and reports are built', () => {
     const setup: SetupSummary = {
       lists: [
@@ -35,6 +51,7 @@ describe('pathProgress', () => {
           columns: ['Name', 'Paid through', 'Status', 'Total paid', 'Balance'],
           dates: ['Paid through'],
           links: ['Customers'],
+          choices: ['Status'],
           records: 3,
           workedOut: [
             { column: 'Total paid', kind: 'summary', how: 'Sum of Payments.Amount' },
@@ -54,7 +71,8 @@ describe('pathProgress', () => {
     expect(pathStepDone('col-date', setup, 3, 1)).toBe(true)
     expect(pathStepDone('col-summary', setup, 3, 1)).toBe(true)
     expect(pathStepDone('col-calculated', setup, 3, 1)).toBe(true)
-    expect(pathStepDone('import-spreadsheet', setup, 3, 1)).toBe(true)
+    // Nothing in a setup says a spreadsheet was brought in
+    expect(pathStepDone('import-spreadsheet', setup, 3, 1)).toBeNull()
     expect(pathStepDone('dl-add-rule', setup, 3, 1)).toBe(true)
     expect(pathStepDone('link-setup', setup, 3, 1)).toBe(true)
     expect(pathStepDone('stage-setup', setup, 3, 1)).toBe(true)
