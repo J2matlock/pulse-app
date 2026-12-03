@@ -3,7 +3,7 @@
  * App info, clipboard, file dialogs, factory reset, update checks, integrity, relaunch.
  */
 
-import { app, BrowserWindow, shell, dialog, clipboard, net } from 'electron'
+import { app, BrowserWindow, shell, dialog, clipboard, net, session } from 'electron'
 import { existsSync, unlinkSync, readdirSync, rmSync } from 'fs'
 import { join, dirname, basename } from 'path'
 import Store from 'electron-store'
@@ -11,8 +11,12 @@ import { privateStoreOptions } from '../private-files'
 import { IPC } from '../../shared/ipc-channels'
 import { PRODUCT_NAME } from '../../shared/constants'
 import { logger } from '../logger'
-import { secureWrap, logNonFatal, ok, fail, rememberUserChosenPaths, assertSafePath } from './ipc-utils'
-import { wasSavedByPulse } from '../saved-files'
+import { secureWrap, logNonFatal, ok, fail, rememberUserChosenPaths, assertSafePath, clearUserChosenPaths } from './ipc-utils'
+import { wasSavedByPulse, clearSavedFiles } from '../saved-files'
+import { setTrayMode } from '../tray'
+import { resetSentAppointments } from '../reminders'
+import { applyLoginItem } from '../login-item'
+import { clearPendingImport } from '../file-association'
 import { resolveDatabasePath, closeDatabase, getDb, getPortableDataDir, getMigrationFailure, clearMigrationFailureFlag } from '../database'
 import { verifyAndUnlock, lockApp } from '../auth'
 import { stopScheduledBackup } from '../index'
@@ -212,9 +216,19 @@ export function registerAppHandlers(): void {
       if (msg === 'Incorrect password') return fail("That password didn't work. Nothing was erased.")
       return fail("Pulse couldn't check your password, so nothing was erased.")
     }
+    // Background mode off first: its close hook would keep counts and appointment
+    // times from the erased data for the tray and its reminders
+    try { setTrayMode(false) } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET leave background mode', err) }
+    stopScheduledBackup()
     // Zero the in-memory DB key immediately, then close the DB connection
     lockApp()
     closeDatabase()
+    // Nothing from the erased data stays in memory: reminder times, files and
+    // folders chosen or saved this session, a template file waiting to open
+    resetSentAppointments()
+    clearSavedFiles()
+    clearUserChosenPaths()
+    clearPendingImport()
     const dbPath = resolveDatabasePath()
     if (existsSync(dbPath)) unlinkSync(dbPath)
     // Remove WAL/SHM files that can contain unencrypted page data
@@ -248,6 +262,11 @@ export function registerAppHandlers(): void {
     try { rmSync(join(dataDir, 'backups'), { recursive: true, force: true }) } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET delete local backups', err) }
     // Documents Pulse 1.x kept as plain, unencrypted copies (security sweep M2)
     try { rmSync(legacyFilesDir(dataDir), { recursive: true, force: true }) } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET delete old documents', err) }
+    // The system's start-at-login entry follows the cleared preferences now, not at the next launch
+    applyLoginItem()
+    // The window's own storage (outside the data folder on Windows): the cached
+    // workspace words and measure names, and other small window preferences
+    try { await session.defaultSession.clearStorageData({ storages: ['localstorage'] }) } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET clear window storage', err) }
     return ok(true)
   })
 

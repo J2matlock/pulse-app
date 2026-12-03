@@ -5,6 +5,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vite
 import { createTestDb, cleanupTestDb, type TestDb } from './helpers'
 import { IPC } from '../src/shared/ipc-channels'
 import { TERMS_URL, PRIVACY_URL } from '../src/shared/constants'
+import type { LockedSnapshot } from '../src/main/reminders'
 
 // ── Handler capture ──────────────────────────────────────────────────────────
 const handlers = new Map<string, (...args: unknown[]) => unknown>()
@@ -19,6 +20,7 @@ const mockReloadIgnoringCache = vi.fn()
 const mockAppRelaunch = vi.fn()
 const mockAppExit = vi.fn()
 const mockGetVersion = vi.fn(() => '1.2.3')
+const mockClearStorage = vi.fn(async (_o: unknown) => {})
 
 /** Runs `fn` as if on another operating system and processor, then puts both back */
 async function onPlatform<T>(platform: NodeJS.Platform, arch: string, fn: () => Promise<T>): Promise<T> {
@@ -76,7 +78,7 @@ vi.mock('electron', () => ({
   },
   protocol: { registerSchemesAsPrivileged: () => {}, handle: () => {} },
   net: { fetch: async () => new Response() },
-  session: { defaultSession: { webRequest: { onHeadersReceived: () => {} } } },
+  session: { defaultSession: { webRequest: { onHeadersReceived: () => {} }, clearStorageData: (o: unknown) => mockClearStorage(o) } },
   safeStorage: { isEncryptionAvailable: () => false, encryptString: (s: string) => Buffer.from(s), decryptString: (b: Buffer) => b.toString() },
 }))
 
@@ -442,6 +444,26 @@ describe('APP_FACTORY_RESET', () => {
     expect(fs.existsSync(`${dir}/pulse-files`)).toBe(false)
     expect(fs.existsSync(`${dir}/unrelated.txt`)).toBe(true)
     fs.rmSync(`${dir}/unrelated.txt`)
+  })
+
+  it('in background mode, leaves nothing from the erased data for the tray and its reminders', async () => {
+    const { setTrayMode, isTrayMode } = await import('../src/main/tray')
+    const { setLockedSnapshot, lockedSnapshot } = await import('../src/main/reminders')
+    const { rememberSavedFile, wasSavedByPulse } = await import('../src/main/saved-files')
+    setTrayMode(true)
+    // Counts and an appointment time captured at an earlier lock
+    setLockedSnapshot({ date: '2026-11-30', counts: { dueToday: 3, overdue: 1, appointments: 1 } } as unknown as LockedSnapshot)
+    rememberSavedFile('/tmp/pulse-test-app/Jane Doe.pdf')
+    mockClearStorage.mockClear()
+
+    const r = await invoke(IPC.APP_FACTORY_RESET, 'correct-password') as any
+    expect(r.ok).toBe(true)
+    expect(isTrayMode()).toBe(false)
+    expect(lockedSnapshot()).toBeNull()
+    expect(wasSavedByPulse('/tmp/pulse-test-app/Jane Doe.pdf')).toBe(false)
+    expect(mockClearStorage).toHaveBeenCalledWith({ storages: ['localstorage'] })
+    // Background mode is left before the database closes, so its close hook keeps nothing
+    expect(lifecycle.calls.indexOf('stopScheduledBackup')).toBeLessThan(lifecycle.calls.lastIndexOf('closeDatabase'))
   })
 })
 

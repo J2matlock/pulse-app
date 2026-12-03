@@ -316,7 +316,7 @@ export function reminderTick(now = new Date()): string[] {
   return out
 }
 
-/** For tests: forget which appointment reminders were shown */
+/** Forget which appointment reminders were shown and the counts kept at lock (tests, "Erase everything") */
 export function resetSentAppointments(): void { sentAppts.clear(); locked = null }
 
 /** A sample notification so people can check their system shows them. */
