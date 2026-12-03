@@ -112,6 +112,7 @@ import {
   runScheduledBackupNow,
   restoreDone,
   whileRestoring,
+  describeBackupError,
   type DatabaseBridge,
 } from '../src/main/backup'
 
@@ -1006,6 +1007,45 @@ describe('backup files are owner-only (security sweep L4)', () => {
     mkdirSync(out, { recursive: true })
     const { destPath } = await runManualBackup(join(out, 'my-backup'))
     expect(statSync(destPath).mode & 0o777).toBe(0o600)
+  })
+})
+
+describe('a full data drive, and how much room backups take', () => {
+  const DATA_DRIVE = /drive that holds your Pulse data is full/
+
+  it('a full disk during the snapshot names the data drive, not the backup folder', async () => {
+    const full = Object.assign(new Error('database or disk is full'), { code: 'SQLITE_FULL' })
+    setDatabaseBridge({
+      closeDatabase: () => {},
+      getDb: () => ({ pragma: (sql: string) => t.db.pragma(sql), exec: (sql: string) => t.db.exec(sql), prepare: () => ({ run: () => { throw full } }) }) as unknown as DatabaseBridge,
+    })
+    const err = await runManualBackup(join(t.tmpDir, 'usb', 'my-backup')).catch((e: unknown) => e)
+    expect(describeBackupError(err)).toMatch(DATA_DRIVE)
+    expect(describeBackupError(err)).not.toMatch(/choose a different folder/)
+    expect(describeBackupError({ code: 'SQLITE_FULL' })).toMatch(DATA_DRIVE)
+    // A full USB stick is still the backup drive
+    expect(describeBackupError({ code: 'ENOSPC' })).toMatch(/backup drive is full/)
+  })
+
+  it('an auto-backup that fills the disk records the data drive as the reason', async () => {
+    setDatabaseBridge({
+      closeDatabase: () => {},
+      getDb: () => ({
+        pragma: (sql: string) => { if (sql.includes('wal_checkpoint')) throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' }); return t.db.pragma(sql) },
+        exec: (sql: string) => t.db.exec(sql),
+      }),
+    })
+    await expect(runAutoBackup()).rejects.toBeTruthy()
+    expect(getBackupInfo().lastAutoBackupError).toMatch(DATA_DRIVE)
+  })
+
+  it('getBackupInfo adds up everything in Pulse\'s backups folder', () => {
+    writeFileSync(join(backupDir, 'pulse-auto-20260301-080000.db'), Buffer.alloc(3000))
+    writeFileSync(join(backupDir, 'pulse-pre-restore-20260301-090000.db'), Buffer.alloc(2000))
+    writeFileSync(join(backupDir, 'pulse-scheduled-20260301-100000.pulse-backup'), Buffer.alloc(1000))
+    const info = getBackupInfo()
+    expect(info.backupFolderBytes).toBe(6000)
+    expect(info.backupDriveFreeBytes).toBeGreaterThan(0)
   })
 })
 

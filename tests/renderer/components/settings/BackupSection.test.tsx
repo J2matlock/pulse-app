@@ -18,10 +18,11 @@ let scheduled: { enabled: boolean; intervalHours: number; destinationDir: string
 let settings: Record<string, string> = {}
 let lastOffsiteISO: string | null = null
 let verify: { valid: boolean; otherPulse?: boolean } = { valid: true }
+let folder: { backupFolderBytes?: number; backupDriveFreeBytes?: number | null } = {}
 
 function respond(channel: string, ...args: unknown[]) {
   switch (channel) {
-    case 'backup:get-info': return { ok: true, data: { dbSize: 1000, totalClients: 3, dbPath: '/data/pulse.db', lastAutoBackup: null, autoBackupCount: 0 } }
+    case 'backup:get-info': return { ok: true, data: { dbSize: 1000, totalClients: 3, dbPath: '/data/pulse.db', lastAutoBackup: null, autoBackupCount: 0, ...folder } }
     case 'backup:auto-list': return { ok: true, data: [] }
     case 'backup:scheduled-get-config': return { ok: true, data: scheduled }
     case 'backup:scheduled-set-config': return { ok: true, data: true }
@@ -45,6 +46,7 @@ describe('BackupSection', () => {
     settings = {}
     lastOffsiteISO = null
     verify = { valid: true }
+    folder = {}
     mockInvoke.mockReset()
     mockInvoke.mockImplementation((channel: string, ...args: unknown[]) => Promise.resolve(respond(channel, ...args)))
     toastFns.success.mockReset(); toastFns.error.mockReset()
@@ -106,6 +108,12 @@ describe('BackupSection', () => {
     render(<BackupSection saveSetting={vi.fn()} />)
     expect(await screen.findByText(/Scheduled backup hasn't worked since/)).toBeTruthy()
     expect(screen.getByText('The backup folder can\'t be found.')).toBeTruthy()
+  })
+
+  it('says how much room Pulse\'s own backups take and what is free on that drive', async () => {
+    folder = { backupFolderBytes: 23.5 * 1024 ** 3, backupDriveFreeBytes: 4 * 1024 ** 3 }
+    render(<BackupSection saveSetting={vi.fn()} />)
+    expect(await screen.findByText(/Pulse's own backups on this computer use 23\.5 GB, and 4\.0 GB is free on that drive\./)).toBeTruthy()
   })
 
   it('shows the last backup saved to another place', async () => {

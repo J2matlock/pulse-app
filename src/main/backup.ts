@@ -10,7 +10,7 @@
  * stay as raw .db copies for speed.
  */
 
-import { copyFileSync, mkdirSync, readdirSync, unlinkSync, existsSync, statSync, lstatSync, rmSync, chmodSync, renameSync, openSync, closeSync, fsyncSync, createReadStream, createWriteStream } from 'fs'
+import { copyFileSync, mkdirSync, readdirSync, unlinkSync, existsSync, statSync, statfsSync, lstatSync, rmSync, chmodSync, renameSync, openSync, closeSync, fsyncSync, createReadStream, createWriteStream } from 'fs'
 import { join, dirname, basename, resolve, sep } from 'path'
 import { createHash } from 'crypto'
 import { pipeline } from 'stream/promises'
@@ -298,6 +298,17 @@ function streamHash(filePath: string): Promise<string> {
 }
 
 /**
+ * A full disk while writing into Pulse's own backup folder, which sits next to
+ * the data: the drive that holds the data is full, whatever folder the backup
+ * was meant for, so "choose a different folder" can't help.
+ */
+function dataDriveFull(err: unknown): unknown {
+  const code = (err as { code?: string } | null)?.code
+  if (code === 'ENOSPC' || code === 'SQLITE_FULL') return Object.assign(new Error("The drive that holds Pulse's data is full"), { code: 'PULSE_DATA_DRIVE_FULL', cause: err })
+  return err
+}
+
+/**
  * Create an atomic point-in-time snapshot of the database.
  * Returns the path to the temp snapshot file, which the caller must clean up.
  *
@@ -390,7 +401,8 @@ async function createPulseBackup(dbPath: string, destPath: string, backupType: s
   // leaves a full copy of the data in a USB or network folder (P-006)
   const snapshotDir = getBackupDir()
   mkdirSync(snapshotDir, { recursive: true, mode: 0o700 })
-  const tmpDbPath = createAtomicDbSnapshot(dbPath, snapshotDir)
+  let tmpDbPath: string
+  try { tmpDbPath = createAtomicDbSnapshot(dbPath, snapshotDir) } catch (err) { throw dataDriveFull(err) }
 
   try {
     const snapshotBytes = statSync(tmpDbPath).size
@@ -551,7 +563,9 @@ export async function runAutoBackup(): Promise<void> {
       try { chmodSync(destPath, 0o600) } catch (err) { logNonFatal('backup', 'chmod auto-backup file', err) }
     }
     recordAutoBackupSuccess()
-  } catch (err) {
+  } catch (caught) {
+    // Auto-backups are written next to the data, so a full disk is the data's drive
+    const err = dataDriveFull(caught)
     // Clean up partial file
     try { if (existsSync(destPath)) unlinkSync(destPath) } catch (err2) { logNonFatal('backup', 'cleanup partial auto-backup file', err2) }
     // Settings shows this word for word, so it's the plain-language reason, not ENOSPC and a path
@@ -1127,6 +1141,7 @@ export function describeBackupError(err: unknown): string {
   const code = (err as { code?: string } | null)?.code
   if (code === 'ENOENT' || code === 'ENOTDIR') return 'The backup folder can\'t be found. If it\'s on a USB drive or network folder, check that it\'s connected.'
   if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') return 'Pulse isn\'t allowed to save in the backup folder. Choose a different folder.'
+  if (code === 'PULSE_DATA_DRIVE_FULL' || code === 'SQLITE_FULL') return "The drive that holds your Pulse data is full, so the backup couldn't be made. Free up space on that drive, then try again. Settings → Backup shows how much room Pulse's own backups use."
   if (code === 'ENOSPC') return 'The backup drive is full. Free up space or choose a different folder.'
   if (code === 'PULSE_TOO_BIG' && err instanceof Error) return err.message
   if (err instanceof Error && err.message === 'Database file not found') return 'Pulse couldn\'t find your data file to back up.'
@@ -1421,6 +1436,10 @@ export async function restoreFromPulseBackup(backupZipPath: string): Promise<str
 
 export interface BackupInfo {
   layer1: { count: number; newest: string | null; oldest: string | null; dir: string }
+  /** Everything in Pulse's own backups folder (auto, scheduled there, before-restore, before-update), in bytes */
+  backupFolderBytes: number
+  /** Free space on the drive that holds that folder, in bytes; null when it can't be read */
+  backupDriveFreeBytes: number | null
   lastAutoBackup: string | null
   lastAutoBackupFailed: boolean
   lastAutoBackupError: string | null
@@ -1539,9 +1558,23 @@ function getAutoBackupStatus(): { failed: boolean; error: string | null } {
   }
 }
 
+/** How much room Pulse's own backups take, and what is left on their drive: every copy is a whole database, files included */
+export function backupFolderUsage(dir = getBackupDir()): { bytes: number; freeBytes: number | null } {
+  let bytes = 0
+  try {
+    for (const name of readdirSync(dir)) {
+      try { const st = lstatSync(join(dir, name)); if (st.isFile()) bytes += st.size } catch { /* gone meanwhile */ }
+    }
+  } catch { /* no folder yet */ }
+  let freeBytes: number | null = null
+  try { const fsInfo = statfsSync(dir); freeBytes = fsInfo.bavail * fsInfo.bsize } catch { freeBytes = null }
+  return { bytes, freeBytes }
+}
+
 export function getBackupInfo(): BackupInfo {
   const autoBackups = listAutoBackups()
   const status = getAutoBackupStatus()
+  const usage = backupFolderUsage()
   return {
     layer1: {
       count: autoBackups.length,
@@ -1549,6 +1582,8 @@ export function getBackupInfo(): BackupInfo {
       oldest: autoBackups[autoBackups.length - 1] || null,
       dir: getBackupDir()
     },
+    backupFolderBytes: usage.bytes,
+    backupDriveFreeBytes: usage.freeBytes,
     lastAutoBackup: autoBackups[0] || null,
     lastAutoBackupFailed: status.failed,
     lastAutoBackupError: status.error

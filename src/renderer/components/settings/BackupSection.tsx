@@ -63,7 +63,8 @@ function isInside(dir: string, parent: string): boolean {
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`
+  return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`
 }
 
 interface BackupSectionProps {
@@ -75,7 +76,7 @@ interface BackupSectionProps {
 export function BackupSection({ saveSetting, onGoToSection }: BackupSectionProps): React.ReactElement {
   const { t } = useVocab(null)
   const [showMove, setShowMove] = useState(false)
-  const [backupInfo, setBackupInfo] = useState<{ lastAuto: string | null; autoCount: number; lastAutoBackupFailed?: boolean; lastAutoBackupError?: string | null; dbSize?: number } | null>(null)
+  const [backupInfo, setBackupInfo] = useState<{ lastAuto: string | null; autoCount: number; lastAutoBackupFailed?: boolean; lastAutoBackupError?: string | null; dbSize?: number; folderBytes?: number; driveFreeBytes?: number | null } | null>(null)
   const [autoBackups, setAutoBackups] = useState<AutoBackupEntry[]>([])
   const [scheduledConfig, setScheduledConfig] = useState<ScheduledConfig>({
     enabled: false, intervalHours: 24, destinationDir: '', lastRunISO: null
@@ -108,9 +109,10 @@ export function BackupSection({ saveSetting, onGoToSection }: BackupSectionProps
         dbSize: number; totalClients: number; dbPath: string
         lastAutoBackup: string | null; autoBackupCount: number
         lastAutoBackupFailed?: boolean; lastAutoBackupError?: string | null
+        backupFolderBytes?: number; backupDriveFreeBytes?: number | null
       }>(IPC.BACKUP_GET_INFO)
       if (res.ok) {
-        setBackupInfo({ lastAuto: res.data.lastAutoBackup, autoCount: res.data.autoBackupCount, lastAutoBackupFailed: res.data.lastAutoBackupFailed, lastAutoBackupError: res.data.lastAutoBackupError, dbSize: res.data.dbSize })
+        setBackupInfo({ lastAuto: res.data.lastAutoBackup, autoCount: res.data.autoBackupCount, lastAutoBackupFailed: res.data.lastAutoBackupFailed, lastAutoBackupError: res.data.lastAutoBackupError, dbSize: res.data.dbSize, folderBytes: res.data.backupFolderBytes, driveFreeBytes: res.data.backupDriveFreeBytes })
         setDataDir(res.data.dbPath ? res.data.dbPath.replace(/[\\/][^\\/]+$/, '') : null)
       }
       const listRes = await safeInvoke<AutoBackupEntry[]>(IPC.BACKUP_AUTO_LIST)
@@ -325,6 +327,14 @@ export function BackupSection({ saveSetting, onGoToSection }: BackupSectionProps
       {(backupInfo?.dbSize ?? 0) > LARGE_BACKUP_BYTES && (
         <p className="rounded-lg border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-amber-900/30 px-4 py-3 text-base text-amber-900 dark:text-amber-100">
           Your data is {formatBytes(backupInfo!.dbSize!)}, so each backup needs that much room and takes longer. Removing files you no longer need (Settings → Data) makes backups smaller.
+        </p>
+      )}
+
+      {/* Every copy is a whole database, files included, so say how much room they take */}
+      {(backupInfo?.folderBytes ?? 0) > 0 && (
+        <p className="max-w-prose text-base text-slate-600 dark:text-slate-300">
+          Pulse's own backups on this computer use {formatBytes(backupInfo!.folderBytes!)}
+          {backupInfo!.driveFreeBytes != null ? `, and ${formatBytes(backupInfo!.driveFreeBytes)} is free on that drive.` : '.'}
         </p>
       )}
 
