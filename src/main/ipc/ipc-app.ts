@@ -290,8 +290,8 @@ export function registerAppHandlers(): void {
     // the automatic check stays silent, as before
     const unknown = () => ok(manual ? { available: false, unreachable: true } : { available: false })
     try {
-      // Prefer Chromium/BoringSSL net.fetch when Electron is running: TLS 1.3, with hybrid
-      // post-quantum X25519MLKEM768 when the server offers it; fall back to Node fetch in unit tests.
+      // Prefer Chromium's net.fetch when Electron is running (its default TLS offers hybrid
+      // post-quantum key exchange when the server supports it); Node fetch in unit tests.
       const useChromiumFetch = typeof app.isReady === 'function' && app.isReady() === true && typeof net?.fetch === 'function'
       const res = useChromiumFetch
         ? await net.fetch(UPDATE_CHECK_URL, { signal: AbortSignal.timeout(8000), bypassCustomProtocolHandlers: true })

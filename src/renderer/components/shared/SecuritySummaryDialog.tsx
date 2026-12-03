@@ -51,7 +51,7 @@ How it's protected
 
 What it connects to (HTTPS only, no unencrypted {record} data)
 - An optional update check when Pulse opens (reads a version number; can be turned off). Nothing else goes online unless the user connects Google Drive backup.
-- Optional direct Google Drive backup (off by default; an advanced option in Settings > Backup that needs the organization's own Google OAuth app): once connected, Pulse uploads AES-256 encrypted .pulse-backup files to that Google Drive about once a day while it is unlocked. Sign-in happens in the web browser, with a short-lived listener on this computer only (127.0.0.1). Google cannot read the files without the password or recovery key.
+- Optional direct Google Drive backup (off by default; an advanced option in Settings > Backup that needs the organization's own Google OAuth app): once connected, Pulse uploads AES-256 encrypted .pulse-backup files to that Google Drive about once a day while it is unlocked. Sign-in happens in the web browser, with a short-lived listener on this computer only (127.0.0.1). Google cannot read the files without the password or recovery key; each copy carries the key locked by both, so it is only as safe as the password. Turning it off or erasing Pulse cancels Pulse's access, but copies already in Google Drive stay until they are deleted there.
 - Connections use Chromium's TLS 1.3, with hybrid post-quantum key exchange (X25519MLKEM768) when the server supports it.
 - Pulse is free and open source under the GNU GPL v3 (GPL-3.0-only), so your IT team can read every line of what it does: github.com/J2matlock/pulse-app
 ${WINDOWS_BUILD_SIGNED

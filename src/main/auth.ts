@@ -959,8 +959,8 @@ export async function adoptRestoredDbKey(dbKey: Buffer, env: KeyEnvelope, newPas
 // ── Key derivation & wrapping helpers ─────────────────────────────────────────
 //
 // New credentials & backups (v4.0+) use memory-hard scrypt (`s1:` prefix,
-// N=65536, r=8, p=1 => 64 MiB working memory) to resist GPU/ASIC/Grover offline
-// brute-force attacks against human passwords. Legacy v1–v3 credentials & backups
+// N=65536, r=8, p=1 => 64 MiB working memory) to make GPU/ASIC offline
+// guessing of human passwords costlier. Legacy v1–v3 credentials & backups
 // (bare `iv:authTag:ciphertext` without prefix) unwrap via PBKDF2-HMAC-SHA256
 // (600,000 iterations) so every existing vault, recovery key, and .pulse-backup
 // continues opening seamlessly.
