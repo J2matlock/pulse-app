@@ -60,8 +60,21 @@ export function portableReports(db: Database, keyOf: Map<number, string>, fileCo
     if (lnk) return linked(gridId, Number(lnk[1]), Number(lnk[2]))
     return v
   }
-  const withField = (gridId: number, o: unknown): unknown =>
-    o && typeof o === 'object' && !Array.isArray(o) && 'field' in o ? { ...o, field: field(gridId, (o as { field: unknown }).field) } : o
+  /**
+   * Every column reference in a report's settings, wherever it sits: a `field`
+   * at any depth (filters, "…and any of these", groupings, values, date range,
+   * sort, and any group added later) and the shown `columns`. Filter values
+   * are what's typed, never a reference, so they're left alone.
+   */
+  const withNames = (gridId: number, v: unknown, depth = 0): unknown => {
+    if (depth > 12 || !v || typeof v !== 'object') return v
+    if (Array.isArray(v)) return v.map(x => withNames(gridId, x, depth + 1))
+    return Object.fromEntries(Object.entries(v).map(([k, x]) =>
+      k === 'field' ? [k, field(gridId, x)]
+        : k === 'columns' && Array.isArray(x) ? [k, x.map(c => field(gridId, c))]
+          : k === 'value' || k === 'lists' ? [k, x]
+            : [k, withNames(gridId, x, depth + 1)]))
+  }
 
   const pinned = pinnedIds(db)
   const out: Array<PortableReport & { order: number }> = []
@@ -78,13 +91,7 @@ export function portableReports(db: Database, keyOf: Map<number, string>, fileCo
     } catch { continue }
     try {
       const g = r.grid_id
-      const arr = (k: string, f: (x: unknown) => unknown) => { if (Array.isArray(cfg[k])) cfg[k] = (cfg[k] as unknown[]).map(f) }
-      arr('filters', x => withField(g, x))
-      arr('groupBy', x => withField(g, x))
-      arr('values', x => withField(g, x))
-      arr('columns', x => field(g, x))
-      if (cfg.dateRange) cfg.dateRange = withField(g, cfg.dateRange)
-      if (cfg.sort) cfg.sort = withField(g, cfg.sort)
+      cfg = withNames(g, cfg) as Record<string, unknown>
       // The other lists of a deadlines report, by key; ones not in the file are left out
       if (Array.isArray(cfg.lists)) {
         const keys = cfg.lists.flatMap(id => typeof id === 'number' && keyOf.has(id) && id !== g ? [keyOf.get(id)!] : [])

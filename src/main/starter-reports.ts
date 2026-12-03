@@ -102,16 +102,31 @@ function resolveLinked(v: string, cols: Col[], gridId: number): string {
  */
 export function resolveColumns(config: unknown, cols: Col[], gridId: number, gridIds: Record<string, number> = {}): unknown {
   const byName = new Map(cols.map(c => [c.name.toLowerCase(), c.id]))
-  const walk = (v: unknown, depth = 0): unknown => {
-    if (depth > 12) throw new ReportError('Its settings are nested too deeply.')
-    if (typeof v === 'string' && v.startsWith('col:') && !/^col:\d+$/.test(v)) {
+  // Always a name: a number here is a column of the computer the file was saved on
+  // (or a column named "2024"), never one of this workspace's ids, so it is looked up
+  // by name and refused when there's no such column rather than kept as a guess.
+  const ref = (v: unknown): unknown => {
+    if (typeof v === 'string' && v.startsWith('col:')) {
       const id = byName.get(v.slice(4).toLowerCase())
       if (id === undefined) throw new ReportError(`It names a column "${v.slice(4)}" that isn't in the ${word('list', {}, gridId)}.`)
       return `col:${id}`
     }
-    if (typeof v === 'string' && v.startsWith('lnk:') && !/^lnk:\d+:\d+$/.test(v)) return resolveLinked(v, cols, gridId)
+    if (typeof v === 'string' && v.startsWith('lnk:')) return resolveLinked(v, cols, gridId)
+    return v
+  }
+  // Column references sit in a `field` (at any depth: filters, "…and any of these",
+  // groupings, values, date range, sort) and in the shown `columns`; what a filter
+  // compares against is typed text and is left alone.
+  const walk = (v: unknown, depth = 0): unknown => {
+    if (depth > 12) throw new ReportError('Its settings are nested too deeply.')
     if (Array.isArray(v)) return v.map(x => walk(x, depth + 1))
-    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, depth + 1)]))
+    if (v && typeof v === 'object') {
+      return Object.fromEntries(Object.entries(v).map(([k, x]) =>
+        k === 'field' ? [k, ref(x)]
+          : k === 'columns' && Array.isArray(x) ? [k, x.map(ref)]
+            : k === 'value' || k === 'lists' ? [k, x]
+              : [k, walk(x, depth + 1)]))
+    }
     return v
   }
   const out = walk(config)
