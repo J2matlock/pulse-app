@@ -135,6 +135,28 @@ describe('summary report', () => {
     expect(csv).not.toContain('No tasks completed in this period.')
   })
 
+  it('leaves out the task summary and the priorities when those features are switched off', async () => {
+    const db = testDb.db
+    db.prepare("INSERT INTO caseload_tasks (grid_id, title, is_completed, completed_at, position) VALUES (?, 'Finished this afternoon', 1, ?, 0)")
+      .run(grid.gridId, new Date().toISOString())
+    db.prepare('UPDATE grids SET acuity_enabled = 1 WHERE id = ?').run(grid.gridId)
+    const level = Number(db.prepare("INSERT INTO acuity_levels (grid_id, name, abbreviation, points, color, position) VALUES (?, 'High', 'H', 3, '#dc2626', 0)").run(grid.gridId).lastInsertRowid)
+    db.prepare('UPDATE rows SET acuity_level_id = ? WHERE grid_id = ?').run(level, grid.gridId)
+    const features = (map: Record<string, boolean>) => db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify(map))
+
+    features({ tasks: true, priority: true })
+    const on = await summaryCsv()
+    expect(on).toContain('Finished this afternoon')
+    expect(on).toMatch(/breakdown/)
+
+    features({ tasks: false, priority: false })
+    const off = await summaryCsv()
+    expect(off).not.toContain('Finished this afternoon')
+    expect(off).not.toContain('Task Summary')
+    expect(off).not.toMatch(/breakdown/)
+    expect(off).not.toContain('High')
+  })
+
   it('lists each time a repeating task was done, once each (bug sweep S2)', async () => {
     const id = testDb.db.prepare(`INSERT INTO caseload_tasks (grid_id, title, is_completed, due_date, recurrence_rule, position)
       VALUES (?, 'Weekly call', 0, ?, '{"type":"weekly","interval":1}', 0)`).run(grid.gridId, today).lastInsertRowid as number

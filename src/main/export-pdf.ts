@@ -25,6 +25,7 @@ import {
   batchGetClientNames,
   lineHeight,
   savedDateFormat,
+  exportParts,
 } from './export-shared'
 import { drawLetter } from './letter-pdf'
 import type { LetterTable } from '../shared/letterTable'
@@ -246,6 +247,8 @@ export function renderProfileToDoc(
   const nameColId = allColumns.find(c => c.is_name_column)?.id
   const shownRow = rows.filter(r => r.row_id === rowId)
   showDeadlinesAsText(gridId, allColumns, shownRow)
+  // Checklists and linked contacts print only while their features are on, as on the record page
+  const parts = exportParts()
   const valueOf = (colId: number): string | null => (shownRow[0]?.[`col_${colId}` as const] as string | null | undefined) ?? null
 
   const pageW = doc.internal.pageSize.width
@@ -384,7 +387,7 @@ export function renderProfileToDoc(
   }
 
   // ── Checklist ──
-  if (includeSections.checklist) {
+  if (includeSections.checklist && parts.checklists) {
     const items = (db.prepare(`
       SELECT * FROM checklist_items WHERE row_id = ? AND is_archived = 0 AND is_completed = 0
       ORDER BY position LIMIT 200
@@ -462,7 +465,7 @@ export function renderProfileToDoc(
   }
 
   // ── Linked Providers ──
-  try {
+  if (parts.contacts) try {
     const linkedProviders = db.prepare(`
       SELECT p.name, p.org_name, p.title, p.phone_main, p.email,
              p.availability_status, pc.name AS category_name

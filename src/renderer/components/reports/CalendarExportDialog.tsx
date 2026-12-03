@@ -20,6 +20,8 @@ export function CalendarExportDialog({ onClose }: { onClose: () => void }): Reac
   const anyPeople = kinds.length === 0 || kinds.some(Boolean)
   const anyOther = kinds.some(k => !k)
   const apptsOn = useFeature('appointments')
+  // Tasks go in only while the Tasks feature is on (export-ics.ts)
+  const titles = useFeature('tasks') ? 'task and event titles' : 'event titles'
   const [fullNames, setFullNames] = useState(false)
   const [working, setWorking] = useState(false)
 
@@ -55,11 +57,11 @@ export function CalendarExportDialog({ onClose }: { onClose: () => void }): Reac
           <input type="checkbox" className="mt-1 w-5 h-5" checked={fullNames} onChange={e => setFullNames(e.target.checked)} />
           {anyPeople ? (
             <span>
-              Use full {t('record')} names and include task and event titles
+              Use full {t('record')} names and include {titles}
               <span className="block text-sm text-slate-600 dark:text-slate-300">Only if your workplace allows {t('record')} names in your work calendar.</span>
             </span>
           ) : (
-            <span>Include task and event titles</span>
+            <span>Include {titles}</span>
           )}
         </label>
         <p className="text-sm text-slate-600 dark:text-slate-300">The calendar doesn't update by itself. Save a new file when things change; importing it again updates the same events{apptsOn ? ` and cancels ${t('appointment', { many: true })} you've cancelled or removed` : ''}.</p>

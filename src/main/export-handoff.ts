@@ -8,7 +8,7 @@
  */
 
 import { getDb } from './database'
-import { jsPDF, atomicWriteFileAsync, getClientName, lineHeight } from './export-shared'
+import { jsPDF, atomicWriteFileAsync, getClientName, lineHeight, exportParts } from './export-shared'
 import { renderProfileToDoc } from './export-pdf'
 import { loadAuditTrail, drawAuditClients, auditFootnote } from './export-audit'
 import { listAttachments, attachmentBytes } from './attachments'
@@ -135,16 +135,19 @@ export async function exportHandoffPacket(opts: HandoffOptions, destPath: string
   }
   y += 6
   doc.setFontSize(10)
-  const hasFiles = listAttachments(opts.rowId).length > 0
+  // The contents name only what the packet holds: switched-off features stay out (exportParts)
+  const parts = exportParts()
+  const hasFiles = parts.files && listAttachments(opts.rowId).length > 0
   const files = hasFiles ? `  3. the files on this ${term(v, 'record')}${opts.includePictures ? ' (pictures as pages)' : ''}` : ''
-  doc.text(doc.splitTextToSize(`Contents: 1. this cover page  2. the ${term(v, 'record')} profile (details, deadlines, checklist, ${term(v, 'activity', { many: true })}, ${term(v, 'contact', { many: true })})${files}  ${hasFiles ? 4 : 3}. the complete audit trail.`, width), marginL, y)
+  const profileParts = ['details', 'deadlines', ...(parts.checklists ? ['checklist'] : []), term(v, 'activity', { many: true }), ...(parts.contacts ? [term(v, 'contact', { many: true })] : [])]
+  doc.text(doc.splitTextToSize(`Contents: 1. this cover page  2. the ${term(v, 'record')} profile (${profileParts.join(', ')})${files}  ${hasFiles ? 4 : 3}. the complete audit trail.`, width), marginL, y)
 
   // ── Profile ──
   doc.addPage()
   renderProfileToDoc(doc, opts.rowId, opts.gridId, { deadlines: true, checklist: true, caseLog: true, scratchPad: opts.includeScratchPad === true, contactInfo: true, gridData: true })
 
   // ── Files ──
-  drawFiles(doc, opts.rowId, { includePictures: opts.includePictures })
+  if (hasFiles) drawFiles(doc, opts.rowId, { includePictures: opts.includePictures })
 
   // ── Audit trail ──
   doc.addPage()

@@ -38,6 +38,7 @@ import { SupervisorReportDialog, getPresetRange } from '../../../../src/renderer
 import type { Column } from '../../../../src/shared/types'
 import { setWords } from '../../vocabFixture'
 import { safeInvoke } from '../../../../src/renderer/utils/safeInvoke'
+import { useWorkspaceStore } from '../../../../src/renderer/stores/workspaceStore'
 
 function makeColumn(id: number, name: string): Column {
   return {
@@ -75,6 +76,15 @@ describe('SupervisorReportDialog', () => {
     expect(screen.getByLabelText(/Include activity log/).closest('details')).toBeNull()
     expect(screen.getByLabelText(/Include system activity/).closest('details')).toBe(more)
     expect(screen.getByLabelText(/Include task summary/).closest('details')).toBe(more)
+  })
+
+  it('does not offer the task summary with Tasks switched off', () => {
+    useWorkspaceStore.setState({ features: { tasks: false } })
+    try {
+      render(<SupervisorReportDialog gridId={1} columns={[makeColumn(1, 'Name')]} onClose={vi.fn()} />)
+      expect(screen.queryByLabelText(/Include task summary/)).toBeNull()
+      expect(screen.getByLabelText(/Include system activity/)).toBeTruthy()
+    } finally { useWorkspaceStore.setState({ features: {} }) }
   })
 
   it('renders format selection labels', () => {

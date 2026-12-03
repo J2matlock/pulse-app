@@ -11,6 +11,7 @@ import { useVocab } from '../../hooks/useVocab'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { friendlyError } from '../../utils/friendlyError'
 import { MoreSettings } from '../settings/MoreSettings'
+import { useFeature } from '../../hooks/useFeature'
 
 interface Props {
   gridId: number
@@ -78,6 +79,8 @@ export function SupervisorReportDialog({ gridId, columns, onClose }: Props): Rea
   const [includeActivityLog, setIncludeActivityLog] = useState(true)
   const [includeSystemActivity, setIncludeSystemActivity] = useState(true)
   const [includeTaskSummary, setIncludeTaskSummary] = useState(true)
+  // With Tasks switched off there are no tasks to summarize, so the choice isn't offered
+  const tasksOn = useFeature('tasks')
   const [format, setFormat] = useState<'pdf' | 'csv'>('pdf')
   const [exporting, setExporting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -162,7 +165,7 @@ export function SupervisorReportDialog({ gridId, columns, onClose }: Props): Rea
         columnIds: Array.from(selectedColumnIds),
         includeActivityLog,
         includeSystemActivity,
-        includeTaskSummary,
+        includeTaskSummary: includeTaskSummary && tasksOn,
         format,
         destPath: saveRes.data.filePath,
         workerName: workerName.trim() || undefined,
@@ -337,7 +340,7 @@ export function SupervisorReportDialog({ gridId, columns, onClose }: Props): Rea
             </div>
           </label>
           {/* Both on suits nearly every report (Q1c) */}
-          <MoreSettings changed={!includeSystemActivity || !includeTaskSummary} data-testid="report-more">
+          <MoreSettings changed={!includeSystemActivity || (tasksOn && !includeTaskSummary)} data-testid="report-more">
             <label
               className="flex items-center gap-3 cursor-pointer"
               style={{ minHeight: 44 }}
@@ -357,7 +360,7 @@ export function SupervisorReportDialog({ gridId, columns, onClose }: Props): Rea
                 </div>
               </div>
             </label>
-            <label
+            {tasksOn && <label
               className="flex items-center gap-3 cursor-pointer"
               style={{ minHeight: 44 }}
             >
@@ -375,7 +378,7 @@ export function SupervisorReportDialog({ gridId, columns, onClose }: Props): Rea
                   Tasks completed within the date range
                 </div>
               </div>
-            </label>
+            </label>}
           </MoreSettings>
         </div>
 

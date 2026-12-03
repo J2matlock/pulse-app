@@ -42,6 +42,13 @@ describe('calendar export', () => {
     expect(loadIcsItems().map(i => i.summary)).toEqual(['Jane Smith: follow-up', 'Jane Smith: Home Visit'])
   })
 
+  it('leaves tasks out with the Tasks feature switched off, full names or not', () => {
+    testDb.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify({ tasks: false }))
+    const summaries = loadIcsItems({ fullNames: true }).map(i => i.summary)
+    expect(summaries).toContain('Jane Smith: Home Visit')
+    expect(summaries.some(s => s.startsWith('Task:'))).toBe(false)
+  })
+
   it('includes full names and task titles when asked', () => {
     const summaries = loadIcsItems({ fullNames: true }).map(i => i.summary)
     expect(summaries).toContain('Jane Smith: Home Visit')

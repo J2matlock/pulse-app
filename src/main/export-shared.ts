@@ -12,7 +12,7 @@ import { gridWorkedOut } from './worked-out'
 import { linkColumnSpecs } from '../shared/links'
 import { fileCountColumnIds } from '../shared/attachments'
 import { logNonFatal } from './ipc/ipc-utils'
-import { word } from './vocab'
+import { featureOn, word } from './vocab'
 import { hasDisplayFormat } from './display-names'
 import { cellText, deadlineText, type DateFormat } from '../shared/cellText'
 import { ageInYears, localDateString } from '../shared/dates'
@@ -203,6 +203,31 @@ export interface SupervisorReportOptions {
 // ──────────────────────────────────────────────────────────────────────────────
 // Helpers
 // ──────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The optional parts that exports may print, from Settings → Words & features. A
+ * switched-off feature is hidden in the app (features.ts), so no PDF, packet,
+ * summary report or calendar file carries it either. Every exporter asks here.
+ */
+export interface ExportParts {
+  checklists: boolean
+  tasks: boolean
+  /** The linked contacts from the contacts page */
+  contacts: boolean
+  /** Files attached to records */
+  files: boolean
+  priority: boolean
+}
+
+export function exportParts(): ExportParts {
+  return {
+    checklists: featureOn('checklists'),
+    tasks: featureOn('tasks'),
+    contacts: featureOn('contactsDirectory'),
+    files: featureOn('attachments'),
+    priority: featureOn('priority'),
+  }
+}
 
 /** Rich text as plain text: one line per paragraph or list item (see htmlToText) */
 export const stripHtml = htmlToText

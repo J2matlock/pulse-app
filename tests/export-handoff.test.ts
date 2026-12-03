@@ -52,6 +52,34 @@ describe('handoff packet', () => {
     expect(yOf('Sam Lee,') - yOf('Notes for the next')).toBeGreaterThan(22.7 + 11 + (lines - 1) * 11)
   })
 
+  it('leaves out what is switched off: linked contacts, the checklist and the files, and the contents say so', async () => {
+    const { gridId, rowIds } = seedGrid(testDb.db, { rowCount: 1 })
+    const r = rowIds[0]!
+    const db = testDb.db
+    const providerId = Number(db.prepare("INSERT INTO providers (name) VALUES ('Dr Quinn')").run().lastInsertRowid)
+    db.prepare('INSERT INTO provider_client_links (provider_id, row_id, grid_id) VALUES (?, ?, ?)').run(providerId, r, gridId)
+    db.prepare("INSERT INTO checklist_items (row_id, title, position) VALUES (?, 'Call landlord', 0)").run(r)
+    addFile(r, 'lease.pdf', 'application/pdf', Buffer.from('%PDF-1.4'))
+    const features = (map: Record<string, boolean>) => db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify(map))
+
+    features({ contactsDirectory: true, checklists: true, attachments: true })
+    const on = join(testDb.tmpDir, 'on.pdf')
+    await exportHandoffPacket({ rowId: r, gridId }, on)
+    const withAll = readFileSync(on, 'latin1')
+    expect(withAll).toContain('(Dr Quinn)')
+    expect(withAll).toContain('(Call landlord)')
+    expect(withAll).toContain('(lease.pdf)')
+
+    features({ contactsDirectory: false, checklists: false, attachments: false })
+    const off = join(testDb.tmpDir, 'off.pdf')
+    await exportHandoffPacket({ rowId: r, gridId }, off)
+    const without = readFileSync(off, 'latin1')
+    expect(without).not.toContain('Dr Quinn')
+    expect(without).not.toContain('Call landlord')
+    expect(without).not.toContain('lease.pdf')
+    expect(without).not.toMatch(/profile \(details, deadlines, checklist/)
+  })
+
   it('lists the record’s files and can add pictures as pages', () => {
     const { rowIds } = seedGrid(testDb.db, { rowCount: 1 })
     const r = rowIds[0]!

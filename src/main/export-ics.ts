@@ -131,8 +131,9 @@ export function loadIcsItems(opts: IcsOptions = {}): IcsItem[] {
     // Stable UIDs, so importing a newer file updates events instead of duplicating them
     ...deadlines.map(d => ({ uid: `deadline-${d.row_id}-${d.column_id}@pulse`, date: d.due.slice(0, 10), summary: `${who(d.name, d.kind)}: ${d.what}` })),
     ...followUps.map(f => ({ uid: `followup-${f.id}@pulse`, date: f.due.slice(0, 10), summary: `${who(f.name, f.kind)}: follow-up` })),
-    // Task titles are free text that may name clients, so they're only included with full names on
-    ...(opts.fullNames ? tasks : []).map(t => ({ uid: `task-${t.id}@pulse`, date: t.due.slice(0, 10), summary: `Task: ${t.title}` })),
+    // Task titles are free text that may name clients, so they're only included with full names on,
+    // and never with the Tasks feature switched off
+    ...(opts.fullNames && featureOn('tasks') ? tasks : []).map(t => ({ uid: `task-${t.id}@pulse`, date: t.due.slice(0, 10), summary: `Task: ${t.title}` })),
   ]
   return items.sort((a, b) => a.date.localeCompare(b.date) || (a.start ?? '').localeCompare(b.start ?? ''))
 }

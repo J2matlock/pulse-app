@@ -24,6 +24,7 @@ import {
   showDeadlinesAsText,
   savedDateFormat,
   lineHeight,
+  exportParts,
 } from './export-shared'
 import type { SupervisorReportOptions } from './export-shared'
 import { parseDbTimestamp, shortDate } from '../shared/dates'
@@ -54,7 +55,10 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
   const confidentialBanner = v.record.one.toLowerCase() === HUMAN_SERVICES_VOCAB.record.one
     ? 'CONFIDENTIAL \u2014 PROTECTED HEALTH INFORMATION'
     : `CONFIDENTIAL \u2014 CONTAINS ${term(v, 'record').toUpperCase()} INFORMATION`
-  const { gridId, dateRange, columnIds, includeActivityLog, includeSystemActivity, includeTaskSummary, format, destPath, workerName, workerTitle, workerOrg } = options
+  const { gridId, dateRange, columnIds, includeActivityLog, includeSystemActivity, format, destPath, workerName, workerTitle, workerOrg } = options
+  // Switched-off features stay out of the report, whatever the dialog sent (exportParts)
+  const parts = exportParts()
+  const includeTaskSummary = options.includeTaskSummary && parts.tasks
   const db = getDb()
   const grid = db.prepare('SELECT * FROM grids WHERE id = ?').get(gridId) as Grid & { acuity_enabled?: number }
   // The roster shows what the table shows: deadlines as "Due …", Age and Days-until worked out,
@@ -132,7 +136,7 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
   interface AcuityRow { name: string; points: number; color: string; cnt: number }
   let acuityBreakdown: AcuityRow[] = []
   let acuityTotal = 0
-  const acuityEnabled = !!grid.acuity_enabled
+  const acuityEnabled = !!grid.acuity_enabled && parts.priority
   if (acuityEnabled) {
     acuityBreakdown = db.prepare(`
       SELECT al.name, al.points, al.color, COUNT(r.id) as cnt
