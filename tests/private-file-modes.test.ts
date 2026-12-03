@@ -5,7 +5,7 @@
  * backup and database stores over the real electron-store; only Electron is faked.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
-import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync, existsSync } from 'fs'
+import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync, existsSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -48,6 +48,11 @@ describe.runIf(posix)('Files Pulse keeps outside the database are owner-only', (
   it('the credential file stays 0600 through setup, unlock and a password change, and the data folder is 0700', async () => {
     const auth = await import('../src/main/auth')
     const secure = join(dir, 'pulse-secure.json')
+    // The credential store opens on first use (the launch's "is a password set?"): the folder is
+    // owner-only from then, before any credential is written to it
+    expect(auth.isPasswordSetup()).toBe(false)
+    expect(mode(dir)).toBe(0o700)
+    expect(existsSync(secure) && JSON.stringify(JSON.parse(readFileSync(secure, 'utf8'))).includes('password_hash')).toBe(false)
     await auth.setupPassword('first-password-123', '', join(dir, 'pulse.db'))
     expect(mode(dir)).toBe(0o700)
     expect(mode(secure)).toBe(0o600)
