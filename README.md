@@ -17,6 +17,55 @@ Pulse started as a caseload tracker built by a care coordinator with 12+ years i
 - **Four built-in themes:** Light, Dark, System, and a sleek, luminous **Bliss** theme—all with 15px+ readable text, 44px click targets, keyboard navigation, and high-contrast support.
 - **Private & offline by design:** no accounts, no cloud lock-in, and no telemetry. Your database is encrypted at rest with quantum-resistant SQLCipher (`AES-256`) and memory-hard `scrypt`-wrapped keys (`AES-256-GCM`), auto-locks on inactivity or sleep, and supports automatic local backups plus optional encrypted off-site backups over hybrid post-quantum TLS 1.3 (`X25519MLKEM768`). The only automatic network call is an optional read-only update check (which can be turned off in Settings → About).
 
+## Full Capability Overview
+
+Every capability below is unlocked in the free app and can be mixed, matched, or switched off per workspace (see the interactive overview at [baringasoft.com/features.html](https://baringasoft.com/features.html)):
+
+### 1. Flexible Lists & 21 Smart Column Types
+- **Structured everyday columns:** Text, Date, Number, Currency, Checkbox, Dropdown, Multi-Tag, Stage/Status, Phone, Email, Web URL, Street Address, and Rich Notes.
+- **Connected sub-lists (`Linked Lists`):** Link parent and child lists (Customers ↔ Vehicles, Properties ↔ Leases ↔ Payments, Grants ↔ Deliverables) without fragile multi-tab formulas.
+- **Live rollup / summary columns:** Automatically count, sum, average, or surface the earliest, latest, or next-due date across linked records—and attach deadline rules directly to date rollups.
+- **Live formula columns & counters:** Automatic per-record math (`[Rate] * [Months] - [Paid]`), sequential **Auto-Number IDs** (continuing cleanly after imports), live **Age from Date of Birth**, **Days Until / Since** counters, and **Attached File Counts**.
+
+### 2. Seven-Mode Deadline & Compliance Engine
+- **Repeating intervals & relative dates:** Trigger every `N` days, weeks, months, or years from last completion, or `X` days before/after another date column.
+- **Fixed calendar & fiscal schedules:** Monthly (e.g., 1st of the month), quarterly, or annual schedules with custom fiscal-year start months.
+- **Meter & usage thresholds:** Alert every `N` miles, machine hours, cycles, or logged readings.
+- **Activity quotas:** Require `N` visits, check-ins, or notes per week, month, or quarter and highlight records falling behind.
+- **Multi-step escalation sequences:** Chain sequential milestones on one clock (e.g., *Day 5 Reminder → Day 15 Follow-Up → Day 30 Notice*).
+- **Missing-info checks, conditions & extensions:** Flag blank required dates/paperwork, automatically **pause or hide rules** based on another column's value (e.g., *"Only while Status is Active"*), roll weekend/holiday due dates to working **business days**, and record **deadline extensions** with a written reason.
+
+### 3. Six Ways to View & Work Through Your Day
+- **Virtualized Table Grid:** Smoothly scrolls `5,000+` records with inline editing, multi-sort, grouping, row color labels, conditional formatting, bulk actions, right-click menus, and reusable **Saved Views**.
+- **Visual Kanban Stage Board:** Drag cards across workflow lanes with 1-click stage filter pills and automatic stage actions (add checklists, stamp dates, or move lanes).
+- **Full Record Profile Workspace:** Rich-text **Scratch Pad**, timestamped **Activity / Case Log** (with full edit history and voiding instead of silent deletion), **Checklists**, **Linked Items**, and **Encrypted Files**.
+- **Morning Briefing Dashboard & Focus Mode:** Priority queue sorted by urgency, completion history, optional morning desktop reminder, and distraction-free **Focus Mode** (`Ctrl+Shift+F`) to step through due items one by one.
+- **Calendar & Repeating Appointments:** Schedule one-off or recurring appointments alongside upcoming deadlines.
+- **Outside Contacts Directory & Repeating Tasks:** Two-panel vendor/provider directory (categories, custom fields, interaction logs, record linking, and `.vcf` vCard import/export) plus repeating workspace tasks and weighted **Priority Scoring**.
+
+### 4. One-Step Forms, Pre-Filled Letters & Printable Packets
+- **One-step intake & update forms:** On-screen forms (also printable as blank clipboard forms for the field) that create linked records, pre-fill parent fields, stamp dates, and advance board stages on Save.
+- **100% pre-filled letters & notices:** Rich-text document layouts pulling record fields, linked records, and **embedded line-item tables** straight to your printer or batch PDFs.
+- **Reusable checklists & text snippets:** Apply multi-step checklists in one click and expand shorthand codes into standard paragraphs while typing notes.
+- **Pinned reports, period summaries & handoff packets:** Save filtered/sorted reports, generate supervisor/period activity summaries, or export a single **Handoff Packet PDF** with everything about one record.
+
+### 5. Built-In Time, Mileage & Custom Activity Numbers
+- **Time, mileage & custom measures on notes:** Log billable minutes/units, miles driven, or custom quantities (labor hours, parts cost, gallons pumped) on activity entries and export clean period totals for your bookkeeper or CPA.
+
+### 6. Encrypted File Vault, Custom Vocabulary & Staff-Safe Mode
+- **Encrypted in-app attachments:** Store PDFs, photos, scans, and Office/OpenDocument files inside the encrypted database (byte-sniffed for safety, auto-cleaned temp viewer).
+- **Chameleon vocabulary & 20 module switches:** Rename *Records, Lists, Notes, Contacts,* and *Priority* to match your domain (*Tenants, Horses, Drivers, Grants, Clients*) and toggle off any unused modules without losing data.
+- **Staff-safe Everyday Mode (`lock setup`):** Hide structural column, rule, and delete controls during front-desk use so helpers can enter daily work without breaking your setup.
+- **Excel / CSV Import Wizard & `.pulse` updates:** Map spreadsheets cleanly, drag-and-drop `.pulse` setup files onto any window, and apply `.pulse` setup updates in place without losing live records.
+
+### 7. Offline Pip Guide, Accessibility & Forgiving Undo
+- **Pip built-in companion (`F1`):** `280+` plain-English guides, live Q&A introspecting *your* workspace's formulas/rules/forms, **"Show me"** screen pointers, and optional **"Do this step for me"** starter actions—100% offline.
+- **Accessible by default:** `15px` minimum font size, `44px` click targets, `3px` high-contrast focus rings, zoom (`Ctrl+=/-`), Command Palette (`Ctrl+K`), `100-step` Undo/Redo, and soft-delete **Trash** for records and lists.
+
+### 8. Vault-Grade Security & Three-Layer Verified Backups
+- **SQLCipher `AES-256` + `64 MiB` `scrypt` key wrapping:** Paired with a 28-character paper recovery key, automatic idle lock (wiping keys from memory), and brute-force lockout.
+- **Three-layer verified backups:** Rolling local auto-backups, scheduled backups, and 1-click portable `.pulse-backup` copies to any USB drive or synced cloud folder (Google Drive, OneDrive, Dropbox, Mega)—plus a **"Test my backup"** verifier and printable 1-page **Backup Plan**.
+
 ## Download
 
 Get the latest release from the [releases page](https://github.com/J2matlock/pulse-releases/releases/latest) or [baringasoft.com](https://baringasoft.com).
