@@ -67,7 +67,7 @@ export const BACKUP_TOPICS: HelpTopic[] = [
     area: 'backup',
     title: 'Automatic Google Drive backup',
     intro: 'The usual way: pick a folder that Google Drive, OneDrive or Dropbox already syncs on this computer. Pulse writes an encrypted backup there and that app uploads it, so Pulse itself doesn\'t go online. IT teams with their own Google OAuth app can instead connect Pulse straight to Google Drive; Pulse then uploads an encrypted backup about once a day. Every backup is encrypted with AES-256 on this computer first.',
-    steps: ['Go to Settings > "Backup".', 'Under "Cloud backup (Google Drive)", click "Use Google Drive folder on this computer" (or click "Choose a folder…" under "A second place for backups" to pick any synced cloud folder).', 'Advanced IT setups can also connect a custom OAuth app with "Sign in to Google Drive" and verify with "Test cloud backup".'],
+    steps: ['Go to Settings > "Backup".', 'Under "Cloud backup (Google Drive)", click "Use Google Drive folder on this computer" (or click "Choose a folder…" under "A second place for backups" to pick any synced cloud folder).', 'Advanced IT setups can also connect a custom OAuth app with "Sign in to Google Drive" and verify with "Test cloud backup".', '"Turn off" signs Pulse out of Google Drive. The copies already there stay until you delete them in Google Drive.'],
     asks: ['connect google drive', 'sign in to google drive', 'direct google drive backup', 'automatic google drive backup'],
     words: ['google drive', 'google account', 'oauth', 'direct backup', 'synced folder'],
     screens: ['settings'],
