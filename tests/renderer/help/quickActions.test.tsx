@@ -385,6 +385,21 @@ describe('TopicView quick actions and prerequisites', () => {
     })
   })
 
+  it('in Everyday mode, a switched-off feature shows the banner instead of "Turn on", and Words & features topics say it is hidden', () => {
+    setFeatures({ letters: false })
+    useEverydayModeStore.setState({ everydayMode: true })
+    try {
+      const { unmount } = render(<MemoryRouter><TopicView topicId="letter-template" section={null} /></MemoryRouter>)
+      expect(screen.queryByRole('button', { name: /Turn on Letters/i })).toBeNull()
+      expect(screen.getByTestId('help-everyday-mode-banner')).toBeTruthy()
+      unmount()
+      render(<MemoryRouter><TopicView topicId="set-words" section={null} /></MemoryRouter>)
+      expect(screen.getByTestId('help-everyday-mode-banner')).toBeTruthy()
+    } finally {
+      useEverydayModeStore.setState({ everydayMode: false })
+    }
+  })
+
   it('shows the Everyday mode banner on setup topics and turns off Everyday mode in 1 click', async () => {
     useEverydayModeStore.setState({
       everydayMode: true,

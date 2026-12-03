@@ -36,7 +36,12 @@ const SETUP_LOCKED_LABELS = new Set([
   'manage forms',
   'show or hide columns',
   'move column to the trash',
+  'save words',
+  'open a template file',
 ])
+
+/** Topics about Words & features and template files, which Everyday mode hides as a whole */
+const SETUP_TOPIC_IDS = new Set(['set-words', 'set-features', 'tpl-update', 'tpl-file-only', 'tpl-sample-data'])
 
 /** Whether a single guide target points at a setup control hidden when Everyday mode is on */
 export function isEverydayLockedTarget(target: GuideTarget, fill: (text: string) => string): boolean {
@@ -59,6 +64,7 @@ export function isEverydayLockedTarget(target: GuideTarget, fill: (text: string)
 /** Whether a help topic teaches building or editing workspace structure hidden by Everyday mode */
 export function isSetupBuilderTopic(topic: HelpTopic, fill: (text: string) => string): boolean {
   if (topic.id === 'set-everyday-mode') return false
+  if (SETUP_TOPIC_IDS.has(topic.id)) return true
   if (topic.area === 'columns' || topic.area === 'links' || topic.go.screen === 'templates') return true
   if (topic.quickAction) return true
   return topic.guide.some(s => isEverydayLockedTarget(s.target, fill))
