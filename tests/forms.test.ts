@@ -204,6 +204,15 @@ describe('printing forms', () => {
     expect(text).not.toContain('["urgent"')
   })
 
+  it('a money answer prints as money, not as stored', () => {
+    t.db.prepare("UPDATE columns SET name = 'Amount', column_type = 'currency' WHERE id = ?").run(agree)
+    const f = saveForm({ grid_id: g.gridId, name: 'Paid', fields: [{ kind: 'column', columnId: agree }] })
+    const r = g.rowIds[0]!
+    t.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(r, agree, '1234.5')
+    const text = buildFormPdf(f.id, r).pdf.output()
+    expect(text).toContain('$1,234.50')
+  })
+
   it('a filled one prints the saved answers', () => {
     const f = intake()
     const r = g.rowIds[0]!

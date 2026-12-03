@@ -49,6 +49,22 @@ describe('audit trail', () => {
     expect(whats).toContain('Phone note')
   })
 
+  it('shows changed values as the table does: tags as a list, money as money, a deadline as a date', () => {
+    const db = testDb.db
+    const col = (type: string, name: string) => Number(db.prepare('INSERT INTO columns (grid_id, name, column_type, position) VALUES (?, ?, ?, 9)').run(gridId, name, type).lastInsertRowid)
+    const hist = (columnId: number, from: string, to: string, at: string) => {
+      const cellId = db.prepare("INSERT INTO cells (row_id, column_id, value, updated_at) VALUES (?, ?, ?, datetime('now'))").run(rowA, columnId, to).lastInsertRowid
+      db.prepare('INSERT INTO cell_history (cell_id, row_id, column_id, old_value, new_value, changed_at) VALUES (?, ?, ?, ?, ?, ?)').run(cellId, rowA, columnId, from, to, utc(at))
+    }
+    hist(col('tag', 'Tags'), '["Urgent"]', '["Urgent","Spanish"]', '2027-03-04 09:00:00')
+    hist(col('currency', 'Fee'), '1234.5', '20', '2027-03-04 09:01:00')
+    hist(col('deadline', 'Review'), '2026-10-03', '2027-03-04', '2027-03-04 09:02:00')
+    const details = new Map(loadAuditTrail({ rowId: rowA })[0]!.events.map(e => [e.what, e.details]))
+    expect(details.get('Tags changed')).toBe('From "Urgent" to "Urgent, Spanish"')
+    expect(details.get('Fee changed')).toBe('From "$1,234.50" to "$20.00"')
+    expect(details.get('Review changed')).toBe('From Oct 3, 2026 to Mar 4, 2027')
+  })
+
   it('lists every recorded change for a client in time order', () => {
     const [a] = loadAuditTrail({ rowId: rowA })
     expect(a!.clientName).toBe('Ana Bell')

@@ -16,6 +16,7 @@ import { parseDbTimestamp, shortDate, localDateString } from '../shared/dates'
 import { CASE_NOTE_DELETE_WINDOW_MINUTES } from '../shared/constants'
 import { word } from './vocab'
 import { readRestoreHistory, type RestoreEntry } from './restore-history'
+import { cellText } from '../shared/cellText'
 
 export interface AuditScope {
   rowId?: number
@@ -67,11 +68,12 @@ function fmtDate(ymd: string | null): string {
   return shortDate(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
 }
 
+/** A value as the table shows it: tags as a list, money as money, a deadline's done date as a date */
 function fmtValue(v: string | null, type: string): string {
   if (v == null || v === '') return 'blank'
-  if (type === 'date') return fmtDate(v.slice(0, 10))
+  if (type === 'date' || type === 'deadline') return fmtDate(v.slice(0, 10))
   if (type === 'checkbox') return v === '1' || v === 'true' ? 'checked' : 'unchecked'
-  return `"${v}"`
+  return `"${cellText(type, v)}"`
 }
 
 export function loadAuditTrail(scope: AuditScope): AuditClient[] {

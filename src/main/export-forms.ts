@@ -13,6 +13,7 @@ import { getForm } from './forms'
 import { word } from './vocab'
 import { formatDue } from '../shared/deadlineEngine'
 import { tagText } from '../shared/tagValue'
+import { cellText } from '../shared/cellText'
 import { notTrashedRow } from '../shared/liveRecords'
 import { isRequiredColumn } from '../shared/requiredFields'
 
@@ -61,7 +62,8 @@ export function buildFormPdf(formId: number, rowId: number | null): { pdf: Insta
       if ((c.column_type === 'date' || c.column_type === 'deadline') && /^\d{4}-\d{2}-\d{2}/.test(v)) return formatDue(v.slice(0, 10))
       if (c.column_type === 'checkbox') return v === 'true' || v === '1' ? 'Yes' : ''
       if (c.column_type === 'tag') return tagText(v)
-      return v
+      // Money as money ("$1,234.50"), the rest as the table shows it
+      return cellText(c.column_type, v)
     }
   }
 
