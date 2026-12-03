@@ -65,6 +65,9 @@ describe('the reminder check', () => {
   it('counts appointments in the workspace\'s word', () => {
     expect(dailySummaryText({ dueToday: 3, overdue: 1, appointments: 2 })).toBe('3 due today, 1 overdue, 2 appointments')
     expect(dailySummaryText({ dueToday: 0, overdue: 0, appointments: 1 })).toBe('1 appointment')
+    // An event (no record) is called an event
+    expect(dailySummaryText({ dueToday: 0, overdue: 0, appointments: 1, events: 2 })).toBe('1 appointment, 2 events')
+    expect(dailySummaryText({ dueToday: 0, overdue: 0, appointments: 0, events: 1 })).toBe('1 event')
   })
 
   it('stays quiet until both the feature and the reminder are on', () => {

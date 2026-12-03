@@ -37,9 +37,23 @@ describe("what's due from the first fixture", () => {
     testDb.db.prepare("INSERT INTO appointments (title, start_at) VALUES ('Drop-off', ?)").run(`${day}T08:30`)
     testDb.db.prepare("INSERT INTO appointments (title, start_at, status) VALUES ('Done one', ?, 'done')").run(`${day}T10:00`)
     testDb.db.prepare("INSERT INTO appointments (title, start_at) VALUES ('Last week', ?)").run(`${localDateFromToday(-3)}T10:00`)
-    expect(loadDueRows(6).filter(r => r.kind === 'Appointment')).toEqual([])
-    expect(loadDueRows(6, { includeAppointments: true }).filter(r => r.kind === 'Appointment'))
-      .toEqual([{ due: day, daysUntil: 1, late: false, client: '', what: '8:30 am  Drop-off', kind: 'Appointment' }])
+    expect(loadDueRows(6).filter(r => r.kind === 'Appointment' || r.kind === 'Event')).toEqual([])
+    // With no record it's an event, and says so
+    expect(loadDueRows(6, { includeAppointments: true }).filter(r => r.kind === 'Appointment' || r.kind === 'Event'))
+      .toEqual([{ due: day, daysUntil: 1, late: false, client: '', what: '8:30 am  Drop-off', kind: 'Event' }])
+  })
+
+  it('lists events with the Appointments feature off, and appointments only with it on', () => {
+    setDbFeatures(testDb.db)
+    const day = localDateFromToday(1)
+    const rowId = (testDb.db.prepare('SELECT id FROM rows ORDER BY id LIMIT 1').get() as { id: number }).id
+    testDb.db.prepare("UPDATE rows SET display_name = 'Jane' WHERE id = ?").run(rowId)
+    testDb.db.prepare("INSERT INTO appointments (row_id, title, start_at) VALUES (?, 'Visit', ?)").run(rowId, `${day}T10:00`)
+    testDb.db.prepare("INSERT INTO appointments (title, start_at) VALUES ('Staff training', ?)").run(`${day}T09:00`)
+    const listed = () => loadDueRows(6, { includeAppointments: true }).filter(r => r.kind !== 'Deadline' && r.kind !== 'Task').map(r => [r.kind, r.what])
+    expect(listed()).toEqual([['Event', '9:00 am  Staff training']])
+    testDb.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify({ appointments: true }))
+    expect(listed()).toEqual([['Event', '9:00 am  Staff training'], ['Appointment', '10:00 am  Visit']])
   })
 
   it('writes a PDF', async () => {

@@ -584,20 +584,23 @@ export function appointmentsNeedingOutcome(today = localDateString()): number {
   const from = localDateString(d)
   const r = getDb().prepare(`
     SELECT COUNT(*) AS n FROM appointments a LEFT JOIN rows r ON r.id = a.row_id LEFT JOIN grids g ON g.id = r.grid_id
-    WHERE a.status = 'scheduled' AND a.start_at >= ? AND a.start_at < ? AND ${OPEN_RECORD_SQL}
+    WHERE a.status = 'scheduled' AND a.start_at >= ? AND a.start_at < ? AND a.row_id IS NOT NULL AND ${OPEN_RECORD_SQL}
   `).get(from, today) as { n: number }
   return r.n
 }
 
-/** Today's scheduled appointments, for the briefing (W07 §7) */
-export function appointmentsToday(today = localDateString()): { appointmentsToday: number; firstAppointment: string | null } {
-  if (!featureOn('appointments')) return { appointmentsToday: 0, firstAppointment: null }
+/**
+ * Today's scheduled appointments and events, for the briefing and the daily
+ * reminder (W07 §7). Events (no record) count with the Appointments feature
+ * off too, and are counted apart, so neither is called the other.
+ */
+export function appointmentsToday(today = localDateString()): { appointmentsToday: number; eventsToday: number; firstAppointment: string | null } {
   const r = getDb().prepare(`
-    SELECT COUNT(*) AS n, MIN(CASE WHEN a.all_day = 0 THEN a.start_at END) AS first
+    SELECT COALESCE(SUM(a.row_id IS NOT NULL), 0) AS n, COALESCE(SUM(a.row_id IS NULL), 0) AS events, MIN(CASE WHEN a.all_day = 0 THEN a.start_at END) AS first
     FROM appointments a LEFT JOIN rows r ON r.id = a.row_id LEFT JOIN grids g ON g.id = r.grid_id
-    WHERE a.status = 'scheduled' AND a.start_at >= ? AND a.start_at <= ? AND ${OPEN_RECORD_SQL}
-  `).get(today, `${today}T99:99`) as { n: number; first: string | null }
-  return { appointmentsToday: r.n, firstAppointment: r.first }
+    WHERE a.status = 'scheduled' AND a.start_at >= ? AND a.start_at <= ? AND ${OPEN_RECORD_SQL} AND (a.row_id IS NULL OR ? = 1)
+  `).get(today, `${today}T99:99`, featureOn('appointments') ? 1 : 0) as { n: number; events: number; first: string | null }
+  return { appointmentsToday: r.n, eventsToday: r.events, firstAppointment: r.first }
 }
 
 // ── Archiving a record (audit 1.13) ──────────────────────────────────────────

@@ -118,11 +118,13 @@ export function loadDueRows(days: number, opts: WhatsDueOptions = {}): DueRow[] 
     if (due) keep({ ...dated(due), client: o.client ?? '', what: stripHtml(o.what ?? '').replace(/\s+/g, ' ').trim(), kind: o.kind })
   }
 
-  if (opts.includeAppointments && featureOn('appointments')) {
-    const appts = db.prepare(`SELECT a.title, a.start_at, a.all_day, COALESCE(r.display_name, '') AS client FROM appointments a LEFT JOIN rows r ON r.id = a.row_id LEFT JOIN grids g ON g.id = r.grid_id
-      WHERE a.status = 'scheduled' AND a.start_at >= ? AND a.start_at <= ? AND ${OPEN_RECORD_SQL}`).all(today, `${end}T99:99`) as Array<{ title: string; start_at: string; all_day: number; client: string }>
+  // Events (no record) stay on with the Appointments feature off, as on the calendar
+  if (opts.includeAppointments) {
+    const appts = db.prepare(`SELECT a.title, a.start_at, a.all_day, COALESCE(r.display_name, '') AS client, a.row_id IS NULL AS event FROM appointments a LEFT JOIN rows r ON r.id = a.row_id LEFT JOIN grids g ON g.id = r.grid_id
+      WHERE a.status = 'scheduled' AND a.start_at >= ? AND a.start_at <= ? AND ${OPEN_RECORD_SQL} AND (a.row_id IS NULL OR ? = 1)`)
+      .all(today, `${end}T99:99`, featureOn('appointments') ? 1 : 0) as Array<{ title: string; start_at: string; all_day: number; client: string; event: number }>
     for (const a of appts) {
-      keep({ ...dated(a.start_at.slice(0, 10)), client: a.client, what: a.all_day ? a.title : `${formatTime(a.start_at, '12h')}  ${a.title}`, kind: word('appointment', { cap: true }) })
+      keep({ ...dated(a.start_at.slice(0, 10)), client: a.client, what: a.all_day ? a.title : `${formatTime(a.start_at, '12h')}  ${a.title}`, kind: a.event ? 'Event' : word('appointment', { cap: true }) })
     }
   }
 

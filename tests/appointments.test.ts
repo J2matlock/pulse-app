@@ -333,7 +333,8 @@ describe('archived records', () => {
     expect(listed.map(a => a.title)).toEqual(['Session', 'Staff meeting'])
     expect(listed[0]!.status).toBe('done')
     t.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify({ appointments: true }))
-    expect(appointmentsToday(today).appointmentsToday).toBe(1)
+    // The archived record's one is left out; the staff meeting is an event
+    expect(appointmentsToday(today)).toMatchObject({ appointmentsToday: 0, eventsToday: 1 })
   })
 
   it('leave out records in a deleted list', () => {
@@ -404,15 +405,18 @@ describe('marking appointments', () => {
 })
 
 describe('today\'s appointments for the briefing', () => {
-  it('counts scheduled ones and finds the first time, only with the feature on', () => {
-    createAppointment({ title: 'Late', start_at: `${today}T16:00` })
-    createAppointment({ title: 'Early', start_at: `${today}T08:30` })
-    createAppointment({ title: 'All day', start_at: today, all_day: true })
-    const done = createAppointment({ title: 'Done', start_at: `${today}T07:00` }).ids[0]!
+  it('counts scheduled ones and finds the first time, only with the feature on; events always, apart', () => {
+    const rowId = g.rowIds[0]!
+    createAppointment({ row_id: rowId, title: 'Late', start_at: `${today}T16:00` })
+    createAppointment({ row_id: rowId, title: 'Early', start_at: `${today}T08:30` })
+    createAppointment({ row_id: rowId, title: 'All day', start_at: today, all_day: true })
+    const done = createAppointment({ row_id: rowId, title: 'Done', start_at: `${today}T07:00` }).ids[0]!
     setAppointmentStatus(done, 'done')
-    expect(appointmentsToday(today)).toEqual({ appointmentsToday: 0, firstAppointment: null })
+    createAppointment({ title: 'Staff training', start_at: `${today}T09:00` })
+    // Appointments off: the event still counts, as on the calendar
+    expect(appointmentsToday(today)).toEqual({ appointmentsToday: 0, eventsToday: 1, firstAppointment: `${today}T09:00` })
     t.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify({ appointments: true }))
-    expect(appointmentsToday(today)).toEqual({ appointmentsToday: 3, firstAppointment: `${today}T08:30` })
+    expect(appointmentsToday(today)).toEqual({ appointmentsToday: 3, eventsToday: 1, firstAppointment: `${today}T08:30` })
   })
 })
 
@@ -420,12 +424,15 @@ describe('past appointments that need an outcome (S-09)', () => {
   it('counts scheduled ones from the last two weeks, not today, older ones or ones with an outcome', () => {
     t.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify({ appointments: true }))
     const day = (n: number) => localDateFromToday(n)
-    createAppointment({ title: 'Tuesday visit', start_at: `${day(-2)}T10:00` })
-    createAppointment({ title: 'Last week', start_at: `${day(-8)}T10:00` })
-    createAppointment({ title: 'Long ago', start_at: `${day(-20)}T10:00` })
-    createAppointment({ title: 'Today', start_at: `${today}T08:00` })
-    const done = createAppointment({ title: 'Had it', start_at: `${day(-3)}T10:00` }).ids[0]!
+    const row_id = g.rowIds[0]!
+    createAppointment({ row_id, title: 'Tuesday visit', start_at: `${day(-2)}T10:00` })
+    createAppointment({ row_id, title: 'Last week', start_at: `${day(-8)}T10:00` })
+    createAppointment({ row_id, title: 'Long ago', start_at: `${day(-20)}T10:00` })
+    createAppointment({ row_id, title: 'Today', start_at: `${today}T08:00` })
+    const done = createAppointment({ row_id, title: 'Had it', start_at: `${day(-3)}T10:00` }).ids[0]!
     setAppointmentStatus(done, 'done')
+    // An event has no note to write, so it isn't one that "still needs marking done"
+    createAppointment({ title: 'Staff training', start_at: `${day(-2)}T09:00` })
     expect(appointmentsNeedingOutcome(today)).toBe(2)
   })
 

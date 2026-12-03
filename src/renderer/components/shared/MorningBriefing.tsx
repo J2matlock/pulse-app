@@ -19,6 +19,8 @@ interface Briefing {
   tasksDue: number
   checklistDue: number
   appointmentsToday?: number
+  /** Today's events (no record), counted apart from appointments */
+  eventsToday?: number
   /** Past appointments still marked scheduled (S-09) */
   needsOutcome?: number
   firstAppointment?: string | null
@@ -117,9 +119,12 @@ export function MorningBriefing({ suppressed, onFocusMode }: { suppressed: boole
             <X className="w-5 h-5" />
           </button>
         </div>
-        {(b.appointmentsToday ?? 0) > 0 && (
+        {((b.appointmentsToday ?? 0) > 0 || (b.eventsToday ?? 0) > 0) && (
           <p className="text-lg text-blue-800 dark:text-blue-200 mb-3">
-            <span className="font-bold tabular-nums">{b.appointmentsToday}</span> {t('appointment', { count: b.appointmentsToday })} today{b.firstAppointment ? `, first at ${formatTime(b.firstAppointment, clock)}` : ''}
+            {(b.appointmentsToday ?? 0) > 0 && <><span className="font-bold tabular-nums">{b.appointmentsToday}</span> {t('appointment', { count: b.appointmentsToday })}</>}
+            {(b.appointmentsToday ?? 0) > 0 && (b.eventsToday ?? 0) > 0 && ' and '}
+            {(b.eventsToday ?? 0) > 0 && <><span className="font-bold tabular-nums">{b.eventsToday}</span> {b.eventsToday === 1 ? 'event' : 'events'}</>}
+            {' '}today{b.firstAppointment ? `, first at ${formatTime(b.firstAppointment, clock)}` : ''}
           </p>
         )}
         {nothingUrgent ? (

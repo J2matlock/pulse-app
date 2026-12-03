@@ -43,7 +43,8 @@ export function PrintDueDialog({ onClose }: { onClose: () => void }): React.Reac
     setWorking(true)
     try {
       void safeInvoke(IPC.SETTINGS_UPDATE, SETTING, String(days))
-      const res = await safeInvoke(IPC.EXPORT_WHATS_DUE, days, { includeAppointments: apptsOn && appointments })
+      // Events stay on with the Appointments feature off; main leaves out the rest then
+      const res = await safeInvoke(IPC.EXPORT_WHATS_DUE, days, { includeAppointments: appointments })
       if (!res.ok) { toast.error("We couldn't make the PDF of what's due. Try again."); return }
       if (!res.data) return
       const n = res.data.count
@@ -73,12 +74,10 @@ export function PrintDueDialog({ onClose }: { onClose: () => void }): React.Reac
             </label>
           ))}
         </fieldset>
-        {apptsOn && (
-          <label className="flex items-center gap-3 min-h-[44px] cursor-pointer">
-            <input type="checkbox" className="w-5 h-5" checked={appointments} onChange={e => setAppointments(e.target.checked)} />
-            <span>Include {t('appointment', { many: true })}</span>
-          </label>
-        )}
+        <label className="flex items-center gap-3 min-h-[44px] cursor-pointer">
+          <input type="checkbox" className="w-5 h-5" checked={appointments} onChange={e => setAppointments(e.target.checked)} />
+          <span>{apptsOn ? `Include ${t('appointment', { many: true })} and events` : 'Include events'}</span>
+        </label>
       </div>
     </Dialog>
   )

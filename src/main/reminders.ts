@@ -93,12 +93,19 @@ function apptWords(): ApptWords {
 }
 
 /** "3 due today, 1 overdue, 2 appointments"; null when there's nothing to say. Counts only, never names. */
-export function dailySummaryText(c: { dueToday: number; overdue: number; appointments?: number }, words?: ApptWords): string | null {
+export function dailySummaryText(c: { dueToday: number; overdue: number; appointments?: number; events?: number }, words?: ApptWords): string | null {
   const parts: string[] = []
   if (c.dueToday > 0) parts.push(`${c.dueToday} due today`)
   if (c.overdue > 0) parts.push(`${c.overdue} overdue`)
   if (c.appointments) { const w = words ?? apptWords(); parts.push(`${c.appointments} ${c.appointments === 1 ? w.one : w.many}`) }
+  if (c.events) parts.push(`${c.events} event${c.events === 1 ? '' : 's'}`)
   return parts.length ? parts.join(', ') : null
+}
+
+/** Today's appointments and events, for the daily summary */
+function todaysAppointments(today: string): { appointments: number; events: number } {
+  const a = appointmentsToday(today)
+  return { appointments: a.appointmentsToday, events: a.eventsToday }
 }
 
 /** A local wall-clock time "YYYY-MM-DDTHH:MM" as a Date */
@@ -173,7 +180,7 @@ function clockFormat(): '12h' | '24h' {
 export interface LockedSnapshot {
   /** The day the counts are for */
   date: string
-  counts: { dueToday: number; overdue: number; appointments: number }
+  counts: { dueToday: number; overdue: number; appointments: number; events?: number }
   settings: ReminderSettings
   lastDaily: string | null
   notificationsOn: boolean
@@ -200,7 +207,7 @@ export function snapshotForLock(now = new Date()): LockedSnapshot | null {
     const times = (event: boolean) => [...new Set(upcoming.filter(a => !!a.event === event).map(a => a.start_at))]
     return {
       date: today,
-      counts: { ...deadlineCounts(today), appointments: appointmentsToday(today).appointmentsToday },
+      counts: { ...deadlineCounts(today), ...todaysAppointments(today) },
       settings: getReminderSettings(),
       lastDaily: readSetting(KEYS.lastDaily) ?? null,
       notificationsOn: isOn(features, 'notifications'),
@@ -291,7 +298,7 @@ export function reminderTick(now = new Date()): string[] {
     if (dailyDue(now, settings, readSetting(KEYS.lastDaily))) {
       // Mark first, so a failure can't repeat the notification every minute
       getDb().prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(KEYS.lastDaily, localDateString(now))
-      const text = dailySummaryText({ ...deadlineCounts(localDateString(now)), appointments: appointmentsToday(localDateString(now)).appointmentsToday })
+      const text = dailySummaryText({ ...deadlineCounts(localDateString(now)), ...todaysAppointments(localDateString(now)) })
       if (text) { show(text, '/dashboard'); out.push(text) }
     }
     if (settings.apptLeadMinutes > 0) {

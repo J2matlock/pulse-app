@@ -23,6 +23,18 @@ function setup(settings: Record<string, string | null>) {
 describe('MorningBriefing', () => {
   beforeEach(() => mockInvoke.mockReset())
 
+  it('counts today\'s events apart from appointments', async () => {
+    mockInvoke.mockImplementation((channel: string) => {
+      if (channel === 'settings:get') return Promise.resolve({ ok: true, data: null })
+      if (channel === 'settings:update') return Promise.resolve({ ok: true, data: true })
+      if (channel === 'dashboard:get-briefing') return Promise.resolve({ ok: true, data: { overdue: 0, dueToday: 0, dueThisWeek: 0, followUpsDue: 0, tasksDue: 0, checklistDue: 0, appointmentsToday: 0, eventsToday: 1, firstAppointment: null } })
+      return Promise.resolve({ ok: false })
+    })
+    render(<MemoryRouter><MorningBriefing suppressed={false} onFocusMode={() => {}} /></MemoryRouter>)
+    expect(await screen.findByText(/event today/)).toBeTruthy()
+    expect(screen.queryByText(/appointment/i)).toBeNull()
+  })
+
   it('shows today\'s counts with the user\'s first name', async () => {
     setup({ profile_name: 'Jordan Smith' })
     render(<MemoryRouter><MorningBriefing suppressed={false} onFocusMode={() => {}} /></MemoryRouter>)
