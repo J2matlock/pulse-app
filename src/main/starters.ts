@@ -140,13 +140,58 @@ export function pulseToStarter(pulse: PulseFile): unknown {
 const toKey = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
 
 /**
+ * The dashboard cards that show, in their order, as a file gives them; none
+ * when nobody arranged the dashboard (the other computer keeps its defaults).
+ * Stored as that plain list (from a file) or as { order, hidden } (arranged here).
+ */
+function portableDashboardCards(db: ReturnType<typeof getDb>): string[] {
+  const raw = (db.prepare("SELECT value FROM settings WHERE key = 'dashboard_layout'").get() as { value: string } | undefined)?.value
+  let shown: unknown[] = []
+  try {
+    const v = raw ? JSON.parse(raw) as unknown : null
+    if (Array.isArray(v)) shown = v
+    else if (v && typeof v === 'object') {
+      const { order, hidden } = v as { order?: unknown; hidden?: unknown }
+      const off = new Set(Array.isArray(hidden) ? hidden : [])
+      shown = Array.isArray(order) ? order.filter(k => !off.has(k)) : []
+    }
+  } catch { return [] }
+  return [...new Set(shown.filter((k): k is string => typeof k === 'string' && /^[a-zA-Z]{1,40}$/.test(k)))].slice(0, 20)
+}
+
+/**
+ * What a template file has no place for, of the lists being shared and the
+ * workspace, in plain words (the file format decides; this only says so).
+ */
+function setupLeftOut(db: ReturnType<typeof getDb>, gridIds: number[]): string[] {
+  const out: string[] = []
+  const inLists = `grid_id IN (${gridIds.map(() => '?').join(',')})`
+  const count = (sql: string, ...args: unknown[]): number => (db.prepare(sql).get(...args) as { n: number }).n
+  const hidden = count(`SELECT COUNT(*) AS n FROM columns WHERE ${inLists} AND is_visible = 0`, ...gridIds)
+  if (hidden) out.push(`Hidden columns (${hidden}): they are in the file, and show on the other computer.`)
+  if (count(`SELECT COUNT(*) AS n FROM columns WHERE ${inLists} AND conditional_format IS NOT NULL AND TRIM(conditional_format) NOT IN ('', '[]', '{}', 'null')`, ...gridIds)) out.push('Color rules')
+  const views = count(`SELECT COUNT(*) AS n FROM saved_views WHERE ${inLists}`, ...gridIds) + count(`SELECT COUNT(*) AS n FROM saved_filters WHERE ${inLists}`, ...gridIds)
+    + count(`SELECT COUNT(*) AS n FROM grids WHERE id IN (${gridIds.map(() => '?').join(',')}) AND filter_config IS NOT NULL AND TRIM(filter_config) NOT IN ('', '[]', '{}', 'null')`, ...gridIds)
+    + count(`SELECT COUNT(*) AS n FROM settings WHERE key IN (${gridIds.map(() => '?').join(',')}) AND TRIM(value) NOT IN ('', '[]', '{}', 'null')`, ...gridIds.map(id => `custom_groups_${id}`))
+  if (views) out.push('Saved views, filters and groups')
+  if (count('SELECT COUNT(*) AS n FROM snippets')) out.push('Snippets')
+  if (count('SELECT COUNT(*) AS n FROM provider_categories') + count('SELECT COUNT(*) AS n FROM provider_custom_fields')) out.push(`${word('contact', { cap: true })} categories and custom fields`)
+  if (count("SELECT COUNT(*) AS n FROM letter_templates WHERE is_system = 0 AND TRIM(COALESCE(description, '')) != ''")) out.push('Letter descriptions')
+  const older = (db.prepare('SELECT name FROM letter_templates WHERE is_system = 1 ORDER BY name').all() as Array<{ name: string }>).map(l => `"${l.name}"`)
+  if (older.length) out.push(`Letters that came with an older version of Pulse: ${older.join(', ')}`)
+  return out
+}
+
+/**
  * The whole workspace as a starter, to share with coworkers (W01 §4.4):
  * every list's columns, rules, checklists, requirements, forms and saved
  * reports, plus words, feature switches, custom note formats and the user's
  * own letter templates.
  * Never any records, notes, files or personal settings.
+ * `leftOut` gets, in plain words, the setup a template file has no place for
+ * (or that couldn't travel), so the person isn't surprised on the other computer.
  */
-export function exportWorkspaceStarter(): Starter {
+export function exportWorkspaceStarter(leftOut: string[] = []): Starter {
   const db = getDb()
   const sampleGridId = getSampleGridId()
   const grids = (db.prepare(`SELECT id, name, description, record_kind, vocab, display_format FROM grids WHERE ${liveGrid('')} ORDER BY position, id`).all() as
@@ -223,7 +268,8 @@ export function exportWorkspaceStarter(): Starter {
   // A summary of a link to a list that isn't shared arrives needing to be set up
   const lists = dropUnportableWorkedOut(listsAsMade)
   // Saved reports by column and list names; one using something the file doesn't carry stays behind
-  const reports = portableReports(db, keyOf, new Map(lists.map(l => [l.key, l.columns as Array<{ name: string }>])))
+  const reportsLeft: string[] = []
+  const reports = portableReports(db, keyOf, new Map(lists.map(l => [l.key, l.columns as Array<{ name: string }>])), reportsLeft)
 
   // Checklists travel with the list that uses them; the rest ride on the first list
   const checklists = db.prepare('SELECT name, description, items, is_recurring, recurrence_days FROM checklist_templates WHERE is_system = 0 ORDER BY name').all() as
@@ -260,6 +306,9 @@ export function exportWorkspaceStarter(): Starter {
   }
   // A setup made from one template file keeps that file's id and version, so the next version can still update it (6c)
   const source = singleTemplateSource(db)
+  // The dashboard's cards as they show now, when someone arranged it
+  const dashboardCards = portableDashboardCards(db)
+  leftOut.push(...setupLeftOut(db, grids.map(g => g.id)), ...reportsLeft)
 
   const data = {
     pulse_template: STARTER_FORMAT, type: 'workspace', id: source?.id ?? 'my-setup', icon: 'users',
@@ -277,6 +326,7 @@ export function exportWorkspaceStarter(): Starter {
     ...(documents.length ? { documentTemplates: documents } : {}),
     ...(reports.length ? { reports } : {}),
     ...(helpTips.length ? { helpTips } : {}),
+    ...(dashboardCards.length ? { dashboardCards } : {}),
     ...(yearStart !== 1 ? { yearStartsIn: yearStart } : {}),
   }
   const res = parseStarter(data)
@@ -590,8 +640,11 @@ export function applyStarter(src: StarterSource, opts: ApplyOptions): ApplyResul
       saveSetting.run(YEAR_START_KEY, String(year.file))
       result.yearStart = year.file
     }
-    // A suggested dashboard goes with the suggested features
-    if (opts.applyFeatures && s.dashboardCards?.length) saveSetting.run('dashboard_layout', JSON.stringify(s.dashboardCards))
+    // A suggested dashboard goes with the suggested features, on a dashboard nobody has arranged yet
+    // (cards a template's features bring show up at the end of an arranged one by themselves)
+    if (opts.applyFeatures && s.dashboardCards?.length && !db.prepare("SELECT 1 FROM settings WHERE key = 'dashboard_layout'").get()) {
+      saveSetting.run('dashboard_layout', JSON.stringify(s.dashboardCards))
+    }
 
     // Ready-made reports for the lists just added, after the words so they're named in them
     result.warnings.push(...addStarterReports(s, result.gridIds, chosen.map(l => l.key), opts.applyFeatures))
@@ -605,9 +658,20 @@ export function applyStarter(src: StarterSource, opts: ApplyOptions): ApplyResul
       if (merged.length < existing.length + added.length) result.warnings.push(`Some ${word('activity')} formats were not added: you already have the most allowed.`)
       saveSetting.run('note_formats', JSON.stringify(merged))
     }
+    // A letter of the same name stays yours: the file's is added as "Name 2" unless it's the same letter
+    const lettersRenamed: Record<string, string> = Object.create(null) as Record<string, string>
+    const letterNamed = db.prepare('SELECT content FROM letter_templates WHERE name = ?')
     for (const d of s.documentTemplates ?? []) {
-      if (!db.prepare('SELECT 1 FROM letter_templates WHERE name = ?').get(d.name)) {
-        db.prepare("INSERT INTO letter_templates (name, description, content, is_system, created_at) VALUES (?, NULL, ?, 0, datetime('now'))").run(d.name, d.content)
+      for (let n = 1; ; n++) {
+        const name = n === 1 ? d.name : `${d.name} ${n}`
+        const here = letterNamed.get(name) as { content: string } | undefined
+        if (here && here.content !== d.content) continue
+        // Every letter's name here, so a rule renamed from the same name can't send its lookup astray
+        ownSet(lettersRenamed, d.name, name)
+        if (here) break
+        db.prepare("INSERT INTO letter_templates (name, description, content, is_system, created_at) VALUES (?, NULL, ?, 0, datetime('now'))").run(name, d.content)
+        if (n > 1) result.warnings.push(`You already have a letter called "${d.name}", so this file's was added as "${name}".`)
+        break
       }
     }
 
@@ -615,7 +679,7 @@ export function applyStarter(src: StarterSource, opts: ApplyOptions): ApplyResul
     addTemplateTips(db, s)
 
     // Which of these came from the file, and what they looked like, so a newer version can update them (6c)
-    recordTemplateItems(db, s, opts.variant ?? null, chosen.map(l => l.key), result.gridIds, result.renamed, before)
+    recordTemplateItems(db, s, opts.variant ?? null, chosen.map(l => l.key), result.gridIds, { ...result.renamed, ...lettersRenamed }, before)
   })()
   // A new column can take the id of one deleted for good: value edits read columns afresh
   invalidateColumnCache()

@@ -156,7 +156,11 @@ describe('applying a file remembers what came from it', () => {
   it("doesn't claim a letter that was already the customer's", () => {
     db().prepare("INSERT INTO letter_templates (name, content, is_system) VALUES ('Thank-you letter', 'My own thanks', 0)").run()
     applyV1()
-    expect(db().prepare("SELECT 1 FROM template_items WHERE kind = 'letter' AND item_key = 'thank-you letter'").get()).toBeUndefined()
+    // The file's own is added beside it as "Thank-you letter 2", and only that one is remembered as the template's
+    const mine = (db().prepare("SELECT id FROM letter_templates WHERE name = 'Thank-you letter'").get() as { id: number }).id
+    const claimed = db().prepare("SELECT item_id FROM template_items WHERE kind = 'letter' AND item_key = 'thank-you letter'").get() as { item_id: number }
+    expect(claimed.item_id).not.toBe(mine)
+    expect(db().prepare('SELECT name FROM letter_templates WHERE id = ?').get(claimed.item_id)).toEqual({ name: 'Thank-you letter 2' })
     expect(letter('Thank-you letter')).toBe('My own thanks')
   })
 

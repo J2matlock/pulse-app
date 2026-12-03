@@ -175,7 +175,7 @@ export function findByName(db: Db, item: FileItem, gridIds: Record<string, numbe
       if (to === undefined) return 'none'
       return one(db.prepare('SELECT id FROM link_types WHERE from_grid_id = ? AND to_grid_id = ? AND LOWER(TRIM(label_forward)) = LOWER(TRIM(?))').all(gridId, to, item.name) as Array<{ id: number }>)
     }
-    case 'letter': return one(db.prepare('SELECT id FROM letter_templates WHERE is_system = 0 AND name = ?').all(item.name) as Array<{ id: number }>)
+    case 'letter': return one(db.prepare('SELECT id FROM letter_templates WHERE is_system = 0 AND name = ?').all(ownGet(renamed, item.name) ?? item.name) as Array<{ id: number }>)
     case 'note_type': return one(db.prepare('SELECT id FROM activity_types WHERE key = ?').all(item.key) as Array<{ id: number }>)
     case 'tip': return one(db.prepare('SELECT id FROM template_tips WHERE template_id = ? AND LOWER(TRIM(title)) = LOWER(TRIM(?))').all((item.entry as TipEntry).templateId, item.name) as Array<{ id: number }>)
   }

@@ -180,7 +180,7 @@ describe('template files', () => {
     const dest = join(home, 'shared-setup')
     dialogMock.save.mockResolvedValue({ canceled: false, filePath: dest })
     const saved = await invoke(IPC.WORKSPACE_EXPORT_TEMPLATE)
-    expect(saved).toEqual({ ok: true, data: { filePath: `${dest}.pulse` } })
+    expect(saved).toEqual({ ok: true, data: { filePath: `${dest}.pulse`, leftOut: [] } })
     expect(JSON.parse(fs.readFileSync(`${dest}.pulse`, 'utf8')).type).toBe('workspace')
 
     dialogMock.open.mockResolvedValue({ canceled: false, filePaths: [`${dest}.pulse`] })

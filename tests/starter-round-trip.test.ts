@@ -98,6 +98,90 @@ describe('a setup saved, applied elsewhere and saved again', () => {
   })
 })
 
+describe('applying a template next to what is here', () => {
+  const file = (letter: string, cards?: string[]) => ({
+    pulse_template: '2.0', type: 'workspace', id: 'notices', version: 1, name: 'Notices', description: 'Renters', icon: 'users',
+    suggestedFeatures: { letters: true }, ...(cards ? { dashboardCards: cards } : {}),
+    lists: [{ key: 'renters', name: 'Renters', kind: 'person', columns: [{ name: 'Name', column_type: 'text', position: 0, is_name_column: 1 }] }],
+    documentTemplates: [{ name: 'Late notice', content: letter }],
+  })
+  const opts = { lists: ['renters'], applyWords: false, applyFeatures: true, sampleData: false }
+  const letters = () => testDb.db.prepare('SELECT name, content FROM letter_templates ORDER BY id').all()
+
+  it('adds its letter under its own name when you have a different one called the same, and says so', () => {
+    testDb.db.prepare("INSERT INTO letter_templates (name, content, is_system) VALUES ('Late notice', 'Mine', 0)").run()
+    const res = applyStarter(fileSource(file('Dear {{name}}, you are late.')), opts)
+    expect(letters()).toEqual([{ name: 'Late notice', content: 'Mine' }, { name: 'Late notice 2', content: 'Dear {{name}}, you are late.' }])
+    expect(res.warnings).toEqual(['You already have a letter called "Late notice", so this file\'s was added as "Late notice 2".'])
+    // Remembered as the file's, so a newer version of the file updates it, not yours
+    const mine = (testDb.db.prepare("SELECT item_id FROM template_items WHERE kind = 'letter'").get() as { item_id: number }).item_id
+    expect(testDb.db.prepare('SELECT name FROM letter_templates WHERE id = ?').get(mine)).toEqual({ name: 'Late notice 2' })
+  })
+
+  it('adds nothing, and says nothing, when the same letter is already here', () => {
+    testDb.db.prepare("INSERT INTO letter_templates (name, content, is_system) VALUES ('Late notice', 'Same', 0)").run()
+    const res = applyStarter(fileSource(file('Same')), opts)
+    expect(letters()).toEqual([{ name: 'Late notice', content: 'Same' }])
+    expect(res.warnings).toEqual([])
+  })
+
+  it('keeps a dashboard you arranged, and uses the file\'s on one never arranged', () => {
+    const arranged = JSON.stringify({ order: ['whatsDue', 'summary'], hidden: ['summary'] })
+    testDb.db.prepare("INSERT INTO settings (key, value) VALUES ('dashboard_layout', ?)").run(arranged)
+    applyStarter(fileSource(file('A', ['today', 'summary'])), opts)
+    const layout = () => (testDb.db.prepare("SELECT value FROM settings WHERE key = 'dashboard_layout'").get() as { value: string } | undefined)?.value
+    expect(layout()).toBe(arranged)
+    testDb.db.prepare("DELETE FROM settings WHERE key = 'dashboard_layout'").run()
+    applyStarter(fileSource({ ...file('A', ['today', 'summary']), id: 'notices-2' }), opts)
+    expect(layout()).toBe(JSON.stringify(['today', 'summary']))
+  })
+})
+
+describe('"Save my setup"', () => {
+  it('writes the dashboard cards that show, in their order', () => {
+    applyStarter(templateSource('library'), { lists: ['books', 'members', 'desk-log'], applyWords: false, applyFeatures: false, sampleData: false })
+    testDb.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('dashboard_layout', ?)").run(JSON.stringify({ order: ['missingInfo', 'summary', 'whatsDue', 'nonsense!'], hidden: ['summary'] }))
+    expect(exportWorkspaceStarter().dashboardCards).toEqual(['missingInfo', 'whatsDue'])
+  })
+
+  it('says plainly what a template file has no place for', () => {
+    applyStarter(templateSource('library'), { lists: ['books', 'members', 'desk-log'], applyWords: false, applyFeatures: false, sampleData: false })
+    const db = testDb.db
+    const books = gridId('Books')
+    db.prepare("UPDATE columns SET is_visible = 0 WHERE grid_id = ? AND name = 'Shelf'").run(books)
+    db.prepare("UPDATE columns SET conditional_format = ? WHERE grid_id = ? AND name = 'Fines owed'").run(JSON.stringify([{ operator: 'gt', value: '5', bgColor: 'red' }]), books)
+    db.prepare("INSERT INTO saved_views (grid_id, name, config) VALUES (?, 'Mine', '{}')").run(books)
+    db.prepare("INSERT INTO snippets (trigger_text, expansion) VALUES (';ty', 'Thank you')").run()
+    db.prepare("INSERT INTO provider_categories (name) VALUES ('Repair shops')").run()
+    db.prepare("UPDATE letter_templates SET description = 'For late books' WHERE name = 'Overdue notice'").run()
+    db.prepare("INSERT INTO letter_templates (name, content, is_system) VALUES ('Old welcome', 'Hi', 1)").run()
+    // A report pointing at another list's column stays behind
+    const other = Number(db.prepare("INSERT INTO grids (name) VALUES ('Private')").run().lastInsertRowid)
+    db.prepare("INSERT INTO columns (grid_id, name, column_type, position) VALUES (?, 'Note', 'text', 0)").run(other)
+    saveReport({ name: 'Across', gridId: books, config: { source: 'deadlines', filters: [], groupBy: [], values: [{ fn: 'count' }] } })
+    db.prepare('UPDATE report_definitions SET config = ? WHERE name = ?').run(JSON.stringify({ source: 'records', filters: [{ field: `col:${(db.prepare('SELECT id FROM columns WHERE grid_id = ?').get(other) as { id: number }).id}`, operator: 'is_empty', value: '' }], groupBy: [], values: [{ fn: 'count' }] }), 'Across')
+    const leftOut: string[] = []
+    exportWorkspaceStarter(leftOut)
+    expect(leftOut).toEqual([
+      'Hidden columns (1): they are in the file, and show on the other computer.',
+      'Color rules',
+      'Saved views, filters and groups',
+      'Snippets',
+      'Contact categories and custom fields',
+      'Letter descriptions',
+      'Letters that came with an older version of Pulse: "Old welcome"',
+      'The report "Across": it uses a column or list that isn\'t in the file.',
+    ])
+  })
+
+  it('says nothing is left out when nothing is', () => {
+    applyStarter(templateSource('library'), { lists: ['books', 'members', 'desk-log'], applyWords: false, applyFeatures: false, sampleData: false })
+    const leftOut: string[] = []
+    exportWorkspaceStarter(leftOut)
+    expect(leftOut).toEqual([])
+  })
+})
+
 describe('a report in a template file', () => {
   const file = (report: Record<string, unknown>, extraColumn?: string) => ({
     pulse_template: '2.0', type: 'workspace', id: 'shop', name: 'Shop', description: 'Members', icon: 'users',

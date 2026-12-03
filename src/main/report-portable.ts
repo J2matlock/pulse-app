@@ -29,7 +29,7 @@ function pinnedIds(db: Database): Set<number> {
  * The reports of the lists in the file (list id → its key in the file), with
  * each list's column names as the file has them.
  */
-export function portableReports(db: Database, keyOf: Map<number, string>, fileColumns: Map<string, Array<{ name: string }>>): PortableReport[] {
+export function portableReports(db: Database, keyOf: Map<number, string>, fileColumns: Map<string, Array<{ name: string }>>, leftOut: string[] = []): PortableReport[] {
   const cols = new Map((db.prepare('SELECT id, grid_id, name, column_type, config FROM columns').all() as Col[]).map(c => [c.id, c]))
   const types = new Map((db.prepare('SELECT id, from_grid_id, to_grid_id, label_forward, label_backward FROM link_types').all() as
     Array<{ id: number; from_grid_id: number; to_grid_id: number; label_forward: string; label_backward: string }>).map(t => [t.id, t]))
@@ -98,7 +98,7 @@ export function portableReports(db: Database, keyOf: Map<number, string>, fileCo
         if (keys.length) cfg.lists = [...new Set(keys)]; else delete cfg.lists
       }
     } catch (err) {
-      if (err instanceof Unportable) continue
+      if (err instanceof Unportable) { leftOut.push(`The report "${r.name}": it uses a column or list that isn't in the file.`); continue }
       throw err
     }
     const about = typeof cfg.about === 'string' && cfg.about.trim() ? cfg.about : undefined
@@ -111,5 +111,6 @@ export function portableReports(db: Database, keyOf: Map<number, string>, fileCo
   // Over the limit: the pinned ones are kept first
   const kept = out.length <= MAX_FILE_REPORTS ? out
     : [...out.filter(r => r.pinned), ...out.filter(r => !r.pinned)].slice(0, MAX_FILE_REPORTS)
+  for (const r of out) if (!kept.includes(r)) leftOut.push(`The report "${r.name}": a template file holds at most ${MAX_FILE_REPORTS} reports.`)
   return kept.sort((a, b) => a.order - b.order).map(({ order: _o, ...r }) => r)
 }

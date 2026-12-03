@@ -44,7 +44,11 @@ export function WorkspaceSection(): React.ReactElement {
     try {
       const r = await safeInvoke(IPC.WORKSPACE_EXPORT_TEMPLATE)
       if (!r.ok) toast.error(friendlyError(r.error))
-      else if (r.data) toast.success(`Saved your setup as a template file. Only ${t('list', { many: true })}, columns and rules are in it, no ${t('record', { many: true })} or ${t('activity', { many: true })}.`)
+      else if (r.data) {
+        toast.success(`Saved your setup as a template file. Only ${t('list', { many: true })}, columns and rules are in it, no ${t('record', { many: true })} or ${t('activity', { many: true })}.`)
+        // What a template file has no place for, so nobody is surprised on the other computer
+        if (r.data.leftOut.length) toast(`Not in the file:\n${r.data.leftOut.join('\n')}`, { duration: 15000 })
+      }
     } finally { setBusy(false) }
   }
 

@@ -193,8 +193,10 @@ export function registerStarterHandlers(): void {
 
   define(IPC.WORKSPACE_EXPORT_TEMPLATE, [], async () => {
     let json: string
+    // What a template file has no place for, said when it's saved
+    const leftOut: string[] = []
     try {
-      json = JSON.stringify(exportWorkspaceStarter(), null, 2)
+      json = JSON.stringify(exportWorkspaceStarter(leftOut), null, 2)
     } catch (err) {
       return failFrom(err, "We couldn't save your setup. Please try again.")
     }
@@ -208,6 +210,6 @@ export function registerStarterHandlers(): void {
     rememberUserChosenPaths([dest])
     try { assertSafePath(dest) } catch { return fail(PATH_REFUSED_MESSAGE) }
     atomicWriteFileSync(dest, json, 'utf8')
-    return ok({ filePath: dest })
+    return ok({ filePath: dest, leftOut })
   })
 }

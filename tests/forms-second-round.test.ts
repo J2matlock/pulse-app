@@ -199,7 +199,7 @@ describe('forms, second round, from a template file', () => {
   })
 
   it('is written back out by name, reads back the same, and a newer file that changes one of them is an update', async () => {
-    const out = exportWorkspaceStarter({ name: 'Again' })
+    const out = exportWorkspaceStarter()
     const lists = (out as { lists: Array<{ key: string; name: string; forms?: unknown[] }> }).lists
     const byName = (n: string) => lists.find(l => l.name === n)!
     const original = file().lists as Array<{ name: string; forms?: unknown[] }>
@@ -288,7 +288,7 @@ describe('emptying that depends on an answer, and on this record', () => {
     const check = form(bikes, 'Check done')
     const clears = [{ columnIds: [col(bikes, 'Checked out on')], on: 'first' as const, when: { columnId: col(bikes, 'Passed'), values: ['false'] } }]
     saveForm({ id: check.id, grid_id: bikes, name: check.name, fields: check.fields, moves: check.moves, clears })
-    const out = exportWorkspaceStarter({ name: 'Again' }) as { lists: Array<{ name: string; forms?: Array<{ name: string; clear?: unknown }> }> }
+    const out = exportWorkspaceStarter() as { lists: Array<{ name: string; forms?: Array<{ name: string; clear?: unknown }> }> }
     const fileForm = out.lists.find(l => l.name === 'Bikes')!.forms!.find(f => f.name === 'Check done')!
     expect(fileForm.clear).toEqual({ columns: ['Checked out on'], on: 'first', when: { column: 'Passed', is: ['not ticked'] } })
     expect(parseStarter(out)).toMatchObject({ ok: true })

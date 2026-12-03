@@ -452,7 +452,7 @@ export interface IPCContract {
   'starter:open-file': { args: [];                                                return: { source: StarterRef; summary: StarterSummary } | null }
   'starter:made-for':  { args: [];                                                return: string | null }
   'starter:terms':     { args: [];                                                return: string | null }
-  'workspace:export-template': { args: [];                                        return: { filePath: string } | null }
+  'workspace:export-template': { args: [];                                        return: { filePath: string; leftOut: string[] } | null }
 
   // ── Onboarding ──────────────────────────────────────────────────────────
   'onboarding:check':      { args: [];                               return: { complete: boolean; progress: SetupProgress | null } }
