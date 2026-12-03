@@ -12,8 +12,8 @@ const sent: Array<[string, unknown]> = []
 vi.mock('electron', () => ({
   app: { isPackaged: false, getPath: () => '/tmp/pulse-test-ipc-attachments', getName: () => 'Pulse Test', getVersion: () => '0.0.0-test', commandLine: { appendSwitch: () => {} }, on: () => {} },
   ipcMain: { handle: (channel: string, h: (...args: unknown[]) => unknown) => { handlers.set(channel, h) }, on: () => {} },
-  BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents: { send: (ch: string, arg: unknown) => { sent.push([ch, arg]) } } }] },
-  dialog: { showMessageBox: async () => ({ response: 0 }), showOpenDialog: async () => ({ canceled: true, filePaths: [] }), showSaveDialog: async () => ({ canceled: true }) },
+  BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents: { send: (ch: string, arg: unknown) => { sent.push([ch, arg]) } } }], getFocusedWindow: () => null },
+  dialog: { showMessageBox: (o: { signal?: AbortSignal }) => box.ask(o), showOpenDialog: async () => ({ canceled: true, filePaths: [] }), showSaveDialog: async () => ({ canceled: true }) },
   shell: { openPath: async () => '' },
   safeStorage: { isEncryptionAvailable: () => false, encryptString: (s: string) => Buffer.from(s), decryptString: (b: Buffer) => b.toString() },
 }))
@@ -25,6 +25,8 @@ vi.mock('../src/main/database', async () => {
 })
 
 const calls = vi.hoisted(() => ({ n: 0 }))
+/** "Attach again" is clicked at once, unless a test leaves the box open */
+const box = vi.hoisted(() => ({ ask: async (_o: { signal?: AbortSignal }): Promise<{ response: number }> => ({ response: 0 }) }))
 vi.mock('../src/main/attachments', async () => {
   const actual = await vi.importActual<typeof import('../src/main/attachments')>('../src/main/attachments')
   return {
@@ -50,6 +52,7 @@ beforeEach(() => {
   rowId = seedGrid(testDb.db, { rowCount: 1 }).rowIds[0]!
   calls.n = 0
   sent.length = 0
+  box.ask = async () => ({ response: 0 })
 })
 afterEach(() => cleanupTestDb(testDb))
 
@@ -59,5 +62,22 @@ describe('ATTACHMENT_ADD_PATHS with "Attach again"', () => {
     expect(res.ok).toBe(false)
     expect(res.error).toMatch(/1 new file was added/)
     expect(sent).toContainEqual([IPC.ATTACHMENTS_CHANGED, rowId])
+  })
+})
+
+describe('the "Attach again?" box when Pulse locks (it shows a file name)', () => {
+  it('closes when the database closes and answers Skip, so nothing is added to a closed database', async () => {
+    const { closeDatabase } = await import('../src/main/database')
+    // Left open; the box would answer "Attach again" if anything closed it
+    box.ask = (o) => new Promise(res => { o.signal?.addEventListener('abort', () => res({ response: 0 })) })
+    let asked = false
+    const orig = box.ask
+    box.ask = (o) => { asked = true; return orig(o) }
+    const pending = handlers.get(IPC.ATTACHMENT_ADD_PATHS)!(fakeEvent, rowId, ['/tmp/pulse-test-ipc-attachments/new.pdf', '/tmp/pulse-test-ipc-attachments/old.pdf']) as Promise<{ ok: boolean }>
+    await vi.waitFor(() => expect(asked).toBe(true))
+    closeDatabase()
+    const res = await pending
+    expect(res.ok).toBe(true)
+    expect(calls.n).toBe(1)
   })
 })

@@ -6,12 +6,13 @@
  * main, so a compromised page can't answer it. Pulse's own pages open
  * without asking.
  */
-import { BrowserWindow, dialog, shell } from 'electron'
+import { shell } from 'electron'
 import { z } from 'zod'
 import { IPC } from '../../shared/ipc-channels'
 import { ok, fail, logNonFatal } from './ipc-utils'
 import { handlersFor, schemaArg } from './ipc-define'
 import { checkWebLink, isAppLink } from '../external-links'
+import { askQuestion } from '../questions'
 
 const define = handlersFor('ipc-web-links')
 
@@ -35,9 +36,8 @@ export function registerWebLinkHandlers(): void {
     const link = checkWebLink(raw)
     if (!link) return fail(WEB_LINK_REFUSED)
     if (!isAppLink(link.href)) {
-      const win = BrowserWindow.getFocusedWindow()
-      const question = webLinkQuestion(link)
-      const { response } = win ? await dialog.showMessageBox(win, question) : await dialog.showMessageBox(question)
+      // Closes when Pulse locks, answering Cancel
+      const { response } = await askQuestion(webLinkQuestion(link))
       if (response !== 0) return ok(false)
     }
     try {

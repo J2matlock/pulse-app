@@ -3,7 +3,7 @@
  * Main shows the open dialog itself, so the window never chooses paths;
  * dropped files' paths are checked like any other.
  */
-import { BrowserWindow, dialog } from 'electron'
+import { BrowserWindow } from 'electron'
 import { z } from 'zod'
 import { IPC } from '../../shared/ipc-channels'
 import { formatBytes } from '../../shared/attachments'
@@ -16,6 +16,7 @@ import {
 } from '../attachments'
 import { openAttachment, saveAttachmentCopy, previewAttachment, extensionForMime } from '../attachment-files'
 import { handlersFor, idArg } from './ipc-define'
+import { askQuestion } from '../questions'
 
 function action<T>(fn: () => T) {
   try { return ok(fn()) } catch (err) {
@@ -44,7 +45,8 @@ async function addWithQuestion(rowId: number, paths: string[], opts: AddOpts) {
   if (!first.ok || first.data.duplicates.length === 0) return first
   const d = first.data.duplicates
   const when = parseDbTimestamp(d[0]!.existingDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-  const { response } = await dialog.showMessageBox({
+  // Closes when Pulse locks (the box shows a file name), answering Skip
+  const { response } = await askQuestion({
     type: 'question', buttons: ['Attach again', 'Skip'], defaultId: 1, cancelId: 1,
     message: d.length === 1 ? `"${d[0]!.fileName}" is already attached (added ${when}). Attach it again?` : `${d.length} of these files are already attached. Attach them again?`,
   })
