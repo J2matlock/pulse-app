@@ -722,7 +722,6 @@ export interface IPCContract {
   'app:relaunch':                { args: [];                                                         return: null }
   'app:create-desktop-shortcut': { args: [];                                                         return: { shortcutPath: string } }
   /** true: forget the failure once it has been shown */
-  'app:migration-status':  { args: [clearFlag?: boolean];                                      return: { version: number; error: string; timestamp: string } | null }
   'app:flush-done':        { args: [];                                                         return: null }
   'log:forward':           { args: [payload: { level: 'error' | 'warn' | 'info'; component: string; msg: string; data?: unknown }]; return: null }
   'cell-history:series':   { args: [rowId: number, columnIds: number[]];                       return: Record<number, Array<{ at: string; value: number }>> }

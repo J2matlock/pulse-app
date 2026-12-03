@@ -27,7 +27,6 @@ import type { markMeterDone, markStepDone, reanchorProgress, markDone, extendDea
 import type { placeholderFields, FieldGroup } from '../placeholders'
 import type { letterTemplateFits } from '../letter-fit'
 import type { numberSeries } from '../number-history'
-import type { getMigrationFailure } from '../database'
 import type { DocTarget } from '../export-documents'
 import type { AuditScope } from '../export-audit'
 import type { HandoffOptions } from '../export-handoff'
@@ -140,7 +139,6 @@ export type IPCContractChecks = [
   Expect<Same<ReturnType<typeof letterTemplateFits>, Ret<'letter-template:for-record'>>>,
   Expect<Same<ReturnType<typeof letterTemplateFits>, Ret<'letter-template:for-list'>>>,
   Expect<Fits<ReturnType<typeof numberSeries>, Ret<'cell-history:series'>>>,
-  Expect<Fits<ReturnType<typeof getMigrationFailure>, Ret<'app:migration-status'>>>,
   Expect<Same<ReturnType<typeof getDraft>, Ret<'note-draft:get'>>>,
   Expect<Same<ReturnType<typeof putDraft>, Ret<'note-draft:put'>>>,
   Expect<Same<ReturnType<typeof listDrafts>, Ret<'note-draft:list'>>>,

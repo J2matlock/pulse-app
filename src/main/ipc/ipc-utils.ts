@@ -25,7 +25,7 @@ export function fail(error: string) { return { ok: false as const, error } }
  * out of any mode), APP_FACTORY_RESET (erasing everything must always work),
  * backups that only write a file elsewhere (BACKUP_MANUAL_CREATE,
  * BACKUP_SCHEDULED_RUN_NOW), and prefs/OS settings outside the database
- * (BACKGROUND_SET, FILE_ASSOC_REGISTER, APP_MIGRATION_STATUS clear).
+ * (BACKGROUND_SET, FILE_ASSOC_REGISTER).
  * Restores ARE gated: they replace the whole database. ONBOARDING_CHECK reads,
  * and only skips its cached-flag write while read-only.
  */

@@ -382,7 +382,6 @@ export const IPC = {
   APP_UPDATE_SKIP: 'app:update-skip',
   APP_INTEGRITY_CHECK: 'app:integrity-check',
   APP_RELAUNCH: 'app:relaunch',
-  APP_MIGRATION_STATUS: 'app:migration-status',
   APP_CREATE_DESKTOP_SHORTCUT: 'app:create-desktop-shortcut',
   CELL_HISTORY_COMPACT: 'cell-history:compact',
   CELL_HISTORY_SERIES: 'cell-history:series',

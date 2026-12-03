@@ -195,13 +195,19 @@ describe('Settings', () => {
 
   it('SETTINGS_GET_ALL returns all set keys', async () => {
     await invoke(IPC.SETTINGS_UPDATE, 'theme', 'dark')
-    await invoke(IPC.SETTINGS_UPDATE, 'font_size', '16')
+    await invoke(IPC.SETTINGS_UPDATE, 'ui_scale', '110')
 
     const result = await invoke<IPCResult<Record<string, string>>>(IPC.SETTINGS_GET_ALL)
     expect(result.ok).toBe(true)
     if (result.ok) {
       expect(result.data.theme).toBe('dark')
-      expect(result.data.font_size).toBe('16')
+      expect(result.data.ui_scale).toBe('110')
+    }
+  })
+
+  it('SETTINGS_UPDATE refuses keys nothing reads any more', async () => {
+    for (const key of ['font_size', 'sidebar_collapsed', 'scheduled_backup_config', 'note_format_last']) {
+      expect((await invoke<IPCResult<boolean>>(IPC.SETTINGS_UPDATE, key, '1')).ok).toBe(false)
     }
   })
 

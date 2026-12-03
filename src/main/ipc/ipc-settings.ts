@@ -14,14 +14,14 @@ import { AUTO_MOVE_SETTING_PREFIXES } from '../../shared/autoMoves'
 import { YEAR_START_KEY } from '../../shared/dates'
 
 const ALLOWED_SETTINGS_KEYS = new Set([
-  'theme', 'font_size', 'auto_lock_minutes',
-  'sidebar_collapsed', 'sidebar_width', 'onboarding_complete',
-  'scheduled_backup_config', 'show_gridlines',
+  'theme', 'auto_lock_minutes',
+  'sidebar_width', 'onboarding_complete',
+  'show_gridlines',
   'date_format', 'backup_reminder_enabled', 'backup_reminder_days',
   'ui_scale', 'grid_density', 'row_striping', 'grid_lines',
   'reduced_motion', 'high_contrast', 'clock_format', 'week_start', YEAR_START_KEY,
   'auto_update_check', 'briefing_enabled', 'briefing_last_shown',
-  'note_formats', 'note_format_last',
+  'note_formats',
   'track_time', 'track_mileage', 'unit_minutes', 'mileage_rate', 'ics_full_names', 'note_type_last',
   'workspace_vocab', 'workspace_features', 'feature_offers_dismissed', 'dashboard_layout', 'calendar_layers', 'calendar_mode', HIDDEN_DEADLINES_KEY, 'attachments_max_mb', 'dashboard_reports',
   'print_due_days', 'everyday_mode',
