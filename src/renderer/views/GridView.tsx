@@ -47,6 +47,12 @@ function GridFindReplaceHost({ onClose }: { onClose: () => void }): React.ReactE
     setFindReplaceActiveMatch(null)
   }, [onClose, setFindReplaceQuery, setFindReplaceActiveMatch])
 
+  // Ctrl+H closes the bar by unmounting it, without handleClose: the highlights go with it
+  useEffect(() => () => {
+    setFindReplaceQuery('')
+    setFindReplaceActiveMatch(null)
+  }, [setFindReplaceQuery, setFindReplaceActiveMatch])
+
   const handleReplace = useCallback(async (rowId: number, colId: number, _oldVal: string, newVal: string) => {
     await updateCell(rowId, colId, newVal)
   }, [updateCell])

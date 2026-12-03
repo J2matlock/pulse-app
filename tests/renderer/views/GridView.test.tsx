@@ -245,4 +245,25 @@ describe('GridView', () => {
     await flushEffects()
     expect(screen.getByTestId('filter-bar')).toBeDefined()
   })
+
+  it('closing Find & Replace with Ctrl+H clears its highlights and the active match', async () => {
+    const setFindReplaceQuery = vi.fn()
+    const setFindReplaceActiveMatch = vi.fn()
+    gridStoreOverride = {
+      gridListLoaded: true,
+      activeGridId: 1,
+      grids: [{ id: 1, name: 'Test Grid', is_active: 1, position: 0, created_at: '', updated_at: '' }],
+      setFindReplaceQuery, setFindReplaceActiveMatch,
+    }
+    const { pulseEvents } = await import('../../../src/renderer/events')
+    render(<MemoryRouter><GridView /></MemoryRouter>)
+    await flushEffects()
+    act(() => { pulseEvents.emit('toggle-find-replace') })
+    await flushEffects()
+    expect(setFindReplaceQuery).not.toHaveBeenCalled()
+    act(() => { pulseEvents.emit('toggle-find-replace') })
+    await flushEffects()
+    expect(setFindReplaceQuery).toHaveBeenCalledWith('')
+    expect(setFindReplaceActiveMatch).toHaveBeenCalledWith(null)
+  })
 })
