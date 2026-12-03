@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { ChevronDown } from 'lucide-react'
+import toast from 'react-hot-toast'
 import { IPC } from '../../../shared/ipc-channels'
 import type { Grid } from '../../../shared/types'
 import { safeInvoke } from '../../utils/safeInvoke'
@@ -46,6 +47,7 @@ export function ApplyTemplateDialog({ template, grids, onClose, onApplied }: App
       }
       // Its deadline rules and, in an existing list, its new columns show straight away
       await reloadAfterApply(applyMode === 'existing' ? selectedGridId : null)
+      if (res.data.notes.length) toast(res.data.notes.join('\n'), { duration: 10000 })
       onApplied()
     } catch {
       setError("We couldn't add the checklist — try again")

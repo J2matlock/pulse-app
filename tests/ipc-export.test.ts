@@ -773,9 +773,9 @@ describe('SETUP_TEMPLATE_EXPORT_SAVED (audit X-27)', () => {
 describe('SETUP_TEMPLATE_APPLY', () => {
   it('applies to new grid', async () => {
     const pulse = JSON.stringify({ name: 'Test', columns: [], description: null })
-    const result = await invoke(IPC.SETUP_TEMPLATE_APPLY, pulse, 'new') as { ok: true; data: number }
+    const result = await invoke(IPC.SETUP_TEMPLATE_APPLY, pulse, 'new') as { ok: true; data: { gridId: number; notes: string[] } }
     expect(result.ok).toBe(true)
-    expect(result.data).toBe(42)
+    expect(result.data).toEqual({ gridId: 42, notes: [] })
   })
 
   it('fails with invalid mode', async () => {

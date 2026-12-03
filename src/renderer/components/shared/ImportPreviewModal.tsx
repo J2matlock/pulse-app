@@ -6,6 +6,7 @@
  */
 import React, { useState } from 'react'
 import { FileText, ChevronDown } from 'lucide-react'
+import toast from 'react-hot-toast'
 import { Dialog } from '../ui/Dialog'
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
 import { useVocab } from '../../hooks/useVocab'
@@ -88,6 +89,7 @@ export function ImportPreviewModal({ imported, grids, onClose, onApplied }: Impo
 
       // Its deadline rules and, in an existing list, its new columns show straight away
       await reloadAfterApply(applyMode === 'existing' ? selectedGridId : null)
+      if (applyRes.data.notes.length) toast(applyRes.data.notes.join('\n'), { duration: 10000 })
       onApplied()
     } catch {
       setError("We couldn't use the template — try again")

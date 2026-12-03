@@ -1004,6 +1004,62 @@ describe('applyPulseToExistingGrid', () => {
     const col = testDb.db.prepare("SELECT column_type FROM columns WHERE grid_id = ? AND name = 'Unknown Type Col'").get(gridId) as { column_type: string }
     expect(col.column_type).toBe('text')
   })
+
+  it('doesn\'t add "Phone" beside "phone": names match whatever their capitals and spaces', () => {
+    const { gridId } = seedGrid(testDb.db, { name: 'Lower', columnCount: 0 })
+    testDb.db.prepare("INSERT INTO columns (grid_id, name, column_type, position) VALUES (?, 'phone', 'phone', 0)").run(gridId)
+    templates.applyPulseToExistingGrid(makeValidPulse({ columns: [{ name: ' Phone', column_type: 'phone', position: 0 }, { name: 'Email', column_type: 'email', position: 1 }], alert_rules: [], checklists: [] }), gridId)
+    const names = (testDb.db.prepare('SELECT name FROM columns WHERE grid_id = ? ORDER BY position').all(gridId) as Array<{ name: string }>).map(c => c.name)
+    expect(names).toEqual(['phone', 'Email'])
+  })
+})
+
+describe('a layout file whose rule or checklist shares a name with one here but not its settings', () => {
+  const yearly = (months: number, warn: number) => ({
+    name: 'Annual review', thresholds: JSON.stringify([{ daysBefore: warn, bgClass: 'alert-yellow', label: 'Due soon' }]), interval_months: months,
+  })
+  const file = (opts: { months: number; warn: number; items: string[] }) => makeValidPulse({
+    columns: [
+      { name: 'Name', column_type: 'text', position: 0, is_name_column: 1 },
+      { name: 'Review', column_type: 'date', position: 1, config: JSON.stringify({ alert_rule_name: 'Annual review', done_checklist_name: 'Intake Checklist' }) },
+    ],
+    alert_rules: [yearly(opts.months, opts.warn)],
+    checklists: [{ name: 'Intake Checklist', items: JSON.stringify(opts.items), is_recurring: 0, recurrence_days: null }],
+  })
+  const columnLinks = (gridId: number) => {
+    const cfg = JSON.parse((testDb.db.prepare("SELECT config FROM columns WHERE grid_id = ? AND name = 'Review'").get(gridId) as { config: string }).config)
+    const rule = testDb.db.prepare('SELECT name, interval_months FROM alert_rules WHERE id = ?').get(cfg.alert_rule_id) as { name: string; interval_months: number }
+    const checklist = testDb.db.prepare('SELECT name, items FROM checklist_templates WHERE id = ?').get(cfg.done_checklist_id) as { name: string; items: string }
+    return { rule, checklist, cfg }
+  }
+
+  it('adds its own, under a name that tells them apart, and the column points at it', () => {
+    templates.applyPulseToNewGrid(file({ months: 6, warn: 30, items: ['Verify ID'] }))
+    const notes: string[] = []
+    const gridId = templates.applyPulseToNewGrid(file({ months: 12, warn: 60, items: ['Verify ID', 'Sign consent'] }), notes)
+    const { rule, checklist, cfg } = columnLinks(gridId)
+    expect(rule).toEqual({ name: 'Annual review 2', interval_months: 12 })
+    expect(cfg.alert_rule_name).toBe('Annual review 2')
+    expect(checklist).toEqual({ name: 'Intake Checklist 2', items: JSON.stringify(['Verify ID', 'Sign consent']) })
+    expect(notes).toEqual([
+      'There was already a deadline rule called "Annual review" with other settings, so this one was added as "Annual review 2".',
+      'There was already a checklist called "Intake Checklist" with other items, so this one was added as "Intake Checklist 2".',
+    ])
+    // The first list still has its own
+    const first = testDb.db.prepare("SELECT interval_months FROM alert_rules WHERE name = 'Annual review'").get() as { interval_months: number }
+    expect(first.interval_months).toBe(6)
+  })
+
+  it('reuses one that matches exactly, saying nothing', () => {
+    templates.applyPulseToNewGrid(file({ months: 12, warn: 60, items: ['Verify ID'] }))
+    const notes: string[] = []
+    const { gridId } = seedGrid(testDb.db, { name: 'Other', columnCount: 0 })
+    templates.applyPulseToExistingGrid(file({ months: 12, warn: 60, items: ['Verify ID'] }), gridId, notes)
+    expect(columnLinks(gridId).rule.name).toBe('Annual review')
+    expect(columnLinks(gridId).checklist.name).toBe('Intake Checklist')
+    expect(notes).toEqual([])
+    expect((testDb.db.prepare("SELECT COUNT(*) AS n FROM alert_rules WHERE name LIKE 'Annual review%'").get() as { n: number }).n).toBe(1)
+  })
 })
 
 // ══════════════════════════════════════════════════════════════════════════════

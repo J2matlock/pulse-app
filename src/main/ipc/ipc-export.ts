@@ -778,14 +778,16 @@ export function registerExportHandlers(): void {
   ], (pulseJson, mode, gridId, saveToLibrary) => {
     const pulse = validatePulseJson(pulseJson)
     const normalized = JSON.stringify(pulse)
+    // What the person is told afterwards: a rule or checklist added under another name
+    const notes: string[] = []
     if (mode === 'new') {
-      const newGridId = applyPulseToNewGrid(pulse)
+      const newGridId = applyPulseToNewGrid(pulse, notes)
       if (saveToLibrary) createSetupTemplate(pulse.name, pulse.description ?? null, normalized)
-      return ok(newGridId)
+      return ok({ gridId: newGridId, notes })
     } else if (mode === 'existing' && validId(gridId)) {
-      applyPulseToExistingGrid(pulse, gridId)
+      applyPulseToExistingGrid(pulse, gridId, notes)
       if (saveToLibrary) createSetupTemplate(pulse.name, pulse.description ?? null, normalized)
-      return ok(gridId)
+      return ok({ gridId, notes })
     }
     return fail('Invalid apply mode or missing gridId')
   }, { write: true })

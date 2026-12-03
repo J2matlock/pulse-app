@@ -22,7 +22,8 @@ import { freshAutoNumberConfig } from './auto-number'
 import { buildSafeSetClause, logNonFatal, assertSafePath } from './ipc/ipc-utils'
 import type { Column, ChecklistTemplate, AlertRule } from '../shared/types'
 import { RULE_KINDS, type RuleKind } from '../shared/deadlineEngine'
-import { linkColumnRules, portableRuleFields, refersToColumns, resolveRuleFields } from './rule-columns'
+import { ensureRule, linkColumnRules, portableRuleFields, refersToColumns, resolveRuleFields } from './rule-columns'
+import { ensureChecklist } from './starters'
 
 // ──────────────────────────────────────────────────────────────────────────────
 // .pulse file format
@@ -443,45 +444,47 @@ export async function parsePulseFile(filePath: string): Promise<{ pulse: PulseFi
 }
 
 /**
- * Create (or reuse, by name) the template's alert rules. Returns name → id.
- * Rules that point at columns wait for the columns (linkColumnRules).
+ * Create the template's alert rules, or reuse one here only when it has the
+ * same name and the same settings; a same-named rule with other settings stays
+ * as it is and the file's is added as "Name 2" (ensureRule). Returns the
+ * file's name → the rule here. Rules that point at columns wait for the
+ * columns (linkColumnRules).
  */
-function importAlertRules(db: ReturnType<typeof getDb>, rules: PulseTemplateAlertRule[]): Map<string, number> {
-  const ids = new Map<string, number>()
+function importAlertRules(db: ReturnType<typeof getDb>, rules: PulseTemplateAlertRule[], renamed: Record<string, string>): Map<string, { id: number; name: string }> {
+  const out = new Map<string, { id: number; name: string }>()
   for (const rule of rules) {
     if (refersToColumns(rule)) continue
     const f = resolveRuleFields(rule, () => undefined).fields
-    const existing = db.prepare('SELECT id FROM alert_rules WHERE name = ?').get(rule.name) as { id: number } | undefined
-    const id = existing?.id ?? Number(db.prepare(`
-      INSERT INTO alert_rules (name, description, is_system, thresholds, interval_days, interval_months, end_of_month,
-        kind, rule_config, rule_condition, business_days, created_at)
-      VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-    `).run(rule.name, rule.description ?? null, rule.thresholds, rule.interval_days ?? null,
-      rule.interval_months ?? null, rule.end_of_month ? 1 : 0, f.kind, f.rule_config, f.rule_condition, f.business_days).lastInsertRowid)
-    ids.set(rule.name, id)
+    out.set(rule.name, ensureRule(db, { ...rule, ...f }, renamed))
   }
-  return ids
+  return out
 }
 
 /**
- * Point a template column at the right alert rule in THIS database.
- * New files carry alert_rule_name; older files only have an id from the
- * database that made the file, which is kept only if such a rule exists here.
+ * Create the template's checklist templates, or reuse one here only when its
+ * items match (ensureChecklist); otherwise the file's is added as "Name 2".
  */
-/** Create the template's checklist templates (an existing one with the same name is kept). */
-function importChecklistTemplates(db: ReturnType<typeof getDb>, checklists: PulseTemplateChecklist[]): void {
-  for (const cl of checklists) {
-    const existing = db.prepare('SELECT id FROM checklist_templates WHERE name = ?').get(cl.name)
-    if (!existing) {
-      db.prepare(`
-        INSERT INTO checklist_templates (name, description, items, is_recurring, recurrence_days, is_system, created_at)
-        VALUES (?, ?, ?, ?, ?, 0, datetime('now'))
-      `).run(cl.name, cl.description ?? null, cl.items, cl.is_recurring ?? 0, cl.recurrence_days ?? null)
-    }
-  }
+function importChecklistTemplates(db: ReturnType<typeof getDb>, checklists: PulseTemplateChecklist[], renamed: Record<string, string>): Map<string, { id: number; name: string }> {
+  const out = new Map<string, { id: number; name: string }>()
+  for (const cl of checklists) out.set(cl.name, ensureChecklist(db, cl, renamed))
+  return out
 }
 
-function linkColumnConfig(db: ReturnType<typeof getDb>, config: string, ruleIds: Map<string, number>, later: Set<string>): string {
+/** What applying a layout file says about a rule or checklist it had to add under another name */
+function renameNotes(rules: Record<string, string>, checklists: Record<string, string>): string[] {
+  return [
+    ...Object.entries(rules).map(([from, to]) => `There was already a deadline rule called "${from}" with other settings, so this one was added as "${to}".`),
+    ...Object.entries(checklists).map(([from, to]) => `There was already a checklist called "${from}" with other items, so this one was added as "${to}".`),
+  ]
+}
+
+/**
+ * Point a template column at the right alert rule and checklist in THIS
+ * database. New files carry names (the file's own rule may have been added
+ * as "Name 2"); older files only have an id from the database that made the
+ * file, which is kept only if such a rule exists here.
+ */
+function linkColumnConfig(db: ReturnType<typeof getDb>, config: string, rules: Map<string, { id: number; name: string }>, checklists: Map<string, { id: number; name: string }>, later: Set<string>): string {
   let cfg: Record<string, unknown>
   try { cfg = JSON.parse(config || '{}') as Record<string, unknown> } catch { return '{}' }
   // Ids from another database; a stage is set up by name afterwards (applyFileStage)
@@ -489,17 +492,18 @@ function linkColumnConfig(db: ReturnType<typeof getDb>, config: string, ruleIds:
   if (typeof cfg.alert_rule_name === 'string' && later.has(cfg.alert_rule_name)) {
     delete cfg.alert_rule_id
   } else if (typeof cfg.alert_rule_name === 'string') {
-    const id = ruleIds.get(cfg.alert_rule_name)
-      ?? (db.prepare('SELECT id FROM alert_rules WHERE name = ?').get(cfg.alert_rule_name) as { id: number } | undefined)?.id
-    if (id) cfg.alert_rule_id = id
+    const rule = rules.get(cfg.alert_rule_name)
+      ?? (db.prepare('SELECT id, name FROM alert_rules WHERE name = ?').get(cfg.alert_rule_name) as { id: number; name: string } | undefined)
+    if (rule) { cfg.alert_rule_id = rule.id; cfg.alert_rule_name = rule.name }
     else delete cfg.alert_rule_id
   } else if (cfg.alert_rule_id !== undefined && !db.prepare('SELECT 1 FROM alert_rules WHERE id = ?').get(cfg.alert_rule_id)) {
     delete cfg.alert_rule_id
   }
   // Same for the "when marked done, add checklist" link
   if (typeof cfg.done_checklist_name === 'string') {
-    const cl = db.prepare('SELECT id FROM checklist_templates WHERE name = ?').get(cfg.done_checklist_name) as { id: number } | undefined
-    if (cl) cfg.done_checklist_id = cl.id
+    const cl = checklists.get(cfg.done_checklist_name)
+      ?? (db.prepare('SELECT id, name FROM checklist_templates WHERE name = ?').get(cfg.done_checklist_name) as { id: number; name: string } | undefined)
+    if (cl) { cfg.done_checklist_id = cl.id; cfg.done_checklist_name = cl.name }
     else delete cfg.done_checklist_id
   } else if (cfg.done_checklist_id !== undefined && !db.prepare('SELECT 1 FROM checklist_templates WHERE id = ?').get(cfg.done_checklist_id)) {
     delete cfg.done_checklist_id
@@ -556,9 +560,10 @@ function applyFileStage(db: ReturnType<typeof getDb>, gridId: number, listName: 
 
 /**
  * Apply a .pulse template to create a new grid.
- * Returns the new grid ID.
+ * Returns the new grid ID; `notes` gets what the person should be told
+ * (a rule or checklist added under another name).
  */
-export function applyPulseToNewGrid(pulse: PulseFile): number {
+export function applyPulseToNewGrid(pulse: PulseFile, notes: string[] = []): number {
   const db = getDb()
 
   return db.transaction(() => {
@@ -570,9 +575,11 @@ export function applyPulseToNewGrid(pulse: PulseFile): number {
     const gridId = gridResult.lastInsertRowid as number
 
     // Rules first, so columns can be linked to them by name
-    const ruleIds = importAlertRules(db, pulse.alert_rules)
+    const ruleRenamed: Record<string, string> = {}
+    const checklistRenamed: Record<string, string> = {}
+    const ruleIds = importAlertRules(db, pulse.alert_rules, ruleRenamed)
     const later = new Set(pulse.alert_rules.filter(refersToColumns).map(r => r.name))
-    importChecklistTemplates(db, pulse.checklists)
+    const checklistIds = importChecklistTemplates(db, pulse.checklists, checklistRenamed)
 
     // Create columns
     for (const col of pulse.columns) {
@@ -596,10 +603,11 @@ export function applyPulseToNewGrid(pulse: PulseFile): number {
       `).run(
         gridId, col.name, colType, startingWidth(colType, col.config, col.width, { name: col.name, isName: col.is_name_column === 1 }), col.position,
         col.is_name_column ?? 0, col.is_identifier ?? 0, required ? 1 : 0,
-        col.default_value ?? null, col.description ?? null, withRequired(linkColumnConfig(db, config, ruleIds, later), colType, required)
+        col.default_value ?? null, col.description ?? null, withRequired(linkColumnConfig(db, config, ruleIds, checklistIds, later), colType, required)
       )
     }
-    for (const w of linkColumnRules(db, gridId, pulse.name, pulse.alert_rules, {})) logger.warn('templates', w)
+    for (const w of linkColumnRules(db, gridId, pulse.name, pulse.alert_rules, ruleRenamed)) logger.warn('templates', w)
+    notes.push(...renameNotes(ruleRenamed, checklistRenamed))
     linkSourceColumns(db, gridId)
     // A setup file holds one list and no links: its calculations resolve, its summaries need setting up
     for (const w of resolveWorkedOutColumns(db, gridId, pulse.name)) logger.warn('templates', w)
@@ -611,22 +619,26 @@ export function applyPulseToNewGrid(pulse: PulseFile): number {
 
 /**
  * Apply a .pulse template to an existing grid (add columns, merge alert rules).
+ * `notes` gets what the person should be told.
  */
-export function applyPulseToExistingGrid(pulse: PulseFile, gridId: number): void {
+export function applyPulseToExistingGrid(pulse: PulseFile, gridId: number, notes: string[] = []): void {
   const db = getDb()
 
   db.transaction(() => {
     const maxPos = (db.prepare('SELECT MAX(position) as p FROM columns WHERE grid_id = ?').get(gridId) as { p: number | null }).p ?? -1
     let nextPos = maxPos + 1
     const added = new Set<number>()
-    const ruleIds = importAlertRules(db, pulse.alert_rules)
+    const ruleRenamed: Record<string, string> = {}
+    const checklistRenamed: Record<string, string> = {}
+    const ruleIds = importAlertRules(db, pulse.alert_rules, ruleRenamed)
     const later = new Set(pulse.alert_rules.filter(refersToColumns).map(r => r.name))
-    importChecklistTemplates(db, pulse.checklists)
+    const checklistIds = importChecklistTemplates(db, pulse.checklists, checklistRenamed)
 
     for (const col of pulse.columns) {
       const colType = KNOWN_COLUMN_TYPES.has(col.column_type) ? col.column_type : 'text'
-      // Only add columns that don't already exist (by name)
-      const existing = db.prepare('SELECT id FROM columns WHERE grid_id = ? AND name = ?').get(gridId, col.name)
+      // Only add columns that don't already exist (by name, whatever its capitals and spaces,
+      // as Add column does: "phone" and "Phone" can't be told apart in filters, reports or letters)
+      const existing = db.prepare('SELECT id FROM columns WHERE grid_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?))').get(gridId, col.name)
       if (!existing) {
         const required = fileSaysRequired({ ...col, column_type: colType })
         db.prepare(`
@@ -634,13 +646,14 @@ export function applyPulseToExistingGrid(pulse: PulseFile, gridId: number): void
             default_value, description, config, created_at)
           VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, datetime('now'))
         `).run(gridId, col.name, colType, startingWidth(colType, col.config, col.width, { name: col.name }), nextPos++, required ? 1 : 0, col.default_value ?? null, col.description ?? null,
-          withRequired(linkColumnConfig(db, colType === 'auto_number' ? freshAutoNumberConfig(col.config) : col.config || '{}', ruleIds, later), colType, required))
+          withRequired(linkColumnConfig(db, colType === 'auto_number' ? freshAutoNumberConfig(col.config) : col.config || '{}', ruleIds, checklistIds, later), colType, required))
         added.add(Number(db.prepare('SELECT last_insert_rowid() AS id').get() !== undefined ? (db.prepare('SELECT last_insert_rowid() AS id').get() as { id: number }).id : 0))
       }
     }
     // Rules that point at columns resolve against this list's columns, new and existing
     const listName = (db.prepare('SELECT name FROM grids WHERE id = ?').get(gridId) as { name: string } | undefined)?.name ?? pulse.name
-    for (const w of linkColumnRules(db, gridId, listName, pulse.alert_rules, {})) logger.warn('templates', w)
+    for (const w of linkColumnRules(db, gridId, listName, pulse.alert_rules, ruleRenamed)) logger.warn('templates', w)
+    notes.push(...renameNotes(ruleRenamed, checklistRenamed))
     linkSourceColumns(db, gridId)
     for (const w of resolveWorkedOutColumns(db, gridId, listName, added)) logger.warn('templates', w)
     // A list keeps the stage it has; a file's stage only lands on a list without one
