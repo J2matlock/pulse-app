@@ -14,6 +14,9 @@ const ends = (direction: LinkDirection, rowId: number, otherId: number): [number
 
 const add = (r: LinkRef) => safeInvoke<LinkChange>(IPC.RECORD_LINK_ADD, r.typeId, r.fromRowId, r.toRowId)
 const remove = (r: LinkRef) => safeInvoke<LinkChange>(IPC.RECORD_LINK_REMOVE, r.typeId, r.fromRowId, r.toRowId)
+// Undo and redo: the step's own change notes are voided and unvoided, so main writes none
+const addQuietly = (r: LinkRef) => safeInvoke<LinkChange>(IPC.RECORD_LINK_ADD, r.typeId, r.fromRowId, r.toRowId, { silent: true })
+const removeQuietly = (r: LinkRef) => safeInvoke<LinkChange>(IPC.RECORD_LINK_REMOVE, r.typeId, r.fromRowId, r.toRowId, { silent: true })
 
 function push(description: string, sysLogIds: number[], undo: () => Promise<void>, redo: () => Promise<void>): void {
   useUndoStore.getState().pushWithToast({
@@ -37,8 +40,8 @@ export async function linkRecords(typeId: number, direction: LinkDirection, rowI
   if (!change.added) return false
   const added = change.added
   push(`Linked ${otherName}`, change.sysLogIds,
-    async () => { await remove(added); for (const r of change.removed) await add(r) },
-    async () => { await add(added) })
+    async () => { await removeQuietly(added); for (const r of change.removed) await addQuietly(r) },
+    async () => { await addQuietly(added) })
   return true
 }
 
@@ -49,7 +52,7 @@ export async function unlinkRecords(typeId: number, direction: LinkDirection, ro
   const res = await remove(ref)
   if (!res.ok) { toast.error(friendlyError(res.error)); return false }
   if (res.data.removed.length === 0) return false
-  push(`Unlinked ${otherName}`, res.data.sysLogIds, async () => { await add(ref) }, async () => { await remove(ref) })
+  push(`Unlinked ${otherName}`, res.data.sysLogIds, async () => { await addQuietly(ref) }, async () => { await removeQuietly(ref) })
   return true
 }
 
@@ -57,16 +60,18 @@ export async function unlinkRecords(typeId: number, direction: LinkDirection, ro
 export async function createAndLink(typeId: number, direction: LinkDirection, rowId: number, name: string): Promise<number | null> {
   const res = await safeInvoke<{ rowId: number; change: LinkChange }>(IPC.RECORD_LINK_CREATE, typeId, direction, rowId, name)
   if (!res.ok) { toast.error(friendlyError(res.error)); return null }
-  let createdId = res.data.rowId
+  let created = res.data
   push(`Added and linked ${name.trim()}`, res.data.change.sysLogIds,
     async () => {
       // Brand-new records go away completely; an older one (redo long ago) goes to the trash
-      const hard = await safeInvoke(IPC.ROW_HARD_DELETE, createdId)
-      if (!hard.ok) await safeInvoke(IPC.ROW_DELETE, createdId)
+      const hard = await safeInvoke(IPC.ROW_HARD_DELETE, created.rowId)
+      if (!hard.ok) await safeInvoke(IPC.ROW_DELETE, created.rowId)
+      // On a link that holds one record, the one it replaced comes back
+      for (const r of created.change.removed) await addQuietly(r)
     },
     async () => {
-      const again = await safeInvoke<{ rowId: number; change: LinkChange }>(IPC.RECORD_LINK_CREATE, typeId, direction, rowId, name)
-      if (again.ok) createdId = again.data.rowId
+      const again = await safeInvoke<{ rowId: number; change: LinkChange }>(IPC.RECORD_LINK_CREATE, typeId, direction, rowId, name, { silent: true })
+      if (again.ok) created = again.data
     })
-  return createdId
+  return created.rowId
 }

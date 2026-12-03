@@ -641,10 +641,10 @@ export interface IPCContract {
   'links:type-delete':    { args: [id: number];                                                return: { removedLinks: number; removedColumns: number[] } }
   'links:type-count':     { args: [id: number];                                                return: number }
   'links:get':            { args: [rowId: number];                                             return: RowLinks[] }
-  'links:add':            { args: [typeId: number, fromRowId: number, toRowId: number];        return: LinkChange }
-  'links:remove':         { args: [typeId: number, fromRowId: number, toRowId: number];        return: LinkChange }
+  'links:add':            { args: [typeId: number, fromRowId: number, toRowId: number, opts?: { silent?: boolean }]; return: LinkChange }
+  'links:remove':         { args: [typeId: number, fromRowId: number, toRowId: number, opts?: { silent?: boolean }]; return: LinkChange }
   'links:search':         { args: [typeId: number, direction: LinkDirection, query: string];   return: LinkedRecord[] }
-  'links:create-record':  { args: [typeId: number, direction: LinkDirection, rowId: number, name: string]; return: { rowId: number; change: LinkChange } }
+  'links:create-record':  { args: [typeId: number, direction: LinkDirection, rowId: number, name: string, opts?: { silent?: boolean }]; return: { rowId: number; change: LinkChange } }
   'links:grid-values':    { args: [gridId: number];                                            return: Array<Record<string, unknown>> }
   /** Names of the links that the list it moves to has no place for */
   'links:move-check':     { args: [rowId: number, targetGridId: number];                       return: string[] }

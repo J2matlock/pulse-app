@@ -195,8 +195,8 @@ export function addLink(typeId: number, fromRowId: number, toRowId: number, opts
   })()
 }
 
-/** Unlink two records. Removing a link that isn't there is a no-op. */
-export function removeLink(typeId: number, fromRowId: number, toRowId: number): LinkChange {
+/** Unlink two records. Removing a link that isn't there is a no-op. `quiet`: history yes, change notes no (undo and redo). */
+export function removeLink(typeId: number, fromRowId: number, toRowId: number, opts: { quiet?: boolean } = {}): LinkChange {
   const db = getDb()
   return db.transaction((): LinkChange => {
     const type = getLinkType(typeId)
@@ -208,7 +208,7 @@ export function removeLink(typeId: number, fromRowId: number, toRowId: number): 
     change.removed.push(ref)
     const from = rowInfo(fromRowId)
     const to = rowInfo(toRowId)
-    const notes = noteWriter(type)
+    const notes = opts.quiet ? { ids: [] as number[], note: () => {} } : noteWriter(type)
     if (from) notes.note(from, 'forward', holdsOne(type.cardinality, 'forward') ? `${type.label_forward} cleared (was ${nameOf(to)})` : `${type.label_forward}: ${nameOf(to)} unlinked`)
     if (to) notes.note(to, 'backward', holdsOne(type.cardinality, 'backward') ? `${type.label_backward} cleared (was ${nameOf(from)})` : `${type.label_backward}: ${nameOf(from)} unlinked`)
     change.sysLogIds = notes.ids

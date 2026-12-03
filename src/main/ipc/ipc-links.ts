@@ -39,6 +39,7 @@ function validInput(v: unknown): LinkTypeInput | null {
 }
 
 const define = handlersFor('ipc-links')
+const silentArg = z.object({ silent: z.boolean().optional() }, 'Invalid options').optional()
 
 export function registerLinkHandlers(): void {
   define(IPC.LINK_TYPE_GET_ALL, [idArg().nullish()], (gridId) => ok(listLinkTypes(gridId ?? undefined)))
@@ -76,21 +77,23 @@ export function registerLinkHandlers(): void {
 
   define(IPC.RECORD_LINKS_GET, [idArg()], (rowId) => ok(getLinksForRow(rowId)))
 
+  // Undo and redo pass { silent: true }: the change notes of the original step are voided and
+  // unvoided instead, so no "cleared"/"set to" note is written on top of them
   for (const [channel, fn] of [[IPC.RECORD_LINK_ADD, addLink], [IPC.RECORD_LINK_REMOVE, removeLink]] as const) {
-    define(channel, [idArg(), idArg(), idArg()], (typeId, fromRowId, toRowId) => {
-      const res = action(() => fn(typeId, fromRowId, toRowId))
+    define(channel, [idArg(), idArg(), idArg(), silentArg], (typeId, fromRowId, toRowId, opts) => {
+      const res = action(() => fn(typeId, fromRowId, toRowId, { quiet: opts?.silent === true }))
       if (res.ok) announce(res.data)
       return res
     }, { write: true })
   }
 
   // Both ids are checked before the direction (the second argument), so direction and name stay in the body
-  define(IPC.RECORD_LINK_CREATE, [idArg(), z.unknown(), idArg(), z.unknown()], (typeId, direction, rowId, name) => {
+  define(IPC.RECORD_LINK_CREATE, [idArg(), z.unknown(), idArg(), z.unknown(), silentArg], (typeId, direction, rowId, name, opts) => {
     if (direction !== 'forward' && direction !== 'backward') return fail('Invalid direction')
     if (typeof name !== 'string' || name.length > 500) return fail('Invalid name')
     const type = getLinkType(typeId)
     if (!type) return fail('That link no longer exists.')
-    const res = action(() => createLinkedRecord(typeId, direction, rowId, name))
+    const res = action(() => createLinkedRecord(typeId, direction, rowId, name, { quiet: opts?.silent === true }))
     if (res.ok) announce(res.data.change)
     return res
   }, { write: true })

@@ -195,6 +195,20 @@ describe('link values for refreshing the grid', () => {
 })
 
 describe('the audit trail', () => {
+  it('a quiet unlink (undo and redo) keeps its history but writes no change note', () => {
+    const type = owner()
+    showWithNotes(vehicles.gridId, type.id, 'forward')
+    addLink(type.id, vehicles.rowIds[0]!, customers.rowIds[0]!)
+    expect(notes(vehicles.rowIds[0]!)).toEqual(['Owner set to Jane Smith'])
+    const change = removeLink(type.id, vehicles.rowIds[0]!, customers.rowIds[0]!, { quiet: true })
+    expect(change.sysLogIds).toEqual([])
+    expect(notes(vehicles.rowIds[0]!)).toEqual(['Owner set to Jane Smith'])
+    expect(history()).toEqual([
+      { from_row_id: vehicles.rowIds[0], to_row_id: customers.rowIds[0], action: 'add' },
+      { from_row_id: vehicles.rowIds[0], to_row_id: customers.rowIds[0], action: 'remove' },
+    ])
+  })
+
   it('lists links and unlinks on both records, even after the type is gone', () => {
     const type = owner()
     addLink(type.id, vehicles.rowIds[0]!, customers.rowIds[0]!)
