@@ -56,7 +56,7 @@ describe('moving a record to another list', () => {
     expect(linksThatWontFit(customers.rowIds[0]!, jobs.gridId)).toEqual(['Vehicles: 2017 Civic'])
     t.db.prepare('UPDATE grids SET is_active = 0 WHERE id = ?').run(vehicles.gridId)
     expect(linksThatWontFit(customers.rowIds[0]!, jobs.gridId)).toEqual([])
-    expect(dropLinksThatWontFit(customers.rowIds[0]!, jobs.gridId)).toBe(2)
+    expect(dropLinksThatWontFit(customers.rowIds[0]!, jobs.gridId)).toHaveLength(2)
     expect(countLinks(o.id)).toBe(0)
   })
 
@@ -66,7 +66,7 @@ describe('moving a record to another list', () => {
     expect(linksThatWontFit(vehicles.rowIds[0]!, jobs.gridId)).toEqual(['Owner: Jane Smith'])
     expect(linksThatWontFit(vehicles.rowIds[0]!, vehicles.gridId)).toEqual([])
     expect(linksThatWontFit(customers.rowIds[0]!, jobs.gridId)).toEqual(['Vehicles: 2017 Civic'])
-    expect(dropLinksThatWontFit(vehicles.rowIds[0]!, jobs.gridId)).toBe(1)
+    expect(dropLinksThatWontFit(vehicles.rowIds[0]!, jobs.gridId)).toHaveLength(1)
     expect(countLinks(o.id)).toBe(0)
     expect(t.db.prepare("SELECT COUNT(*) AS n FROM record_link_history WHERE action = 'remove'").get()).toEqual({ n: 1 })
   })
