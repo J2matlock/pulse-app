@@ -121,7 +121,7 @@ export function RecordLetterDialog({ rowId, gridId, clientName, onClose }: {
 
   async function printNow() {
     if (text === null) return
-    if (printLetterText(template?.name ?? `Letter for ${clientName}`, text)) {
+    if (printLetterText(template?.name ?? `Letter for ${clientName}`, text, tables)) {
       await noteIt()
     }
   }

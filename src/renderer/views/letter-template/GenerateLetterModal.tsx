@@ -302,7 +302,7 @@ export function GenerateLetterModal({ template, grids, onClose }: GenerateModalP
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => { printLetterText(template.name, result) }}
+                  onClick={() => { printLetterText(template.name, result, tables) }}
                   className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600
                              text-base text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700
                              focus:outline-hidden focus:ring-3 focus:ring-blue-500 min-h-[44px]"
