@@ -299,8 +299,8 @@ When you add a field to the template file format:
    write the topic if there isn't one. If only a file can bring it, add it to
    `FILE_ONLY_FEATURES` too and say so in `tpl-file-only`.
 
-The same test runs on the real templates when `PULSE_TEMPLATES_DIR` names
-their folder: `PULSE_TEMPLATES_DIR=../pulse-templates/templates npm test -- tests/help`.
+The same test also runs on any other `.pulse` files when `PULSE_TEMPLATES_DIR`
+names their folder: `PULSE_TEMPLATES_DIR=/path/to/templates npm test -- tests/help`.
 
 ## How the tests police it
 

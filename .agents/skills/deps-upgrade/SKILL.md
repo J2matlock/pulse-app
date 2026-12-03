@@ -9,7 +9,7 @@ disable-model-invocation: true
 - `better-sqlite3-multiple-ciphers` is native. After any install, run `npx electron-rebuild -f -w better-sqlite3-multiple-ciphers`. Tests rebuild it for system Node and back automatically (`scripts/run-tests.sh`).
 - Production-only vulnerabilities matter most: `npm audit --omit=dev`. Prefer patch and minor fixes via `npm audit fix` first.
 - Production deps should be pinned exactly (no `^`), with the resolved version recorded in `package-lock.json`.
-- Your training data may be older than these packages. Use WebSearch for migration guides.
+- These packages may be newer than what you know. Look up migration guides on the web.
 - Every phase must pass `npm run typecheck`, `npm test`, and `npm run build`.
 
 # Dependency Upgrade Audit & Plan
@@ -59,7 +59,7 @@ Classify into tiers:
 
 ## Phase 3: Research Each Major Upgrade
 
-For every package classified as Moderate or Complex, launch a research agent (or use WebSearch) to find:
+For every package classified as Moderate or Complex, search the web to find:
 
 1. **Official migration guide** — search "[package name] v[X] migration guide"
 2. **Breaking changes list** — search "[package name] v[X] breaking changes"
@@ -119,7 +119,7 @@ Create a file called `UPGRADE_PLAN.md` with:
 
 ## Output Rules
 
-- Final plan should be actionable by an engineer (or AI agent) in a future session with no additional research needed
+- Final plan should be actionable by an engineer in a future session with no additional research needed
 - Every command should be copy-pasteable
 - Every code change should reference exact file paths and line patterns
 - Do not assume the implementer has context — explain WHY each change is needed, not just WHAT
@@ -127,4 +127,4 @@ Create a file called `UPGRADE_PLAN.md` with:
 - After writing the plan, update the project's main documentation file (AGENTS.md, README, etc.) with:
   - Current actual versions
   - Planned target versions
-  - A note telling future AI sessions to check package.json and look up unfamiliar APIs via web search rather than guessing
+  - A note telling future readers to check package.json and look up unfamiliar APIs via web search rather than guessing

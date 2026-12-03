@@ -7,19 +7,19 @@ import { visibleRows } from '../../../src/renderer/components/board/boardLanes'
 
 const col = (id: number, column_type: string, config = '{}', extra: Partial<Column> = {}) => ({ id, name: `C${id}`, column_type, config, is_name_column: 0, ...extra } as unknown as Column)
 const columns = [col(1, 'text', '{}', { is_name_column: 1 }), col(2, 'phone'), col(3, 'email'), col(4, 'address'), col(5, 'status'), col(6, 'notes')]
-const row = { row_id: 1, col_1: 'Ann', col_2: '(555) 555-0113', col_3: 'ann@gmail.com', col_4: '12 Maple Ave', col_5: 'Waiting', col_6: 'Gate code 4321' } as unknown as GridRow
+const row = { row_id: 1, col_1: 'Ann', col_2: '(555) 555-0113', col_3: 'ann@example.com', col_4: '12 Maple Ave', col_5: 'Waiting', col_6: 'Gate code 4321' } as unknown as GridRow
 
 afterEach(() => vi.useRealTimers())
 
 describe('search', () => {
   it('finds phone digits, email, address, status, notes and tags', () => {
-    for (const q of ['555-0113', '5550113', '@gmail', 'maple ave', 'waiting', 'gate code']) expect(rowMatchesSearch(row, columns, q), q).toBe(true)
+    for (const q of ['555-0113', '5550113', '@example', 'maple ave', 'waiting', 'gate code']) expect(rowMatchesSearch(row, columns, q), q).toBe(true)
     expect(rowMatchesSearch(row, columns, 'vip', new Map([[1, ['VIP']]]))).toBe(true)
     expect(rowMatchesSearch(row, columns, 'nothing here')).toBe(false)
   })
 
   it('the board searches the same way', () => {
-    expect(visibleRows([row], columns, { activeFilters: [], filterMode: 'and', showStarredOnly: false, searchQuery: '@gmail' })).toHaveLength(1)
+    expect(visibleRows([row], columns, { activeFilters: [], filterMode: 'and', showStarredOnly: false, searchQuery: '@example' })).toHaveLength(1)
   })
 })
 

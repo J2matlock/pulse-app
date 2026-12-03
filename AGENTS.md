@@ -7,11 +7,11 @@ Pulse (Pulse by BaringaSoft) is a $0 free, open-source (GPL-3.0-only), offline-f
 
 **Read the full spec before implementing anything**: `plans/Pulse_Complete_Spec.md`
 
-The spec is the source of truth. It contains exact SQL schemas, exact file paths, exact IPC channel names, exact UI layouts, and exact interaction behaviors. When in doubt, check the spec — the answer is almost certainly there.
+The spec is the source of truth. It contains exact SQL schemas, exact file paths, exact IPC channel names, exact UI layouts, and exact interaction behaviors. When in doubt, check the spec — the answer is almost certainly there. Where the spec is older than the code, this guide and its Decision Log win: Section 17 (licensing) is obsolete since 2026-10-08, key wrapping is scrypt (Security below), and the network section is under Internet Connectivity below.
 
 ## Tech Stack (check package.json for actual installed versions)
 
-**IMPORTANT FOR AI SESSIONS:** Some of these versions may be newer than your training data. If you don't know an API or behavior for a specific version, use WebSearch to look it up rather than guessing from older knowledge. Always check `package.json` for the actual installed versions before making assumptions.
+**IMPORTANT:** Some of these versions may be newer than what you know. If you don't know an API or behavior for a specific version, look it up on the web rather than guessing from older knowledge. Always check `package.json` for the actual installed versions before making assumptions.
 
 **Current versions (as of 2026-10-12):**
 - **Electron 44** (Node 24, Chromium 152) + **React 19** + **TypeScript 5.9** (strict mode)
@@ -42,9 +42,11 @@ src/
     index.ts               # App entry, window management, auto-lock
     database.ts            # SQLCipher connection, migration runner, statement cache
     migration-list.ts      # Ordered MIGRATIONS list + applyMigration (register new migrations here, not in database.ts)
-    auth.ts                # Password verification, key wrapping, recovery keys
+    auth.ts                # Password verification, key wrapping (scrypt; PBKDF2 for older slots), recovery keys
     private-files.ts       # Owner-only modes for the stores (0600) and data folder (0700)
     backup.ts              # Three-layer backup system + key envelope / restore on a new computer
+    cloud-backup.ts        # Optional direct Google Drive backup (OAuth PKCE loopback + Drive REST; store pulse-cloud-backup; IPC in ipc/ipc-cloud-backup.ts)
+    column-cache.ts        # In-memory column metadata cache shared by cell writes, import and template updates
     logger.ts              # Structured logging
     contacts.ts            # Provider CRUD + vCard parse/emit
     contacts-vcard.ts      # vCard import/export
@@ -98,6 +100,7 @@ src/
       contactsStore.ts     # Provider directory (+ contactsActivitySlice, contactsUndo)
       profileStore.ts, taskStore.ts, settingsStore.ts, alertStore.ts, workspaceStore.ts, …
       undoStore.ts         # Undo/redo stack (100 items, side effects)
+      everydayModeStore.ts # Everyday mode ("lock setup"): hides column, rule and delete controls for day-to-day use
     hooks/     (31)        # useGridSelection, useAutoLock, useGlobalKeyboard, useVocab, useFocusTrap, etc.
     utils/     (33)        # deadlineCalc, snippetExpander, filterMatch, safeInvoke, dueTiers
   shared/                  # Types and constants shared between main and renderer
@@ -110,6 +113,7 @@ src/
     liveRecords.ts         # liveRow / notTrashedRow / archivedRow / liveGrid — the soft-delete SQL filters
     columnTraits.ts        # COLUMN_TYPES + COLUMN_TRAITS: what each column type can do
     assertNever.ts         # assertNever / unhandledCase exhaustiveness helpers
+    help/                  # Offline help (Pip): topics/, rank.ts + search.ts (local search), catalog.ts; see docs/help-topics.md
     deadlineEngine.ts      # Deadline states (the only place they're computed)
     starters/schema.ts     # The .pulse template-file format (parseStarter); Pulse ships no built-in templates, they come only from files
   preload/
@@ -161,20 +165,20 @@ IPC handlers are split across `src/main/ipc/ipc-*.ts` files by domain and regist
 
 ### Security
 - Database encrypted with SQLCipher using a random 256-bit key
-- Key is wrapped by the user's password via PBKDF2 (key wrapping pattern — see spec Section 4)
+- Key is wrapped with memory-hard scrypt (N=65536, r=8, p=1, 64 MiB) + AES-256-GCM; slots written before 4.0 (PBKDF2-SHA256, 600k) still unwrap and the password slot is re-wrapped with scrypt at the next password unlock (`src/main/auth.ts`; key wrapping pattern in spec Section 4)
 - `electron-store` holds wrapped keys, NEVER the raw DB key or password
 - Context isolation ON, node integration OFF, sandbox ON
 - All file paths from user input validated via `assertSafePath()` in `ipc-utils.ts`
 - IPC handlers use `secureWrap()` which validates sender frame origin and catches errors
 - Write operations guarded by `enforceWritable()` to prevent writes to locked/closed DB
-- `connect-src 'self'` CSP — renderer cannot make external network requests
+- `connect-src 'self'` CSP — renderer cannot make external network requests; the main process makes the update check and, once connected, the Google Drive backup (see Internet Connectivity)
 - All permissions denied (camera, mic, geolocation, etc.)
 - Passwords >72 bytes pre-hashed with SHA-256 before bcrypt (standard prehash pattern)
 - Account lockout after failed password attempts
 - Recovery key system for password reset
 - Auto-lock: default 15 minutes, max 120, no "disabled" (0 means 120), no "pause auto-lock" (see Decision Log; the spec matches since 2026-10-12)
 - Every electron-store opens through `src/main/private-files.ts` (`configFileMode: 0o600`, chmodded 0600 on open); the data folder is 0700. A new store or data file must go through it (`tests/private-file-modes.test.ts`).
-- `APP_OPEN_EXTERNAL` opens only Pulse's own https pages (`isAppLink`: `https://github.com/J2matlock/…` only, no userinfo or port; the terms and privacy pages are `TERMS.md` / `PRIVACY.md` in the repo, `TERMS_URL` / `PRIVACY_URL` in `src/shared/constants.ts`, since baringasoft.com went away on 2026-11-27). Don't widen it to arbitrary URLs. `assertSafePath()` also refuses a credential/browser-profile deny list even when the path came from a dialog.
+- `APP_OPEN_EXTERNAL` opens only Pulse's own https pages (`isAppLink` in `src/main/external-links.ts`: `https://github.com/J2matlock/…`, `https://github.com/sponsors/J2matlock`, `https://baringasoft.com/` and `https://www.baringasoft.com/`, no userinfo or port; the terms and privacy pages are `TERMS.md` / `PRIVACY.md` in the repo, `TERMS_URL` / `PRIVACY_URL` in `src/shared/constants.ts`). Don't widen it to arbitrary URLs. `assertSafePath()` also refuses a credential/browser-profile deny list even when the path came from a dialog.
 - Attachments: stored type comes from the bytes (`sniffType`), not the name. Opening writes a copy with a random name and the sniffed ending to `<data>/tmp-open/` (0600, removed after 10 minutes and on lock, quit and startup). Names go through `cleanFileName` (no device names, trailing dots, direction/zero-width marks). A rename keeps a new ending only if it's a kept type (pdf, images, Office, OpenDocument, txt, csv, rtf); anything else gets the old ending added ("run.bat.txt", D-021). "Save a copy" suggests the sniffed ending.
 
 ## UI/UX Rules — READ THESE CAREFULLY
@@ -190,6 +194,7 @@ This app is for social workers and care coordinators, many of whom are not tech-
 - **Never hard-code record/list/note/contact words** ("client", "caseload", "case note", "provider", "acuity"). Use the vocabulary layer: `useVocab()` in components (`useVocab(null)` for screens spanning lists, `useVocabByList()` for mixed rows), `wordNow()` in stores, `{record:many}` tokens + `useVocab().f` for static text, `word()` / `vocabFor()` in main. The eslint vocab rule (`eslint/vocab-rule.mjs`) checks JSX text and props (incl. `content`, `message`, `description`, `confirmLabel`, `emptyText`), renderer `.ts` (toast, setError) and `src/main` (`fail()`, error classes, PDF text; migrations excluded); `tests/renderer/vocabStaticText.test.tsx` guards static text, and `tests/vocab-leak-main.test.ts` / `tests/vocab-leak-exports.test.ts` main-process messages and exports. Tests that check text call `setWords()` (renderer) or `setDbWords()` (main).
 - **Color system for deadlines**: green → yellow → orange → red → pulsing red (see spec Section 7.2 for exact thresholds)
 - **Dark mode**: full support, slate-900 backgrounds, same alert colors
+- **Themes**: Light, Dark, System and Bliss (`Theme` in `src/shared/types.ts`; Bliss replaced the older XP theme, and a stored `xp` reads as `bliss`)
 - **System font stack** — no custom fonts to load
 
 ## Build Phases
@@ -223,12 +228,12 @@ Uses `better-sqlite3-multiple-ciphers` (NOT `@journeyapps/sqlcipher`). See Decis
 - Comments: explain WHY, not WHAT. The code should be readable without comments explaining obvious logic.
 
 ## Testing Approach
-- **ALWAYS run tests via `npm test`, NEVER vitest directly** (a PreToolUse hook blocks it). `scripts/run-tests.sh` does the ABI dance: (1) `node-gyp rebuild` for system Node ABI, (2) vitest, (3) `electron-rebuild` back to Electron ABI (steps 1 and 3 are no-ops since the Node-API module, 2026-10-11). Args pass through: `npm test -- tests/auth.test.ts -t "lockout"`.
+- **ALWAYS run tests via `npm test`, NEVER vitest directly** (a hook in `scripts/hooks/` blocks it). `scripts/run-tests.sh` does the ABI dance: (1) `node-gyp rebuild` for system Node ABI, (2) vitest, (3) `electron-rebuild` back to Electron ABI (steps 1 and 3 are no-ops since the Node-API module, 2026-10-11). Args pass through: `npm test -- tests/auth.test.ts -t "lockout"`.
 - Test suite: 666 files, 7539 tests, ~120 s. Typecheck: `npm run typecheck`. Lint: `npm run lint`.
 - `npm run gate` (`scripts/gate.sh`): typecheck + `eslint src --quiet` + full tests. Run it before every commit; it must be green.
 - `npm run test:tz`: the whole suite in UTC, America/Los_Angeles, Pacific/Auckland and Asia/Kolkata (`scripts/test-tz.sh`). Run it after any date/time change; tests that build "today" or timestamps must use local dates (local noon, not N × 24 hours), or they fail across a DST change.
 - `npm run perf`: main-process and DataGrid benchmarks on a seeded 5,000-record workspace (`vitest.perf.config.ts`, `tests/perf/`); not part of `npm test`. Use `seedWorkspace()` from `tests/seedWorkspace.ts` for large test data.
-- `npm run test:e2e` (Playwright; on this machine run with `env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11`): includes `e2e/smoke-persist.spec.ts` (edit survives quit, relaunch and unlock), `e2e/letters-own-lists.spec.ts` (letters across two linked lists made from "Start blank"), `e2e/template-files.spec.ts` (first run through a template file, sample data, "Made for", a refused file) and `e2e/linked-forms-letters.spec.ts` (forms and letters that follow links, on the library fixture). `e2e/helpers.ts`: `skipOnboarding` starts blank (a "Members" list); `applyTemplateInSetup` opens a fixture through a stubbed file chooser.
+- `npm run test:e2e` (Playwright; on a Wayland desktop run with `env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11`): includes `e2e/smoke-persist.spec.ts` (edit survives quit, relaunch and unlock), `e2e/letters-own-lists.spec.ts` (letters across two linked lists made from "Start blank"), `e2e/template-files.spec.ts` (first run through a template file, sample data, "Made for", a refused file) and `e2e/linked-forms-letters.spec.ts` (forms and letters that follow links, on the library fixture). `e2e/helpers.ts`: `skipOnboarding` starts blank (a "Members" list); `applyTemplateInSetup` opens a fixture through a stubbed file chooser.
 - **Source-scanning tests read files by path**: e.g. `tests/shortcuts.test.ts` exemptions, the TourOverlay target scan (`tourSteps.tsx`), `tests/renderer/a11y/clickTargets.test.ts` (reads `SortableRow.tsx`), `tests/soft-delete-writers.test.ts`, `tests/migration-guards.test.ts`, `tests/vocab-leak-main.test.ts`, `tests/renderer/friendlyError.test.ts`. When you move or split code, update the paths those tests name in the same commit, or they pass vacuously or fail.
 - Invariant tests to keep extending, not working around: `tests/migration-ladder.test.ts` (every start version upgrades to latest), `tests/ipc-consistency.test.ts`, the soft-delete tests above, `tests/exhaustiveness.test.ts`, the vocab leak tests.
 - Tests that need a ready-made setup use the made-up template files in `tests/fixtures/templates/` (`tests/templateFixtures.ts`: a library with linked lists, forms, every rule kind and sample data; a file with layouts; a single-list 1.0 file). Invent new fixtures; never copy or cut down a real template.
@@ -247,7 +252,7 @@ Uses `better-sqlite3-multiple-ciphers` (NOT `@journeyapps/sqlcipher`). See Decis
 - **Don't skip error handling on IPC calls.** Every invoke needs a try/catch.
 - **Don't use thin/hairline borders on the grid.** Chunky, visible borders.
 - **Don't auto-restart for updates.** Ever.
-- **Don't add network requests beyond the update check.** This is an offline app.
+- **Don't add network requests beyond the update check and the opt-in Google Drive backup.** This is an offline app.
 - **An appointment with no record is an event.** Events have their own Calendar layer and stay on (calendar, reminders, .ics) with the Appointments feature off; gate record appointments with `a.row_id IS NULL OR <feature on>`, not the whole table. Deadline due dates set from the Calendar go through `storedDateForDue()` (`src/shared/deadlineInverse.ts`), which checks itself against the engine.
 - **After `npm install` or dependency changes, rebuild native modules for Electron:** `npx electron-rebuild -f -w better-sqlite3-multiple-ciphers`. With the Node-API module (13.x) this is a no-op, but if the app launches and password setup/unlock silently fails, a native module built for the wrong ABI is still the first thing to check. `electron-rebuild` needs a `node-abi` that knows the Electron version; it's pinned under `overrides` in package.json, so bump it when bumping Electron.
 - **Every migration MUST update `schema_version`.** End every migration with `db.prepare("UPDATE app_meta SET value = '<N>' WHERE key = 'schema_version'").run()`. Without this, the migration re-runs on every launch, non-idempotent statements (like `ALTER TABLE ADD COLUMN`) fail, `openDatabase()` dies, and the app looks like it rejects the password. Guard `ALTER TABLE ADD COLUMN` with a `pragma_table_info` check since it has no `IF NOT EXISTS`. Register the migration in `src/main/migration-list.ts` (not `database.ts`); `tests/helpers.ts` derives `LATEST_SCHEMA_VERSION` from that list. Never edit a shipped migration — add a new one.
@@ -285,22 +290,22 @@ When implementation deviates from the spec, document it here:
 
 | Date | Decision | Reason |
 |-|-|-|
-| 2026-02-17 | Use `better-sqlite3-multiple-ciphers` instead of `@journeyapps/sqlcipher` | `@journeyapps/sqlcipher` prebuilt binary links against `libcrypto.so.1.1` (OpenSSL 1.1.x); Fedora 43 ships OpenSSL 3.x only, no compat package available. `better-sqlite3-multiple-ciphers` bundles SQLCipher statically (no system OpenSSL dependency), passes full validation, and has the same synchronous API. |
+| 2026-02-17 | Use `better-sqlite3-multiple-ciphers` instead of `@journeyapps/sqlcipher` | `@journeyapps/sqlcipher` prebuilt binary links against `libcrypto.so.1.1` (OpenSSL 1.1.x); newer Linux distributions ship OpenSSL 3.x only, with no compat package available. `better-sqlite3-multiple-ciphers` bundles SQLCipher statically (no system OpenSSL dependency), passes full validation, and has the same synchronous API. |
 | 2026-02-27 | Replace `xlsx` (SheetJS) with `exceljs` | xlsx 0.18.5 has unpatched prototype pollution (CVE) and ReDoS. SheetJS CE is unmaintained. exceljs is actively maintained, async API. |
 | 2026-02-27 | Upgrade to Electron 39, NOT 40 (SUPERSEDED 2026-10-11, see below) | Electron 40 uses Node 24 (bleeding edge). Electron 39 uses Node 22 LTS (stable, better native module compat). Supported until May 2026. |
 | 2026-10-11 | Upgrade to Electron 44 (44.4.5), replacing the "39, not 40" decision | Node 24 is an LTS line now, and Electron 39 went out of support on 2026-05-05 (unpatched Chromium). 44 is supported until 2027-03-02; re-bump every 1–2 majors. macOS minimum is now 13. Dialogs without a `defaultPath` open in Downloads (Electron 43). |
 | 2026-10-11 | better-sqlite3-multiple-ciphers 12.6.2 → 13.0.3 (Node-API) | 12.6.2 doesn't compile against Electron 44's V8, and 12.x has no prebuilds past Electron 42, which the Windows build (cross-compiled from Linux) needs. 13.x bundles a Node-API binary per platform; each build ships only its own (`build.<platform>.files`). Checked that databases written by 12.6.2 open in 13.0.3 and the other way round. Linux prebuilt needs glibc 2.35+. |
-| 2026-10-11 | Linux ships as an AppImage only (no .deb) | The maintainer builds and uses Fedora; a .deb (for Ubuntu 24.04's AppArmor sandbox rules) was built and then removed because it added a Fedora build dependency (libxcrypt-compat for fpm) for a format nobody here uses. AUDIT-019 closed as won't-fix; revisit if Ubuntu users report the AppImage won't start. |
+| 2026-10-11 | Linux ships as an AppImage only (no .deb) | A .deb (for Ubuntu 24.04's AppArmor sandbox rules) was built and then removed because it added a build dependency (libxcrypt-compat for fpm) for a format nobody on the project uses. AUDIT-019 closed as won't-fix; revisit if Ubuntu users report the AppImage won't start. |
 | 2026-02-27 | Keep `@dnd-kit` on the classic packages (core 6; sortable 10 since 2026-10-12) | The `@dnd-kit/react` rewrite (complete API change) is still avoided; wait for its 1.0 stable. `@dnd-kit/sortable` 9 and 10 are the classic package (peer `@dnd-kit/core ^6.3`), so moving within it is fine (sweep P-008). |
 | 2026-02-27 | Keep `electron-store` at v8 | v9+ is ESM-only, requires main process ESM migration throughout. Not worth the effort. |
 | 2026-10-12 | Vite 7 toolchain: vite 7.3, electron-vite 5.0, @vitejs/plugin-react 5.2, vitest + coverage-v8 5.0 (replaces "electron-vite 3 + Vite 6", 2026-02-27) | electron-vite 3.1 had gone 18 months without a release. The old blocker is gone: Tailwind runs through `@tailwindcss/postcss`, which has no Vite peer. The ceiling is now electron-vite 5, which accepts Vite 5–7, not 8; plugin-react 6 needs Vite 8, so it stays on 5.x. Main and preload externalize dependencies by default now (`externalizeDepsPlugin` dropped from the config); output is unchanged CommonJS (byte-identical main/preload bundles). plugin-react 5 ships types only via `exports`, so the config files typecheck under `tsconfig.config.json` (bundler resolution), a third pass in `npm run typecheck`. |
 | 2026-02-28 | Tailwind 4 upgrade: `.btn` as `@utility` | Tailwind 4 `@apply` only resolves Tailwind utilities, not custom CSS classes. Converted `.btn` to `@utility btn {}` so `.btn-primary/secondary/danger` can `@apply btn`. |
-| 2026-10-09 | Code signing restored for 4.0.0 (was paused on 2026-10-09) | Azure Trusted/Artifact Signing under `BARINGASOFT LLC` is restored via `scripts/sign-exe.js` and `build-win.js --sign`; releases also ship `SHA256SUMS.txt`. |
+| 2026-10-09 | Signing tooling restored for 4.0.0; releases are unsigned until a signed build is made | Azure Trusted/Artifact Signing under `BARINGASOFT LLC` works through `scripts/sign-exe.js` and `build-win.js --sign` (or `PULSE_SIGN=1`). `WINDOWS_BUILD_SIGNED` in `src/shared/buildSigning.ts` (false today) decides what the app, README, TERMS and SECURITY.md say; `build-win.js` refuses a build that disagrees with it and `tests/release-hygiene.test.ts` checks the documents. Releases always ship `SHA256SUMS.txt`, listing only that version's files. |
 | 2026-10-08 | $0 free open source under GPL-3.0-only; paid licensing removed | No trial, no license key, no record limit. `enforceWritable()` stays as a generic read-only gate (error code `READ_ONLY`), with nothing registering a checker. Audit and security-finding reports in `plans/` stay local (git-ignored) and aren't in the public repo. |
-| 2026-10-01 | Built-in snippets, letter templates and list templates are seeded only under the human-services words | They're written for social work; a workspace with other words (e.g. a car shop) would see "Met with client at residence". Found by the W01 leak test. |
+| 2026-10-01 | (SUPERSEDED in 4.0.0: Pulse ships no built-in content; see Content above) Built-in snippets, letter templates and list templates are seeded only under the human-services words | They're written for social work; a workspace with other words (e.g. a car shop) would see "Met with client at residence". Found by the W01 leak test. |
 | 2026-10-11 | Accept `buffers@0.1.1` (no license) as a transitive production dependency | Pulled in by exceljs → unzipper 0.10 → binary. It declares no license and its upstream repo (substack/node-buffers) is gone, so there's nothing to check against. It's tiny, unmaintained-but-stable code on the import path only; overriding it with a fork costs more upkeep than the risk is worth. Revisit if exceljs drops unzipper 0.10 or a licensed fork appears (AUDIT-090). |
 | 2026-10-11 | Auto-lock: default 15 minutes, max 120, no "disabled" option (0 is treated as 120); no "pause auto-lock" toggle | Spec says default 30, 0 = disabled, and a per-session pause (Ctrl+Shift+L). Kept stricter on purpose: an app holding client records shouldn't be able to stay unlocked indefinitely. Changing it loosens a security control (sweep D-015). Spec updated to match on 2026-10-12 (sweep S-1, S-2). |
-| 2026-10-11 | Updates are check + banner only (no `electron-updater`, no in-app download or install) | Pulse ships a Windows portable .exe and a Linux AppImage (the .dmg needs a Mac host, and nothing is code-signed), which is spec 7.13's portable path: the banner links to the download page instead of updating in place. No beta channel. Spec 7.13 rewritten to this flow on 2026-10-12 (sweep S-3). |
+| 2026-10-11 | Updates are check + banner only (no `electron-updater`, no in-app download or install) | Pulse ships a Windows portable .exe and a Linux AppImage (the .dmg needs a Mac host, and Windows builds are unsigned unless built with `--sign`), which is spec 7.13's portable path: the banner links to the download page instead of updating in place. No beta channel. Spec 7.13 rewritten to this flow on 2026-10-12 (sweep S-3). |
 | 2026-10-12 | Update banner has "Skip this version" (sweep S-4) | Built as the spec asked: the skipped version is kept in `pulse-prefs.json` (outside the database) via `app:update-skip` / `app:update-skipped-get`; the launch check doesn't show it, a newer version does. "Remind me later" hides it for the session only (the spec's 3 days was dropped). Settings → About's manual check still reports a skipped version and can stop skipping it. |
 | 2026-10-12 | Migration 049 adds indexes on `record_links` from/to, `cell_history(column_id, row_id, id)` and `column_id` on six per-cell tables | Deadline loads (dashboard, briefing) about 215 → 115 ms at 5,000 × 40; the cost is index upkeep, so Empty Trash of 500 records goes about 365 → 425 ms. Dashboard runs on every visit, Empty Trash rarely. No covering cells index for the pivot (it would double the cells index) (sweep D-050). |
 | 2026-10-12 | zod 4.6.5 with string lengths in UTF-16 units (replaces "hold zod at 4.4.3") | zod 4.5+ counts string `.min()/.max()/.length()` in code points, not UTF-16 units, which would loosen every length limit for text with emoji. Never put those on a `z.string()`; use `.check(textLength({ min, max }, message))` from `src/shared/textLength.ts`, which counts `String.length` like the renderer's `maxLength` (textArg uses it). `tests/textLength.test.ts` fails on any `z.string()…max(` chain in src; `tests/ipc-define.test.ts` pins the units (sweep D-053, P-011). |
@@ -326,7 +331,7 @@ When implementation deviates from the spec, document it here:
 | 2026-10-15 | Dashboard counts once (R6): tiles and tabs share one counting function; tabs are rolling "Next 7 days" / "Next 30 days" (today included); the separate tasks tile is gone; labels say people vs deadlines; What's due shows 10 then "Show all" (per session) with a requirements line; deadlines are named by their rule; filters gained "not this month", "before this month" and "include blank" | Three counts on one dashboard disagreed (Bobby, Linda). |
 | 2026-10-15 | Printouts (R7): "Print what's due" (overdue + next 7/30/90 days, the What's due rows, worst first, 12 pt black) replaces "Print this week" and the weekly planner; list PDFs ≥ 11 pt black in the screen's order with no mid-word breaks; report states use each rule's own labels (old "On track" filters mapped on read); next-N-day ranges; a Miles and minutes preset; the summary roster is headed "All {records}" | "Print this week" said nothing was due with a veteran 7 days out (Bobby). |
 | 2026-10-15 | Keyboard (R5): focus stays on the saved cell after Enter and is re-found after a re-sort; arrows stop at row edges (only Tab wraps); each column header is one Tab stop (↓ / Shift+F10 opens its menu, Space its colour key); "Skip to the list"; full sidebar focus rings; the row menu names the record and Esc returns focus to the cell; hint bubbles close with Esc; "Show passwords" is a switch after both boxes; a checkbox double-click counts once; Undo steps for a removed empty record are dropped | 66 Tabs to the first cell and focus lost after Enter (Mark). |
-| 2026-10-15 | Starters (R8) may pin a report to the dashboard (`reports[].pinned`) and give sample notes `minutes`/`miles`; new "Home health nursing" and "Foster home licensing" starters; example search shows which layout matched | Candy's example left mileage off; "foster" found nothing usable (Joe). |
+| 2026-10-15 | (The built-in starters named here were removed in 4.0.0; setups now come only from template files) Starters (R8) may pin a report to the dashboard (`reports[].pinned`) and give sample notes `minutes`/`miles`; new "Home health nursing" and "Foster home licensing" starters; example search shows which layout matched | Candy's example left mileage off; "foster" found nothing usable (Joe). |
 | 2026-10-15 | Trust wording (R9): the security summary is organization-neutral with one backup rule and Print, and states plainly that Pulse has no HIPAA or FERPA certification (the HIPAA line describes the facts and leaves the BAA call to the organization's compliance officer; `plans/security-review/security-at-a-glance.md` matches); backups say where they were saved (Show reveals only files Pulse saved this session); a used recovery key is flagged (`recovery_used_at`) with a nudge; restores are logged right after the restored data opens and appear in the Change history PDF | Karen judged the app by its worst wording; the owner delegated approval of the regulation text to the orchestrator, who softened a legal conclusion. |
 | 2026-11-26 | Starters: a `link` entry in a list's `columns` places the link column that the list's `links` make (position, width); starter forms are applied after links (step 6c in `applyStarter`) | Link columns always landed at the far right (Renter off screen on the Self-storage Units list), and link questions in a starter's forms were dropped with a warning because the links didn't exist yet. Lists without such entries apply as before. |
 | 2026-11-27 | A form answer can also update a linked record (`also` on a form's column field: copy, keep the later date, or take an amount off), and a record page's Linked block starts the other list's forms with links filled in ("Or use a form") | Built for the Self-storage "Take a payment" form, but general. Carried writes are ordinary edits (`writeCellEdit` in `src/main/cell-write.ts`, shared with CELL_UPDATE: history, change note, display names; date targets re-materialize appointments). On an update only answers that changed are carried; "take off" applies only the first time an amount is entered; stage columns can't be targets; the link back to the starting record is made inside the submit (`back` on FORM_SUBMIT). Undo and redo restore carried cells, their notes and any link the form replaced (`FormChange.carried` / `replacedLinks`). Portable files name the link and column (`also: { link, column, how }`). `e2e/linked-forms-letters.spec.ts` drives it in the built app. |
@@ -342,7 +347,7 @@ Workflow Rules
 "What's next" = summary only. When I ask "what's next" on the roadmap, produce a brief summary of remaining items and wait for me to choose one. Do NOT start exploring the codebase or creating plans until I explicitly ask you to.
 Plan when it's worth it. Small or clear tasks: just do them. Large or open-ended work (new features, audits, reviews, brainstorms): write a short plan to a file in plans/ first and check it with me before implementing — in the same session is fine.
 Stay in scope. If I say "do Phase 14 only" or "just this one thing", do NOT proceed to the next phase or expand scope. Stop and ask before moving on.
-Always close out. After implementation, ALWAYS commit, push, and update progress.md before ending the session. The commit/push/progress-update is part of every implementation task.
+Always close out. After implementation, ALWAYS commit, push, and add an entry to `plans/progress.md` before ending the session. `plans/progress.md` is a local log: it is git-ignored and never goes into the public repo. The commit/push/progress-update is part of every implementation task.
 
 Tech Stack / Conventions
 
@@ -357,7 +362,12 @@ Unions are defined from `as const` lists (`RULE_KINDS`, `PERIODS`, `COLUMN_TYPES
 - `unhandledCase(x)` (compile-time only, returns) followed by the existing safe fallback wherever the value may be stored (DB rows, saved views/reports, settings, a backup from a newer version). Never throw on stored data.
 
 ### Internet Connectivity
-This is an offline-first app. Only one feature makes network calls:
+This is an offline-first app. On its own, Pulse makes one network call:
 1. **Update check** — GET to GitHub releases JSON (read-only, no data sent; can be turned off in Settings → About)
 
-It uses an 8-second timeout. The renderer's CSP enforces `connect-src 'self'` — it cannot make external requests. All permissions (camera, mic, geolocation) are denied. No database contents ever leave the app.
+One more is opt-in:
+2. **Direct Google Drive backup** (`src/main/cloud-backup.ts`, `ipc/ipc-cloud-backup.ts`) — off until the user connects it with their own Google OAuth client ID (none ships in the app; the usual route is a synced folder, where Pulse only writes a file and the sync app uploads it). Sign-in is OAuth PKCE in the system browser with a short-lived listener on 127.0.0.1; after that Pulse uploads the encrypted `.pulse-backup` file to the user's Drive about once a day while unlocked, keeps the newest 5 there, and downloads one for test or restore.
+
+Both use Chromium's `net.fetch`: TLS 1.3, with hybrid post-quantum X25519MLKEM768 when the server offers it (the server decides; Pulse doesn't enforce it).
+
+The update check uses an 8-second timeout. The renderer's CSP enforces `connect-src 'self'` — it cannot make external requests. All permissions (camera, mic, geolocation) are denied. No database contents ever leave the app unencrypted.
