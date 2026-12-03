@@ -18,6 +18,13 @@ describe('search', () => {
     expect(rowMatchesSearch(row, columns, 'nothing here')).toBe(false)
   })
 
+  it('finds money by what is stored or what is shown: 1200, 1,200, $1,200.00 and $1200', () => {
+    const money = [col(1, 'text', '{}', { is_name_column: 1 }), col(7, 'currency')]
+    const r = { row_id: 1, col_1: 'Ann', col_7: '1200' } as unknown as GridRow
+    for (const q of ['1200', '1,200', '$1,200.00', '$1200']) expect(rowMatchesSearch(r, money, q), q).toBe(true)
+    expect(rowMatchesSearch(r, money, '1300')).toBe(false)
+  })
+
   it('the board searches the same way', () => {
     expect(visibleRows([row], columns, { activeFilters: [], filterMode: 'and', showStarredOnly: false, searchQuery: '@example' })).toHaveLength(1)
   })

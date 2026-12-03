@@ -4,7 +4,7 @@ import type { GridRow, Column, ColumnType } from '../../../shared/types'
 import { columnOptionLabels } from '../../../shared/stages'
 import toast from 'react-hot-toast'
 import { ToastIcon } from '../shared/ToastHost'
-import { SEARCHABLE_TYPES as SEARCH_TYPES } from '../../utils/searchMatch'
+import { SEARCHABLE_TYPES as SEARCH_TYPES, sameAmount } from '../../utils/searchMatch'
 import { useVocab } from '../../hooks/useVocab'
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
 
@@ -19,9 +19,15 @@ const SEARCHABLE_TYPES = new Set<ColumnType>([...SEARCH_TYPES].filter(t => !['au
 const WHOLE_VALUE_TYPES = new Set<string>(['number', 'currency', 'status', 'dropdown'])
 
 /** The replacement for one match, or null when it can't be used there */
+/** A number, amount or choice matches only as a whole; a number or amount also as shown ("$1,200.00" is 1200) */
+function wholeValueMatches(col: Column, value: string, find: string): boolean {
+  if (value.trim().toLowerCase() === find.trim().toLowerCase()) return true
+  return (col.column_type === 'number' || col.column_type === 'currency') && sameAmount(value, find)
+}
+
 export function replacementFor(col: Column, value: string, find: string, replace: string): string | null {
   if (WHOLE_VALUE_TYPES.has(col.column_type)) {
-    if (value.trim().toLowerCase() !== find.trim().toLowerCase()) return null
+    if (!wholeValueMatches(col, value, find)) return null
     const options = columnOptionLabels(col)
     if (options.length > 0 && replace !== '') {
       const hit = options.find(o => o.toLowerCase() === replace.trim().toLowerCase())
@@ -100,8 +106,9 @@ export function FindReplaceBar({ open, onClose, rows, columns, onReplace, onRepl
       for (const col of searchableColumns) {
         const cellValue = row[`col_${col.id}` as keyof GridRow] as string | null
         if (!cellValue) continue
+        // A number or amount matches what's on screen too: "$1,200.00" finds a stored 1200
         const hit = WHOLE_VALUE_TYPES.has(col.column_type)
-          ? cellValue.trim().toLowerCase() === lowerFind.trim()
+          ? wholeValueMatches(col, cellValue, debouncedFind)
           : cellValue.toLowerCase().includes(lowerFind)
         if (hit) result.push({ rowId: row.row_id, colId: col.id, value: cellValue })
       }

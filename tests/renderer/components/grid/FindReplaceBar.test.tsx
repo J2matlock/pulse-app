@@ -92,6 +92,16 @@ describe('FindReplaceBar', () => {
     expect(vi.mocked(toast)).toHaveBeenCalledWith('1 match was left alone: "two" isn\'t a number or one of the column\'s choices there.', expect.anything())
   })
 
+  it('finds money by what the cell shows: "$1,200.00" finds a stored 1200', async () => {
+    const onReplaceAll = vi.fn().mockResolvedValue(undefined)
+    render(<FindReplaceBar {...makeProps({ onReplaceAll, columns: [makeColumn(1, 'Fee', 'currency')], rows: [makeRow(1, '1200'), makeRow(2, '120')] })} />)
+    fireEvent.change(screen.getByLabelText('Find text'), { target: { value: '$1,200.00' } })
+    fireEvent.change(screen.getByLabelText('Replace text'), { target: { value: '1300' } })
+    await new Promise(r => setTimeout(r, 250))
+    await act(async () => { fireEvent.click(screen.getByText('Replace all')) })
+    expect(onReplaceAll).toHaveBeenCalledWith([{ rowId: 1, colId: 1, oldVal: '1200', newVal: '1300' }])
+  })
+
   it('replaces nothing, and says so, when no match can take the new text', async () => {
     const onReplaceAll = vi.fn().mockResolvedValue(undefined)
     render(<FindReplaceBar {...makeProps({ onReplaceAll, columns: [makeColumn(1, 'Fee', 'currency')], rows: [makeRow(1, '1')] })} />)
