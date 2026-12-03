@@ -14,13 +14,27 @@ import { useUndoStore } from '../stores/undoStore'
 import { pulseEvents } from '../events'
 
 export async function tickChecklistItem(
-  item: { id: number; title: string; client_name?: string | null; row_id?: number | null },
+  item: { id: number; title: string; client_name?: string | null; row_id?: number | null; due_date?: string | null },
   hooks: { onUndo?: () => void; onRedo?: () => void; onRepeat?: (nextDue: string) => void } = {},
 ): Promise<boolean> {
   const completedAt = new Date().toISOString()
-  const res = await safeInvoke(IPC.CHECKLIST_UPDATE_ITEM, item.id, { is_completed: 1, completed_at: completedAt })
+  const updates = { is_completed: 1, completed_at: completedAt }
+  // Sent with the due date it was shown with, so a second tick of the same item (shown in two
+  // places) can't log it twice or move a repeating item on a second cycle
+  const res = 'due_date' in item
+    ? await safeInvoke(IPC.CHECKLIST_UPDATE_ITEM, item.id, updates, { expectedDue: item.due_date ?? null })
+    : await safeInvoke(IPC.CHECKLIST_UPDATE_ITEM, item.id, updates)
   if (!res.ok) {
     toast.error(`We couldn't tick off "${item.title}" — try again`)
+    return false
+  }
+  const changed = () => {
+    pulseEvents.emit('urgentchecklist:changed')
+    if (item.row_id != null) pulseEvents.emit('checklist:changed', { rowId: item.row_id })
+  }
+  if (res.data?.stale) {
+    toast(`"${item.title}" was already ticked off`)
+    changed()
     return false
   }
   const sysLogId = res.data?.sysLogId ?? null
@@ -30,10 +44,6 @@ export async function tickChecklistItem(
     ? { is_completed: 0, completed_at: null, completed_by: null, due_date: repeat.nextDue }
     : { is_completed: 1, completed_at: completedAt }
   const nextText = repeat ? ` · next due ${new Date(`${repeat.nextDue}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : ''
-  const changed = () => {
-    pulseEvents.emit('urgentchecklist:changed')
-    if (item.row_id != null) pulseEvents.emit('checklist:changed', { rowId: item.row_id })
-  }
   useUndoStore.getState().pushWithToast({
     id: crypto.randomUUID(),
     description: `Completed "${item.title}"${nextText}`,

@@ -200,6 +200,28 @@ describe('CHECKLIST_UPDATE_ITEM', () => {
     expect((testDb.db.prepare('SELECT due_date FROM checklist_items WHERE id = ?').get(item.data.id) as any).due_date).toBe(today)
   })
 
+  it('a second tick of the same repeating item, sent with the due date it was shown with, does nothing', async () => {
+    const today = localDateString()
+    const item = await createItem('Home visit', { due_date: today, recurrence_rule: JSON.stringify({ type: 'monthly', interval: 1 }) })
+    const logs = () => (testDb.db.prepare('SELECT COUNT(*) AS n FROM case_log WHERE row_id = ?').get(rowId) as { n: number }).n
+    const before = logs()
+    const first = await invoke(IPC.CHECKLIST_UPDATE_ITEM, item.data.id, { is_completed: 1 }, { expectedDue: today }) as any
+    const next = addRepeats(today, { type: 'monthly', interval: 1 })
+    expect(first.data.repeat).toEqual({ previousDue: today, nextDue: next })
+    // Shown twice (Focus mode's due and urgent sections), ticked twice
+    const second = await invoke(IPC.CHECKLIST_UPDATE_ITEM, item.data.id, { is_completed: 1 }, { expectedDue: today }) as any
+    expect(second.ok).toBe(true)
+    expect(second.data).toEqual({ sysLogId: null, repeat: null, stale: true })
+    expect(logs()).toBe(before + 1)
+    expect((testDb.db.prepare('SELECT is_completed, due_date FROM checklist_items WHERE id = ?').get(item.data.id) as any)).toEqual({ is_completed: 0, due_date: next })
+    // An item that doesn't repeat, already done, isn't done again
+    const once = await createItem('Once', { due_date: today })
+    await invoke(IPC.CHECKLIST_UPDATE_ITEM, once.data.id, { is_completed: 1 }, { expectedDue: today })
+    const again = await invoke(IPC.CHECKLIST_UPDATE_ITEM, once.data.id, { is_completed: 1 }, { expectedDue: today }) as any
+    expect(again.data.stale).toBe(true)
+    expect(logs()).toBe(before + 2)
+  })
+
   it('a monthly item due on the 31st comes back on the 31st after February (bug sweep S2)', async () => {
     const item = await createItem('Monthly visit', { due_date: '2099-01-31', recurrence_rule: JSON.stringify({ type: 'monthly', interval: 1 }) })
     const tick = () => invoke(IPC.CHECKLIST_UPDATE_ITEM, item.data.id, { is_completed: 1, completed_at: new Date().toISOString() }) as any

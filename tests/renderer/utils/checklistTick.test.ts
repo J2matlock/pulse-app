@@ -49,6 +49,13 @@ describe('tickChecklistItem', () => {
     expect(invoke).toHaveBeenCalledWith('checklist:update-item', 3, { is_completed: 0, completed_at: null }, { silent: true })
   })
 
+  it('sends the due date it was shown with, and a stale second tick pushes no undo step', async () => {
+    invoke.mockResolvedValue({ ok: true, data: { sysLogId: null, repeat: null, stale: true } })
+    expect(await tickChecklistItem({ ...item, due_date: '2026-10-01' })).toBe(false)
+    expect(invoke).toHaveBeenCalledWith('checklist:update-item', 3, expect.objectContaining({ is_completed: 1 }), { expectedDue: '2026-10-01' })
+    expect(useUndoStore.getState().undoStack).toHaveLength(0)
+  })
+
   it('says so and pushes nothing when the tick fails', async () => {
     invoke.mockResolvedValue({ ok: false, error: 'nope' })
     expect(await tickChecklistItem(item)).toBe(false)

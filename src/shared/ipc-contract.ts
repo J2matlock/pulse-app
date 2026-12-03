@@ -338,7 +338,7 @@ export interface IPCContract {
   'checklist:get':            { args: [rowId: number];                                                   return: ChecklistItem[] }
   'checklist:create-item':    { args: [rowId: number, title: string, extra?: Partial<ChecklistItem>];    return: ChecklistItem }
   /** `silent`: undo/redo put an item back without writing a note or repeating it again */
-  'checklist:update-item':    { args: [id: number, updates: Partial<ChecklistItem>, opts?: { silent?: boolean }]; return: { sysLogId: number | null; repeat: ChecklistRepeat | null } }
+  'checklist:update-item':    { args: [id: number, updates: Partial<ChecklistItem>, opts?: { silent?: boolean; expectedDue?: string | null }]; return: { sysLogId: number | null; repeat: ChecklistRepeat | null; stale?: true } }
   'checklist:delete-item':    { args: [id: number];                                                      return: true }
   'checklist:apply-template': { args: [rowId: number, templateId: number, groupId?: number | null];      return: { createdIds: number[] } }
   'checklist:reorder':        { args: [rowId: number, orderedIds: number[]];                             return: true }

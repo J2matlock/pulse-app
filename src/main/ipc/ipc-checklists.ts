@@ -77,9 +77,12 @@ export function registerChecklistHandlers(): void {
    * restores the original entry instead (audit S-23).
    */
   // The update's fields are checked in the body, in order, as before
-  define(IPC.CHECKLIST_UPDATE_ITEM, [idArg(), z.custom<Partial<ChecklistItem>>(), z.custom<{ silent?: boolean } | undefined>()], (id, updates, opts) => {
+  define(IPC.CHECKLIST_UPDATE_ITEM, [idArg(), z.custom<Partial<ChecklistItem>>(), z.custom<{ silent?: boolean; expectedDue?: string | null } | undefined>()], (id, updates, opts) => {
     if (!updates || typeof updates !== 'object' || Array.isArray(updates)) return fail('Invalid payload')
     const silent = !!opts && typeof opts === 'object' && opts.silent === true
+    // A tick sent with the due date it was shown with is done once: a second tick of the same
+    // item (listed twice, or ticked in two places) finds it done or moved on and changes nothing
+    const expectedDue = !!opts && typeof opts === 'object' && 'expectedDue' in opts ? (typeof opts.expectedDue === 'string' ? opts.expectedDue : null) : undefined
     // Validate field values when present
     if (updates.title !== undefined && (typeof updates.title !== 'string' || updates.title.length === 0 || updates.title.length > 500)) return fail('Invalid title (max 500 chars)')
     if (updates.description !== undefined && updates.description !== null && (typeof updates.description !== 'string' || updates.description.length > 5000)) return fail('Invalid description (max 5000 chars)')
@@ -98,9 +101,11 @@ export function registerChecklistHandlers(): void {
     let rowIdForNotify: number | null = null
     /** A repeating item ticked off comes straight back with its next due date (audit 1.26) */
     let repeat: { previousDue: string | null; nextDue: string } | null = null
+    let stale = false
     const updateItem = db.transaction(() => {
       // Fetch item before update so we can detect completion transitions
       const before = db.prepare('SELECT row_id, title, is_completed, due_date, recurrence_rule FROM checklist_items WHERE id = ?').get(id) as { row_id: number; title: string; is_completed: number; due_date: string | null; recurrence_rule: string | null } | undefined
+      if (before && expectedDue !== undefined && updates.is_completed === 1 && (before.is_completed === 1 || before.due_date !== expectedDue)) { stale = true; return }
 
       db.prepare(`UPDATE checklist_items SET ${result.setClause} WHERE id = ?`).run(...result.values, id)
 
@@ -140,7 +145,7 @@ export function registerChecklistHandlers(): void {
     // Notify outside the transaction (renderer-side effect)
     if (rowIdForNotify !== null) notifyCaseLogChanged(rowIdForNotify)
 
-    return ok({ sysLogId, repeat })
+    return ok(stale ? { sysLogId: null, repeat: null, stale: true } : { sysLogId, repeat })
   }, { write: true })
 
   define(IPC.CHECKLIST_DELETE_ITEM, [idArg()], (id) => {

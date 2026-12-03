@@ -131,3 +131,16 @@ describe('Focus mode row choices (UX D-07)', () => {
     expect(completeDeadlines).not.toHaveBeenCalled()
   })
 })
+
+describe('Focus mode checklist items', () => {
+  beforeEach(() => { safeInvoke.mockReset() })
+
+  it('lists an urgent checklist item with a due date once, not under both sections', async () => {
+    const ci = { id: 5, row_id: 1, title: 'Home visit', description: null, is_completed: 0, due_date: '2026-10-01', priority: 'urgent', category: null, recurrence_rule: null, grid_id: 2, grid_name: 'Clients', client_name: 'Ada' }
+    safeInvoke.mockImplementation(async (ch: string) =>
+      ch === 'checklist:get-urgent' || ch === 'checklist:get-due' ? { ok: true, data: [ci] } : { ok: true, data: [] })
+    render(<MemoryRouter><FocusModeView onClose={vi.fn()} /></MemoryRouter>)
+    await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+    expect(screen.getAllByText('Home visit')).toHaveLength(1)
+  })
+})

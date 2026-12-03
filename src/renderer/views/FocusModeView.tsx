@@ -364,7 +364,9 @@ export default function FocusModeView({ onClose }: Props): React.ReactElement {
   // Switched-off features drop out of Focus mode entirely
   const visibleTasks = tasksOn ? tasks.filter(t => !completedTasks.has(t.id)) : []
   const visibleChecklists = checklistsOn ? urgentChecklists.filter(c => !completedChecklists.has(c.id)) : []
-  const visibleChecklistDue = checklistsOn ? checklistDueItems.filter(c => !completedChecklistDue.has(c.id)) : []
+  // An urgent item with a due date is listed once, under the urgent ones
+  const urgentIds = new Set(urgentChecklists.map(c => c.id))
+  const visibleChecklistDue = checklistsOn ? checklistDueItems.filter(c => !completedChecklistDue.has(c.id) && !urgentIds.has(c.id)) : []
   const visibleFollowUps = followUps.filter(f => !completedFollowUps.has(f.id))
 
   const hasAnything = !isLoading && (
