@@ -19,14 +19,16 @@
  * Free and open source under GPL-3.0-only. Releases ship unsigned by default
  * alongside SHA256SUMS.txt (Windows SmartScreen may show "More info → Run anyway"
  * on first launch); pass --sign (or set PULSE_SIGN=1) only if Azure signing is configured.
+ * The build stops unless that matches WINDOWS_BUILD_SIGNED in src/shared/buildSigning.ts,
+ * which decides what the app and the public documents say about signing.
  *
  * Requires: Inno Setup 6 (native on Windows, or under Wine on Linux)
  *   Install on Linux: bash scripts/setup-innosetup.sh
  */
 const { execSync } = require('child_process')
-const crypto = require('crypto')
 const fs = require('fs')
 const path = require('path')
+const { updateSha256Sums: updateReleaseSums, windowsSigningMismatch } = require('./release-sums')
 const { writeStagingPackage, STAGING_INSTALL_CMD, assertStagedDepsMatchLock } = require('./staging-deps')
 
 const ROOT = path.resolve(__dirname, '..')
@@ -60,33 +62,9 @@ function formatDirSizeMb(dir) {
   return `${(dirSizeBytes(dir) / 1024 / 1024).toFixed(1)} MB`
 }
 
-function sha256File(filePath) {
-  const hash = crypto.createHash('sha256')
-  const fd = fs.openSync(filePath, 'r')
-  const buf = Buffer.allocUnsafe(1024 * 1024)
-  try {
-    let bytesRead
-    while ((bytesRead = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
-      hash.update(buf.subarray(0, bytesRead))
-    }
-  } finally {
-    fs.closeSync(fd)
-  }
-  return hash.digest('hex')
-}
-
 function updateSha256Sums(filePath, filename) {
-  const hex = sha256File(filePath)
-  const sumsPath = path.join(DIST, 'SHA256SUMS.txt')
-  const existing = fs.existsSync(sumsPath)
-    ? fs.readFileSync(sumsPath, 'utf8').split(/\r?\n/).filter(Boolean)
-    : []
-  const filtered = existing.filter(line => {
-    const match = line.match(/^[0-9a-f]+\s+(.+)$/i)
-    return !match || match[1] !== filename
-  })
-  filtered.push(`${hex}  ${filename}`)
-  fs.writeFileSync(sumsPath, filtered.join('\n') + '\n', 'utf8')
+  const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version
+  const hex = updateReleaseSums({ dist: DIST, version, filePath, filename })
   console.log(`[build-win] SHA-256 (${filename}): ${hex}`)
 }
 
@@ -116,6 +94,16 @@ function validateSigningSetup() {
     }
   }
   console.log('[build-win] Signing prerequisites verified.')
+}
+
+// The app tells IT whether the .exe is signed (src/shared/buildSigning.ts); the build must match
+const signingMismatch = windowsSigningMismatch(
+  SIGN_ENABLED,
+  fs.readFileSync(path.join(ROOT, 'src', 'shared', 'buildSigning.ts'), 'utf8'),
+)
+if (signingMismatch) {
+  console.error(`[build-win] ERROR: ${signingMismatch}`)
+  process.exit(1)
 }
 
 if (SIGN_ENABLED) {

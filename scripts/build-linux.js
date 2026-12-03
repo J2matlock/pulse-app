@@ -16,42 +16,18 @@
  *   5. Check the AppImage exists, copy it to dist/ and clean up
  */
 const { execSync } = require('child_process')
-const crypto = require('crypto')
 const fs = require('fs')
 const path = require('path')
+const { updateSha256Sums: updateReleaseSums } = require('./release-sums')
 const { writeStagingPackage, STAGING_INSTALL_CMD, assertStagedDepsMatchLock } = require('./staging-deps')
 
 const ROOT = path.resolve(__dirname, '..')
 const STAGING = path.join(ROOT, '.build-staging')
 const DIST = path.join(ROOT, 'dist')
 
-function sha256File(filePath) {
-  const hash = crypto.createHash('sha256')
-  const fd = fs.openSync(filePath, 'r')
-  const buf = Buffer.allocUnsafe(1024 * 1024)
-  try {
-    let bytesRead
-    while ((bytesRead = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
-      hash.update(buf.subarray(0, bytesRead))
-    }
-  } finally {
-    fs.closeSync(fd)
-  }
-  return hash.digest('hex')
-}
-
 function updateSha256Sums(filePath, filename) {
-  const hex = sha256File(filePath)
-  const sumsPath = path.join(DIST, 'SHA256SUMS.txt')
-  const existing = fs.existsSync(sumsPath)
-    ? fs.readFileSync(sumsPath, 'utf8').split(/\r?\n/).filter(Boolean)
-    : []
-  const filtered = existing.filter(line => {
-    const match = line.match(/^[0-9a-f]+\s+(.+)$/i)
-    return !match || match[1] !== filename
-  })
-  filtered.push(`${hex}  ${filename}`)
-  fs.writeFileSync(sumsPath, filtered.join('\n') + '\n', 'utf8')
+  const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version
+  const hex = updateReleaseSums({ dist: DIST, version, filePath, filename })
   console.log(`[build-linux] SHA-256 (${filename}): ${hex}`)
 }
 
