@@ -47,6 +47,8 @@ export default function TrashView() {
   const grids = useGridStore(s => s.grids)
   const liveLists = useMemo(() => (Array.isArray(grids) ? grids : []).map(g => ({ id: g.id, name: g.name })), [grids])
   const [columnCount, setColumnCount] = useState(0)
+  // Emptying the Trash removes deleted columns too: the section loads again to show none are left
+  const [columnsReload, setColumnsReload] = useState(0)
   // Opened from a list's search that found nothing there ("… is in the Trash · Show", R3)
   const [params, setParams] = useSearchParams()
   const search = (params.get('q') ?? '').trim()
@@ -126,7 +128,7 @@ export default function TrashView() {
   // One call, one transaction (X-38)
   const emptyTrash = async () => {
     const result = await safeInvoke(IPC.ROW_PURGE_ALL)
-    if (result.ok) { setRows([]); setRowTotal(0); setLists([]); forgetUndoSteps() }
+    if (result.ok) { setRows([]); setRowTotal(0); setLists([]); setColumnsReload(n => n + 1); forgetUndoSteps() }
     else {
       rlog.error('TrashView', 'Failed to empty trash', result.error)
       toast.error("We couldn't empty the Trash — try again")
@@ -166,7 +168,7 @@ export default function TrashView() {
           </h1>
           <PurposeLine className="mt-1">{f('Deleted {record:many}, {list:many} and columns wait here for 30 days, then go for good. Restore brings one back.')}</PurposeLine>
         </div>
-        {(rows.length > 0 || lists.length > 0 || files > 0) && (
+        {(rows.length > 0 || lists.length > 0 || files > 0 || columnCount > 0) && (
           <button
             onClick={() => setShowEmptyConfirm(true)}
             className="px-4 py-2 text-base font-medium text-red-600 dark:text-red-400 border border-red-300 dark:border-red-700 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
@@ -203,7 +205,7 @@ export default function TrashView() {
         </section>
       )}
 
-      <DeletedColumnsSection lists={liveLists} onCountChange={setColumnCount} />
+      <DeletedColumnsSection key={columnsReload} lists={liveLists} onCountChange={setColumnCount} />
 
       {/* Content */}
       {rows.length === 0 ? (lists.length > 0 || files > 0 || columnCount > 0 ? null :
@@ -347,6 +349,7 @@ export default function TrashView() {
         message={`This removes ${[
           recordCount ? `${recordCount} ${t('record', { count: recordCount })}` : '',
           lists.length ? `${lists.length} ${t('list', { count: lists.length })} with their ${t('record', { many: true })}` : '',
+          columnCount ? `${columnCount} ${columnCount === 1 ? 'column with its' : 'columns with their'} values` : '',
           files ? `${files} file${files === 1 ? '' : 's'}` : '',
         ].filter(Boolean).join(' and ')} for good, with everything on them. Type EMPTY to confirm.`}
         confirmLabel="Empty the Trash"

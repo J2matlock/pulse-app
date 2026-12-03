@@ -848,17 +848,19 @@ describe('IPC Row — ROW_PURGE_ALL', () => {
     expect(testDb.db.prepare('SELECT id FROM rows').all()).toEqual([{ id: rowIds[2] }])
   })
 
-  it('takes the emptied records out of deleted columns in the Trash (AUDIT-108)', async () => {
+  it('removes deleted columns and their values too (the Trash page lists them), and nothing else', async () => {
     const { trashColumn } = await import('../src/main/list-trash')
-    const { rowIds, columnIds } = seedGrid(testDb.db, { rowCount: 2, columnCount: 2 })
+    const { rowIds, columnIds } = seedGrid(testDb.db, { rowCount: 2, columnCount: 3 })
     const col = columnIds[1]!
-    testDb.db.prepare("INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, 'kept'), (?, ?, 'secret value')").run(rowIds[0], col, rowIds[1], col)
-    const deletedId = testDb.db.transaction(() => { const id = trashColumn(col); testDb.db.prepare('DELETE FROM columns WHERE id = ?').run(col); return id })()
-    testDb.db.prepare("UPDATE rows SET deleted_at = datetime('now') WHERE id = ?").run(rowIds[1])
-    expect(await invoke(IPC.ROW_PURGE_ALL)).toEqual({ ok: true, data: 1 })
-    const snap = (testDb.db.prepare('SELECT snapshot FROM deleted_columns WHERE id = ?').get(deletedId) as { snapshot: string }).snapshot
-    expect(snap).not.toContain('secret')
-    expect(snap).toContain('kept')
+    const live = columnIds[2]!
+    testDb.db.prepare("INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, 'secret value'), (?, ?, 'stays')").run(rowIds[0], col, rowIds[0], live)
+    testDb.db.transaction(() => { trashColumn(col); testDb.db.prepare('DELETE FROM columns WHERE id = ?').run(col) })()
+    // Only a column in the Trash: emptying it still removes the column
+    expect(await invoke(IPC.ROW_PURGE_ALL)).toEqual({ ok: true, data: 0 })
+    expect(testDb.db.prepare('SELECT COUNT(*) FROM deleted_columns').pluck().get()).toBe(0)
+    expect(testDb.db.prepare('SELECT value FROM cells WHERE column_id = ?').pluck().all(live)).toEqual(['stays'])
+    expect(testDb.db.prepare('SELECT COUNT(*) FROM rows').pluck().get()).toBe(2)
+    expect(testDb.db.prepare('SELECT COUNT(*) FROM columns').pluck().get()).toBe(2)
   })
 })
 
@@ -872,6 +874,17 @@ describe('IPC Row — deleting for good leaves nothing behind (Q-030)', () => {
     await invoke(IPC.ROW_DELETE, rowIds[0])
     expect(await invoke(IPC.ROW_PURGE, rowIds[0])).toEqual({ ok: true, data: true })
     expect(seriesRows()).toEqual([rowIds[1]])
+  })
+
+  it('Delete forever and Empty the Trash remove the record\'s unsent note draft, and keep others', async () => {
+    const { rowIds } = seedGrid(testDb.db, { rowCount: 3, columnCount: 1 })
+    const put = testDb.db.prepare("INSERT INTO settings (key, value) VALUES (?, '{\"text\":\"Visit notes\"}')")
+    for (const id of rowIds) put.run(`note_draft:${id}`)
+    await invoke(IPC.ROW_DELETE, rowIds[0])
+    await invoke(IPC.ROW_PURGE, rowIds[0])
+    await invoke(IPC.ROW_DELETE, rowIds[1])
+    await invoke(IPC.ROW_PURGE_ALL)
+    expect(testDb.db.prepare("SELECT key FROM settings WHERE key LIKE 'note#_draft:%' ESCAPE '#'").pluck().all()).toEqual([`note_draft:${rowIds[2]}`])
   })
 
   it('Delete forever on a record that is not in the Trash touches nothing', async () => {

@@ -397,6 +397,9 @@ export function registerRowHandlers(): void {
       const r = db.prepare('DELETE FROM rows WHERE deleted_at IS NOT NULL').run()
       // Lists in the Trash go too, with their records (D1)
       db.prepare('DELETE FROM grids WHERE is_active = 0 AND deleted_at IS NOT NULL').run()
+      // And deleted columns with their values: the Trash page lists them, so emptying it removes them
+      // (nothing else points at a deleted column; it is only its copy, as Delete forever on one shows)
+      db.prepare('DELETE FROM deleted_columns').run()
       pruneAfterPurge(db, ids)
       return r
     })()

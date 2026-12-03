@@ -308,6 +308,23 @@ describe('TrashView — deleted columns (persona study R3)', () => {
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Deleted columns' }))
   })
 
+  it('with only a column in the Trash, Empty the Trash is offered, names the column, and the section empties', async () => {
+    mockTrash([], [], (channel, ...args) => {
+      if (channel === 'column:deleted-list') return { ok: true, data: args[0] === 1 && !restored ? [{ id: 7, grid_id: 1, column_id: 9, name: 'Background check', column_type: 'date', deleted_at: deletedAt, values: 2 }] : [] }
+      if (channel === 'row:purge-all') { restored = true; return { ok: true, data: 0 } }
+      return { ok: true, data: true }
+    })
+    render(<MemoryRouter><TrashView /></MemoryRouter>)
+    await flushEffects()
+    fireEvent.click(screen.getByText('Empty the Trash'))
+    expect(screen.getByTestId('confirm-message').textContent).toContain('This removes 1 column with its values for good')
+    await act(async () => { fireEvent.click(screen.getByTestId('confirm-btn')) })
+    await flushEffects()
+    expect(mockInvoke).toHaveBeenCalledWith('row:purge-all')
+    expect(screen.queryByText('Background check')).toBeNull()
+    expect(screen.getByText('The Trash is empty')).toBeTruthy()
+  })
+
   it('says "The Trash is empty" only when no columns wait there either', async () => {
     mockTrash([], [], () => ({ ok: true, data: [] }))
     render(<MemoryRouter><TrashView /></MemoryRouter>)
