@@ -42,4 +42,19 @@ describe('ChangeTypeDialog', () => {
     expect(options).not.toContain('notes')
     expect(options).toContain('phone')
   })
+
+  it('says what uses the column, and that a date\'s deadline rule comes off as text', async () => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'column:type-preview') return { ok: true, data: { total: 0, clean: 0, examples: [] } }
+      if (channel === 'column:dependents') return { ok: true, data: ['Column "Days left" (its settings use this column)', 'Form "Intake"'] }
+      return { ok: true, data: null }
+    })
+    const dated = { ...column, column_type: 'date', config: JSON.stringify({ alert_rule_id: 3 }) } as Column
+    render(<ChangeTypeDialog column={dated} onClose={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('New type'), { target: { value: 'text' } })
+    await waitFor(() => expect(screen.getByTestId('type-dependents').textContent).toContain('Form "Intake"'))
+    const text = screen.getByTestId('type-dependents').textContent!
+    expect(text).toContain('Its deadline rule comes off: these dates stop showing as deadlines.')
+    expect(text).toContain('These use this column and may stop working as Text: Column "Days left" (its settings use this column), Form "Intake".')
+  })
 })

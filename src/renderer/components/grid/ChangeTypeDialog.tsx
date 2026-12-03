@@ -6,7 +6,7 @@ import React, { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import toast from 'react-hot-toast'
 import type { Column } from '../../../shared/types'
-import { canNameRecords } from '../../../shared/types'
+import { canNameRecords, takesDeadlineRule } from '../../../shared/types'
 import { IPC } from '../../../shared/ipc-channels'
 import { CHANGEABLE_TYPES, COLUMN_TYPE_INFO, columnTypeLabel } from '../../../shared/columnTypes'
 import { safeInvoke, mustInvoke } from '../../utils/safeInvoke'
@@ -30,6 +30,16 @@ export function ChangeTypeDialog({ column, onClose }: Props): React.ReactElement
     setPreview(null)
     void safeInvoke(IPC.COLUMN_TYPE_PREVIEW, column.id, to).then(r => { if (r.ok) setPreview(r.data) })
   }, [column.id, to])
+
+  // What reads this column (rules, worked-out columns, forms, reports, letters) may stop working as another type
+  const [dependents, setDependents] = useState<string[]>([])
+  useEffect(() => {
+    void safeInvoke(IPC.COLUMN_DEPENDENTS, column.id).then(r => { if (r.ok && Array.isArray(r.data)) setDependents(r.data) })
+  }, [column.id])
+  const hasRule = (() => {
+    try { return typeof (JSON.parse(column.config || '{}') as { alert_rule_id?: unknown }).alert_rule_id === 'number' } catch { return false }
+  })()
+  const losesRule = hasRule && !takesDeadlineRule(to)
 
   async function change() {
     setBusy(true)
@@ -73,6 +83,12 @@ export function ChangeTypeDialog({ column, onClose }: Props): React.ReactElement
               {preview.examples.length > 0 && <>, for example: {preview.examples.map(e => `“${e}”`).join(', ')}</>}.
             </>}
       </div>
+      {(losesRule || dependents.length > 0) && (
+        <div className="mt-3 space-y-2 text-base text-amber-700 dark:text-amber-400" data-testid="type-dependents">
+          {losesRule && <p>Its deadline rule comes off: these dates stop showing as deadlines.</p>}
+          {dependents.length > 0 && <p>These use this column and may stop working as {columnTypeLabel(to)}: {dependents.join(', ')}.</p>}
+        </div>
+      )}
     </Dialog>,
     document.body,
   )

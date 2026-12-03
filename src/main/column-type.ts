@@ -11,7 +11,7 @@ import { keepSamplesUntouched } from './sample-marks'
 import { parseDate, looksLikeBirthColumn, detectDateOrder, type ParseDateOptions } from '../shared/parseDate'
 import { CHANGEABLE_TYPES } from '../shared/columnTypes'
 import { cellText } from '../shared/cellText'
-import { canNameRecords } from '../shared/types'
+import { canNameRecords, takesDeadlineRule } from '../shared/types'
 import { NOT_TRASHED_ROW } from '../shared/liveRecords'
 
 export class ColumnTypeError extends Error {}
@@ -120,6 +120,9 @@ export function changeColumnType(columnId: number, to: string): TypeChangeSnapsh
       const values = [...had, ...new Set(after.map(v => v.trim()))].filter((v, i, a) => v && a.indexOf(v) === i).slice(0, 200)
       cfg.options = to === 'status' ? values.map((label, i) => ({ label, color: STATUS_COLORS[i % STATUS_COLORS.length] })) : values
     }
+    // A type that can't take a deadline rule lets go of it, or Missing info and the rule's own
+    // screens would still count the column as a deadline (Undo puts the settings back)
+    if (!takesDeadlineRule(to)) { delete cfg.alert_rule_id; delete cfg.alert_rule_name }
     db.prepare('UPDATE columns SET column_type = ?, config = ? WHERE id = ?').run(to, JSON.stringify(cfg), columnId)
     return { previousType: col.column_type, previousConfig: col.config, changed }
   }))()

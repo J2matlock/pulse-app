@@ -12,6 +12,7 @@ import { atomicWriteFileAsync, sanitizeCsvFormula } from './export-shared'
 import { word } from './vocab'
 import { LIVE_GRID, LIVE_ROW, liveGrid } from '../shared/liveRecords'
 import { requiredColumnSql } from '../shared/requiredFields'
+import { columnTypesSql } from '../shared/columnTraits'
 import { loadDeadlines } from './deadlines'
 import { engineRuleFrom, missingWhenEmptyOf } from '../shared/deadlineEngine'
 
@@ -31,6 +32,7 @@ function reportedAsDeadlines(gridId?: number): { keys: Set<string>; columns: Map
     JOIN grids g ON g.id = col.grid_id AND ${LIVE_GRID}
     JOIN alert_rules ar ON ar.id = CAST(json_extract(col.config, '$.alert_rule_id') AS INTEGER)
     WHERE (ar.kind = 'missing' OR (json_valid(COALESCE(ar.rule_config, '')) AND json_extract(ar.rule_config, '$.missingWhenEmpty') IS NOT NULL))
+      AND col.column_type IN (${columnTypesSql(t => t.takesRule)})
       AND (? IS NULL OR col.grid_id = ?)
   `).all(gridId ?? null, gridId ?? null) as Array<{ id: number; grid_id: number; rule_id: number } & Parameters<typeof engineRuleFrom>[0]>
   const keys = new Set<string>()

@@ -40,6 +40,19 @@ describe('changing a column type', () => {
     expect([0, 1, 2].map(i => cell(g.rowIds[i]!, g.columnIds[1]!))).toEqual(['10/6/2026', 'soon', 'Feb 19, 2026'])
   })
 
+  it('a date that becomes text lets go of its deadline rule, and undo gives it back', () => {
+    const dateCol = g.columnIds[1]!
+    changeColumnType(dateCol, 'date')
+    const ruled = JSON.stringify({ alert_rule_id: 7, alert_rule_name: 'Yearly', date_only: true })
+    t.db.prepare('UPDATE columns SET config = ? WHERE id = ?').run(ruled, dateCol)
+    const snap = changeColumnType(dateCol, 'text')
+    expect(JSON.parse(col(dateCol).config)).toEqual({ date_only: true })
+    undoColumnTypeChange(dateCol, snap)
+    expect(col(dateCol).config).toBe(ruled)
+    // Values are untouched by it
+    expect([0, 1, 2].map(i => cell(g.rowIds[i]!, dateCol))).toEqual(['2026-10-06', 'soon', '2026-02-19'])
+  })
+
   it('reads numeric dates day first with the DD/MM/YYYY date format (AUDIT-117)', () => {
     t.db.prepare("INSERT INTO settings (key, value) VALUES ('date_format', 'eu')").run()
     expect(previewTypeChange(g.columnIds[1]!, 'date')).toEqual({ total: 3, clean: 2, examples: ['soon'] })
