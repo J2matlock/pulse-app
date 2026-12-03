@@ -2,7 +2,17 @@
 import { getDb, upsertCell, cachedStmt } from './database'
 import { columnAffectsDisplayName, refreshDisplayNames } from './display-names'
 import { shortYmd } from '../shared/dates'
+import { cellText } from '../shared/cellText'
 import { carryChanged } from './carry-hooks'
+
+/**
+ * A value as a change note or a form's note shows it: tags as "a, b", Yes/No,
+ * money as $1,200.50, a date as "Dec 3, 2026" (cellText, with dates short)
+ */
+export function noteValueText(columnType: string, value: string | null): string {
+  if (value !== null && /^\d{4}-\d{2}-\d{2}/.test(value) && (columnType === 'date' || columnType === 'deadline')) return shortYmd(value.slice(0, 10))
+  return cellText(columnType, value)
+}
 
 /** Write one cell with history, returning what it was. */
 export function setCellWithHistory(rowId: number, columnId: number, value: string | null): string | null {
@@ -88,9 +98,11 @@ export function writeCellEdit(rowId: number, columnId: number, gridId: number, v
     } else if (col.column_type === 'checkbox') {
       content = (value === '1' || value === 'true') ? `${col.name}: checked` : `${col.name}: unchecked`
     } else {
-      if (!previous && value) content = `${col.name} set to "${value}"`
-      else if (previous && !value) content = `${col.name} cleared`
-      else content = `${col.name} changed to "${value}"`
+      const was = noteValueText(col.column_type, previous)
+      const now = noteValueText(col.column_type, value)
+      if (!was && now) content = `${col.name} set to "${now}"`
+      else if (!now) content = `${col.name} cleared`
+      else content = `${col.name} changed to "${now}"`
     }
     const logResult = cachedStmt('syslog_insert', `INSERT INTO case_log (row_id, content, log_type, created_at, updated_at) VALUES (?, ?, 'system', datetime('now'), datetime('now'))`).run(rowId, content)
     sysLogId = logResult.lastInsertRowid as number

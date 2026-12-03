@@ -13,7 +13,7 @@ const links = [{
   type, direction: 'backward', label: 'Vehicles', other_grid_id: 3, other_grid_name: 'Vehicles', single: false,
   records: [
     { row_id: 21, grid_id: 3, display_name: '2017 Civic', is_active: 1, details: [{ label: 'Plate', value: 'ABC123', type: 'text' }, { label: 'Bought', value: '2020-04-01', type: 'date' }] },
-    { row_id: 22, grid_id: 3, display_name: '2009 Van', is_active: 0 },
+    { row_id: 22, grid_id: 3, display_name: '2009 Van', is_active: 0, details: [{ label: 'Tags', value: '["storage","climate"]', type: 'tag' }, { label: 'Monthly rent', value: '85', type: 'currency' }] },
   ],
 }]
 const invoke = vi.fn(async (channel: string, ..._args: unknown[]) => {
@@ -49,6 +49,8 @@ describe('linked records on the profile', () => {
     const block = screen.getByRole('region', { name: 'Vehicles' })
     expect(within(block).getByText('Vehicles (2)')).toBeTruthy()
     expect(within(block).getByText('Plate: ABC123 · Bought: Apr 1, 2020')).toBeTruthy()
+    // Tags and money as the cells show them, not as stored
+    expect(within(block).getByText('Tags: storage, climate · Monthly rent: $85.00')).toBeTruthy()
     expect(within(block).getByText('Oil change overdue 12 days')).toBeTruthy()
     expect(within(block).queryByText(/Inspection/)).toBeNull()
     expect(within(block).queryByText(/Registration/)).toBeNull()

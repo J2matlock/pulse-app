@@ -123,6 +123,13 @@ describe('submitting a form', () => {
     expect(cell(r, lastSeen)).toBe('2026-01-05')
   })
 
+  it('its note shows changed answers as the screen does: dates short, Yes/No, not stored text', () => {
+    const f = saveForm({ grid_id: g.gridId, name: 'Review', log_activity_type: 'note', fields: [{ kind: 'column', columnId: dob }, { kind: 'column', columnId: agree }] })
+    const r = g.rowIds[0]!
+    const change = submitForm(f.id, r, { [dob]: '2026-12-03', [agree]: 'true' })
+    expect(t.db.prepare('SELECT content FROM case_log WHERE id = ?').get(change.noteId)).toEqual({ content: 'Review\nBirth date: Dec 3, 2026\nAgrees: Yes' })
+  })
+
   it('updates only what changed, keeping history, and undo puts it back', () => {
     const f = intake()
     const r = g.rowIds[0]!

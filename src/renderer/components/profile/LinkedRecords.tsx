@@ -10,6 +10,7 @@ import { IPC } from '../../../shared/ipc-channels'
 import type { RowLinks, LinkedRecord } from '../../../shared/links'
 import type { DeadlineResult } from '../../../shared/deadlineEngine'
 import { formatDue } from '../../../shared/deadlineEngine'
+import { cellText } from '../../../shared/cellText'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { unlinkRecords, createAndLink } from '../../utils/linkActions'
 import { LinkPicker } from '../links/LinkPicker'
@@ -37,8 +38,9 @@ function rollupText(d: Rollup): string {
   return `${d.column_name} due in ${n} day${n === 1 ? '' : 's'}`
 }
 
+/** As the cell shows it: tags as "a, b", money as $85.00, dates short */
 function detailText(d: { value: string; type: string }): string {
-  return d.type === 'date' && /^\d{4}-\d{2}-\d{2}/.test(d.value) ? formatDue(d.value.slice(0, 10)) : d.value
+  return d.type === 'date' && /^\d{4}-\d{2}-\d{2}/.test(d.value) ? formatDue(d.value.slice(0, 10)) : cellText(d.type, d.value)
 }
 
 export function LinkedRecords({ rowId, name, onCount, onFormItems }: {

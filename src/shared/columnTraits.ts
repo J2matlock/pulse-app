@@ -65,7 +65,8 @@ export const COLUMN_TRAITS: Record<ColumnType, ColumnTraits> = {
   // Its cell holds the date it was last done, which marking a deadline done writes
   deadline:        { readOnly: F, typed: F, storesCells: T, canName: F, importable: T, takesRule: T, changeable: F, formFillable: F, numericText: F, requirable: F, linkDetail: F, inTemplates: T },
   link:            { readOnly: F, typed: F, storesCells: F, canName: F, importable: T, takesRule: F, changeable: F, formFillable: T, numericText: F, requirable: F, linkDetail: F, inTemplates: F },
-  file_count:      { readOnly: F, typed: F, storesCells: F, canName: F, importable: F, takesRule: F, changeable: F, formFillable: F, numericText: T, requirable: F, linkDetail: T, inTemplates: T },
+  // Not a linked record's key detail: it has no cell to show there
+  file_count:      { readOnly: F, typed: F, storesCells: F, canName: F, importable: F, takesRule: F, changeable: F, formFillable: F, numericText: T, requirable: F, linkDetail: F, inTemplates: T },
   // Worked out on every read from linked records (shared/workedOut.ts); a rule can sit on one that shows a date
   summary:         { readOnly: T, typed: F, storesCells: F, canName: F, importable: F, takesRule: T, changeable: F, formFillable: F, numericText: T, requirable: F, linkDetail: F, inTemplates: T },
   // Worked out on every read from other columns of the record

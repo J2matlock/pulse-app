@@ -164,6 +164,20 @@ describe('CELL_UPDATE', () => {
     expect(history).toHaveLength(4)
   })
 
+  it('a change note shows tags, money and Yes/No as the screen does, not the stored text', async () => {
+    const { invalidateColumnCache } = await import('../src/main/ipc/ipc-cell')
+    const live = () => (testDb.db.prepare("SELECT content FROM case_log WHERE row_id = ? AND log_type = 'system' ORDER BY id").all(rowId) as Array<{ content: string }>).map(r => r.content)
+    testDb.db.prepare("UPDATE columns SET name = 'Tags', column_type = 'tag', config = ? WHERE id = ?").run(JSON.stringify({ log_changes: true }), columnId)
+    invalidateColumnCache(columnId)
+    await invoke(IPC.CELL_UPDATE, rowId, columnId, '["urgent","spanish"]')
+    await invoke(IPC.CELL_UPDATE, rowId, columnId, '[]')
+    expect(live()).toEqual(['Tags set to "urgent, spanish"', 'Tags cleared'])
+    testDb.db.prepare("UPDATE columns SET name = 'Fee', column_type = 'currency' WHERE id = ?").run(columnId)
+    invalidateColumnCache(columnId)
+    await invoke(IPC.CELL_UPDATE, rowId, columnId, '1200.5')
+    expect(live().at(-1)).toBe('Fee changed to "$1,200.50"')
+  })
+
   it('logs a cleared date as cleared, and a Mark done as a tagged completion (G-16, L-22)', async () => {
     testDb.db.prepare("UPDATE columns SET name = 'Review', column_type = 'date', config = ? WHERE id = ?").run(JSON.stringify({ log_changes: true }), columnId)
     const { invalidateColumnCache } = await import('../src/main/ipc/ipc-cell')

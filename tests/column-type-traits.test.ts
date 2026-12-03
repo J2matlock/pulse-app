@@ -81,7 +81,7 @@ describe('the traits table', () => {
     expect(set(t => !t.requirable)).toEqual(new Set(['checkbox', 'age_from_dob', 'calculated_days', 'auto_number', 'deadline', 'link', 'file_count', 'summary', 'formula']))
     for (const t of [...COLUMN_TYPES, 'something_new']) expect(canBeRequired(t)).toBe(!['checkbox', 'age_from_dob', 'calculated_days', 'auto_number', 'deadline', 'link', 'file_count', 'summary', 'formula'].includes(t))
     // links.ts details under a linked record
-    expect(set(t => !t.linkDetail)).toEqual(new Set(['link', 'deadline', 'age_from_dob', 'calculated_days', 'notes', 'checkbox', 'summary', 'formula']))
+    expect(set(t => !t.linkDetail)).toEqual(new Set(['link', 'deadline', 'age_from_dob', 'calculated_days', 'notes', 'checkbox', 'summary', 'formula', 'file_count']))
     expect(columnTypesSql(t => t.takesRule)).toBe("'date', 'deadline', 'summary'")
   })
 })

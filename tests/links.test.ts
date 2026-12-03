@@ -234,6 +234,19 @@ describe('linked records on the profile', () => {
     const [block] = getLinksForRow(vehicles.rowIds[0]!)
     expect(block!.records[0]!.details).toEqual([{ label: 'Phone', value: '555-0100', type: 'text' }, { label: 'Since', value: '2020-04-01', type: 'date' }])
   })
+
+  it('skip a Files column, which has no cell to show, for the next column that has one', () => {
+    const type = owner()
+    const cols = t.db.prepare('SELECT id FROM columns WHERE grid_id = ? ORDER BY position').all(customers.gridId) as Array<{ id: number }>
+    t.db.prepare("UPDATE columns SET name = 'Files', column_type = 'file_count' WHERE id = ?").run(cols[1]!.id)
+    t.db.prepare("UPDATE columns SET name = 'Phone' WHERE id = ?").run(cols[2]!.id)
+    t.db.prepare("UPDATE columns SET name = 'City' WHERE id = ?").run(cols[3]!.id)
+    t.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?), (?, ?, ?)')
+      .run(customers.rowIds[0], cols[2]!.id, '555-0100', customers.rowIds[0], cols[3]!.id, 'Austin')
+    addLink(type.id, vehicles.rowIds[0]!, customers.rowIds[0]!)
+    const [block] = getLinksForRow(vehicles.rowIds[0]!)
+    expect(block!.records[0]!.details).toEqual([{ label: 'Phone', value: '555-0100', type: 'text' }, { label: 'City', value: 'Austin', type: 'text' }])
+  })
 })
 
 describe('setting up a link from the column menu', () => {

@@ -12,7 +12,7 @@
  * never an error for stored data.
  */
 import { getDb } from './database'
-import { setCellWithHistory, writeCellEdit, type CellEditColumn } from './cell-write'
+import { setCellWithHistory, writeCellEdit, noteValueText, type CellEditColumn } from './cell-write'
 import { assignAutoNumbers } from './auto-number'
 import { applyStartingValues } from './starting-values'
 import { columnAffectsDisplayName, hasDisplayFormat, refreshDisplayNames } from './display-names'
@@ -1025,7 +1025,7 @@ export function submitForm(formId: number, rowId: number | null, values: FormVal
         if (before === v) continue
         change.previous[colId] = before
         answerBefore.set(colId, before)
-        changedLines.push(`${cols.get(colId)!.name}: ${v ?? '(cleared)'}`)
+        changedLines.push(`${cols.get(colId)!.name}: ${noteValueText(cols.get(colId)!.column_type, v) || '(cleared)'}`)
         if (columnAffectsDisplayName(form.grid_id, colId)) names = true
       }
       if (names) refreshDisplayNames(form.grid_id, [id])
