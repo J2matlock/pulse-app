@@ -71,11 +71,11 @@ import {
   unwrapKeyEnvelope,
   adoptRestoredDbKey,
   isValidKeyEnvelope,
-  isNewerKeyEnvelope,
   isScryptWrapped,
   SETUP_GRACE_MS,
 } from '../src/main/auth'
 import { NEWER_SIGN_IN } from '../src/shared/authErrors'
+import { isNewerKeyEnvelope } from '../src/main/key-format'
 import * as nodeCrypto from 'crypto'
 import bcrypt from 'bcryptjs'
 

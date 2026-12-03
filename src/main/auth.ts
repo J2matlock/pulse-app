@@ -29,6 +29,7 @@ import { logger } from './logger'
 import { logNonFatal } from './ipc/ipc-utils'
 import { checkNewPassword } from '../shared/passwordPolicy'
 import { KEYRING_UNAVAILABLE, NEWER_SIGN_IN } from '../shared/authErrors'
+import { isNewerWrapFormat } from './key-format'
 
 /**
  * bcrypt silently truncates passwords at 72 bytes. Pre-hash with SHA-256 for longer
@@ -882,20 +883,6 @@ export function getKeyEnvelope(): KeyEnvelope | null {
   }
 }
 
-/**
- * A key envelope this version can't read because a newer Pulse wrote it: a
- * version above 1, or a slot in a wrapping format after `s1:`. Checked before
- * `isValidKeyEnvelope`, so such a backup says "made by a newer version of
- * Pulse" rather than "damaged" or "wrong password". A later version that
- * changes the envelope or the slot format must raise `v` or the prefix number.
- */
-export function isNewerKeyEnvelope(x: unknown): boolean {
-  if (!x || typeof x !== 'object') return false
-  const e = x as Record<string, unknown>
-  if (typeof e.v === 'number' && Number.isInteger(e.v) && e.v > 1) return true
-  return [e.wrapped_db_key_password, e.wrapped_db_key_recovery].some(w => typeof w === 'string' && isNewerWrapFormat(w))
-}
-
 export function isValidKeyEnvelope(x: unknown): x is KeyEnvelope {
   if (!x || typeof x !== 'object') return false
   const e = x as Record<string, unknown>
@@ -975,12 +962,6 @@ const SCRYPT_PARAMS: crypto.ScryptOptions = {
 
 export function isScryptWrapped(wrapped: string): boolean {
   return typeof wrapped === 'string' && wrapped.startsWith(SCRYPT_WRAPPED_PREFIX)
-}
-
-/** `s2:`, `s3:`, …: a wrapping format from a later version (legacy slots are bare hex, `s1:` is scrypt) */
-function isNewerWrapFormat(wrapped: string): boolean {
-  const m = /^s(\d+):/.exec(wrapped)
-  return !!m && m[1] !== '1'
 }
 
 function deriveScryptWrappingKey(passphrase: string, salt: Buffer): Promise<Buffer> {
