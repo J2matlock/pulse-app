@@ -25,14 +25,20 @@ export function extractPulseFileFromArgv(argv: string[]): string | null {
 /**
  * Validate and store a file path as a pending .pulse import.
  * Returns true if the path was accepted.
+ *
+ * `fromOs` (the default): the operating system handed Pulse the file (a
+ * double-click, "Open with", the command line), which is the person's own
+ * choice, so it counts as user-chosen like a pick in Pulse's dialogs. A path
+ * the window sends (a file dropped on it) is checked as it is and remembers
+ * nothing, so it can't vouch for itself.
  */
-export function handleFileOpen(filePath: string, baseDir?: string): boolean {
+export function handleFileOpen(filePath: string, baseDir?: string, opts: { fromOs?: boolean } = {}): boolean {
   if (!filePath || filePath.includes('\0')) return false
   const resolved = baseDir ? resolve(baseDir, filePath) : resolve(filePath)
   if (extname(resolved).toLowerCase() !== '.pulse') return false
   if (!existsSync(resolved)) return false
   try {
-    rememberUserChosenPaths([resolved])
+    if (opts.fromOs !== false) rememberUserChosenPaths([resolved])
     assertSafePath(resolved)
   } catch {
     return false

@@ -50,11 +50,12 @@ export function registerFileAssocHandlers(): void {
     return ok(true)
   })
 
-  // Accept a .pulse file dragged onto the window (validates extension + path via handleFileOpen)
+  // Accept a .pulse file dragged onto the window: the path comes from the window, so it
+  // must pass assertSafePath on its own (it isn't remembered as the person's choice)
   define(IPC.FILE_ASSOC_OPEN_DROPPED, [
     textArg('Invalid file path', { min: 1, max: 1024 }),
   ], (filePath) => {
-    if (!handleFileOpen(filePath)) {
+    if (!handleFileOpen(filePath, undefined, { fromOs: false })) {
       return fail("We couldn't open that file. Drop a Pulse setup file whose name ends in .pulse.")
     }
     const dbOpen = isDatabaseOpen()

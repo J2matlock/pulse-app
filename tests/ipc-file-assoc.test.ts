@@ -59,13 +59,15 @@ vi.mock('../src/main/database', async () => {
 vi.mock('../src/main/index', () => ({ startScheduledBackup: () => {}, stopScheduledBackup: () => {} }))
 
 let clearPendingCalled = false
+let lastOpenOpts: { fromOs?: boolean } | undefined
 let registerCalled = false
 let unregisterCalled = false
 
 vi.mock('../src/main/file-association', () => ({
   getPendingImport: () => mockPendingImport,
   clearPendingImport: () => { clearPendingCalled = true; mockPendingImport = null },
-  handleFileOpen: (p: string) => {
+  handleFileOpen: (p: string, _base?: string, opts?: { fromOs?: boolean }) => {
+    lastOpenOpts = opts
     if (!p.toLowerCase().endsWith('.pulse')) return false
     mockPendingImport = p
     return true
@@ -197,6 +199,8 @@ describe('FILE_ASSOC_OPEN_DROPPED', () => {
     const good = await invoke(IPC.FILE_ASSOC_OPEN_DROPPED, '/tmp/self-storage.pulse') as { ok: true; data: { staged: true; dbOpen: boolean } }
     expect(good).toEqual({ ok: true, data: { staged: true, dbOpen: true } })
     expect(mockPendingImport).toBe('/tmp/self-storage.pulse')
+    // A path from the window is never treated as the person's own choice
+    expect(lastOpenOpts).toEqual({ fromOs: false })
   })
 })
 
