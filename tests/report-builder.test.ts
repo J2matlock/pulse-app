@@ -274,6 +274,22 @@ describe("deadline states in the screen's words (persona study R7)", () => {
     expect(states({ filters: [{ field: 'dl:state', operator: 'not_equals', value: 'On track' }] }).map(r => r[`col:${nameCol}`])).toEqual(['Prius'])
   })
 
+  it('"Overdue" finds every late deadline, also those in a later late colour ("Seriously late") or a rule whose late label is its own', () => {
+    // Prius is 14 days late: past the rule's second late threshold
+    t.db.prepare('UPDATE alert_rules SET thresholds = ?').run(JSON.stringify([
+      { daysBefore: 15, bgClass: 'alert-red', label: 'Urgent' }, { daysBefore: -1, bgClass: 'alert-red', label: 'Overdue' },
+      { daysBefore: -10, bgClass: 'alert-pulse', label: 'Seriously late' },
+    ]))
+    expect(states().find(r => r[`col:${nameCol}`] === 'Prius')!['dl:state']).toBe('Seriously late')
+    const overdue = { filters: [{ field: 'dl:state', operator: 'equals', value: 'Overdue' }] }
+    expect(states(overdue).map(r => r[`col:${nameCol}`])).toEqual(['Prius'])
+    expect(states({ filters: [{ field: 'dl:state', operator: 'equals', value: 'Seriously late' }] }).map(r => r[`col:${nameCol}`])).toEqual(['Prius'])
+    expect(states({ filters: [{ field: 'dl:state', operator: 'not_equals', value: 'Overdue' }] }).map(r => r[`col:${nameCol}`]).sort()).toEqual(['Accord', 'Civic', 'F-150'])
+    // A rule whose only late label is "Expired"
+    t.db.prepare('UPDATE alert_rules SET thresholds = ?').run(JSON.stringify([{ daysBefore: -1, bgClass: 'alert-pulse', label: 'Expired' }]))
+    expect(states(overdue).map(r => r[`col:${nameCol}`])).toEqual(['Prius'])
+  })
+
   it('a rule without colours keeps the engine words', () => {
     t.db.prepare("UPDATE alert_rules SET thresholds = '[]'").run()
     expect(states().map(r => r['dl:state']).sort()).toEqual(['On track', 'On track', 'On track', 'Overdue'])

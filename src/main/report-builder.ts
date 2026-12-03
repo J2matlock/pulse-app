@@ -493,8 +493,11 @@ export function runReport(gridId: number, input: unknown, now = new Date()): Rep
   // ("On track"): a word no rule on this list uses is matched against the engine's state
   const ownLabels = config.source === 'deadlines' ? new Set(ruleStateLabels([...cols, ...otherReportLists(gridId, config).flatMap(gridColumns)])) : new Set<string>()
   const engineWords = new Set<string>(Object.values(DEADLINE_STATE_LABELS))
+  // "Overdue" always means every past-due deadline, whatever late colour its rule shows
+  // ("Seriously late", "Expired"): the engine's state, never only the label "Overdue"
+  const isOverdueWord = (v: string) => v.trim().toLowerCase() === DEADLINE_STATE_LABELS.overdue.toLowerCase()
   const filterField = (f: ReportConfig['filters'][number]) =>
-    f.field === 'dl:state' && engineWords.has(f.value.trim()) && !ownLabels.has(f.value.trim()) ? ENGINE_STATE_FIELD : f.field
+    f.field === 'dl:state' && (isOverdueWord(f.value) || (engineWords.has(f.value.trim()) && !ownLabels.has(f.value.trim()))) ? ENGINE_STATE_FIELD : f.field
   const stillOpen = (item: Item): boolean => {
     if (config.source === 'deadlines') {
       const st = item.own[ENGINE_STATE_FIELD]
