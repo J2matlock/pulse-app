@@ -182,6 +182,8 @@ export interface PdfGridOptions {
   activeRowIds: number[]
   destPath: string
   title?: string
+  /** With no records named, archived ones too ("Show archived" on) */
+  includeArchived?: boolean
 }
 
 export interface SupervisorReportOptions {

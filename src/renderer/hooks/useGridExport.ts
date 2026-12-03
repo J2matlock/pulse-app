@@ -65,6 +65,8 @@ export function useGridExport({ activeGridId, closeMenu }: { activeGridId: numbe
         columnIds: selectedIds,
         activeRowIds,
         destPath: saveRes.data.filePath,
+        // "All" with Show archived on: the archived records the dialog counted come out too
+        includeArchived: useGridStore.getState().showArchived,
       })
       if (!result.ok) toast.error(friendlyError(result.error, "We couldn't export the file — try again"))
       else noteUnencryptedExport()

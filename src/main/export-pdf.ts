@@ -107,7 +107,8 @@ export function gridColumnWidths(doc: InstanceType<typeof jsPDF>, head: string[]
 
 export async function exportPdfGrid(options: PdfGridOptions): Promise<void> {
   const { gridId, columnIds, activeRowIds, destPath, title } = options
-  const { grid, columns, rows } = loadGridData(gridId, { includeHidden: true })
+  // Records named by id print whether archived or not (the dialog counted them); never ones in the Trash
+  const { grid, columns, rows } = loadGridData(gridId, { includeHidden: true, includeArchived: options.includeArchived === true || activeRowIds.length > 0 })
   const v = vocabFor(gridId)
   logger.info('export', 'PDF grid export started', { rowCount: rows.length })
 

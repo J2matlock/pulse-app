@@ -70,6 +70,20 @@ describe('exportLetterPdf', () => {
 })
 
 describe('exportPdfGrid', () => {
+  it('prints an archived record it was given (Show archived on), never one in the Trash', async () => {
+    const { gridId, columnIds, rowIds } = seedGrid(testDb.db, { rowCount: 3, columnCount: 1 })
+    const insert = testDb.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)')
+    ;['Ann', 'Bea', 'Cal'].forEach((n, i) => insert.run(rowIds[i], columnIds[0], n))
+    testDb.db.prepare('UPDATE rows SET is_active = 0 WHERE id = ?').run(rowIds[1])
+    testDb.db.prepare("UPDATE rows SET deleted_at = datetime('now') WHERE id = ?").run(rowIds[2])
+    const dest = join(testDb.tmpDir, 'shown.pdf')
+    await exportPdfGrid({ gridId, columnIds: [], activeRowIds: [...rowIds], destPath: dest })
+    const pdf = readFileSync(dest).toString('latin1')
+    expect(pdf).toContain('(Bea)')
+    expect(pdf).toContain('2 records')
+    expect(pdf).not.toContain('(Cal)')
+  })
+
   it('produces a valid PDF with grid data', async () => {
     const { gridId, columnIds, rowIds } = seedGrid(testDb.db, { rowCount: 5, columnCount: 3 })
     testDb.db.prepare('UPDATE columns SET name = ? WHERE id = ?').run('Name', columnIds[0])

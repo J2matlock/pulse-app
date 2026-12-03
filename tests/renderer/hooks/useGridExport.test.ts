@@ -21,7 +21,7 @@ beforeEach(() => {
     ? { ok: true, data: { canceled: false, filePath: '/home/u/list.pdf' } }
     : { ok: true, data: true }))
   // The screen shows 3 then 1 (a sort); record 2 is filtered out
-  useGridStore.setState({ sortedRowIds: [3, 1], rows: [1, 2, 3].map(id => ({ row_id: id })) as never, selectedRowIds: new Set<number>() })
+  useGridStore.setState({ sortedRowIds: [3, 1], rows: [1, 2, 3].map(id => ({ row_id: id })) as never, selectedRowIds: new Set<number>(), showArchived: false })
 })
 
 describe('useGridExport (persona study R7)', () => {
@@ -37,5 +37,13 @@ describe('useGridExport (persona study R7)', () => {
     act(() => { result.current.handleExportCsvStart() })
     await act(async () => { await result.current.handleExportWithColumns([10], 'all') })
     expect(invoke).toHaveBeenCalledWith('export:csv', expect.objectContaining({ activeRowIds: [] }))
+  })
+
+  it('a CSV of everything with Show archived on asks for the archived records it counted', async () => {
+    useGridStore.setState({ showArchived: true })
+    const { result } = renderHook(() => useGridExport({ activeGridId: 7, closeMenu: () => {} }))
+    act(() => { result.current.handleExportCsvStart() })
+    await act(async () => { await result.current.handleExportWithColumns([10], 'all') })
+    expect(invoke).toHaveBeenCalledWith('export:csv', expect.objectContaining({ activeRowIds: [], includeArchived: true }))
   })
 })

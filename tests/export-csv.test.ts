@@ -293,6 +293,18 @@ describe('exportCsv', () => {
     expect(csv).toContain('\'=SUM(A1)')
   })
 
+  it('an archived record named by id comes out, marked archived; one in the Trash never does', async () => {
+    const { gridId, columnIds, rowIds } = seedGrid(testDb.db, { rowCount: 3, columnCount: 1 })
+    const insert = testDb.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)')
+    ;['Ann', 'Bea', 'Cal'].forEach((n, i) => insert.run(rowIds[i], columnIds[0], n))
+    testDb.db.prepare('UPDATE rows SET is_active = 0 WHERE id = ?').run(rowIds[1])
+    testDb.db.prepare("UPDATE rows SET deleted_at = datetime('now') WHERE id = ?").run(rowIds[2])
+    const dest = join(testDb.tmpDir, 'shown.csv')
+    await exportCsv({ gridId, columnIds: [], activeRowIds: [rowIds[1]!, rowIds[0]!, rowIds[2]!], destPath: dest })
+    const parsed = Papa.parse<string[]>(readFileSync(dest, 'utf8').replace(/^\uFEFF/, ''), { skipEmptyLines: true }).data
+    expect(parsed).toEqual([['Column 1', 'Archived'], ['Bea', 'Yes'], ['Ann', '']])
+  })
+
   it('excludes soft-deleted rows', async () => {
     const { gridId, columnIds, rowIds } = seedGrid(testDb.db, { rowCount: 3, columnCount: 1 })
     const insert = testDb.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)')

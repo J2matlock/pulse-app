@@ -35,7 +35,9 @@ function manualContactsByRow(rowIds: number[]): Map<number, string> {
 export async function exportCsv(options: CsvExportOptions): Promise<void> {
   const { gridId, columnIds, activeRowIds, destPath } = options
   const dateFormat = options.dateFormat ?? savedDateFormat()
-  const { columns, rows } = loadGridData(gridId, { includeHidden: true, includeArchived: options.includeArchived })
+  // Records named by id come out whether archived or not: with "Show archived" on, the
+  // screen (and the export dialog's count) has archived ones, and the file must hold them too
+  const { columns, rows } = loadGridData(gridId, { includeHidden: true, includeArchived: options.includeArchived === true || activeRowIds.length > 0 })
   logger.info('export', 'CSV export started', { rowCount: rows.length })
 
   const selectedColumns = pickColumns(columns, columnIds, options.includeHidden)
