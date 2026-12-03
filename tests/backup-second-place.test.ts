@@ -508,6 +508,21 @@ describe('the dashboard reminder', () => {
     expect(secondPlaceReminder(cfg, { ...o, cloudBackupOn: false, lastOffsiteISO: '2026-11-25T12:00:00Z' })).toBe('none')
   })
 
+  it('a failed Google Drive upload shows at once, with or without a folder, whatever the reminder switch', () => {
+    const cfg = { ...base(), dir: null }
+    const now = Date.parse('2026-11-27T12:00:00Z')
+    const fresh = '2026-11-27T08:00:00Z'
+    const cloudError = 'Google Drive sign-in expired. Click "Sign in to Google Drive" to reconnect.'
+    for (const remindersOn of [true, false]) {
+      const o = { reachable: true, lastOffsiteISO: fresh, remindAfterDays: 7, remindersOn, now, cloudBackupOn: true }
+      expect(secondPlaceReminder(cfg, { ...o, cloudError })).toBe('failed')
+      expect(secondPlaceReminder({ ...cfg, dir: place }, { ...o, cloudError })).toBe('failed')
+      expect(secondPlaceReminder(cfg, { ...o, cloudError: null })).toBeNull()
+      // Turned off: an old error isn't news
+      expect(secondPlaceReminder(cfg, { ...o, cloudBackupOn: false, cloudError })).toBe('none')
+    }
+  })
+
   it('can be snoozed, but not switched off while there is no copy outside this computer', () => {
     const now = Date.parse('2026-11-27T12:00:00Z')
     const cfg = { ...base(), dir: null }

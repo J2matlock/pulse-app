@@ -8,6 +8,18 @@ import { safeInvoke } from '../../utils/safeInvoke'
 import { useVocab } from '../../hooks/useVocab'
 import { SecondaryButton } from '../ui/Button'
 import { useSecondPlace, chooseSecondPlace, copyToSecondPlaceNow, when } from '../settings/SecondPlacePanel'
+import { friendlyError } from '../../utils/friendlyError'
+import toast from 'react-hot-toast'
+
+/** Upload to Google Drive again, then read the dashboard line's status afresh */
+async function uploadToCloudNow(): Promise<SecondPlaceStatus | null> {
+  const r = await safeInvoke(IPC.CLOUD_BACKUP_UPLOAD_NOW)
+  if (!r.ok) toast.error(friendlyError(r.error, "The backup couldn't be uploaded. Try again."))
+  else if (r.data.lastError) toast.error(friendlyError(r.data.lastError, "The backup couldn't be uploaded. Try again."))
+  else toast.success('A new encrypted backup is in your Google Drive.')
+  const s = await safeInvoke(IPC.BACKUP_PLACE_STATUS)
+  return s.ok ? s.data : null
+}
 
 const folderName = (dir: string): string => dir.split(/[\\/]/).filter(Boolean).pop() ?? dir
 
@@ -44,17 +56,21 @@ export function BackupPlaceLine(): React.ReactElement | null {
     )
   }
 
+  // The folder copy worked (or there's no folder) but the Google Drive upload didn't
+  const cloudFailed = status.reminder === 'failed' && !status.lastError && !!status.cloudError
   const days = status.lastOffsiteISO ? Math.max(0, Math.floor((Date.now() - parseDbTimestamp(status.lastOffsiteISO).getTime()) / MS_PER_DAY)) : null
   const TEXT: Record<SecondPlaceReminder, string> = {
     none: `Your ${t('record', { many: true })} are only on this computer. Choose a second place for backups, like a USB drive or a folder your cloud service keeps in sync.`,
     unreachable: `Pulse can't find your second place for backups ("${folderName(status.dir ?? '')}"). If it's a USB drive, plug it in, then try again.`,
-    failed: `The last copy to your second place for backups didn't work. ${status.lastError ?? ''}`.trim(),
+    failed: cloudFailed
+      ? `The last backup to Google Drive didn't work. ${status.cloudError ?? ''}`.trim()
+      : `The last copy to your second place for backups didn't work. ${status.lastError ?? ''}`.trim(),
     stale: days === null ? 'There is no backup outside this computer yet.' : `Your last backup outside this computer was ${days} ${days === 1 ? 'day' : 'days'} ago.`,
   }
   const BUTTON: Record<SecondPlaceReminder, { label: string; run: () => Promise<SecondPlaceStatus | null> }> = {
     none: { label: 'Choose a second place…', run: chooseSecondPlace },
     unreachable: { label: 'Try again', run: copyToSecondPlaceNow },
-    failed: { label: 'Try again', run: copyToSecondPlaceNow },
+    failed: cloudFailed ? { label: 'Try Google Drive again', run: uploadToCloudNow } : { label: 'Try again', run: copyToSecondPlaceNow },
     // Without a second place, "stale" means choosing one is the way to an outside copy
     stale: status.dir ? { label: 'Back up now', run: copyToSecondPlaceNow } : { label: 'Choose a second place…', run: chooseSecondPlace },
   }

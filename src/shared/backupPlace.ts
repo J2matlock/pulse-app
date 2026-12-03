@@ -38,6 +38,8 @@ export interface SecondPlaceStatus {
   lastCopyISO: string | null
   lastCopyPath: string | null
   lastError: string | null
+  /** Why the last Google Drive upload failed, while Google Drive backup is on (null: it worked, or it's off) */
+  cloudError?: string | null
   /** The last backup saved anywhere outside this computer's Pulse folder (the second place, "Back up now…" or scheduled) */
   lastOffsiteISO: string | null
   lastOffsitePath: string | null

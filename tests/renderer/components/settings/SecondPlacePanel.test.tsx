@@ -144,3 +144,24 @@ describe('the dashboard line', () => {
     expect(screen.queryByTestId('backup-place-reminder')).toBeNull()
   })
 })
+
+describe('The dashboard line and Google Drive', () => {
+  it('says a failed Google Drive upload in its own words and tries Google Drive again', async () => {
+    const failed: SecondPlaceStatus = { ...base, reminder: 'failed', cloudError: 'Google Drive sign-in expired. Click "Sign in to Google Drive" to reconnect.' }
+    current = failed
+    mockInvoke.mockImplementation((channel: string) => {
+      if (channel === IPC.BACKUP_PLACE_STATUS) return Promise.resolve({ ok: true, data: current })
+      if (channel === IPC.CLOUD_BACKUP_UPLOAD_NOW) { current = { ...base, reminder: null, lastOffsiteISO: '2026-11-27T15:00:00Z', lastOffsitePath: 'Google Drive' }; return Promise.resolve({ ok: true, data: { lastError: null } }) }
+      return Promise.resolve({ ok: true, data: null })
+    })
+    render(<BackupPlaceLine />)
+    const line = await screen.findByTestId('backup-place-reminder')
+    expect(line.textContent).toMatch(/The last backup to Google Drive didn't work\. Google Drive sign-in expired/)
+    expect(line.textContent).not.toMatch(/second place/)
+    fireEvent.click(screen.getByRole('button', { name: 'Try Google Drive again' }))
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith(IPC.CLOUD_BACKUP_UPLOAD_NOW))
+    await waitFor(() => expect(screen.queryByTestId('backup-place-reminder')).toBeNull())
+    expect(toastMock.success).toHaveBeenCalledWith('A new encrypted backup is in your Google Drive.')
+  })
+})
+

@@ -368,22 +368,25 @@ export async function copyBeforeClosing(limitMs: number): Promise<'none' | 'copi
  * quiets it for a few days. With no outside copy at all it can only be
  * snoozed; once there is one, the reminder switch can quiet "stale" for good.
  */
-export function secondPlaceReminder(cfg: SecondPlaceConfig, opts: { reachable: boolean; lastOffsiteISO: string | null; remindAfterDays: number; remindersOn: boolean; cloudBackupOn?: boolean; now?: number }): SecondPlaceReminder | null {
+export function secondPlaceReminder(cfg: SecondPlaceConfig, opts: { reachable: boolean; lastOffsiteISO: string | null; remindAfterDays: number; remindersOn: boolean; cloudBackupOn?: boolean; cloudError?: string | null; now?: number }): SecondPlaceReminder | null {
   const now = opts.now ?? Date.now()
   // A snooze runs SNOOZE_DAYS at most; one set further ahead came from a clock that was ahead
   const snoozeMs = cfg.snoozeUntilISO ? Date.parse(cfg.snoozeUntilISO) : NaN
   if (snoozeMs > now && snoozeMs <= now + (SNOOZE_DAYS + 1) * MS_PER_DAY) return null
   // An off-computer backup dated ahead of now counts as none
   const lastOffsite = trustedPastMs(opts.lastOffsiteISO, now)
+  // A failed Google Drive upload is said at once, like a failed copy to the folder, whatever the reminder switch
+  const cloudFailed = !!opts.cloudBackupOn && !!opts.cloudError
   if (!cfg.dir) {
     // Cloud Backup (Google Drive) satisfies the offsite check without needing a local folder
     if (!opts.cloudBackupOn) return 'none'
+    if (cloudFailed) return 'failed'
     if (lastOffsite === null) return 'stale'
     if (opts.remindersOn && now - lastOffsite >= opts.remindAfterDays * MS_PER_DAY) return 'stale'
     return null
   }
   if (!opts.reachable) return 'unreachable'
-  if (cfg.lastError) return 'failed'
+  if (cfg.lastError || cloudFailed) return 'failed'
   if (lastOffsite === null) return 'stale'
   if (opts.remindersOn && now - lastOffsite >= opts.remindAfterDays * MS_PER_DAY) return 'stale'
   return null
@@ -396,7 +399,12 @@ export function secondPlaceStatus(opts: { remindAfterDays: number; remindersOn: 
   let reachable = false
   if (cfg.dir) { try { reachable = statSync(cfg.dir).isDirectory() } catch { reachable = false } }
   let cloudBackupOn = false
-  try { cloudBackupOn = getCloudBackupStatus().provider !== 'none' } catch { cloudBackupOn = false }
+  let cloudError: string | null = null
+  try {
+    const cloud = getCloudBackupStatus()
+    cloudBackupOn = cloud.provider !== 'none'
+    cloudError = cloudBackupOn ? cloud.lastError : null
+  } catch { cloudBackupOn = false }
   return {
     dir: cfg.dir,
     reachable,
@@ -404,6 +412,7 @@ export function secondPlaceStatus(opts: { remindAfterDays: number; remindersOn: 
     lastCopyISO: cfg.lastCopyISO,
     lastCopyPath: cfg.lastCopyPath,
     lastError: cfg.lastError,
+    cloudError,
     lastOffsiteISO: health.lastOffsiteISO,
     lastOffsitePath: health.lastOffsitePath,
     remindAfterDays: opts.remindAfterDays,
@@ -411,7 +420,7 @@ export function secondPlaceStatus(opts: { remindAfterDays: number; remindersOn: 
     lastTest: cfg.lastTest,
     lastPrune: cfg.lastPrune && (cfg.lastPrune.leftAlone > 0 || cfg.lastPrune.couldNotRemove > 0)
       ? { leftAlone: cfg.lastPrune.leftAlone, couldNotRemove: cfg.lastPrune.couldNotRemove } : null,
-    reminder: secondPlaceReminder(cfg, { reachable, lastOffsiteISO: health.lastOffsiteISO, remindAfterDays: opts.remindAfterDays, remindersOn: opts.remindersOn, cloudBackupOn, now: opts.now }),
+    reminder: secondPlaceReminder(cfg, { reachable, lastOffsiteISO: health.lastOffsiteISO, remindAfterDays: opts.remindAfterDays, remindersOn: opts.remindersOn, cloudBackupOn, cloudError, now: opts.now }),
   }
 }
 
