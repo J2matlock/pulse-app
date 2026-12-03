@@ -13,7 +13,8 @@ import { word } from './vocab'
 import { trashList } from './list-trash'
 import { parseSampleMarks, sampleFingerprintMatches, sampleRowHasUserAdditions, trackSampleRows } from './sample-marks'
 import { LIVE_GRID, NOT_TRASHED_ROW, liveGrid } from '../shared/liveRecords'
-import { autoNumberValue, DEFAULT_AUTO_NUMBER, parseAutoNumberConfig } from '../shared/autoNumber'
+import { autoNumberValue, parseAutoNumberConfig } from '../shared/autoNumber'
+import { refreshDisplayNames } from './display-names'
 
 /** A name the sample list was given, now or by an older version, in whatever words were in use then */
 export function isSampleGridName(name: string): boolean {
@@ -103,42 +104,51 @@ export interface SampleRemovalResult {
 }
 
 /**
- * Recompute `config.next` for every `auto_number` column on `gridIds` as
- * `max(live non-trashed parsed number on that grid) + 1`, resetting to
- * `cfg.start ?? 1` when 0 live rows remain on that grid.
+ * Give back the auto numbers the samples just removed were holding, so the
+ * first real records start where they would have without samples. Numbers are
+ * never reused (auto-number.ts): `next` only steps down past numbers that the
+ * removed samples held and nothing else holds, and stops at the first number
+ * that isn't one of theirs (a real record's, in the Trash or deleted for good,
+ * since `next` already went past it). The removed samples lose the numbers
+ * given back, so a sample restored from the Trash can't share one.
  */
-function recomputeAutoNumbers(db: ReturnType<typeof getDb>, gridIds: Iterable<number>): void {
-  const unique = [...new Set(gridIds)].filter(id => Number.isInteger(id) && id > 0)
-  if (unique.length === 0) return
+function giveBackSampleNumbers(db: ReturnType<typeof getDb>, gridIds: Iterable<number>, removed: number[]): void {
+  const removedSet = new Set(removed)
   const colsStmt = db.prepare("SELECT id, config FROM columns WHERE grid_id = ? AND column_type = 'auto_number'")
-  const liveCountStmt = db.prepare(`SELECT COUNT(*) AS n FROM rows r JOIN grids g ON g.id = r.grid_id AND ${LIVE_GRID} WHERE r.grid_id = ? AND ${NOT_TRASHED_ROW}`)
-  const valuesStmt = db.prepare(`SELECT c.value FROM cells c JOIN rows r ON r.id = c.row_id JOIN grids g ON g.id = r.grid_id AND ${LIVE_GRID} WHERE c.column_id = ? AND r.grid_id = ? AND ${NOT_TRASHED_ROW}`)
+  const valuesStmt = db.prepare('SELECT row_id, value FROM cells WHERE column_id = ?')
   const updateStmt = db.prepare('UPDATE columns SET config = ? WHERE id = ?')
+  const clearStmt = db.prepare('DELETE FROM cells WHERE row_id = ? AND column_id = ?')
 
-  for (const gridId of unique) {
+  for (const gridId of new Set(gridIds)) {
     const cols = colsStmt.all(gridId) as Array<{ id: number; config: string | null }>
-    if (cols.length === 0) continue
-    const liveRows = (liveCountStmt.get(gridId) as { n: number }).n
+    const cleared = new Set<number>()
     for (const col of cols) {
+      const cfg = parseAutoNumberConfig(col.config)
+      const held = new Set<number>()
+      const samples = new Map<number, number[]>()
+      for (const v of valuesStmt.all(col.id) as Array<{ row_id: number; value: string | null }>) {
+        const n = autoNumberValue(v.value)
+        if (n === null) continue
+        if (!removedSet.has(v.row_id)) { held.add(n); continue }
+        const ids = samples.get(n) ?? []
+        ids.push(v.row_id)
+        samples.set(n, ids)
+      }
+      let next = cfg.next
+      while (next > 1 && samples.has(next - 1) && !held.has(next - 1)) next--
+      if (next === cfg.next) continue
+      for (const [n, ids] of samples) {
+        if (n < next) continue
+        for (const id of ids) { clearStmt.run(id, col.id); cleared.add(id) }
+      }
       let rawObj: Record<string, unknown> = {}
       try {
         const parsed = JSON.parse(col.config || '{}') as unknown
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) rawObj = parsed as Record<string, unknown>
       } catch { rawObj = {} }
-      const cfg = parseAutoNumberConfig(rawObj)
-      const start = Number.isSafeInteger(rawObj['start']) && (rawObj['start'] as number) > 0
-        ? (rawObj['start'] as number)
-        : DEFAULT_AUTO_NUMBER.next
-      let next = start
-      if (liveRows > 0) {
-        const values = valuesStmt.all(col.id, gridId) as Array<{ value: string | null }>
-        const max = values.reduce((m, v) => Math.max(m, autoNumberValue(v.value) ?? 0), 0)
-        next = max > 0 ? max + 1 : start
-      }
-      if (next !== cfg.next) {
-        updateStmt.run(JSON.stringify({ ...rawObj, prefix: cfg.prefix, pad: cfg.pad, next }), col.id)
-      }
+      updateStmt.run(JSON.stringify({ ...rawObj, prefix: cfg.prefix, pad: cfg.pad, next }), col.id)
     }
+    if (cleared.size > 0) refreshDisplayNames(gridId, [...cleared])
   }
 }
 
@@ -153,13 +163,13 @@ export function removeSampleData(): SampleRemovalResult {
     const plan = planSampleRemoval()
     // When nothing in the sample list is the user's, the list goes to the Trash whole, its entries with it
     const wholeList = sampleListIsAllSamples(plan.remove)
+    // A list going to the Trash whole keeps its numbers: nothing new is numbered in it there
     const affectedGrids = new Set<number>()
-    if (wholeList !== null) affectedGrids.add(wholeList)
     if (plan.remove.length > 0) {
       const gridOf = db.prepare('SELECT grid_id FROM rows WHERE id = ?')
       for (const id of plan.remove) {
         const r = gridOf.get(id) as { grid_id: number } | undefined
-        if (r) affectedGrids.add(r.grid_id)
+        if (r && r.grid_id !== wholeList) affectedGrids.add(r.grid_id)
       }
     }
     const inList = db.prepare('SELECT 1 FROM rows WHERE id = ? AND grid_id = ?')
@@ -172,41 +182,8 @@ export function removeSampleData(): SampleRemovalResult {
     const untrack = db.prepare('DELETE FROM sample_rows WHERE row_id = ?')
     for (const id of plan.keep) untrack.run(id)
     const keptListName = removeSampleCaseload(wholeList !== null)
-    recomputeAutoNumbers(db, affectedGrids)
+    giveBackSampleNumbers(db, affectedGrids, plan.remove)
     return { removed: plan.remove.length, kept: plan.keep.length, keptListName }
-  })()
-}
-
-export interface SampleRestoreResult {
-  restored: number
-}
-
-/**
- * Restore trashed sample entries back into their live lists and recompute
- * `config.next` for every `auto_number` column on affected grids.
- */
-export function restoreSampleData(): SampleRestoreResult {
-  const db = getDb()
-  return db.transaction((): SampleRestoreResult => {
-    const trashed = db.prepare(`
-      SELECT r.id, r.grid_id
-      FROM sample_rows s
-      JOIN rows r ON r.id = s.row_id
-      JOIN grids g ON g.id = r.grid_id AND ${LIVE_GRID}
-      WHERE r.deleted_at IS NOT NULL
-    `).all() as Array<{ id: number; grid_id: number }>
-    if (trashed.length === 0) return { restored: 0 }
-    const restoreRow = db.prepare("UPDATE rows SET is_active = CASE WHEN archived_at IS NULL THEN 1 ELSE 0 END, deleted_at = NULL, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NOT NULL")
-    let restored = 0
-    const affectedGrids = new Set<number>()
-    for (const row of trashed) {
-      if (restoreRow.run(row.id).changes > 0) {
-        restored += 1
-        affectedGrids.add(row.grid_id)
-      }
-    }
-    recomputeAutoNumbers(db, affectedGrids)
-    return { restored }
   })()
 }
 

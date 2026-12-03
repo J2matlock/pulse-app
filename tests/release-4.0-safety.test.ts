@@ -53,7 +53,8 @@ vi.mock('../src/main/logger', () => ({
 import { WorkedOutBuilder, type WorkedOutColumn } from '../src/main/worked-out'
 import { workedOutInfo } from '../src/main/worked-out-setup'
 import { applyStarter } from '../src/main/starters'
-import { removeSampleData, restoreSampleData } from '../src/main/sample-data'
+import { removeSampleData } from '../src/main/sample-data'
+import { assignAutoNumbers } from '../src/main/auto-number'
 import { parseStarter, STARTER_FORMAT } from '../src/shared/starters/schema'
 import { parseAutoNumberConfig } from '../src/shared/autoNumber'
 import { localDateString } from '../src/shared/dates'
@@ -145,13 +146,14 @@ describe('Pulse 4.0.0 release safety checks', () => {
     expect((JSON.parse(sumB.config) as { summary?: unknown }).summary).toBeUndefined()
   })
 
-  it('resets auto_number next on removeSampleData() and restores it on restoreSampleData()', () => {
+  // A list "Jobs" with a J- auto number and 3 sample jobs (J-0001..J-0003)
+  const applyJobsWithSamples = () => {
     const starter = {
       pulse_template: STARTER_FORMAT,
       type: 'workspace' as const,
       id: 'auto-num-sample-test',
       name: 'Auto Number Sample Test',
-      description: 'Tests auto_number sequence reset and restore.',
+      description: 'Tests auto_number sequence reset.',
       icon: 'hash',
       lists: [
         {
@@ -179,20 +181,72 @@ describe('Pulse 4.0.0 release safety checks', () => {
     writeFileSync(samplePath, JSON.stringify(starter))
     const res = applyStarter({ filePath: samplePath }, { lists: ['jobs'], applyWords: false, applyFeatures: false, sampleData: true })
     const gridId = res.gridIds.jobs!
-    const getNext = () => {
-      const row = testDb.db.prepare("SELECT config FROM columns WHERE grid_id = ? AND column_type = 'auto_number'").get(gridId) as { config: string }
-      return parseAutoNumberConfig(row.config).next
+    const db = testDb.db
+    const col = () => db.prepare("SELECT id, config FROM columns WHERE grid_id = ? AND column_type = 'auto_number'").get(gridId) as { id: number; config: string }
+    return {
+      gridId,
+      getNext: () => parseAutoNumberConfig(col().config).next,
+      addJob: (title: string): number => {
+        const id = Number(db.prepare('INSERT INTO rows (grid_id, position) VALUES (?, (SELECT COALESCE(MAX(position), 0) + 1 FROM rows WHERE grid_id = ?))').run(gridId, gridId).lastInsertRowid)
+        const nameCol = db.prepare('SELECT id FROM columns WHERE grid_id = ? AND is_name_column = 1').get(gridId) as { id: number }
+        db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(id, nameCol.id, title)
+        assignAutoNumbers(gridId, [id])
+        return id
+      },
+      numberOf: (rowId: number): string | null => (db.prepare('SELECT value FROM cells WHERE row_id = ? AND column_id = ?').get(rowId, col().id) as { value: string | null } | undefined)?.value ?? null,
+      trash: (rowId: number) => { db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now') WHERE id = ?").run(rowId) },
+      purge: (rowId: number) => { db.prepare('DELETE FROM cells WHERE row_id = ?').run(rowId); db.prepare('DELETE FROM rows WHERE id = ?').run(rowId) },
     }
+  }
 
-    expect(getNext()).toBe(4)
+  const numbersInUse = (gridId: number): string[] => (testDb.db.prepare(`SELECT c.value FROM cells c JOIN columns k ON k.id = c.column_id
+    WHERE k.grid_id = ? AND k.column_type = 'auto_number' AND c.value IS NOT NULL AND TRIM(c.value) != ''`).all(gridId) as Array<{ value: string }>).map(r => r.value)
 
+  it('starts auto numbers again from 1 when removing sample data leaves only samples behind', () => {
+    const jobs = applyJobsWithSamples()
+    expect(jobs.getNext()).toBe(4)
     const removed = removeSampleData()
     expect(removed.removed).toBe(3)
-    expect(getNext()).toBe(1)
+    expect(jobs.getNext()).toBe(1)
+    // The samples in the Trash no longer hold the numbers a real record is about to get
+    const fresh = jobs.addJob('Real job')
+    expect(jobs.numberOf(fresh)).toBe('J-0001')
+    const used = numbersInUse(jobs.gridId)
+    expect(new Set(used).size).toBe(used.length)
+  })
 
-    const restored = restoreSampleData()
-    expect(restored.restored).toBe(3)
-    expect(getNext()).toBe(4)
+  it('never hands out a real record\'s number again after removing sample data, trashed or deleted for good', () => {
+    const jobs = applyJobsWithSamples()
+    const four = jobs.addJob('Job four')
+    const five = jobs.addJob('Job five')
+    const six = jobs.addJob('Job six')
+    expect([four, five, six].map(jobs.numberOf)).toEqual(['J-0004', 'J-0005', 'J-0006'])
+    jobs.trash(six)
+    removeSampleData()
+    expect(jobs.getNext()).toBe(7)
+    jobs.trash(four); jobs.trash(five)
+    const seven = jobs.addJob('Job seven')
+    expect(jobs.numberOf(seven)).toBe('J-0007')
+    const used = numbersInUse(jobs.gridId)
+    expect(new Set(used).size).toBe(used.length)
+  })
+
+  it('keeps the next auto number when the only real record that had one was deleted for good', () => {
+    const jobs = applyJobsWithSamples()
+    const four = jobs.addJob('Job four')
+    jobs.trash(four)
+    jobs.purge(four)
+    removeSampleData()
+    expect(jobs.getNext()).toBe(5)
+  })
+
+  it('removing sample data while every real record is in the Trash keeps their numbers out of use', () => {
+    const jobs = applyJobsWithSamples()
+    const four = jobs.addJob('Job four')
+    const five = jobs.addJob('Job five')
+    jobs.trash(four); jobs.trash(five)
+    removeSampleData()
+    expect(jobs.getNext()).toBe(6)
   })
 
   it('handles "constructor" list key and "toString" rule/checklist names without crashing applyStarter', () => {
