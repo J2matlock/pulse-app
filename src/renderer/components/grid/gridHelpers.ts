@@ -4,7 +4,8 @@ import { isNotTypedColumnType } from '../../../shared/types'
 import { parseDate, looksLikeBirthColumn } from '../../../shared/parseDate'
 import { toYmd } from '../../../shared/ymd'
 import { columnOptionLabels } from '../../../shared/stages'
-import { cellText } from '../../../shared/cellText'
+import { cellText, deadlineText } from '../../../shared/cellText'
+import { evaluateRuleForRow } from '../../utils/deadlineCalc'
 import { computedColumnText, isComputedColumnType } from '../../utils/computedColumns'
 import { useGridStore } from '../../stores/gridStore'
 import { useAlertStore } from '../../stores/alertStore'
@@ -22,6 +23,13 @@ export function formatCellForClipboard(column: Column, value: string | null, row
   }
   // A summary or calculation copies what it shows ("$37.50", "Mar 4, 2026")
   if (isWorkedOutType(column.column_type)) return workedOutText(column, value)
+  // A deadline cell holds when it was last done; copy when it's due, as the cell (and an export) says
+  if (row && column.column_type === 'deadline') {
+    let ruleId: unknown
+    try { ruleId = (JSON.parse(column.config || '{}') as { alert_rule_id?: unknown }).alert_rule_id } catch { ruleId = undefined }
+    const rule = typeof ruleId === 'number' ? useAlertStore.getState().rules.find(r => r.id === ruleId) : undefined
+    if (rule) return deadlineText(evaluateRuleForRow(rule, value, row, column.id), value)
+  }
   return cellText(column.column_type, value)
 }
 

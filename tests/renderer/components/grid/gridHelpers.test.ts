@@ -1,8 +1,9 @@
 /** Pasting into one cell (audit G-14, G-15, G-29): dates converted, choices checked, blocks refused. */
-import { describe, it, expect } from 'vitest'
-import { checkPaste, validateForColumnType } from '../../../../src/renderer/components/grid/gridHelpers'
+import { describe, it, expect, vi } from 'vitest'
+import { checkPaste, validateForColumnType, formatCellForClipboard } from '../../../../src/renderer/components/grid/gridHelpers'
+import { useAlertStore } from '../../../../src/renderer/stores/alertStore'
 import { useSettingsStore } from '../../../../src/renderer/stores/settingsStore'
-import type { Column } from '../../../../src/shared/types'
+import type { Column, GridRow, ParsedAlertRule } from '../../../../src/shared/types'
 import { setWords } from '../../vocabFixture'
 import { GENERIC_VOCAB, HUMAN_SERVICES_VOCAB } from '../../../../src/shared/vocab'
 
@@ -78,5 +79,20 @@ describe('checkPaste', () => {
     expect(checkPaste('"a\nb"\t"c"', col('notes'))).toEqual({ error: expect.stringMatching(/use Import/) })
     // A plain quoted word keeps its quotes
     expect(checkPaste('"VIP"', col('text'))).toEqual({ value: '"VIP"' })
+  })
+})
+
+describe('formatCellForClipboard', () => {
+  it('copies a Deadline cell as when it is due, not the "last done" date it holds', () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date(2026, 9, 10, 12))
+    try {
+      const rule = { id: 5, name: 'Yearly', description: null, thresholds: [], interval_days: 365, interval_months: null, end_of_month: 0, kind: 'interval', rule_config: null, rule_condition: null, business_days: 0, is_system: 0, created_at: '' } as unknown as ParsedAlertRule
+      useAlertStore.setState({ rules: [rule] })
+      const deadline = { ...col('deadline'), id: 3, config: JSON.stringify({ alert_rule_id: 5 }) } as Column
+      const row = { row_id: 1, col_3: '2026-03-04' } as unknown as GridRow
+      const text = formatCellForClipboard(deadline, '2026-03-04', row)
+      expect(text).not.toContain('2026-03-04')
+      expect(text).toMatch(/Mar 4, 2027 · in 145 days/)
+    } finally { vi.useRealTimers(); useAlertStore.setState({ rules: [] }) }
   })
 })
