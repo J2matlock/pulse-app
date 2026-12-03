@@ -123,6 +123,31 @@ describe('profile PDF', () => {
     expect(pdf).toContain('(5 days)')
   })
 
+  it('prints the details the record page shows, in its order, whatever the grid hides', async () => {
+    const { gridId, rowId } = seedComputed(testDb.db)
+    const db = testDb.db
+    const col = (name: string) => (db.prepare('SELECT id FROM columns WHERE grid_id = ? AND name = ?').get(gridId, name) as { id: number }).id
+    // The grid hides the birth date and a Medicaid ID; the record page hides Shoe size and lists Medicaid ID first
+    const medicaid = Number(db.prepare("INSERT INTO columns (grid_id, name, column_type, position, is_visible) VALUES (?, 'Medicaid ID', 'text', 9, 0)").run(gridId).lastInsertRowid)
+    const shoe = Number(db.prepare("INSERT INTO columns (grid_id, name, column_type, position) VALUES (?, 'Shoe size', 'text', 10)").run(gridId).lastInsertRowid)
+    db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(rowId, medicaid, 'MC-4471')
+    db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(rowId, shoe, '9')
+    db.prepare('UPDATE columns SET is_visible = 0 WHERE id = ?').run(col('Birth date'))
+    const setting = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
+    setting.run(`client_details_hidden_${gridId}`, JSON.stringify([shoe]))
+    setting.run(`client_details_order_${gridId}`, JSON.stringify([medicaid, col('Age')]))
+    const dest = join(testDb.tmpDir, 'page.pdf')
+    await exportPdfProfile({ rowId, gridId, destPath: dest, includeSections: { ...ALL, deadlines: false } })
+    const pdf = text(dest)
+    expect(pdf).toContain('(MC-4471)')
+    expect(pdf).not.toContain('Shoe size')
+    // Age still works out from the birth date the grid hides
+    expect(pdf).toContain('(10 yrs)')
+    expect(pdf).toContain('Birth date')
+    expect(pdf.indexOf('Medicaid ID')).toBeLessThan(pdf.indexOf('(10 yrs)'))
+    expect(pdf.indexOf('(10 yrs)')).toBeLessThan(pdf.indexOf('Next visit'))
+  })
+
   it('prints open checklist items with a drawn box, not a garbled line (AUDIT-035)', async () => {
     const { gridId, rowId } = seedRecord()
     testDb.db.prepare("INSERT INTO checklist_items (row_id, title, position) VALUES (?, 'Call landlord', 0)").run(rowId)

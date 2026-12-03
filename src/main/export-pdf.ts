@@ -3,7 +3,7 @@
  */
 
 import { actsAs } from '../shared/workedOut'
-import type { ContactFilterParams } from '../shared/types'
+import type { Column, ContactFilterParams } from '../shared/types'
 import { PRODUCT_NAME } from '../shared/constants'
 import { getDb } from './database'
 import { logger } from './logger'
@@ -199,6 +199,31 @@ function manualContactsOf(db: ReturnType<typeof getDb>, rowId: number): Array<{ 
 }
 
 /**
+ * The columns a record page lists under its details, in its order: every column of
+ * the list (hidden in the grid or not) except the ones hidden on the record page
+ * itself. The page keeps its choice in settings (GridDataSummary.tsx); an older
+ * "show these" list still works, with columns added later shown.
+ */
+export function recordPageColumns(db: ReturnType<typeof getDb>, gridId: number, columns: Column[]): Column[] {
+  const setting = (key: string): number[] | null => {
+    try {
+      const v = (db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value
+      const list = v ? JSON.parse(v) as unknown : null
+      return Array.isArray(list) ? list.filter((x): x is number => typeof x === 'number') : null
+    } catch { return null }
+  }
+  const hiddenList = setting(`client_details_hidden_${gridId}`)
+  const shownList = hiddenList ? null : setting(`client_details_columns_${gridId}`)
+  const hidden = new Set(hiddenList ?? (shownList ? columns.filter(c => !shownList.includes(c.id)).map(c => c.id) : []))
+  const order = setting(`client_details_order_${gridId}`)
+  // The page lists the grid's shown columns, then its hidden ones
+  const shown = [...columns.filter(c => c.is_visible !== 0), ...columns.filter(c => c.is_visible === 0)].filter(c => !hidden.has(c.id))
+  if (!order) return shown
+  const at = new Map(order.map((id, i) => [id, i]))
+  return [...shown].sort((a, b) => (at.get(a.id) ?? 999) - (at.get(b.id) ?? 999))
+}
+
+/**
  * Render a single client profile into an existing jsPDF document.
  * Does NOT write the file — the caller handles that.
  * Returns the final Y position on the last page.
@@ -213,11 +238,14 @@ export function renderProfileToDoc(
   const clientName = getClientName(db, rowId, gridId)
   const v = vocabFor(gridId)
   // What the table shows: deadlines as "Due …", Age and Days-until worked out, linked
-  // records by name, file counts (AUDIT-036). Archived records print too.
-  const { grid, columns, rows } = loadGridData(gridId, { includeArchived: true })
-  const nameColId = columns.find(c => c.is_name_column)?.id
+  // records by name, file counts (AUDIT-036). Archived records print too. Every column
+  // loads, so Age and Days-until find their date even when the grid hides it.
+  const { grid, columns: allColumns, rows } = loadGridData(gridId, { includeArchived: true, includeHidden: true })
+  // The details the record page shows, in its order, not the grid's visible columns
+  const columns = recordPageColumns(db, gridId, allColumns)
+  const nameColId = allColumns.find(c => c.is_name_column)?.id
   const shownRow = rows.filter(r => r.row_id === rowId)
-  showDeadlinesAsText(gridId, columns, shownRow)
+  showDeadlinesAsText(gridId, allColumns, shownRow)
   const valueOf = (colId: number): string | null => (shownRow[0]?.[`col_${colId}` as const] as string | null | undefined) ?? null
 
   const pageW = doc.internal.pageSize.width
