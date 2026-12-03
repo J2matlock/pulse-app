@@ -43,7 +43,7 @@ import {
   type SecondPlaceConfig, type SecondPlaceTestResult,
 } from './backup'
 import { MS_PER_DAY } from '../shared/constants'
-import { describeOwnCopy, ownCopiesFor, pruneOwnCopies } from './backup-own-copies'
+import { describeOwnCopy, isFromTheFuture, ownCopiesFor, pruneOwnCopies, trustedPastMs } from './backup-own-copies'
 import type { SecondPlaceReminder, SecondPlaceStatus } from '../shared/backupPlace'
 import { getDbKey, getStoredDbPath } from './auth'
 import { getCloudBackupStatus } from './cloud-backup'
@@ -111,8 +111,10 @@ export async function placeProblem(dir: string, ms = FOLDER_ANSWER_MS): Promise<
 /** The copies Pulse recorded writing in the folder that are still there, oldest first by Pulse's own time */
 export function copiesIn(dir: string, cfg: SecondPlaceConfig = getSecondPlaceConfig()): string[] {
   const recorded = ownCopiesFor(cfg.ownCopies, dir) ?? []
+  // Copies dated ahead of now (the clock was ahead) count as the oldest, not the newest
+  const ahead = (c: { madeAt: string }): number => Number(isFromTheFuture(Date.parse(c.madeAt)))
   return [...recorded]
-    .sort((a, b) => Date.parse(a.madeAt) - Date.parse(b.madeAt))
+    .sort((a, b) => ahead(b) - ahead(a) || Date.parse(a.madeAt) - Date.parse(b.madeAt))
     .map(c => join(dir, c.name))
     .filter(p => existsSync(p))
 }
@@ -248,8 +250,11 @@ export function copyToSecondPlace(from?: string): Promise<SecondPlaceConfig> {
 export async function checkSecondPlace(now = Date.now()): Promise<boolean> {
   const cfg = getSecondPlaceConfig()
   if (!cfg.dir) return false
-  if (cfg.lastCopyISO && now - Date.parse(cfg.lastCopyISO) < DAILY_MS) return false
-  if (cfg.lastError && cfg.lastAttemptISO && now - Date.parse(cfg.lastAttemptISO) < RETRY_AFTER_MS) return false
+  // A time dated ahead of now (the clock was ahead, since put right) counts as never
+  const lastCopy = trustedPastMs(cfg.lastCopyISO, now)
+  if (lastCopy !== null && now - lastCopy < DAILY_MS) return false
+  const lastAttempt = trustedPastMs(cfg.lastAttemptISO, now)
+  if (cfg.lastError && lastAttempt !== null && now - lastAttempt < RETRY_AFTER_MS) return false
   const after = await copyToSecondPlace()
   return after.lastError === null
 }
@@ -323,10 +328,10 @@ export async function testSecondPlace(secret: string): Promise<SecondPlaceTestRe
 /** Something was saved since the last copy in the second place (the database or its write-ahead log is newer) */
 export function changedSinceLastCopy(): boolean {
   const cfg = getSecondPlaceConfig()
-  if (!cfg.lastCopyISO) return true
+  const since = trustedPastMs(cfg.lastCopyISO)
+  if (since === null) return true
   const dbPath = getStoredDbPath()
   if (!dbPath) return false
-  const since = Date.parse(cfg.lastCopyISO)
   for (const f of [dbPath, `${dbPath}-wal`]) {
     try { if (statSync(f).mtimeMs > since) return true } catch { /* no such file */ }
   }
@@ -365,18 +370,22 @@ export async function copyBeforeClosing(limitMs: number): Promise<'none' | 'copi
  */
 export function secondPlaceReminder(cfg: SecondPlaceConfig, opts: { reachable: boolean; lastOffsiteISO: string | null; remindAfterDays: number; remindersOn: boolean; cloudBackupOn?: boolean; now?: number }): SecondPlaceReminder | null {
   const now = opts.now ?? Date.now()
-  if (cfg.snoozeUntilISO && Date.parse(cfg.snoozeUntilISO) > now) return null
+  // A snooze runs SNOOZE_DAYS at most; one set further ahead came from a clock that was ahead
+  const snoozeMs = cfg.snoozeUntilISO ? Date.parse(cfg.snoozeUntilISO) : NaN
+  if (snoozeMs > now && snoozeMs <= now + (SNOOZE_DAYS + 1) * MS_PER_DAY) return null
+  // An off-computer backup dated ahead of now counts as none
+  const lastOffsite = trustedPastMs(opts.lastOffsiteISO, now)
   if (!cfg.dir) {
     // Cloud Backup (Google Drive) satisfies the offsite check without needing a local folder
     if (!opts.cloudBackupOn) return 'none'
-    if (!opts.lastOffsiteISO) return 'stale'
-    if (opts.remindersOn && now - Date.parse(opts.lastOffsiteISO) >= opts.remindAfterDays * MS_PER_DAY) return 'stale'
+    if (lastOffsite === null) return 'stale'
+    if (opts.remindersOn && now - lastOffsite >= opts.remindAfterDays * MS_PER_DAY) return 'stale'
     return null
   }
   if (!opts.reachable) return 'unreachable'
   if (cfg.lastError) return 'failed'
-  if (!opts.lastOffsiteISO) return 'stale'
-  if (opts.remindersOn && now - Date.parse(opts.lastOffsiteISO) >= opts.remindAfterDays * MS_PER_DAY) return 'stale'
+  if (lastOffsite === null) return 'stale'
+  if (opts.remindersOn && now - lastOffsite >= opts.remindAfterDays * MS_PER_DAY) return 'stale'
   return null
 }
 

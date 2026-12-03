@@ -106,6 +106,9 @@ import {
   recordAutoBackupSuccess,
   cleanCrashLeftovers,
   cleanBackupLeftovers,
+  getBackupHealth,
+  recordOffsiteBackup,
+  runAutoBackupOnLock,
   type DatabaseBridge,
 } from '../src/main/backup'
 
@@ -985,5 +988,75 @@ describe('backup files are owner-only (security sweep L4)', () => {
     mkdirSync(out, { recursive: true })
     const { destPath } = await runManualBackup(join(out, 'my-backup'))
     expect(statSync(destPath).mode & 0o777).toBe(0o600)
+  })
+})
+
+describe('a clock that was ahead, then put right', () => {
+  const NOW = new Date(2026, 1, 22, 12, 0, 0)
+  const DAY = 24 * 60 * 60 * 1000
+  // A year ahead, each in its own day and week, so they could fill every newest, day and week place
+  const futureNames = Array.from({ length: 16 }, (_, i) => `pulse-auto-2027${String(Math.floor(i / 2) + 1).padStart(2, '0')}${i % 2 ? '15' : '01'}-090000.db`)
+
+  it('selectAutoBackupsToKeep keeps the current copy when future-dated names would fill every place', () => {
+    const current = 'pulse-auto-20260222-120000.db'
+    const keep = selectAutoBackupsToKeep([...futureNames, current], NOW.getTime())
+    expect(keep.has(current)).toBe(true)
+    expect(keep.size).toBeLessThanOrEqual(16)
+  })
+
+  it('a copy dated less than a day ahead still ranks as the newest (a clock a little off)', () => {
+    const sameDay = Array.from({ length: 6 }, (_, i) => `pulse-auto-20260222-0${i}0000.db`)
+    const keep = selectAutoBackupsToKeep(['pulse-auto-20260222-180000.db', ...sameDay], NOW.getTime())
+    expect(keep.has('pulse-auto-20260222-180000.db')).toBe(true)
+    expect(keep.has('pulse-auto-20260222-000000.db')).toBe(false)
+  })
+
+  it('runAutoBackup never prunes the backup it just wrote', async () => {
+    for (const f of futureNames) writeFileSync(join(backupDir, f), 'made while the clock was a year ahead')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(NOW)
+
+    await runAutoBackup()
+
+    expect(autoFiles()).toContain('pulse-auto-20260222-120000.db')
+    expect(autoFiles().length).toBeLessThanOrEqual(16)
+  })
+
+  it('pruneBackups ranks future-dated names as the oldest', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(NOW)
+    const future = Array.from({ length: 5 }, (_, i) => `pulse-scheduled-2027010${i + 1}-100000.pulse-backup`)
+    const current = ['pulse-scheduled-20260220-100000.pulse-backup', 'pulse-scheduled-20260221-100000.pulse-backup']
+    for (const f of [...future, ...current]) writeFileSync(join(backupDir, f), 'x')
+    pruneBackups(backupDir, 'pulse-scheduled-', '.pulse-backup', 5)
+    const left = readdirSync(backupDir).filter(f => f.startsWith('pulse-scheduled-'))
+    expect(left).toEqual(expect.arrayContaining(current))
+    expect(left).toHaveLength(5)
+  })
+
+  it('a scheduled backup whose last run is dated a year ahead runs now', async () => {
+    const dest = join(t.tmpDir, 'scheduled-clock')
+    const ahead = new Date(Date.now() + 365 * DAY).toISOString()
+    setScheduledConfig({ enabled: true, intervalHours: 24, destinationDir: dest, lastRunISO: ahead })
+    await checkAndRunScheduled()
+    expect(readdirSync(dest).filter(f => f.startsWith('pulse-scheduled-'))).toHaveLength(1)
+    expect(Date.parse(getScheduledConfig().lastRunISO ?? '')).toBeLessThan(Date.parse(ahead))
+  })
+
+  it('an off-computer backup dated ahead of now is reported as none, so the reminder shows', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2027, 1, 22, 12, 0, 0))
+    recordOffsiteBackup('/usb/pulse.pulse-backup')
+    vi.setSystemTime(NOW)
+    expect(getBackupHealth().lastOffsiteISO).toBeNull()
+  })
+
+  it('the lock-time auto-backup is not held back by a last success dated ahead of now', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2027, 1, 22, 12, 0, 0))
+    recordAutoBackupSuccess()
+    vi.setSystemTime(NOW)
+    runAutoBackupOnLock()
+    await vi.waitFor(() => expect(autoFiles()).toContain('pulse-auto-20260222-120000.db'))
   })
 })

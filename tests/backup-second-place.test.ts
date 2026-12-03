@@ -276,6 +276,50 @@ describe('copies, continued', () => {
   })
 })
 
+describe('a clock that was ahead, then put right', () => {
+  const YEAR = 365 * 86_400_000
+
+  it('the daily copy and the lock copy still happen when the last copy is dated a year ahead', async () => {
+    const now = Date.now()
+    setSecondPlaceConfig({ dir: place, lastCopyISO: new Date(now + YEAR).toISOString() })
+    expect(changedSinceLastCopy()).toBe(true)
+    expect(await checkSecondPlace(now)).toBe(true)
+    expect(copies()).toHaveLength(1)
+  })
+
+  it('a failed attempt dated ahead of now does not hold back the retry', async () => {
+    const now = Date.now()
+    setSecondPlaceConfig({ dir: place, lastCopyISO: null, lastError: 'The backup drive is full.', lastAttemptISO: new Date(now + YEAR).toISOString() })
+    expect(await checkSecondPlace(now)).toBe(true)
+  })
+
+  it('copies dated ahead of now never push out the new ones, and are not taken for the newest', async () => {
+    setSecondPlaceConfig({ dir: place, keep: 3 })
+    // Copies Pulse made while the clock was a year ahead
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(Date.now() + YEAR))
+    const ahead: string[] = []
+    for (let i = 0; i < 3; i++) ahead.push((await copyToSecondPlace()).lastCopyPath!)
+    vi.useRealTimers()
+    const made: string[] = []
+    for (let i = 0; i < 3; i++) made.push((await copyToSecondPlace()).lastCopyPath!)
+    for (const p of made) expect(existsSync(p)).toBe(true)
+    for (const p of ahead) expect(existsSync(p)).toBe(false)
+    const listed = copiesIn(place)
+    expect(listed[listed.length - 1]).toBe(made[made.length - 1])
+  })
+
+  it('the reminder says stale when the last copy outside this computer is dated ahead of now', () => {
+    const now = Date.parse('2026-11-27T12:00:00Z')
+    const cfg = { ...getSecondPlaceConfig(), dir: place }
+    const o = { reachable: true, lastOffsiteISO: '2027-11-27T12:00:00Z', remindAfterDays: 7, remindersOn: true, now }
+    expect(secondPlaceReminder(cfg, o)).toBe('stale')
+    expect(secondPlaceReminder({ ...cfg, dir: null }, { ...o, cloudBackupOn: true })).toBe('stale')
+    // A snooze set a year ahead no longer hides it
+    expect(secondPlaceReminder({ ...cfg, snoozeUntilISO: '2027-11-27T12:00:00Z' }, o)).toBe('stale')
+  })
+})
+
 describe('when the second place is a problem', () => {
   it('a folder that has gone (a USB drive unplugged) is recorded, shown, and not created', async () => {
     await chooseSecondPlace(place)

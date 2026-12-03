@@ -22,6 +22,7 @@ import { privateStoreOptions, tightenStore, ensurePrivateDir, makeFilePrivate } 
 import { getDbKey } from './auth'
 import { logger } from './logger'
 import { openBackupWithSecret, recordOffsiteBackup, verifyBackup, writePulseBackup } from './backup'
+import { trustedPastMs } from './backup-own-copies'
 import type { SecondPlaceTestResult } from '../shared/backupPlace'
 import type {
   CloudBackupProvider,
@@ -649,8 +650,9 @@ export function uploadCloudBackupNow(): Promise<CloudBackupStatus> {
 export async function checkCloudBackup(): Promise<void> {
   const s = getStore()
   if (activeProvider(s) === 'none' || s.get('autoDaily') === false) return
-  const last = s.get('lastUploadISO')
-  if (last && Date.now() - Date.parse(last) < DAILY_MS) return
+  // An upload dated ahead of now (the clock was ahead, since put right) counts as never
+  const last = trustedPastMs(s.get('lastUploadISO'))
+  if (last !== null && Date.now() - last < DAILY_MS) return
   try {
     await uploadCloudBackupNow()
   } catch (err) {

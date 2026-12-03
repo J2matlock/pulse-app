@@ -44,7 +44,37 @@ export interface PruneReport {
 }
 
 /** How far ahead of now a copy's own time may be before it's treated as not Pulse's (a clock a little off) */
-const FUTURE_SLACK_MS = 24 * 60 * 60 * 1000
+export const FUTURE_SLACK_MS = 24 * 60 * 60 * 1000
+
+const warnedFuture = new Set<string>()
+
+/**
+ * A stored "last done" time (last backup, last copy, last upload) in ms, or
+ * null when there is none or it can't be believed. A time more than a day
+ * ahead of now was written while the computer's clock was set ahead and has
+ * since been put right. Every "has a day passed?" check would wait until that
+ * wrong date came round, so every backup layer and every "backup is old"
+ * warning would stop. Treated as "never" instead: the next check backs up
+ * now, which also overwrites the wrong time.
+ */
+export function trustedPastMs(iso: string | null | undefined, now = Date.now()): number | null {
+  if (!iso) return null
+  const ms = Date.parse(iso)
+  if (isNaN(ms)) return null
+  if (ms > now + FUTURE_SLACK_MS) {
+    if (!warnedFuture.has(iso)) {
+      warnedFuture.add(iso)
+      logger.warn('backup', 'A stored backup time is in the future (the clock was ahead); treating it as never', { stored: iso })
+    }
+    return null
+  }
+  return ms
+}
+
+/** Whether `ms` (a copy's own time) is too far ahead of now to rank it as the newest */
+export function isFromTheFuture(ms: number, now = Date.now()): boolean {
+  return ms > now + FUTURE_SLACK_MS
+}
 
 export function fileSha256(path: string): Promise<string> {
   return new Promise<string>((res, rej) => {
@@ -128,8 +158,11 @@ export async function pruneOwnCopies(opts: PruneOptions): Promise<{ copies: OwnC
   const listed = new Set([justMade.name, ...list.map(c => c.name)])
   report.leftAlone = names.filter(n => nameRe.test(n) && !listed.has(n)).length
 
-  // Newest first by Pulse's own time; the one just made is kept whatever the clock says
-  list.sort((a, b) => Date.parse(b.madeAt) - Date.parse(a.madeAt))
+  // Newest first by Pulse's own time; the one just made is kept whatever the clock says.
+  // Copies dated ahead of now (made while the clock was ahead) rank after every
+  // current one, or they would fill every kept place and push out each new copy
+  const ahead = (c: OwnCopy): number => Number(isFromTheFuture(Date.parse(c.madeAt), now))
+  list.sort((a, b) => ahead(a) - ahead(b) || Date.parse(b.madeAt) - Date.parse(a.madeAt))
   const kept = list.slice(0, Math.max(0, Math.max(1, keep) - 1))
   const stillThere: OwnCopy[] = []
   for (const old of list.slice(kept.length)) {

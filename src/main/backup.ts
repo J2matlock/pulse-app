@@ -29,7 +29,7 @@ import { getPortableDataDir, setEncryptionKey, resolveDatabasePath, latestSchema
 import { liveGrid, notTrashedRow } from '../shared/liveRecords'
 import { applyCipherSettings } from './cipher-settings'
 import type { BackupContents, SecondPlaceTestResult } from '../shared/backupPlace'
-import { describeOwnCopy, ownCopiesFor, pruneOwnCopies, type OwnCopies, type PruneReport } from './backup-own-copies'
+import { describeOwnCopy, ownCopiesFor, pruneOwnCopies, trustedPastMs, FUTURE_SLACK_MS, type OwnCopies, type PruneReport } from './backup-own-copies'
 export type { BackupContents, SecondPlaceTestResult } from '../shared/backupPlace'
 const BetterSqlite3 = require('better-sqlite3-multiple-ciphers') as typeof import('better-sqlite3-multiple-ciphers')
 
@@ -510,8 +510,7 @@ export function cleanBackupLeftovers(dir: string, now = Date.now()): number {
   return removed
 }
 
-function nowTimestamp(): string {
-  const now = new Date()
+function nowTimestamp(now = new Date()): string {
   return [
     now.getFullYear(),
     String(now.getMonth() + 1).padStart(2, '0'),
@@ -560,28 +559,41 @@ export async function runAutoBackup(): Promise<void> {
     throw err
   }
 
-  pruneAutoBackups(backupDir)
+  pruneAutoBackups(backupDir, basename(destPath))
 }
 
 const AUTO_KEEP_DAILY = 7
 const AUTO_KEEP_WEEKLY = 4
 
 /**
+ * The YYYYMMDD-HHmmss stamp a backup name may carry, or '' for none. A stamp
+ * more than a day ahead of now (written while the clock was ahead, since put
+ * right) comes back with a leading '!' so it sorts before every real stamp:
+ * as the oldest, never the newest, or a few such files would fill every kept
+ * place and each new backup would be pruned the moment it was written.
+ */
+function rankStamp(name: string, now: number): string {
+  const stamp = /(\d{8}-\d{6})/.exec(name)?.[1] ?? ''
+  return stamp && stamp > nowTimestamp(new Date(now + FUTURE_SLACK_MS)) ? `!${stamp}` : stamp
+}
+
+/**
  * Which auto-backups to keep: the newest few, plus the newest from each of the
  * last 7 days that had one, plus the newest from each of the last 4 weeks.
  * A plain "last 5" rotated out every good copy if the user closed the app five
- * times after a bad bulk edit. Worst case: 5 + 7 + 4 = 16 files.
+ * times after a bad bulk edit. Worst case: 5 + 7 + 4 = 16 files. Copies dated
+ * ahead of now rank after every current one (see rankStamp).
  */
-export function selectAutoBackupsToKeep(filenames: string[]): Set<string> {
+export function selectAutoBackupsToKeep(filenames: string[], now = Date.now()): Set<string> {
   const parsed = filenames
     .map(f => {
       const m = f.match(/^pulse-auto-(\d{4})(\d{2})(\d{2})-\d{6}\.db$/)
       if (!m) return null
       const dayNumber = Math.floor(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / MS_PER_DAY)
-      return { f, day: `${m[1]}${m[2]}${m[3]}`, week: Math.floor((dayNumber + 3) / 7) } // +3: weeks start Monday
+      return { f, rank: rankStamp(f, now), day: `${m[1]}${m[2]}${m[3]}`, week: Math.floor((dayNumber + 3) / 7) } // +3: weeks start Monday
     })
-    .filter((x): x is { f: string; day: string; week: number } => x !== null)
-    .sort((a, b) => (a.f < b.f ? 1 : -1)) // newest first (timestamped names sort chronologically)
+    .filter((x): x is { f: string; rank: string; day: string; week: number } => x !== null)
+    .sort((a, b) => b.rank.localeCompare(a.rank) || (a.f < b.f ? 1 : -1)) // newest first (timestamped names sort chronologically)
 
   const keep = new Set(parsed.slice(0, MAX_AUTO_BACKUPS).map(p => p.f))
   const days = new Set<string>()
@@ -593,11 +605,12 @@ export function selectAutoBackupsToKeep(filenames: string[]): Set<string> {
   return keep
 }
 
-function pruneAutoBackups(dir: string): void {
+/** `justMade`, the backup just written, is never removed */
+function pruneAutoBackups(dir: string, justMade: string): void {
   const files = readdirSync(dir).filter(f => f.startsWith('pulse-auto-') && f.endsWith('.db'))
   const keep = selectAutoBackupsToKeep(files)
   for (const f of files) {
-    if (keep.has(f)) continue
+    if (keep.has(f) || f === justMade) continue
     try { unlinkSync(join(dir, f)) } catch (err) { logger.warn('backup', `Could not prune old backup ${f}`, err) }
   }
 }
@@ -609,8 +622,10 @@ const SCHEDULED_NAME = /^pulse-scheduled-\d{8}-\d{6}\.pulse-backup$/
 export function pruneBackups(dir: string, prefix: string, suffix: string, keep: number, except?: string): void {
   // Oldest first by the YYYYMMDD-HHmmss stamp in the name, wherever it sits: in
   // "pulse-pre-migration-v9-to-v10-<stamp>.db" the versions come first, and as
-  // text "v47" sorts before "v9" (A24-13). Names without a stamp go first.
-  const stamp = (f: string): string => /(\d{8}-\d{6})/.exec(f)?.[1] ?? ''
+  // text "v47" sorts before "v9" (A24-13). Names without a stamp go first, then
+  // stamps ahead of now (the clock was ahead when they were made)
+  const now = Date.now()
+  const stamp = (f: string): string => rankStamp(f, now)
   const files = readdirSync(dir)
     .filter(f => f.startsWith(prefix) && f.endsWith(suffix) && f !== except)
     .sort((a, b) => stamp(a).localeCompare(stamp(b)) || (a < b ? -1 : a > b ? 1 : 0))
@@ -878,9 +893,9 @@ export async function checkAndRunScheduled(): Promise<void> {
   const dbPath = getStoredDbPath()
   if (!dbPath || !existsSync(dbPath)) return
 
-  // Check if interval has elapsed
-  if (config.lastRunISO) {
-    const lastRun = new Date(config.lastRunISO).getTime()
+  // Check if interval has elapsed (a last run dated ahead of now counts as never)
+  const lastRun = trustedPastMs(config.lastRunISO)
+  if (lastRun !== null) {
     const elapsedMs = Date.now() - lastRun
     const intervalMs = config.intervalHours * 60 * 60 * 1000
     if (elapsedMs < intervalMs) return
@@ -1430,16 +1445,18 @@ export interface BackupHealth {
 export function getBackupHealth(): BackupHealth {
   const store = getStatusStore()
   let trackingSinceISO = store.get('trackingSinceISO', null)
-  if (!trackingSinceISO) {
+  if (!trackingSinceISO || trustedPastMs(trackingSinceISO) === null) {
     trackingSinceISO = new Date().toISOString()
     try { store.set('trackingSinceISO', trackingSinceISO) } catch (err) { logNonFatal('backup', 'record backup tracking start', err) }
   }
   const cfg = getScheduledConfig()
   const lastError = cfg.lastError ?? null
-  const sinceMs = Date.parse(cfg.lastRunISO ?? trackingSinceISO)
+  const sinceMs = trustedPastMs(cfg.lastRunISO) ?? Date.parse(trackingSinceISO)
   const overdue = cfg.enabled && !!lastError && Date.now() - sinceMs > 2 * cfg.intervalHours * 60 * 60 * 1000
+  // An off-computer backup dated ahead of now can't be believed: reported as none, so the reminder shows
+  const lastOffsiteISO = store.get('lastOffsiteISO', null)
   return {
-    lastOffsiteISO: store.get('lastOffsiteISO', null),
+    lastOffsiteISO: trustedPastMs(lastOffsiteISO) === null ? null : lastOffsiteISO,
     lastOffsitePath: store.get('lastOffsitePath', null),
     trackingSinceISO,
     scheduled: { enabled: cfg.enabled, intervalHours: cfg.intervalHours, lastRunISO: cfg.lastRunISO, lastError, overdue },
@@ -1456,7 +1473,8 @@ const LOCK_BACKUP_MIN_GAP_MS = 60 * 60 * 1000
 export function runAutoBackupOnLock(): void {
   try {
     const last = getStatusStore().get('backupStatus', { failed: false, error: null, timestamp: null })
-    if (!last.failed && last.timestamp && Date.now() - Date.parse(last.timestamp) < LOCK_BACKUP_MIN_GAP_MS) return
+    const lastMs = trustedPastMs(last.timestamp)
+    if (!last.failed && lastMs !== null && Date.now() - lastMs < LOCK_BACKUP_MIN_GAP_MS) return
   } catch (err) { logNonFatal('backup', 'read auto-backup status before lock backup', err) }
   // runAutoBackup's work is synchronous, so it finishes before the caller closes the database
   runAutoBackup().catch(err => logNonFatal('backup', 'auto-backup on lock', err))
