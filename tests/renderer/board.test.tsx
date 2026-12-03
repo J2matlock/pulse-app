@@ -22,7 +22,7 @@ import { useAlertStore } from '../../src/renderer/stores/alertStore'
 import { localDateString } from '../../src/shared/dates'
 import type { Column, GridRow } from '../../src/shared/types'
 import type { StageConfig } from '../../src/shared/stages'
-import { setWords } from './vocabFixture'
+import { setWords, setFeatures, EXISTING_FEATURES } from './vocabFixture'
 
 const stage: StageConfig = { options: [{ value: 'Estimate' }, { value: 'In progress' }, { value: 'Done', done: true }], hideDoneAfterDays: 14 }
 const columns = [
@@ -67,6 +67,20 @@ describe('board lanes', () => {
 })
 
 describe('the board', () => {
+  it('shows priority on cards only while the Priority feature is on', async () => {
+    const withLevel = rows.map(r => r.row_id === 3 ? { ...r, acuity_level_id: 9 } : r)
+    useGridStore.setState({ rows: withLevel, acuityEnabled: true, acuityLevels: [{ id: 9, grid_id: 1, name: 'High', abbreviation: 'HI', points: 3, color: '#dc2626', position: 0, created_at: '' }] } as never)
+    setFeatures({ ...EXISTING_FEATURES, priority: false })
+    const { unmount } = render(<MemoryRouter><BoardView /></MemoryRouter>)
+    await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+    expect(screen.queryByText('HI')).toBeNull()
+    unmount()
+    setFeatures({ ...EXISTING_FEATURES, priority: true })
+    render(<MemoryRouter><BoardView /></MemoryRouter>)
+    await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+    expect(screen.getByText('HI')).toBeTruthy()
+  })
+
   it('shows lanes with counts and cards with chosen fields and deadline chips; a card opens its record', async () => {
     render(<MemoryRouter><Routes><Route path="*" element={<><BoardView /><Where /></>} /></Routes></MemoryRouter>)
     await act(async () => { await new Promise(r => setTimeout(r, 0)) })

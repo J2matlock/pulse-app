@@ -24,6 +24,7 @@ import { getAlertThreshold } from '../../utils/deadlineCalc'
 import { resolveAlertColor } from '../../utils/alertColors'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { useVocab } from '../../hooks/useVocab'
+import { useFeature } from '../../hooks/useFeature'
 import { ACTIVITY_SWATCH } from '../../hooks/useActivityTypes'
 import { buildLanes, cardDueText, nearestDeadline, visibleRows, type Lane } from './boardLanes'
 import { moveToStage } from '../../utils/stageMove'
@@ -168,10 +169,13 @@ function CardFieldsPicker({ columns, chosen, onChange }: { columns: Column[]; ch
 export function BoardView(): React.ReactElement | null {
   const navigate = useNavigate()
   const { t } = useVocab()
-  const { columns, hiddenColumns, rows, activeGridId, activeFilters, filterMode, showStarredOnly, searchQuery, rowTagsMap, acuityLevels, acuityEnabled } = useGridStore(useShallow(s => ({
+  const { columns, hiddenColumns, rows, activeGridId, activeFilters, filterMode, showStarredOnly, searchQuery, rowTagsMap, acuityLevels, acuityEnabled: acuityFlag } = useGridStore(useShallow(s => ({
     columns: s.columns, hiddenColumns: s.hiddenColumns, rows: s.rows, activeGridId: s.activeGridId, activeFilters: s.activeFilters, filterMode: s.filterMode,
     showStarredOnly: s.showStarredOnly, searchQuery: s.searchQuery, rowTagsMap: s.rowTagsMap, acuityLevels: s.acuityLevels, acuityEnabled: s.acuityEnabled,
   })))
+  // Priority switched off in Words & features hides it here too, as on the grid
+  const priorityOn = useFeature('priority')
+  const acuityEnabled = acuityFlag && priorityOn
   const rules = useAlertStore(s => s.rules) as ParsedAlertRule[]
   const deadlineContext = useGridStore(s => s.deadlineContext)
   const allColumns = useMemo(() => [...columns, ...hiddenColumns], [columns, hiddenColumns])
