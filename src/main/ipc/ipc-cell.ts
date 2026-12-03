@@ -5,6 +5,7 @@
 import { z } from 'zod'
 import { textLength } from '../../shared/textLength'
 import { IPC } from '../../shared/ipc-channels'
+import { NOT_TRASHED_ROW } from '../../shared/liveRecords'
 import { QUERY_LIMITS } from '../../shared/query-limits'
 import { ok, fail, validId, logNonFatal, notifyCaseLogChanged } from './ipc-utils'
 import { handlersFor, idArg, idListArg } from './ipc-define'
@@ -84,7 +85,7 @@ export function registerCellHandlers(): void {
     if (value !== null && value.length > 100_000) return fail('Cell value must be a string under 100k characters')
     // A cell must pair a row and a column from the same grid — otherwise a renderer
     // bug could write orphan data that never shows up in any grid.
-    const pairOk = cachedStmt('cell_row_col_same_grid_live', 'SELECT r.grid_id FROM rows r JOIN columns c ON c.grid_id = r.grid_id WHERE r.id = ? AND r.deleted_at IS NULL AND c.id = ?').get(rowId, columnId) as { grid_id: number } | undefined
+    const pairOk = cachedStmt('cell_row_col_same_grid_live', `SELECT r.grid_id FROM rows r JOIN columns c ON c.grid_id = r.grid_id WHERE r.id = ? AND ${NOT_TRASHED_ROW} AND c.id = ?`).get(rowId, columnId) as { grid_id: number } | undefined
     if (!pairOk) return fail(`We couldn't save that change — the ${word('record')} or column no longer exists. Reopen the ${word('list')} and try again.`)
     // Summaries and calculations are worked out on every read; nothing is typed into them
     if (isWorkedOutType(getColMeta(columnId)?.column_type ?? '')) return fail('That column is worked out by Pulse, so it can\'t be typed into.')
@@ -121,7 +122,7 @@ export function registerCellHandlers(): void {
     idArg(), idArg(), z.string('Invalid rules format').check(textLength({ max: 50_000 }, 'Those color rules are too big to save. Remove some and try again.')),
   ], (rowId, columnId, rules) => {
     try { JSON.parse(rules) } catch { return fail('Invalid rules JSON') }
-    const pairOk = cachedStmt('cell_row_col_same_grid_live', 'SELECT r.grid_id FROM rows r JOIN columns c ON c.grid_id = r.grid_id WHERE r.id = ? AND r.deleted_at IS NULL AND c.id = ?').get(rowId, columnId)
+    const pairOk = cachedStmt('cell_row_col_same_grid_live', `SELECT r.grid_id FROM rows r JOIN columns c ON c.grid_id = r.grid_id WHERE r.id = ? AND ${NOT_TRASHED_ROW} AND c.id = ?`).get(rowId, columnId)
     if (!pairOk) return fail('Invalid ID')
     const db = getDb()
     if (!rules || rules === '[]') {
@@ -139,7 +140,7 @@ export function registerCellHandlers(): void {
   define(IPC.CELL_FORMAT_BATCH_SET, [
     z.array(z.custom<{ rowId: number; columnId: number; rules: string }>(), 'Invalid batch format payload').max(2_000, 'Invalid batch format payload'),
   ], (entries) => {
-    const checkPair = cachedStmt('cell_row_col_same_grid_live', 'SELECT r.grid_id FROM rows r JOIN columns c ON c.grid_id = r.grid_id WHERE r.id = ? AND r.deleted_at IS NULL AND c.id = ?')
+    const checkPair = cachedStmt('cell_row_col_same_grid_live', `SELECT r.grid_id FROM rows r JOIN columns c ON c.grid_id = r.grid_id WHERE r.id = ? AND ${NOT_TRASHED_ROW} AND c.id = ?`)
     for (const e of entries) {
       if (!validId(e.rowId) || !validId(e.columnId)) return fail('Invalid ID in batch entry')
       if (typeof e.rules !== 'string' || e.rules.length > 50_000) return fail('Entry rules invalid')

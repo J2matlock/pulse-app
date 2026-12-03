@@ -163,7 +163,7 @@ export function undoStageMove(rowId: number, columnId: number, move: StageMoveRe
   const db = getDb()
   const col = db.prepare('SELECT grid_id FROM columns WHERE id = ?').get(columnId) as { grid_id: number } | undefined
   if (!col) throw new StageError('That column no longer exists.')
-  const row = db.prepare('SELECT grid_id FROM rows WHERE id = ? AND deleted_at IS NULL').get(rowId) as { grid_id: number } | undefined
+  const row = db.prepare(`SELECT grid_id FROM rows r WHERE id = ? AND ${NOT_TRASHED_ROW}`).get(rowId) as { grid_id: number } | undefined
   if (!row || row.grid_id !== col.grid_id) throw new StageError("That can't be undone any more.")
   const ids = (list: number[] | undefined) => (list ?? []).filter(id => Number.isInteger(id) && id > 0).slice(0, 1000)
   const inList = (list: number[]) => list.map(() => '?').join(',')

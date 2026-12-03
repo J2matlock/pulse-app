@@ -408,6 +408,21 @@ describe('Trashed records appear only in the Trash', () => {
     expect(pdfRuns.filter(r => r.includes(MARK)).map(r => r.slice(1, -1)).sort()).toEqual(trashedNames)
   })
 
+  it('a record in the Trash takes no new values, contact links or checklist items; an archived one still does', async () => {
+    const db = getDb()
+    const providerId = Number(db.prepare("INSERT INTO providers (name) VALUES ('Write check')").run().lastInsertRowid)
+    const call = async (channel: string, ...args: unknown[]) => await h.handlers.get(channel)!({ senderFrame: { parent: null, url: 'app://bundle/index.html' } }, ...args) as Result
+    const trashed = seed.trashedRowIds[0]!
+    const column = seed.customColumnIds[0]!
+    expect(await call(IPC.CELL_UPDATE, trashed, column, 'late write')).toMatchObject({ ok: false })
+    expect(await call(IPC.CONTACTS_LINK_CLIENT, providerId, trashed, seed.gridId)).toMatchObject({ ok: false })
+    expect(await call(IPC.CHECKLIST_CREATE_ITEM, trashed, 'Late item')).toMatchObject({ ok: false })
+    const archived = seed.activeRowIds[2]!
+    db.prepare("UPDATE rows SET is_active = 0, archived_at = datetime('now') WHERE id = ?").run(archived)
+    expect(await call(IPC.CELL_UPDATE, archived, column, 'archived write')).toMatchObject({ ok: true })
+    expect(await call(IPC.CHECKLIST_CREATE_ITEM, archived, 'Archived item')).toMatchObject({ ok: true })
+  })
+
   it('a record in the Trash, or in a list in the Trash, is refused by the one-record exports (A16-06)', async () => {
     const db = getDb()
     const listRecord = (db.prepare('SELECT id FROM rows WHERE grid_id = ? LIMIT 1').get(trashedListId) as { id: number }).id

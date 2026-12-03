@@ -96,6 +96,20 @@ describe('marking done in main', () => {
     check(wednesday, plus(wednesday, 6))
   })
 
+  it('Undo on a record now in the Trash says it can\'t be undone, and changes nothing', () => {
+    const res = markDone(rowId, oneOff, { kind: 'renewed', newDate: '2027-09-01' })
+    t.db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now') WHERE id = ?").run(rowId)
+    expect(() => undoMarkDone(rowId, oneOff, res)).toThrow(/can't be undone any more/)
+    expect(value(oneOff)).toBe('2027-09-01')
+  })
+
+  it('Undo still works on an archived record', () => {
+    const res = markDone(rowId, oneOff, { kind: 'renewed', newDate: '2027-09-01' })
+    t.db.prepare("UPDATE rows SET is_active = 0, archived_at = datetime('now') WHERE id = ?").run(rowId)
+    undoMarkDone(rowId, oneOff, res)
+    expect(value(oneOff)).toBe('2026-09-01')
+  })
+
   it('asks the right question for each kind of date', () => {
     expect(() => markDone(rowId, oneOff, { kind: 'repeat' })).toThrow(/renewed or finished/)
     expect(() => markDone(rowId, yearly, { kind: 'finished' })).toThrow(/repeats/)

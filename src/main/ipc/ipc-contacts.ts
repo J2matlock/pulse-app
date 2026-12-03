@@ -7,6 +7,7 @@ import { statSync } from 'fs'
 import { z } from 'zod'
 import { textLength } from '../../shared/textLength'
 import { IPC } from '../../shared/ipc-channels'
+import { LIVE_GRID, NOT_TRASHED_ROW } from '../../shared/liveRecords'
 import { logNonFatal, ok, fail, assertSafePath, validId, notifyCaseLogChanged, pickSavePath } from './ipc-utils'
 import { handlersFor, idArg, idListArg, textArg } from './ipc-define'
 import { getDb } from '../database'
@@ -134,7 +135,7 @@ export function registerContactHandlers(): void {
   // brought back by that step, so it writes no new one
   define(IPC.CONTACTS_LINK_CLIENT, [idArg(), idArg(), idArg(), z.custom<string | undefined>().optional(), z.boolean().optional()], (providerId, rowId, gridId, notes, silent) => {
     const db = getDb()
-    const okTarget = db.prepare('SELECT 1 FROM rows r JOIN grids g ON g.id = r.grid_id WHERE r.id = ? AND r.grid_id = ? AND r.deleted_at IS NULL AND g.is_active = 1').get(rowId, gridId)
+    const okTarget = db.prepare(`SELECT 1 FROM rows r JOIN grids g ON g.id = r.grid_id WHERE r.id = ? AND r.grid_id = ? AND ${NOT_TRASHED_ROW} AND ${LIVE_GRID}`).get(rowId, gridId)
     const okProv = db.prepare('SELECT 1 FROM providers WHERE id = ?').get(providerId)
     if (!okTarget || !okProv) return fail('Invalid ID')
     const result = db.transaction(() => {

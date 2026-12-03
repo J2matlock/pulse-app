@@ -16,6 +16,7 @@ import { checkOccurredOn } from './note-date-updates'
 import { columnAffectsDisplayName, refreshDisplayNames } from './display-names'
 import { rematerializeForRecord } from './appointments'
 import { logger } from './logger'
+import { NOT_TRASHED_ROW } from '../shared/liveRecords'
 
 /** "Done on another day…": a past day, or today when none is given */
 function doneDay(doneOn: string | null | undefined): string {
@@ -55,7 +56,7 @@ export function markMeterDone(rowId: number, columnId: number, reading: number, 
   const col = db.prepare(`
     SELECT col.name, r.grid_id AS row_grid, col.grid_id AS col_grid, ar.id, ar.kind, ar.rule_config, ar.rule_condition, ar.business_days,
            ar.interval_days, ar.interval_months, ar.end_of_month
-    FROM columns col JOIN rows r ON r.id = ? AND r.deleted_at IS NULL
+    FROM columns col JOIN rows r ON r.id = ? AND ${NOT_TRASHED_ROW}
     JOIN alert_rules ar ON ar.id = CAST(json_extract(col.config, '$.alert_rule_id') AS INTEGER)
     WHERE col.id = ?
   `).get(rowId, columnId) as ({ name: string; row_grid: number; col_grid: number } & Parameters<typeof engineRuleFrom>[0]) | undefined
@@ -168,8 +169,9 @@ export function markDone(rowId: number, columnId: number, choice: DoneChoice, ch
 /** Undo of markDone (its note is voided by the caller, like other undos): the date back, the flag and checklist items gone. */
 export function undoMarkDone(rowId: number, columnId: number, snap: Pick<MarkDoneResult, 'previous' | 'newValue' | 'finishedFor' | 'checklistItemIds'>): void {
   const db = getDb()
-  const pair = db.prepare('SELECT 1 FROM rows r JOIN columns c ON c.grid_id = r.grid_id WHERE r.id = ? AND r.deleted_at IS NULL AND c.id = ?').get(rowId, columnId)
-  if (!pair) return
+  const pair = db.prepare(`SELECT 1 FROM rows r JOIN columns c ON c.grid_id = r.grid_id WHERE r.id = ? AND ${NOT_TRASHED_ROW} AND c.id = ?`).get(rowId, columnId)
+  // Said, not skipped: a silent return let Undo report success with the date still changed
+  if (!pair) throw new DeadlineActionError("That can't be undone any more.")
   db.transaction(() => {
     if (snap.finishedFor) db.prepare('DELETE FROM deadline_done WHERE row_id = ? AND column_id = ? AND done_for = ?').run(rowId, columnId, snap.finishedFor)
     else if (snap.previous !== snap.newValue && cellValue(rowId, columnId) === snap.newValue) {
@@ -188,7 +190,7 @@ function ruleFor(rowId: number, columnId: number) {
   const col = db.prepare(`
     SELECT col.name, r.grid_id AS row_grid, col.grid_id AS col_grid, ar.id, ar.kind, ar.rule_config, ar.rule_condition, ar.business_days,
            ar.interval_days, ar.interval_months, ar.end_of_month
-    FROM columns col JOIN rows r ON r.id = ? AND r.deleted_at IS NULL
+    FROM columns col JOIN rows r ON r.id = ? AND ${NOT_TRASHED_ROW}
     JOIN alert_rules ar ON ar.id = CAST(json_extract(col.config, '$.alert_rule_id') AS INTEGER)
     WHERE col.id = ?
   `).get(rowId, columnId) as ({ name: string; row_grid: number; col_grid: number } & Parameters<typeof engineRuleFrom>[0]) | undefined

@@ -16,7 +16,7 @@ import { seedChecklistTemplates } from '../templates'
 import { applyChecklistTemplate, ChecklistApplyError } from '../checklist-apply'
 import { parseRepeatRule, nextRepeatDate, withAnchorDay, withoutAnchorDay } from '../../shared/recurrence'
 import { localDateString } from '../../shared/dates'
-import { LIVE_GRID, LIVE_ROW } from '../../shared/liveRecords'
+import { LIVE_GRID, LIVE_ROW, NOT_TRASHED_ROW } from '../../shared/liveRecords'
 import { deleteKeepingCopy } from '../library-restore'
 
 // ── IPC payload size limits ────────────────────────────────────────────────
@@ -56,7 +56,7 @@ export function registerChecklistHandlers(): void {
     if (extra?.description !== undefined && typeof extra.description !== 'string') return fail('Invalid description')
     if (extra?.priority !== undefined && !['low', 'normal', 'high', 'urgent'].includes(extra.priority)) return fail('Invalid priority')
     const db = getDb()
-    if (!db.prepare('SELECT 1 FROM rows WHERE id = ? AND deleted_at IS NULL').get(rowId)) return fail('Row not found')
+    if (!db.prepare(`SELECT 1 FROM rows r WHERE id = ? AND ${NOT_TRASHED_ROW}`).get(rowId)) return fail('Row not found')
     if (extra?.group_id != null) {
       if (!validId(extra.group_id) || !db.prepare('SELECT 1 FROM checklist_groups WHERE id = ? AND row_id = ?').get(extra.group_id, rowId)) {
         return fail('Invalid ID')
