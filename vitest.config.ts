@@ -9,7 +9,7 @@ export default defineConfig({
     testTimeout: 10000,
     hookTimeout: 10000,
     // Agent worktrees under .agents/ hold whole copies of the repo (and its node_modules)
-    exclude: ['e2e/**', 'node_modules/**', '.agents/**'],
+    exclude: ['e2e/**', 'node_modules/**', '.agents/**', '**/worktrees/**'],
     globalSetup: ['tests/globalSetup.ts'],
     coverage: {
       provider: 'v8',
