@@ -411,6 +411,25 @@ describe('IPC Row — ROW_DUPLICATE', () => {
     expect(names.display_name).toContain('(copy)')
   })
 
+  it('leaves a date, choice or tag name as it is: "(copy)" would make it unreadable', async () => {
+    for (const [type, value] of [['date', '2026-03-04'], ['status', 'Active'], ['tag', '["a"]']] as const) {
+      const { rowIds, columnIds } = seedGrid(testDb.db, { rowCount: 1, columnCount: 1, columnTypes: [type] })
+      testDb.db.prepare("INSERT INTO cells (row_id, column_id, value, updated_at) VALUES (?, ?, ?, datetime('now'))").run(rowIds[0], columnIds[0], value)
+      const result = await invoke(IPC.ROW_DUPLICATE, rowIds[0]) as any
+      expect(testDb.db.prepare('SELECT value FROM cells WHERE row_id = ? AND column_id = ?').get(result.data, columnIds[0]), type).toEqual({ value })
+    }
+  })
+
+  it('a copy of a made-up sample entry is sample data too', async () => {
+    const { gridId, rowIds } = seedGrid(testDb.db, { rowCount: 2, columnCount: 1 })
+    testDb.db.prepare("INSERT INTO sample_rows (row_id, grid_id, fingerprint) VALUES (?, ?, 'x')").run(rowIds[0], gridId)
+    const copy = await invoke(IPC.ROW_DUPLICATE, rowIds[0]) as any
+    const real = await invoke(IPC.ROW_DUPLICATE, rowIds[1]) as any
+    const sample = (testDb.db.prepare('SELECT row_id FROM sample_rows ORDER BY row_id').all() as Array<{ row_id: number }>).map(r => r.row_id)
+    expect(sample).toEqual([rowIds[0], copy.data])
+    expect(sample).not.toContain(real.data)
+  })
+
   it('leaves a blank name blank on the copy', async () => {
     const { rowIds, columnIds } = seedGrid(testDb.db, { rowCount: 1, columnCount: 2 })
     testDb.db.prepare("INSERT INTO cells (row_id, column_id, value, updated_at) VALUES (?, ?, ?, datetime('now'))").run(rowIds[0], columnIds[1], 'kept')

@@ -21,6 +21,7 @@ import { isStartingValue } from '../../shared/columnDefault'
 import { localDateString, parseDbTimestamp } from '../../shared/dates'
 import { applyStartingValues } from '../starting-values'
 import { carryKind } from '../../shared/columnCarry'
+import { trackSampleRows } from '../sample-marks'
 import { columnOptionLabels } from '../../shared/stages'
 import { convertValue } from '../column-type'
 
@@ -276,6 +277,9 @@ function parseManualContacts(raw: string | null): Array<{ type: string; label: s
 
 const define = handlersFor('ipc-row')
 
+/** Name columns a duplicate's name gets " (copy)" in: free text, where it can't make the value unreadable */
+const COPY_MARKED_TYPES = new Set(['text', 'phone', 'email', 'url', 'address'])
+
 /** What a move took away (links that don't fit the new list, the priority), handed back on Undo */
 const MOVED_AWAY = z.object({
   links: z.array(z.object({ typeId: z.number().int().positive(), fromRowId: z.number().int().positive(), toRowId: z.number().int().positive() })).max(10000),
@@ -529,9 +533,10 @@ export function registerRowHandlers(): void {
       }
       // The copy says it's a copy: two identical "Maria Garcia" rows mean the next note
       // lands on the wrong one (C-03). Notes, files and the checklist aren't copied.
-      const nameCol = cachedStmt('row_dup_name_col', 'SELECT id FROM columns WHERE grid_id = ? AND is_name_column = 1').get(row.grid_id) as { id: number } | undefined
+      // Only in a column of free text: "2026-03-04 (copy)" isn't a date, "Active (copy)" not a choice
+      const nameCol = cachedStmt('row_dup_name_col_typed', 'SELECT id, column_type FROM columns WHERE grid_id = ? AND is_name_column = 1').get(row.grid_id) as { id: number; column_type: string } | undefined
       const name = nameCol ? cells.find(c => c.column_id === nameCol.id)?.value : null
-      if (nameCol && name && name.trim()) {
+      if (nameCol && COPY_MARKED_TYPES.has(nameCol.column_type) && name && name.trim()) {
         cachedStmt('row_dup_name_copy', 'UPDATE cells SET value = ? WHERE row_id = ? AND column_id = ?').run(`${name.trim()} (copy)`, id, nameCol.id)
       }
       // A duplicate is a new record: it gets its own number
@@ -539,6 +544,8 @@ export function registerRowHandlers(): void {
       refreshDisplayNames(row.grid_id, [id])
       // Same owner, same facility… (W04 §8)
       copyForwardLinks(rowId, id)
+      // A copy of a made-up sample entry is made up too: "Remove sample data" takes it as well
+      if (cachedStmt('row_dup_is_sample', 'SELECT 1 FROM sample_rows WHERE row_id = ?').get(rowId)) trackSampleRows(db, [id])
 
       return id
     })()
