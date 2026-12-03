@@ -713,7 +713,7 @@ export function registerRowHandlers(): void {
     // 0 is no list, so nothing is left out
     const exclude = Number.isSafeInteger(excludeGridId) && (excludeGridId as number) > 0 ? excludeGridId as number : 0
     const pattern = `%${search.replace(/[%_\\]/g, '\\$&')}%`
-    const rows = cachedStmt('row_search_cross_grid_excl_v3', `
+    const rows = cachedStmt('row_search_cross_grid_excl_v4', `
       SELECT r.id as rowId, r.grid_id as gridId, g.name as gridName,
              r.display_name AS clientName
       FROM rows r
@@ -725,11 +725,13 @@ export function registerRowHandlers(): void {
           OR (r.manual_contacts IS NOT NULL AND EXISTS (
             SELECT 1 FROM json_each(CASE WHEN json_valid(r.manual_contacts) THEN r.manual_contacts ELSE '[]' END) j
             WHERE json_extract(j.value, '$.value') LIKE ? ESCAPE '\\' OR json_extract(j.value, '$.label') LIKE ? ESCAPE '\\'))
-          -- Also match addresses, unit numbers, phone columns, etc. across active non-note cells
+          -- Also match addresses, unit numbers, phone columns, etc. across active non-note cells,
+          -- in shown columns only, as the list's own search: a hidden SSN column isn't searchable
           OR EXISTS (
             SELECT 1 FROM cells cv
             JOIN columns c ON c.id = cv.column_id
             WHERE cv.row_id = r.id
+              AND c.is_visible = 1
               AND c.column_type IN ('text', 'number', 'dropdown', 'phone', 'email', 'url', 'status', 'address', 'currency', 'tag', 'auto_number')
               AND cv.value IS NOT NULL AND cv.value LIKE ? ESCAPE '\\'
           ))

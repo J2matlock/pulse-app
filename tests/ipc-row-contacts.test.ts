@@ -104,6 +104,17 @@ describe('contact info added on the record page', () => {
     expect((await invoke(IPC.SEARCH_CLIENTS_CROSS_GRID, 'Rob') as any).data.map((r: { clientName: string }) => r.clientName)).toEqual(['Robert'])
   })
 
+  it('searching every list looks only in columns that are shown, as the list\'s own search does', async () => {
+    const { rowIds, columnIds } = seedGrid(testDb.db, { rowCount: 1, columnCount: 2 })
+    testDb.db.prepare("UPDATE columns SET column_type = 'text' WHERE id = ?").run(columnIds[1])
+    testDb.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(rowIds[0], columnIds[0], 'Maria')
+    testDb.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(rowIds[0], columnIds[1], '987-65-4321')
+    testDb.db.prepare('UPDATE columns SET is_visible = 0 WHERE id = ?').run(columnIds[1])
+    expect((await invoke(IPC.SEARCH_CLIENTS_CROSS_GRID, '65-43') as any).data).toEqual([])
+    testDb.db.prepare('UPDATE columns SET is_visible = 1 WHERE id = ?').run(columnIds[1])
+    expect((await invoke(IPC.SEARCH_CLIENTS_CROSS_GRID, '65-43') as any).data.map((r: { clientName: string }) => r.clientName)).toEqual(['Maria'])
+  })
+
   it('is exported to CSV as "Other contact info"', async () => {
     const { gridId, rowIds, columnIds } = seedGrid(testDb.db, { rowCount: 2, columnCount: 1 })
     testDb.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(rowIds[0], columnIds[0], 'Maria')

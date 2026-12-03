@@ -3,6 +3,9 @@ import type { Column, GridRow } from '../../shared/types'
 import { IPC } from '../../shared/ipc-channels'
 import { safeInvoke } from '../utils/safeInvoke'
 import { getClientName } from '../utils/clientName'
+import { SEARCHABLE_TYPES } from '../utils/searchMatch'
+import { linkValueText } from '../../shared/links'
+import { cellText } from '../../shared/cellText'
 
 // The command palette's record search: the open list by name, and other lists through main
 
@@ -32,8 +35,9 @@ export function fuzzyMatch(query: string, text: string): number {
 
 /** The open list's records matching by name or any visible text/address/phone/number field, best first (at most 8) */
 export function useMatchedRecords(query: string, rows: GridRow[], columns: Column[]): GridRow[] {
+  // The columns the list's own search looks in, read as shown: a link by its records' names, never their ids
   const searchableCols = useMemo(
-    () => columns.filter(c => c.column_type !== 'checkbox' && c.column_type !== 'date' && c.column_type !== 'deadline'),
+    () => columns.filter(c => c.is_name_column !== 1 && SEARCHABLE_TYPES.has(c.column_type)),
     [columns],
   )
   // Names are worked out once per list change, not for every record on every keystroke
@@ -41,9 +45,12 @@ export function useMatchedRecords(query: string, rows: GridRow[], columns: Colum
     row,
     name: getClientName(row, columns, ''),
     otherText: searchableCols
-      .filter(c => c.is_name_column !== 1)
-      .map(c => row[`col_${c.id}` as keyof GridRow])
-      .filter((v): v is string => typeof v === 'string' && v.length > 0),
+      .map(c => {
+        const raw = row[`col_${c.id}` as keyof GridRow]
+        if (typeof raw !== 'string' || raw === '') return ''
+        return c.column_type === 'link' ? linkValueText(raw) : cellText(c.column_type, raw)
+      })
+      .filter(v => v.length > 0),
   })), [rows, columns, searchableCols])
   return useMemo(() => {
     const q = query.trim()
