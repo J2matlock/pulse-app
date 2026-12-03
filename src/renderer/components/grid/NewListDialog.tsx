@@ -86,7 +86,7 @@ export function NewListDialog({ onClose, onCreated, onOpenTemplateFile }: Props)
       await useGridStore.getState().loadGridList()
       await useWorkspaceStore.getState().load()
       if (startWith === 'spreadsheet') {
-        queueGridAction({ kind: 'open-import', gridId })
+        queueGridAction({ kind: 'open-import', gridId, fresh: true })
         onCreated(gridId, { openImport: true })
       } else {
         onCreated(gridId)

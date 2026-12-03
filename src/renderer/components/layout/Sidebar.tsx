@@ -817,7 +817,7 @@ export function Sidebar({ collapsed, onToggle }: Props): React.ReactElement {
           onClose={() => setCreatingGrid(false)}
           onCreated={(id, opts) => {
             setCreatingGrid(false)
-            if (opts?.openImport) queueGridAction({ kind: 'open-import', gridId: id })
+            if (opts?.openImport) queueGridAction({ kind: 'open-import', gridId: id, fresh: true })
             navigate('/grid')
             void loadGrid(id).then(() => {
               if (opts?.openImport) pulseEvents.emit('grid:open-import')

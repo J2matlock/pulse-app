@@ -70,11 +70,12 @@ type PulseEvents = {
 type PendingGridAction =
   | { kind: 'link-setup'; at: number }
   | { kind: 'rule-editor'; columnId: number; at: number }
-  | { kind: 'open-import'; gridId: number; at: number }
+  /** fresh: the list was made just for this import, so closing without importing removes it */
+  | { kind: 'open-import'; gridId: number; fresh?: boolean; at: number }
 
 let pendingGridAction: PendingGridAction | null = null
 
-export function queueGridAction(action: { kind: 'link-setup' } | { kind: 'rule-editor'; columnId: number } | { kind: 'open-import'; gridId: number }): void {
+export function queueGridAction(action: { kind: 'link-setup' } | { kind: 'rule-editor'; columnId: number } | { kind: 'open-import'; gridId: number; fresh?: boolean }): void {
   pendingGridAction = { ...action, at: Date.now() }
 }
 

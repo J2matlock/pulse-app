@@ -42,6 +42,8 @@ import { useAlertStore } from '../../stores/alertStore'
 import { engineRuleFrom, needsDeadlineColumn } from '../../../shared/deadlineEngine'
 import { Dialog } from '../ui/Dialog'
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
+import { safeInvoke } from '../../utils/safeInvoke'
+import { IPC } from '../../../shared/ipc-channels'
 
 /** A toolbar pop-up's ref (kept in view at the window's edge) and its keyboard model (AUDIT-044) */
 function useToolbarPopup(open: boolean, close: () => void, options?: MenuKeysOptions & { edgeAware?: boolean }) {
@@ -140,6 +142,8 @@ export function GridToolbar(): React.ReactElement {
   const [showViewMenu, setShowViewMenu] = useState(false)
   const [showReportsMenu, setShowReportsMenu] = useState(false)
   const [showImportWizard, setShowImportWizard] = useState(false)
+  /** A list "New list → A spreadsheet" made just for the wizard: closed without importing, it goes again */
+  const freshImportList = useRef<{ gridId: number; undone: boolean } | null>(null)
   const [showSupervisorReport, setShowSupervisorReport] = useState(false)
   const [report, setReport] = useState<'compliance' | 'missing' | 'audit' | 'time' | null>(null)
   const closeReport = useCallback(() => setReport(null), [])
@@ -170,8 +174,9 @@ export function GridToolbar(): React.ReactElement {
   useEffect(() => { if (formsOn && activeGridId != null) void useFormStore.getState().load(activeGridId) }, [formsOn, activeGridId])
   // "Bring in a spreadsheet" from the empty list or NewListDialog
   useEffect(() => pulseEvents.on('grid:open-import', () => {
-    consumePendingGridAction()
+    const pending = consumePendingGridAction()
     if (refuseInEverydayMode()) return
+    if (pending?.kind === 'open-import' && pending.fresh) freshImportList.current = { gridId: pending.gridId, undone: false }
     setShowImportWizard(true)
   }), [])
   // "Add column" from a list with no columns, and the "+" after the last column header (UX-B-03)
@@ -183,7 +188,10 @@ export function GridToolbar(): React.ReactElement {
     if (pending && refuseInEverydayMode()) { /* nothing opens */ }
     else if (pending?.kind === 'link-setup') setLinkSetup(true)
     else if (pending?.kind === 'rule-editor') openRuleEditor(pending.columnId)
-    else if (pending?.kind === 'open-import') setShowImportWizard(true)
+    else if (pending?.kind === 'open-import') {
+      if (pending.fresh) freshImportList.current = { gridId: pending.gridId, undone: false }
+      setShowImportWizard(true)
+    }
     const offLink = pulseEvents.on('grid:open-link-setup', () => {
       consumePendingGridAction()
       if (!refuseInEverydayMode()) setLinkSetup(true)
@@ -271,6 +279,20 @@ export function GridToolbar(): React.ReactElement {
     } finally {
       setBoardBusy(false)
     }
+  }
+
+  /**
+   * The list made for an import that didn't happen. Left empty, it's removed for good rather than
+   * left behind as an empty list (or piling up in the Trash); after an undone import its records
+   * wait in the Trash, so the list goes there with them. As first-run setup does (SpreadsheetStart).
+   */
+  async function discardFreshList(gridId: number, undone: boolean) {
+    const del = await safeInvoke(IPC.GRID_DELETE, gridId)
+    if (!del.ok) return
+    if (!undone) await safeInvoke(IPC.GRID_PURGE, gridId)
+    const store = useGridStore.getState()
+    if (store.activeGridId === gridId) useGridStore.setState({ activeGridId: null, columns: [], rows: [] })
+    await store.loadGridList()
   }
 
   async function createStarterBoardColumn() {
@@ -793,8 +815,17 @@ export function GridToolbar(): React.ReactElement {
         <ImportWizard
           open={showImportWizard}
           gridId={activeGridId}
-          onClose={() => setShowImportWizard(false)}
-          onImported={() => {
+          onClose={() => {
+            setShowImportWizard(false)
+            const fresh = freshImportList.current
+            freshImportList.current = null
+            if (fresh && fresh.gridId === activeGridId) void discardFreshList(fresh.gridId, fresh.undone)
+          }}
+          onImported={(result) => {
+            // An undone import leaves the new list as empty as before; anything else keeps it
+            const fresh = freshImportList.current
+            if (fresh && result.undone) fresh.undone = true
+            else freshImportList.current = null
             setShowImportWizard(false)
             // Reload grid after import
             useGridStore.getState().loadGrid(activeGridId)

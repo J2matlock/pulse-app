@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import React from 'react'
 import { render as rtlRender, screen, fireEvent, act } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
@@ -82,7 +82,13 @@ vi.mock('../../../../src/renderer/utils/rendererLogger', () => ({
 
 // Mock child components to isolate GridToolbar
 vi.mock('../../../../src/renderer/components/grid/ImportWizard', () => ({
-  ImportWizard: () => null,
+  ImportWizard: ({ onClose, onImported }: { onClose: () => void; onImported: (r: { imported: number; undone?: boolean }) => void }) => (
+    <>
+      <button type="button" onClick={onClose}>Close the import</button>
+      <button type="button" onClick={() => { onImported({ imported: 2 }); onClose() }}>Finish the import</button>
+      <button type="button" onClick={() => { onImported({ imported: 2, undone: true }); onClose() }}>Undo and close the import</button>
+    </>
+  ),
 }))
 vi.mock('../../../../src/renderer/components/grid/SupervisorReportDialog', () => ({
   SupervisorReportDialog: () => null,
@@ -120,7 +126,7 @@ vi.mock('../../../../src/renderer/components/shared/ColumnSelectDialog', () => (
 import { useGridStore } from '../../../../src/renderer/stores/gridStore'
 import { useAlertStore } from '../../../../src/renderer/stores/alertStore'
 import { GridToolbar, toolbarTierFor } from '../../../../src/renderer/components/grid/GridToolbar'
-import { pulseEvents } from '../../../../src/renderer/events'
+import { pulseEvents, queueGridAction } from '../../../../src/renderer/events'
 import type { Column } from '../../../../src/shared/types'
 import { setWords, setFeatures, EXISTING_FEATURES } from '../../vocabFixture'
 
@@ -168,6 +174,48 @@ describe('GridToolbar', () => {
     await act(async () => { fireEvent.click(screen.getByText('Confirm columns')) })
     expect(toast.error).toHaveBeenCalledWith("Pulse couldn't write that file. If it's open in Excel, close it and try again.")
     vi.mocked(safeInvoke).mockResolvedValue({ ok: false, error: 'test-mock' } as never)
+  })
+
+  describe('a list made just for an import (New list → A spreadsheet)', () => {
+    const calls = async () => vi.mocked((await import('../../../../src/renderer/utils/safeInvoke')).safeInvoke).mock.calls.map(c => [c[0], c[1]])
+    async function openFresh() {
+      const { safeInvoke } = await import('../../../../src/renderer/utils/safeInvoke')
+      vi.mocked(safeInvoke).mockResolvedValue({ ok: true, data: true } as never)
+      setupStores({ loadGridList: vi.fn().mockResolvedValue(undefined), loadGrid: vi.fn() })
+      queueGridAction({ kind: 'open-import', gridId: 1, fresh: true })
+      render(<GridToolbar />)
+    }
+    afterEach(async () => {
+      vi.mocked((await import('../../../../src/renderer/utils/safeInvoke')).safeInvoke).mockResolvedValue({ ok: false, error: 'test-mock' } as never)
+    })
+
+    it('is removed again when the wizard is closed without importing', async () => {
+      await openFresh()
+      await act(async () => { fireEvent.click(screen.getByText('Close the import')) })
+      expect(await calls()).toEqual([['grid:delete', 1], ['grid:purge', 1]])
+      expect(useGridStore.getState().activeGridId).toBeNull()
+    })
+
+    it('stays once something was imported', async () => {
+      await openFresh()
+      await act(async () => { fireEvent.click(screen.getByText('Finish the import')) })
+      expect((await calls()).filter(c => c[0] === 'grid:delete')).toEqual([])
+    })
+
+    it('goes to the Trash with its records after an undone import', async () => {
+      await openFresh()
+      await act(async () => { fireEvent.click(screen.getByText('Undo and close the import')) })
+      expect(await calls()).toEqual([['grid:delete', 1]])
+    })
+
+    it('a list opened for import any other way is never removed', async () => {
+      const { safeInvoke } = await import('../../../../src/renderer/utils/safeInvoke')
+      vi.mocked(safeInvoke).mockResolvedValue({ ok: true, data: true } as never)
+      render(<GridToolbar />)
+      act(() => { pulseEvents.emit('grid:open-import') })
+      await act(async () => { fireEvent.click(screen.getByText('Close the import')) })
+      expect((await calls()).filter(c => c[0] === 'grid:delete')).toEqual([])
+    })
   })
 
   it('board setup offers only columns a board can hold, and says why one with more than 30 choices is left out', () => {
