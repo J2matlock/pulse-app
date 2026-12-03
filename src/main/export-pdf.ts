@@ -55,7 +55,7 @@ export async function exportLetterPdf(text: string, destPath: string, tables?: L
 // 4.6 — PDF Grid Export
 // ──────────────────────────────────────────────────────────────────────────────
 
-/** The smallest text on a list's PDF */
+/** The smallest text on a list's PDF, and on every other printout's body (footers aside) */
 export const GRID_PDF_MIN_PT = 11
 /** Dates, numbers and worked-out days (the numeric-text trait), but not a checkbox's Yes/No */
 const rightAligned = (type: string): boolean =>
@@ -265,11 +265,14 @@ export function renderProfileToDoc(
   doc.setFontSize(20)
   doc.setFont('helvetica', 'bold')
   doc.text(clientName, marginL, 18)
-  doc.setFontSize(9)
+  doc.setFontSize(GRID_PDF_MIN_PT)
   doc.setFont('helvetica', 'normal')
   doc.text(`${grid.name}  ·  Printed ${new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}`, marginL, 26)
   doc.setTextColor(0, 0, 0)
   y = 44
+
+  // One line of 11 pt body text (persona study R7: printouts are read on paper)
+  const LINE = 5.5
 
   function addSection(title: string): void {
     if (y > pageH - 30) { doc.addPage(); y = 18 }
@@ -286,34 +289,34 @@ export function renderProfileToDoc(
 
   function addKeyValue(label: string, value: string, indent = 0): void {
     if (y > pageH - 20) { doc.addPage(); y = 18 }
-    doc.setFontSize(9)
+    doc.setFontSize(GRID_PDF_MIN_PT)
     doc.setFont('helvetica', 'bold')
     const labelText = label + ':  '
-    const labelW = doc.getStringUnitWidth(labelText) * 9 / doc.internal.scaleFactor
+    const labelW = doc.getStringUnitWidth(labelText) * GRID_PDF_MIN_PT / doc.internal.scaleFactor
     doc.text(labelText, marginL + indent, y)
     doc.setFont('helvetica', 'normal')
     const valText = value || '\u2014'
     const availW = contentW - indent - labelW
     if (availW < 30) {
       // Label too long — put value on the next line
-      y += 5
+      y += LINE
       if (y > pageH - 15) { doc.addPage(); y = 18 }
       const lines = doc.splitTextToSize(valText, contentW - indent - 4)
       for (const line of lines) {
         if (y > pageH - 15) { doc.addPage(); y = 18 }
         doc.text(line, marginL + indent + 4, y)
-        y += 5
+        y += LINE
       }
       y += 1
     } else {
       // Value fits beside the label — wrap if needed
       const lines = doc.splitTextToSize(valText, availW)
       doc.text(lines[0], marginL + indent + labelW, y)
-      y += 5
+      y += LINE
       for (let i = 1; i < lines.length; i++) {
         if (y > pageH - 15) { doc.addPage(); y = 18 }
         doc.text(lines[i], marginL + indent + labelW, y)
-        y += 5
+        y += LINE
       }
       y += 1
     }
@@ -322,13 +325,13 @@ export function renderProfileToDoc(
   function addBodyText(text: string): void {
     if (!text) return
     if (y > pageH - 20) { doc.addPage(); y = 18 }
-    doc.setFontSize(9)
+    doc.setFontSize(GRID_PDF_MIN_PT)
     doc.setFont('helvetica', 'normal')
     const lines = doc.splitTextToSize(stripHtml(text), contentW)
     for (const line of lines) {
       if (y > pageH - 15) { doc.addPage(); y = 18 }
       doc.text(line, marginL, y)
-      y += 5
+      y += LINE
     }
     y += 2
   }
@@ -340,17 +343,17 @@ export function renderProfileToDoc(
   function addChecklistItem(text: string, indent: number): void {
     if (y > pageH - 15) { doc.addPage(); y = 18 }
     const x = marginL + indent
-    doc.setFontSize(9)
+    doc.setFontSize(GRID_PDF_MIN_PT)
     doc.setFont('helvetica', 'normal')
     doc.setDrawColor(0, 0, 0)
     doc.setLineWidth(0.3)
-    doc.rect(x, y - 2.6, 2.6, 2.6)
-    const lines = doc.splitTextToSize(text, contentW - indent - 5) as string[]
+    doc.rect(x, y - 3, 3, 3)
+    const lines = doc.splitTextToSize(text, contentW - indent - 5.5) as string[]
     lines.forEach((line, i) => {
-      if (i > 0) { y += 5; if (y > pageH - 15) { doc.addPage(); y = 18 } }
-      doc.text(line, x + 5, y)
+      if (i > 0) { y += LINE; if (y > pageH - 15) { doc.addPage(); y = 18 } }
+      doc.text(line, x + 5.5, y)
     })
-    y += 5
+    y += LINE
   }
 
   // ── Grid Data ──
@@ -419,10 +422,10 @@ export function renderProfileToDoc(
         if (!groupItems || groupItems.length === 0) continue
         if (y > pageH - 20) { doc.addPage(); y = 18 }
         // Group header
-        doc.setFontSize(9)
+        doc.setFontSize(GRID_PDF_MIN_PT)
         doc.setFont('helvetica', 'bold')
         doc.text(group.name, marginL, y)
-        y += 5
+        y += LINE
         doc.setFont('helvetica', 'normal')
         // Group items (indented)
         for (const item of groupItems) {
@@ -452,10 +455,10 @@ export function renderProfileToDoc(
         const dt = parseDbTimestamp(entry.created_at)
         const dateStr = shortDate(dt) +
           ' ' + dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
-        doc.setFontSize(9)
+        doc.setFontSize(GRID_PDF_MIN_PT)
         doc.setFont('helvetica', 'bold')
         doc.text(`${dateStr}  [${activityLabel(entry.log_type).toUpperCase()}]`, marginL, y)
-        y += 5
+        y += LINE
         addBodyText(entry.content)
         y += 1
       }
@@ -482,19 +485,18 @@ export function renderProfileToDoc(
       addSection(`Linked ${term(v, 'contact', { many: true, cap: true })} (${linkedProviders.length})`)
       for (const prov of linkedProviders) {
         if (y > pageH - 20) { doc.addPage(); y = 18 }
-        doc.setFontSize(10)
+        doc.setFontSize(GRID_PDF_MIN_PT)
         doc.setFont('helvetica', 'bold')
         doc.text(prov.name, marginL, y)
-        y += 5
+        y += LINE
         const details: string[] = []
         if (prov.org_name) details.push(prov.org_name)
         if (prov.title) details.push(prov.title)
         if (prov.category_name) details.push(prov.category_name)
         if (details.length > 0) {
-          doc.setFontSize(9)
           doc.setFont('helvetica', 'italic')
           doc.text(details.join('  |  '), marginL + 4, y)
-          y += 4
+          y += LINE
         }
         const contactParts: string[] = []
         if (prov.phone_main) contactParts.push(prov.phone_main)
@@ -503,9 +505,9 @@ export function renderProfileToDoc(
           contactParts.push('Status: ' + prov.availability_status.charAt(0).toUpperCase() + prov.availability_status.slice(1))
         }
         if (contactParts.length > 0) {
-          doc.setFontSize(9)
+          doc.setFont('helvetica', 'normal')
           doc.text(contactParts.join('  \u2022  '), marginL + 4, y)
-          y += 5
+          y += LINE
         }
         y += 1
       }
@@ -776,7 +778,7 @@ export async function exportDirectoryPdf(filterParams: Record<string, unknown>, 
   doc.setFontSize(18)
   doc.setFont('helvetica', 'bold')
   doc.text(`${word('contact', { cap: true })} directory`, marginL, 15)
-  doc.setFontSize(9)
+  doc.setFontSize(GRID_PDF_MIN_PT)
   doc.setFont('helvetica', 'normal')
   doc.text(
     `Printed ${new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}  \u00b7  ${providers.length} ${word('contact', { count: providers.length })}`,
@@ -839,7 +841,7 @@ export async function exportDirectoryPdf(filterParams: Record<string, unknown>, 
         p.email || '',
         availabilityLabel(p.availability_status),
       ]),
-      styles: { fontSize: 8, cellPadding: 2 },
+      styles: { fontSize: GRID_PDF_MIN_PT, cellPadding: 1.8, textColor: 0, overflow: 'linebreak' },
       headStyles: { fillColor: [r, g, b], textColor: 255 },
       columnStyles: {
         0: { cellWidth: 40 },

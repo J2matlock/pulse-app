@@ -25,6 +25,26 @@ vi.mock('electron', () => ({
 
 import { exportSupervisorReport } from '../src/main/export-supervisor'
 import { exportNotesCsv } from '../src/main/export-csv'
+import { jsPDF } from '../src/main/export-shared'
+
+/** Every string drawn while `run` ran, with the font size it was drawn at */
+async function sizedText(run: () => Promise<unknown>): Promise<Array<{ text: string; size: number }>> {
+  type Doc = Record<string, (...a: unknown[]) => unknown>
+  type Hook = [string, (this: Doc) => void]
+  const out: Array<{ text: string; size: number }> = []
+  const events = (jsPDF.API as unknown as { events: Hook[] }).events
+  const hook: Hook = ['initialized', function (this: Doc) {
+    const text = this.text!
+    this.text = (...args: unknown[]) => {
+      const t = args[0]
+      out.push({ text: Array.isArray(t) ? t.join(' ') : String(t), size: Number(this.getFontSize!()) })
+      return text.apply(this, args)
+    }
+  }]
+  events.push(hook)
+  try { await run() } finally { events.splice(events.indexOf(hook), 1) }
+  return out
+}
 
 beforeAll(async () => {
   realBuildGridQuery = (await vi.importActual<Db>('../src/main/database')).buildGridQuery
@@ -244,6 +264,23 @@ describe('summary report confidentiality line (AUDIT-153)', () => {
       expect(out).not.toContain('PROTECTED HEALTH')
       expect(out).toContain('CONTAINS PROPERTY INFORMATION')
     }
+  })
+})
+
+describe('summary report PDF text size', () => {
+  it('prints everything but the page footer at 11 pt or larger, a wide roster included (persona study R7)', async () => {
+    const wide = seedGrid(testDb.db, { rowCount: 3, columnCount: 14 })
+    const db = testDb.db
+    db.prepare("INSERT INTO case_log (row_id, content, log_type) VALUES (?, 'Met at the office', 'note')").run(wide.rowIds[0])
+    db.prepare("INSERT INTO case_log (row_id, content, log_type) VALUES (?, 'Status changed to Open', 'system')").run(wide.rowIds[0])
+    db.prepare("INSERT INTO caseload_tasks (grid_id, title, is_completed, completed_at, position) VALUES (?, 'Filed the form', 1, ?, 0)").run(wide.gridId, new Date().toISOString())
+    const drawn = await sizedText(() => exportSupervisorReport({
+      gridId: wide.gridId, columnIds: [], dateRange: { start: localDateFromToday(-30), end: today },
+      includeActivityLog: true, includeSystemActivity: true, includeTaskSummary: true, format: 'pdf', destPath: join(testDb.tmpDir, 'size.pdf'),
+    }))
+    const body = drawn.filter(d => !/^Generated |^Page \d+ of \d+$/.test(d.text))
+    for (const want of ['Met at the office', 'Status changed to Open', 'Filed the form', 'Column 14']) expect(body.some(d => d.text.includes(want))).toBe(true)
+    expect(body.filter(d => d.size < 11)).toEqual([])
   })
 })
 

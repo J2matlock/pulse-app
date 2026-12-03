@@ -36,7 +36,7 @@ import { loadDeadlines } from './deadlines'
 import { PRODUCT_NAME } from '../shared/constants'
 import { featureOn, vocabFor } from './vocab'
 import { deadlineTitles } from './export-planner'
-import { gridColumnWidths } from './export-pdf'
+import { gridColumnWidths, GRID_PDF_MIN_PT } from './export-pdf'
 import { formatMinutes } from '../shared/timeMileage'
 import { HUMAN_SERVICES_VOCAB, term } from '../shared/vocab'
 import { ARCHIVED_ROW, LIVE_ROW, NOT_TRASHED_ROW, archivedRow, liveRow, notTrashedRow } from '../shared/liveRecords'
@@ -354,7 +354,7 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
   doc.setFontSize(18)
   doc.setFont('helvetica', 'bold')
   doc.text('Summary report', marginL, 16)
-  doc.setFontSize(10)
+  doc.setFontSize(GRID_PDF_MIN_PT)
   doc.setFont('helvetica', 'normal')
   doc.text(grid.name, marginL, 25)
   let hY = 32
@@ -363,11 +363,11 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
     hY += 7
   }
   if (workerSubline) {
-    doc.setFontSize(9)
+    doc.setFontSize(GRID_PDF_MIN_PT)
     doc.text(workerSubline, marginL, hY)
     hY += 7
   }
-  doc.setFontSize(10)
+  doc.setFontSize(GRID_PDF_MIN_PT)
   doc.text(`Period: ${dateRangeLabel}`, marginL, hY)
   doc.setTextColor(0)
   y = headerH + 2
@@ -375,9 +375,9 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
   // Confidentiality banner
   doc.setFillColor(254, 243, 199)
   doc.rect(0, y, pageW, 8, 'F')
-  doc.setFontSize(7)
+  doc.setFontSize(GRID_PDF_MIN_PT)
   doc.setFont('helvetica', 'bold')
-  doc.setTextColor(146, 64, 14)
+  doc.setTextColor(0)
   doc.text(confidentialBanner, pageW / 2, y + 5.5, { align: 'center' })
   doc.setTextColor(0)
   doc.setFont('helvetica', 'normal')
@@ -387,13 +387,13 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
   doc.setFillColor(248, 250, 252)
   doc.setDrawColor(226, 232, 240)
   const boxInnerW = marginR - marginL - 10 // 5mm padding each side
-  doc.setFontSize(9)
+  doc.setFontSize(GRID_PDF_MIN_PT)
   const summaryLines = doc.splitTextToSize(executiveSummary, boxInnerW) as string[]
-  const summaryBoxH = summaryLines.length * 4.2 + 8
+  const summaryBoxH = summaryLines.length * 5 + 8
   doc.roundedRect(marginL, y, marginR - marginL, summaryBoxH, 2, 2, 'FD')
   doc.setFont('helvetica', 'italic')
-  doc.setTextColor(71, 85, 105)
-  doc.text(summaryLines, marginL + 5, y + 5.5)
+  doc.setTextColor(0)
+  doc.text(summaryLines, marginL + 5, y + 5.5, { lineHeightFactor: 1.3 })
   doc.setTextColor(0)
   doc.setFont('helvetica', 'normal')
   y += summaryBoxH + 6
@@ -417,9 +417,9 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
 
   // A capped list says so above its table (F-019)
   function cutNotice(text: string): void {
-    doc.setFontSize(9)
+    doc.setFontSize(GRID_PDF_MIN_PT)
     doc.setFont('helvetica', 'italic')
-    doc.setTextColor(120)
+    doc.setTextColor(0)
     doc.text(text, marginL, y)
     doc.setTextColor(0)
     doc.setFont('helvetica', 'normal')
@@ -438,31 +438,30 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
   if (approachingCount > 0) stats.push(['Approaching (next 7 days)', `${recordsWord(approachingCount)} (${asOf})`])
 
   for (const [label, val] of stats) {
-    doc.setFontSize(10)
+    doc.setFontSize(GRID_PDF_MIN_PT)
     doc.setFont('helvetica', 'bold')
     // A long label (long record words, "(Still in the Trash)") wraps rather than running into its value
-    const labelLines = doc.splitTextToSize(label, 76) as string[]
+    const labelLines = doc.splitTextToSize(label, 96) as string[]
     doc.text(labelLines, marginL, y)
     doc.setFont('helvetica', 'normal')
-    doc.text(val, marginL + 80, y)
-    y += 7 + (labelLines.length - 1) * 4.5
+    doc.text(val, marginL + 100, y)
+    y += 7 + (labelLines.length - 1) * lineHeight(doc)
   }
 
   // Acuity breakdown — vertically stacked per level
   if (acuityEnabled && acuityBreakdown.some(a => a.cnt > 0)) {
     y += 2
-    doc.setFontSize(10)
+    doc.setFontSize(GRID_PDF_MIN_PT)
     doc.setFont('helvetica', 'bold')
     doc.text(`${PriMany} breakdown`, marginL, y)
     y += 6
-    doc.setFontSize(9)
     for (const a of acuityBreakdown) {
       if (a.cnt === 0) continue
       doc.setFont('helvetica', 'bold')
       doc.text(a.name, marginL + 4, y)
       doc.setFont('helvetica', 'normal')
       doc.text(`${a.cnt} ${term(v, 'record', { count: a.cnt })}  (${a.cnt * a.points} pts)`, marginL + 40, y)
-      y += 5.5
+      y += 6
     }
     doc.setFont('helvetica', 'bold')
     doc.text('Total', marginL + 4, y)
@@ -476,7 +475,7 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
     y += 4
     sectionTitle(timeTitle)
     if (timeRows.length === 0) {
-      doc.setFontSize(9)
+      doc.setFontSize(GRID_PDF_MIN_PT)
       doc.setFont('helvetica', 'italic')
       doc.text(`No time logged on ${acts} in this period.`, marginL, y)
       doc.setFont('helvetica', 'normal')
@@ -487,7 +486,7 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
         body: timeRows.map(t => [t.name, String(t.notes), t.minutes.toLocaleString('en-US'), formatMinutes(t.minutes)]),
         foot: [['Total', String(timeRows.reduce((n, t) => n + t.notes, 0)), timeTotal.toLocaleString('en-US'), formatMinutes(timeTotal)]],
         startY: y,
-        styles: { fontSize: 9, cellPadding: 1.8 },
+        styles: { fontSize: GRID_PDF_MIN_PT, cellPadding: 1.8, textColor: 0 },
         headStyles: { fillColor: [71, 85, 105], textColor: 255 },
         footStyles: { fillColor: [226, 232, 240], textColor: 0, fontStyle: 'bold' },
         columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } },
@@ -505,7 +504,7 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
   if (archivedClientNames.length > 0) {
     y += 4
     sectionTitle(`${RecsCap} Archived`)
-    doc.setFontSize(9)
+    doc.setFontSize(GRID_PDF_MIN_PT)
     for (const a of archivedClientNames) {
       // Long names and reasons wrap in their own column instead of running over the date or off the page (Q-077)
       const nameLines = wrap(a.client_name, 64)
@@ -514,13 +513,11 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
       if (y + extra > pageH - footerBarH - 10) { doc.addPage(); y = 18 }
       doc.setFont('helvetica', 'normal')
       doc.text(nameLines, marginL + 4, y)
-      doc.setTextColor(100)
       doc.text(pdfDay(ymdToDate(a.archived_date)), marginL + 70, y)
       if (reasonLines.length > 0) {
         doc.text(reasonLines, marginL + 100, y)
       }
-      doc.setTextColor(0)
-      y += 5.5 + extra
+      y += 6 + extra
     }
   }
 
@@ -528,17 +525,15 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
   if (deletedClientNames.length > 0) {
     y += 4
     sectionTitle(`${RecsCap} Removed From ${ListCap} (Still in the Trash)`)
-    doc.setFontSize(9)
+    doc.setFontSize(GRID_PDF_MIN_PT)
     for (const d of deletedClientNames) {
       const nameLines = wrap(d.client_name, 84)
       const extra = (nameLines.length - 1) * lineHeight(doc)
       if (y + extra > pageH - footerBarH - 10) { doc.addPage(); y = 18 }
       doc.setFont('helvetica', 'normal')
       doc.text(nameLines, marginL + 4, y)
-      doc.setTextColor(100)
       doc.text(pdfDay(ymdToDate(d.deleted_date)), marginL + 90, y)
-      doc.setTextColor(0)
-      y += 5.5 + extra
+      y += 6 + extra
     }
   }
 
@@ -546,17 +541,15 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
   if (newClientNames.length > 0) {
     y += 4
     sectionTitle(`New ${RecsCap} Added`)
-    doc.setFontSize(9)
+    doc.setFontSize(GRID_PDF_MIN_PT)
     for (const n of newClientNames) {
       const nameLines = wrap(n.client_name, 84)
       const extra = (nameLines.length - 1) * lineHeight(doc)
       if (y + extra > pageH - footerBarH - 10) { doc.addPage(); y = 18 }
       doc.setFont('helvetica', 'normal')
       doc.text(nameLines, marginL + 4, y)
-      doc.setTextColor(100)
       doc.text(pdfDay(ymdToDate(n.added_date)), marginL + 90, y)
-      doc.setTextColor(0)
-      y += 5.5 + extra
+      y += 6 + extra
     }
   }
 
@@ -566,7 +559,8 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
   const colCount = selectedColumns.length
   // Use landscape when >5 columns so columns aren't squished
   const rosterLandscape = colCount > 5
-  const rosterFontSize = colCount > 16 ? 6 : colCount > 10 ? 7 : 8
+  // 11 pt like a list's PDF (persona study R7): a wide roster wraps onto more lines instead of shrinking
+  const rosterFontSize = GRID_PDF_MIN_PT
 
   // Start a fresh landscape page for the roster if needed
   if (rosterLandscape) {
@@ -594,7 +588,7 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
     head: [selectedColumns.map(c => c.name)],
     body: rosterBody,
     startY: y,
-    styles: { fontSize: rosterFontSize, cellPadding: rosterFontSize <= 6 ? 1.5 : 2, overflow: 'linebreak' },
+    styles: { fontSize: rosterFontSize, cellPadding: 1.8, overflow: 'linebreak', textColor: 0 },
     headStyles: { fillColor: [71, 85, 105], textColor: 255, fontStyle: 'bold' },
     alternateRowStyles: { fillColor: [248, 250, 252] },
     columnStyles: rosterColStyles,
@@ -615,9 +609,9 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
     if (y > pageH - footerBarH - 40) { doc.addPage(); y = 18 }
     sectionTitle('Task Summary \u2014 Completed This Period')
     if (completedTasks.length === 0) {
-      doc.setFontSize(9)
+      doc.setFontSize(GRID_PDF_MIN_PT)
       doc.setFont('helvetica', 'italic')
-      doc.setTextColor(120)
+      doc.setTextColor(0)
       doc.text('No tasks completed in this period.', marginL, y)
       doc.setTextColor(0)
       y += 8
@@ -632,11 +626,11 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
           t.due_date ? pdfDay(ymdToDate(t.due_date.slice(0, 10))) : '\u2014',
         ]),
         startY: y,
-        styles: { fontSize: 8, cellPadding: 2 },
+        styles: { fontSize: GRID_PDF_MIN_PT, cellPadding: 1.8, textColor: 0 },
         headStyles: { fillColor: [71, 85, 105], textColor: 255 },
         alternateRowStyles: { fillColor: [248, 250, 252] },
         // Wide enough for a date with its year on one line
-        columnStyles: { 0: { cellWidth: 24 }, 1: { cellWidth: 'auto' }, 4: { cellWidth: 24 } },
+        columnStyles: { 0: { cellWidth: 30 }, 1: { cellWidth: 'auto' }, 4: { cellWidth: 30 } },
         margin: { left: marginL, right: 16, bottom: footerBarH + 4 }
       })
       y = lastTableY(doc) + 8
@@ -650,9 +644,9 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
     if (y > pageH - footerBarH - 40) { doc.addPage(); y = 18 }
     sectionTitle(`${term(v, 'activityLog', { cap: true })} \u2014 ${ActsCap} This Period`)
     if (logRows.length === 0) {
-      doc.setFontSize(9)
+      doc.setFontSize(GRID_PDF_MIN_PT)
       doc.setFont('helvetica', 'italic')
-      doc.setTextColor(120)
+      doc.setTextColor(0)
       doc.text(`No ${acts} in this period.`, marginL, y)
       doc.setTextColor(0)
       y += 8
@@ -668,9 +662,9 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
           shorten(stripHtml(e.content), 120),
         ]),
         startY: y,
-        styles: { fontSize: 7, cellPadding: 1.5 },
+        styles: { fontSize: GRID_PDF_MIN_PT, cellPadding: 1.5, textColor: 0 },
         headStyles: { fillColor: [71, 85, 105], textColor: 255 },
-        columnStyles: { 0: { cellWidth: 20 }, 3: { cellWidth: 'auto' } },
+        columnStyles: { 0: { cellWidth: 30 }, 3: { cellWidth: 'auto' } },
         margin: { left: marginL, right: 16, bottom: footerBarH + 4 }
       })
       y = lastTableY(doc) + 8
@@ -684,9 +678,9 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
     if (y > pageH - footerBarH - 40) { doc.addPage(); y = 18 }
     sectionTitle('System Activity \u2014 Auto-Logged Events This Period')
     if (sysRows.length === 0) {
-      doc.setFontSize(9)
+      doc.setFontSize(GRID_PDF_MIN_PT)
       doc.setFont('helvetica', 'italic')
-      doc.setTextColor(120)
+      doc.setTextColor(0)
       doc.text('No system activity in this period.', marginL, y)
       doc.setTextColor(0)
       y += 8
@@ -701,10 +695,10 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
           e.content,
         ]),
         startY: y,
-        styles: { fontSize: 7, cellPadding: 1.5 },
-        headStyles: { fillColor: [100, 116, 139], textColor: 255 },
+        styles: { fontSize: GRID_PDF_MIN_PT, cellPadding: 1.5, textColor: 0 },
+        headStyles: { fillColor: [71, 85, 105], textColor: 255 },
         alternateRowStyles: { fillColor: [248, 250, 252] },
-        columnStyles: { 0: { cellWidth: 20 }, 2: { cellWidth: 'auto' } },
+        columnStyles: { 0: { cellWidth: 30 }, 2: { cellWidth: 'auto' } },
         margin: { left: marginL, right: 16, bottom: footerBarH + 4 }
       })
       y = lastTableY(doc) + 8

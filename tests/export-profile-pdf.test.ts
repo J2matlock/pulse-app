@@ -23,6 +23,26 @@ vi.mock('electron', () => ({
 
 import { exportPdfProfile, deadlineSummary } from '../src/main/export-pdf'
 import { exportHandoffPacket } from '../src/main/export-handoff'
+import { jsPDF } from '../src/main/export-shared'
+
+/** Every string drawn while `run` ran, with the font size it was drawn at */
+async function sizedText(run: () => Promise<unknown>): Promise<Array<{ text: string; size: number }>> {
+  type Doc = Record<string, (...a: unknown[]) => unknown>
+  type Hook = [string, (this: Doc) => void]
+  const out: Array<{ text: string; size: number }> = []
+  const events = (jsPDF.API as unknown as { events: Hook[] }).events
+  const hook: Hook = ['initialized', function (this: Doc) {
+    const text = this.text!
+    this.text = (...args: unknown[]) => {
+      const t = args[0]
+      out.push({ text: Array.isArray(t) ? t.join(' ') : String(t), size: Number(this.getFontSize!()) })
+      return text.apply(this, args)
+    }
+  }]
+  events.push(hook)
+  try { await run() } finally { events.splice(events.indexOf(hook), 1) }
+  return out
+}
 
 const ALL = { deadlines: true, checklist: true, caseLog: true, scratchPad: true, contactInfo: true, gridData: true }
 
@@ -146,6 +166,15 @@ describe('profile PDF', () => {
     expect(pdf).toContain('Birth date')
     expect(pdf.indexOf('Medicaid ID')).toBeLessThan(pdf.indexOf('(10 yrs)'))
     expect(pdf.indexOf('(10 yrs)')).toBeLessThan(pdf.indexOf('Next visit'))
+  })
+
+  it('prints its body at 11 pt or larger; only the page footer is smaller (persona study R7)', async () => {
+    const { gridId, rowId } = seedRecord()
+    testDb.db.prepare("INSERT INTO checklist_items (row_id, title, position) VALUES (?, 'Call landlord', 0)").run(rowId)
+    const drawn = await sizedText(() => exportPdfProfile({ rowId, gridId, destPath: join(testDb.tmpDir, 'size.pdf'), includeSections: ALL }))
+    const body = drawn.filter(d => !/^Printed |^Page \d+ of \d+$/.test(d.text))
+    expect(body.some(d => d.text.includes('Home visit went well'))).toBe(true)
+    expect(body.filter(d => d.size < 11)).toEqual([])
   })
 
   it('prints open checklist items with a drawn box, not a garbled line (AUDIT-035)', async () => {
