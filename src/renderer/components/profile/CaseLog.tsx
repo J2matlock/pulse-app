@@ -353,18 +353,36 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
     })
   }, [externalSnippets])
 
+  // Which box the "/" menu is for: the note box, or one of a note format's headed fields
+  const snippetTargetRef = useRef<'content' | number>('content')
+
   function handleContentInput(e: React.ChangeEvent<HTMLTextAreaElement>) {
     const value = e.target.value
     setNewContent(value)
+    detectSnippet('content', e.target, value)
+  }
 
-    // Snippet detection
-    const cursor = e.target.selectionStart
+  function handleFieldInput(i: number, e: React.ChangeEvent<HTMLTextAreaElement>) {
+    const v = e.target.value
+    setFieldAt(i, v)
+    detectSnippet(i, e.target, v)
+  }
+
+  // Every heading before this one gets '' too: typing under a later heading first left gaps,
+  // and the draft check read them as undefined and threw
+  function setFieldAt(i: number, v: string) {
+    setFieldValues(prev => Array.from({ length: Math.max(prev.length, i + 1) }, (_, k) => k === i ? v : (prev[k] ?? '')))
+  }
+
+  function detectSnippet(target: 'content' | number, el: HTMLTextAreaElement, value: string) {
+    snippetTargetRef.current = target
+    const cursor = el.selectionStart
     const before = value.slice(0, cursor)
     const match = detectTrigger(before)
     const menu = match ? menuFor(snippetsOn ? snippets : NO_SNIPPETS, match.query, snippetMenuRef.current) : null
     // With snippets switched off, "/" is just a slash
     setSnippetMenu(snippetsOn ? menu : null)
-    if (menu) setSnippetCaret(caretRectInTextarea(e.target, cursor))
+    if (menu) setSnippetCaret(caretRectInTextarea(el, cursor))
   }
 
   function handleTextareaKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -374,17 +392,20 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
   }
 
   function applySnippet(snippet: Snippet) {
-    const el = contentRef.current
+    const target = snippetTargetRef.current
+    const el = target === 'content' ? contentRef.current : document.getElementById(`note-field-${rowId}-${target}`) as HTMLTextAreaElement | null
     if (!el) return
+    const text = target === 'content' ? newContent : (fieldValues[target] ?? '')
     const cursor = el.selectionStart
-    const before = newContent.slice(0, cursor)
-    const after = newContent.slice(cursor)
+    const before = text.slice(0, cursor)
+    const after = text.slice(cursor)
     const match = detectTrigger(before)
     if (!match) return
 
     const expanded = expandVariables(snippet.expansion, clientName, snippetFormats)
     const newVal = before.slice(0, -match.trigger.length) + expanded + after
-    setNewContent(newVal)
+    if (target === 'content') setNewContent(newVal)
+    else setFieldAt(target, newVal)
     setSnippetMenu(null)
     // restore cursor after expanded text
     const newCursor = before.length - match.trigger.length + expanded.length
@@ -690,12 +711,19 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
                 <label htmlFor={`note-field-${rowId}-${i}`} className="block text-base font-medium text-slate-700 dark:text-slate-200">{label}</label>
                 <textarea id={`note-field-${rowId}-${i}`} rows={2}
                   value={fieldValues[i] ?? ''}
-                  onChange={e => { const v = e.target.value; setFieldValues(prev => { const next = [...prev]; next[i] = v; return next }) }}
+                  onChange={e => handleFieldInput(i, e)}
+                  onKeyDown={handleTextareaKeyDown}
+                  aria-controls={snippetMenu && snippetMenu.items.length > 0 && snippetTargetRef.current === i ? snippetMenuId : undefined}
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-3 py-2 resize-y focus:outline-hidden focus:ring-3 focus:ring-blue-500"
                   style={{ fontSize: 15 }} />
               </div>
             ))}
-            <p className="text-base text-slate-500 dark:text-slate-400">Saved as one {t('activity')} with these headings; empty ones are left out. {modHelp('Ctrl+Enter')} saves.</p>
+            <p className="text-base text-slate-500 dark:text-slate-400">Saved as one {t('activity')} with these headings; empty ones are left out. {modHelp('Ctrl+Enter')} saves{snippetsOn ? ' · Type / to insert a snippet' : ''}.</p>
+            <span role="status" className="sr-only">{snippetStatusText(snippetMenu)}</span>
+            {snippetMenu && (
+              <SnippetMenu id={snippetMenuId} menu={snippetMenu} selected={selectedIndex} caret={snippetCaret}
+                onPick={applySnippet} onClose={() => setSnippetMenu(null)} />
+            )}
           </div>
         )}
 

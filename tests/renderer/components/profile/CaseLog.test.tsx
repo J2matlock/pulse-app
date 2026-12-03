@@ -27,12 +27,17 @@ vi.mock('../../../../src/renderer/stores/undoStore', () => ({
   }),
 }))
 
-// Mock snippetExpander
-vi.mock('../../../../src/renderer/utils/snippetExpander', () => ({
-  detectTrigger: () => null,
-  matchSnippets: () => [],
-  expandVariables: (s: string) => s,
-}))
+// Mock snippetExpander (the real one when a test turns it on)
+const snippetMode = vi.hoisted(() => ({ real: false }))
+vi.mock('../../../../src/renderer/utils/snippetExpander', async () => {
+  const actual = await vi.importActual<typeof import('../../../../src/renderer/utils/snippetExpander')>('../../../../src/renderer/utils/snippetExpander')
+  return {
+    ...actual,
+    detectTrigger: (s: string) => snippetMode.real ? actual.detectTrigger(s) : null,
+    matchSnippets: (...a: Parameters<typeof actual.matchSnippets>) => snippetMode.real ? actual.matchSnippets(...a) : [],
+    expandVariables: (s: string, ...rest: unknown[]) => snippetMode.real ? actual.expandVariables(s, ...(rest as [string | undefined])) : s,
+  }
+})
 
 import { CaseLog } from '../../../../src/renderer/components/profile/CaseLog'
 import type { CaseLogEntry } from '../../../../src/shared/types'
@@ -98,6 +103,28 @@ describe('CaseLog', () => {
     expect(mockInvoke).not.toHaveBeenCalledWith('settings:update', 'note_format_last', expect.anything())
     await renderSettled(<CaseLog rowId={11} />)
     expect(screen.getAllByPlaceholderText(/Add a note entry/).length).toBeGreaterThan(0)
+  })
+
+  it('snippets expand in the headed fields of a note format too', async () => {
+    snippetMode.real = true
+    try {
+      mockInvoke.mockImplementation((channel: string, arg?: unknown) => {
+        if (channel === 'case-log:get') return Promise.resolve({ ok: true, data: [] })
+        if (channel === 'snippet:get-all') return Promise.resolve({ ok: true, data: [{ id: 1, trigger_text: 'fu', expansion: 'Follow up next week', category: null }] })
+        if (channel === 'settings:get' && arg === 'note_formats') return Promise.resolve({ ok: true, data: JSON.stringify([{ id: 'visit', name: 'Visit', fields: ['Seen', 'Plan'] }]) })
+        return Promise.resolve({ ok: true, data: null })
+      })
+      await renderSettled(<CaseLog rowId={10} clientName="Ana" />)
+      fireEvent.click(screen.getByRole('button', { name: /More options/ }))
+      await screen.findByRole('option', { name: 'Visit — Seen, Plan' })
+      fireEvent.change(screen.getByLabelText('Format'), { target: { value: 'visit' } })
+      const plan = screen.getByLabelText('Plan') as HTMLTextAreaElement
+      plan.focus()
+      fireEvent.change(plan, { target: { value: 'Next: /fu', selectionStart: 9, selectionEnd: 9 } })
+      fireEvent.keyDown(plan, { key: 'Tab' })
+      await waitFor(() => expect((screen.getByLabelText('Plan') as HTMLTextAreaElement).value).toBe('Next: Follow up next week'))
+      expect((screen.getByLabelText('Seen') as HTMLTextAreaElement).value).toBe('')
+    } finally { snippetMode.real = false }
   })
 
   it('keeps the save hint as static text under the box, not in the placeholder (C-12)', async () => {
