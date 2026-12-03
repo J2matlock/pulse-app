@@ -40,13 +40,18 @@ const optionsOf = (c: Column): string[] => {
 }
 const requiredByColumn = (c: Column) => isRequiredColumn(c)
 
+/** A record typed into a link field as new: made when the form is saved, under a stand-in id below 0 */
+interface NewLinkedRecord { gridId: number; name: string }
+
 /** Picking linked records on a form; nothing is saved until the form is */
-function LinkField({ id, column, value, onChange, onPendingTextChange }: {
+function LinkField({ id, column, value, onChange, onPendingTextChange, onNew }: {
   id: string
   column: Column
   value: LinkChip[]
   onChange: (v: LinkChip[]) => void
   onPendingTextChange?: (text: string) => void
+  /** Keeps a new record to make on save; answers its chip */
+  onNew: (record: NewLinkedRecord) => LinkChip
 }): React.ReactElement {
   const cfg = (() => { try { return JSON.parse(column.config || '{}') as { link_type_id?: number; direction?: 'forward' | 'backward' } } catch { return {} } })()
   const type = useLinkStore(s => s.types.find(t => t.id === cfg.link_type_id))
@@ -57,7 +62,6 @@ function LinkField({ id, column, value, onChange, onPendingTextChange }: {
   const [q, setQ] = useState('')
   const [focused, setFocused] = useState(false)
   const [results, setResults] = useState<LinkedRecord[]>([])
-  const [creating, setCreating] = useState(false)
   const boxRef = useRef<HTMLDivElement>(null)
   const single = type ? (cfg.direction === 'backward' ? type.cardinality === 'one_to_one' : type.cardinality !== 'many_to_many') : true
 
@@ -77,30 +81,14 @@ function LinkField({ id, column, value, onChange, onPendingTextChange }: {
   const filtered = results.filter(r => !value.some(v => v.rowId === r.row_id))
   const canCreate = Boolean(type && trimmed.length > 0 && !results.some(r => r.display_name.trim().toLowerCase() === trimmed.toLowerCase()))
 
-  async function createRecord() {
-    if (creating || !type || targetGridId === null || !trimmed) return
-    setCreating(true)
-    try {
-      const rowRes = await safeInvoke(IPC.ROW_CREATE, targetGridId)
-      if (!rowRes.ok) { toast.error(friendlyError(rowRes.error)); return }
-      const newRowId = Number(rowRes.data)
-      const gridRes = await safeInvoke(IPC.GRID_GET, targetGridId, false)
-      if (!gridRes.ok) { toast.error(friendlyError(gridRes.error)); return }
-      if (!gridRes.data) return
-      const allCols = [...gridRes.data.columns, ...(gridRes.data.hiddenColumns ?? [])]
-      const nameCol = allCols.find(c => c.is_name_column === 1) ?? allCols.find(c => c.column_type === 'text') ?? allCols[0]
-      if (nameCol) {
-        const cellRes = await safeInvoke(IPC.CELL_UPDATE, newRowId, nameCol.id, trimmed)
-        if (!cellRes.ok) { toast.error(friendlyError(cellRes.error)); return }
-      }
-      const chip: LinkChip = { rowId: newRowId, name: trimmed }
-      onChange(single ? [chip] : [...value, chip])
-      setQ('')
-      onPendingTextChange?.('')
-      if (single) setFocused(false)
-    } finally {
-      setCreating(false)
-    }
+  // Made when the form is saved (and taken away by its Undo), so Cancel leaves no stray record behind
+  function createRecord() {
+    if (!type || targetGridId === null || !trimmed) return
+    const chip = onNew({ gridId: targetGridId, name: trimmed })
+    onChange(single ? [chip] : [...value, chip])
+    setQ('')
+    onPendingTextChange?.('')
+    if (single) setFocused(false)
   }
 
   const showDropdown = focused && (filtered.length > 0 || trimmed.length > 0)
@@ -148,8 +136,8 @@ function LinkField({ id, column, value, onChange, onPendingTextChange }: {
           )}
           {canCreate && (
             <li className="p-2">
-              <SecondaryButton size="compact" className="w-full justify-start" icon={<Plus className="w-4 h-4" />} busy={creating}
-                onClick={() => void createRecord()}>
+              <SecondaryButton size="compact" className="w-full justify-start" icon={<Plus className="w-4 h-4" />}
+                onClick={createRecord}>
                 New {t('record')}: “{trimmed}”
               </SecondaryButton>
             </li>
@@ -158,6 +146,23 @@ function LinkField({ id, column, value, onChange, onPendingTextChange }: {
       )}
     </div>
   )
+}
+
+/** Makes a record typed into a link field, named; its id, or what went wrong */
+async function makeNamedRecord({ gridId, name }: NewLinkedRecord): Promise<number | string> {
+  const rowRes = await safeInvoke(IPC.ROW_CREATE, gridId)
+  if (!rowRes.ok) return rowRes.error
+  const rowId = Number(rowRes.data)
+  const gridRes = await safeInvoke(IPC.GRID_GET, gridId, false)
+  const allCols = gridRes.ok && gridRes.data ? [...gridRes.data.columns, ...(gridRes.data.hiddenColumns ?? [])] : []
+  const nameCol = allCols.find(c => c.is_name_column === 1) ?? allCols.find(c => c.column_type === 'text') ?? allCols[0]
+  const cellRes = nameCol ? await safeInvoke(IPC.CELL_UPDATE, rowId, nameCol.id, name) : { ok: false as const, error: gridRes.ok ? '' : gridRes.error }
+  if (!cellRes.ok) {
+    // Nothing is in it yet, so it goes for good rather than to the Trash
+    await safeInvoke(IPC.ROW_DISCARD_IF_EMPTY, rowId)
+    return cellRes.error
+  }
+  return rowId
 }
 
 /**
@@ -315,7 +320,7 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
   // Questions that start from a linked record: filled in while still empty (or still what was filled in), never over what was typed
   const startable = form.fields.some(f => f.kind === 'column' && f.start)
   const startedRef = useRef<Record<number, string>>({})
-  const linkKey = JSON.stringify(Object.fromEntries(Object.entries(links).map(([k, v]) => [k, v.map(x => x.rowId)])))
+  const linkKey = JSON.stringify(Object.fromEntries(Object.entries(links).map(([k, v]) => [k, v.filter(x => x.rowId > 0).map(x => x.rowId)])))
   useEffect(() => {
     if (!startable) return
     let live = true
@@ -345,6 +350,12 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
     return () => { live = false }
   }, [startable, linkKey, form.id, form.fields, row, preset, colById])
   const [notes, setNotes] = useState<Record<number, string>>({})
+  const newRecords = useRef(new Map<number, NewLinkedRecord>())
+  const addNewRecord = (record: NewLinkedRecord): LinkChip => {
+    const rowId = -(newRecords.current.size + 1)
+    newRecords.current.set(rowId, record)
+    return { rowId, name: record.name }
+  }
   const [pendingLinkText, setPendingLinkText] = useState<Record<number, string>>({})
   const [errors, setErrors] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
@@ -410,31 +421,54 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
       setTimeout(() => { errorRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); errorRef.current?.focus() }, 0)
       return false
     }
-    const payload: Record<string, Value | null> = {}
-    for (const f of form.fields) {
-      if (f.kind !== 'column') continue
-      const c = colById.get(f.columnId)
-      // A fixed answer isn't asked: main saves it whatever is sent
-      if (!c || formShowsOnly(c.column_type) || f.fixed !== undefined) continue
-      if (c.column_type === 'link') payload[f.columnId] = (links[f.columnId] ?? []).map(x => x.rowId)
-      else if (row || (values[f.columnId] ?? '') !== '') payload[f.columnId] = values[f.columnId] ?? ''
-    }
     const noteAnswers = Object.fromEntries(Object.entries(notes).filter(([, v]) => v.trim()))
     // A form with no question for the link back to the starting record still links the new record to
     // it, in the same save, so an answer it passes on reaches that record too
     const back: FormBackLink | null = !row && preset?.back ? { typeId: preset.back.typeId, direction: preset.back.direction, rowId: preset.back.rowId } : null
+    const showError = (message: string) => {
+      setErrors([message])
+      setTimeout(() => { errorRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); errorRef.current?.focus() }, 0)
+    }
     setSaving(true)
+    // Records typed in as new are made now, and go to the Trash again if the form isn't saved
+    const made: number[] = []
+    const putBack = async () => { for (const id of made) await safeInvoke(IPC.ROW_DELETE, id) }
     try {
+      const realId = new Map<number, number>()
+      const wanted = new Set(Object.values(links).flat().map(x => x.rowId).filter(id => id < 0))
+      for (const tempId of wanted) {
+        const record = newRecords.current.get(tempId)
+        if (!record) continue
+        const madeId = await makeNamedRecord(record)
+        if (typeof madeId === 'string') { await putBack(); showError(friendlyError(madeId, `We couldn't add “${record.name}” — try again`)); return false }
+        made.push(madeId)
+        realId.set(tempId, madeId)
+      }
+      const payload: Record<string, Value | null> = {}
+      for (const f of form.fields) {
+        if (f.kind !== 'column') continue
+        const c = colById.get(f.columnId)
+        // A fixed answer isn't asked: main saves it whatever is sent
+        if (!c || formShowsOnly(c.column_type) || f.fixed !== undefined) continue
+        if (c.column_type === 'link') payload[f.columnId] = (links[f.columnId] ?? []).map(x => realId.get(x.rowId) ?? x.rowId)
+        else if (row || (values[f.columnId] ?? '') !== '') payload[f.columnId] = values[f.columnId] ?? ''
+      }
       const res = await safeInvoke<FormChange>(IPC.FORM_SUBMIT, form.id, row?.row_id ?? null, payload, noteAnswers, back)
-      if (!res.ok) { setErrors([friendlyError(res.error, "We couldn't save this form — try again")]); setTimeout(() => { errorRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); errorRef.current?.focus() }, 0); return false }
+      if (!res.ok) { await putBack(); showError(friendlyError(res.error, "We couldn't save this form — try again")); return false }
       let change = res.data
       const refresh = () => refreshAfterForm(form.grid_id, change)
       useUndoStore.getState().pushWithToast({
         id: crypto.randomUUID(), timestamp: Date.now(), category: 'logged', icon: 'clipboard',
         description: change.created ? `Added with "${form.name}"` : `Updated with "${form.name}"`,
-        // The link back, and any link it replaced, are part of the change: FORM_UNDO and FORM_REDO put them back
-        undo: async () => { await mustInvoke(IPC.FORM_UNDO, change); await refresh() },
+        // The link back, and any link it replaced, are part of the change: FORM_UNDO and FORM_REDO put them back.
+        // So are records typed in as new: they go to the Trash with it and come back with it
+        undo: async () => {
+          await mustInvoke(IPC.FORM_UNDO, change)
+          for (const id of made) await mustInvoke(IPC.ROW_DELETE, id)
+          await refresh()
+        },
         redo: async () => {
+          for (const id of made) await mustInvoke(IPC.ROW_RESTORE_DELETED, id)
           // A record this form made comes back from the Trash, with anything added to it since
           if (change.created) {
             const restored = await mustInvoke<FormChange | false>(IPC.FORM_REDO, change)
@@ -483,7 +517,7 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
       case 'email': return <input id={id} type="email" className="input w-full" value={v} onChange={e => set(e.target.value)} />
       case 'url': return <input id={id} type="url" className="input w-full" value={v} onChange={e => set(e.target.value)} />
       case 'tag': return <input id={id} type="text" className="input w-full" value={v} onChange={e => set(e.target.value)} placeholder="Separate tags with commas" />
-      case 'link': return <LinkField id={id} column={c} value={links[c.id] ?? []}
+      case 'link': return <LinkField id={id} column={c} value={links[c.id] ?? []} onNew={addNewRecord}
         onChange={nv => setLinks(s => ({ ...s, [c.id]: nv }))}
         onPendingTextChange={text => setPendingLinkText(s => ({ ...s, [c.id]: text }))} />
       default: return <input id={id} type="text" className="input w-full" value={v} onChange={e => set(e.target.value)} />

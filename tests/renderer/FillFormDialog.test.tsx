@@ -7,14 +7,16 @@ import { render, screen, fireEvent, act } from '@testing-library/react'
 vi.mock('lucide-react', async () => (await import('./lucideMock')).lucideMock)
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }))
 const change = { rowId: 50, created: true, previous: {}, previousLinks: {}, noteId: 8 }
-const invoke = vi.fn(async (channel: string, ..._args: unknown[]) => {
+const defaultInvoke = async (channel: string, ..._args: unknown[]) => {
   if (channel === 'forms:submit') return { ok: true, data: change }
   return { ok: true, data: null }
-})
+}
+const invoke = vi.fn(defaultInvoke)
 Object.defineProperty(window, 'api', { value: { invoke, on: () => () => {} }, writable: true, configurable: true })
 
 import { FillFormDialog } from '../../src/renderer/components/forms/FillFormDialog'
 import { useUndoStore } from '../../src/renderer/stores/undoStore'
+import { useLinkStore } from '../../src/renderer/stores/linkStore'
 import type { Column, GridRow } from '../../src/shared/types'
 import type { Form } from '../../src/shared/forms'
 import { setWords } from './vocabFixture'
@@ -38,7 +40,7 @@ const form: Form = {
   ],
 }
 
-beforeEach(() => { setWords(); invoke.mockClear(); useUndoStore.getState().clear() })
+beforeEach(() => { setWords(); invoke.mockClear(); invoke.mockImplementation(defaultInvoke); useUndoStore.getState().clear() })
 
 describe('filling in a form', () => {
   it('checks required answers, submits only what was given, and undo removes the record', async () => {
@@ -130,5 +132,71 @@ describe('filling in a form', () => {
     expect((screen.getByLabelText(/Name/) as HTMLInputElement).value).toBe('Bo')
     expect((screen.getByLabelText(/Status/) as HTMLSelectElement).value).toBe('Active')
     expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
+  })
+})
+
+describe('a new linked record typed into a link field', () => {
+  const unitType = { id: 5, from_grid_id: 3, to_grid_id: 4, label_forward: 'Unit', label_backward: 'Payments', cardinality: 'many_to_one', created_at: '', from_grid_name: 'Payments', to_grid_name: 'Units' }
+  const linkCols = [{ id: 8, grid_id: 3, name: 'Unit', column_type: 'link', config: '{"link_type_id":5,"direction":"forward"}' }] as Column[]
+  const linkForm: Form = { ...form, fields: [{ kind: 'column', columnId: 8 }] }
+  const linkChange = { rowId: 60, created: true, previous: {}, previousLinks: {}, noteId: null }
+  const unitGrid = { columns: [{ id: 30, grid_id: 4, name: 'Unit', column_type: 'text', is_name_column: 1, config: '{}' }], hiddenColumns: [] }
+  const withSubmit = (submit: unknown) => async (channel: string) => {
+    if (channel === 'links:search') return { ok: true, data: [] }
+    if (channel === 'row:create') return { ok: true, data: 77 }
+    if (channel === 'grid:get') return { ok: true, data: unitGrid }
+    if (channel === 'forms:submit') return submit
+    return { ok: true, data: null }
+  }
+
+  beforeEach(() => {
+    useLinkStore.setState({ types: [unitType] as never, isLoaded: true })
+    invoke.mockImplementation(withSubmit({ ok: true, data: linkChange }))
+  })
+
+  async function typeNew(name: string) {
+    const box = screen.getByLabelText(/Unit/)
+    fireEvent.focus(box)
+    fireEvent.change(box, { target: { value: name } })
+    await act(async () => { await new Promise(r => setTimeout(r, 200)) })
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(`New .*${name}`) }))
+  }
+  const calls = (channel: string) => invoke.mock.calls.filter(c => c[0] === channel)
+
+  it('is not made when the form is cancelled', async () => {
+    const onClose = vi.fn()
+    render(<FillFormDialog form={linkForm} columns={linkCols} onClose={onClose} />)
+    await typeNew('Unit 12B')
+    expect(screen.getByText('Unit 12B')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
+    expect(onClose).toHaveBeenCalled()
+    expect(calls('row:create')).toEqual([])
+    expect(calls('cell:update')).toEqual([])
+  })
+
+  it('is made on save, linked by its real id, and Undo takes it away with the form', async () => {
+    render(<FillFormDialog form={linkForm} columns={linkCols} onClose={vi.fn()} />)
+    await typeNew('Unit 12B')
+    expect(calls('row:create')).toEqual([])
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Add / })) })
+    expect(invoke).toHaveBeenCalledWith('row:create', 4)
+    expect(invoke).toHaveBeenCalledWith('cell:update', 77, 30, 'Unit 12B')
+    expect(invoke).toHaveBeenCalledWith('forms:submit', 7, null, { 8: [77] }, {}, null)
+    await act(async () => { await useUndoStore.getState().undo() })
+    const order = invoke.mock.calls.map(c => c[0])
+    expect(order.indexOf('row:delete')).toBeGreaterThan(order.indexOf('forms:undo'))
+    expect(invoke).toHaveBeenCalledWith('row:delete', 77)
+    await act(async () => { await useUndoStore.getState().redo() })
+    expect(invoke).toHaveBeenCalledWith('row:restore-deleted', 77)
+  })
+
+  it('goes to the Trash again when the form itself could not be saved', async () => {
+    invoke.mockImplementation(withSubmit({ ok: false, error: 'disk full' }))
+    render(<FillFormDialog form={linkForm} columns={linkCols} onClose={vi.fn()} />)
+    await typeNew('Unit 12B')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Add / })) })
+    expect(invoke).toHaveBeenCalledWith('row:delete', 77)
+    expect(screen.getByRole('alert')).toBeTruthy()
   })
 })
