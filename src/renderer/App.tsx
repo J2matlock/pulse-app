@@ -51,7 +51,7 @@ import { useGlobalKeyboard } from './hooks/useGlobalKeyboard'
 import { useZoom } from './hooks/useZoom'
 import { useDayWatcher } from './hooks/useToday'
 import { useAutoMoves } from './hooks/useAutoMoves'
-import { useCarriedWrites } from './hooks/useCarriedWrites'
+import { useBackgroundWrites } from './hooks/useBackgroundWrites'
 import { useAuthGating } from './hooks/useAuthGating'
 import { useModalManager } from './hooks/useModalManager'
 import { usePulseFileImport } from './hooks/usePulseFileImport'
@@ -130,8 +130,8 @@ export default function App(): React.ReactElement {
   useDayWatcher(authState === 'ready')
   // Records that move along their board by themselves: a new day, and telling the window (6b-3)
   useAutoMoves(authState === 'ready')
-  // Balances a form carried, kept in step by an edit, a link or the Trash, show at once
-  useCarriedWrites(authState === 'ready')
+  // Balances a form carried (kept in step by an edit, a link or the Trash) and Files counts show at once
+  useBackgroundWrites(authState === 'ready')
   // The second click of a double-click doesn't undo the first (persona study R3)
   useRepeatClickGuard()
 
