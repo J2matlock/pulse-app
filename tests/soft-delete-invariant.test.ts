@@ -133,6 +133,13 @@ async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
   return res.data
 }
 
+async function withAppointmentsOn<T>(read: () => Promise<T>): Promise<T> {
+  const key = 'workspace_features'
+  const was = (getDb().prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? '{}'
+  getDb().prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, JSON.stringify({ ...JSON.parse(was), appointments: true }))
+  try { return await read() } finally { getDb().prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, was) }
+}
+
 function seedTrash(): void {
   const db = getDb()
   setDbFeatures(db, featuresForExistingInstall({ trackTime: true, trackMileage: true }))
@@ -268,7 +275,8 @@ async function readAll(): Promise<Record<string, unknown>> {
     'calendar:items': await invoke(IPC.CALENDAR_ITEMS, FROM, TO),
     'reports:run records': await invoke(IPC.REPORT_RUN, g, records),
     'reports:run activities': await invoke(IPC.REPORT_RUN, g, { ...records, source: 'activities' }),
-    'reports:run appointments': await invoke(IPC.REPORT_RUN, g, { ...records, source: 'appointments' }),
+    // An appointments report is refused while appointments are off, so they're on for this one read
+    'reports:run appointments': await withAppointmentsOn(() => invoke(IPC.REPORT_RUN, g, { ...records, source: 'appointments' })),
     'reports:run deadlines': await invoke(IPC.REPORT_RUN, g, { ...records, source: 'deadlines' }),
     'onboarding:getting-started': await invoke(IPC.ONBOARDING_GETTING_STARTED),
     'task:get-all': await invoke(IPC.TASK_GET_ALL),

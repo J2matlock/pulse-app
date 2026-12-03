@@ -176,6 +176,23 @@ describe('notes', () => {
 })
 
 describe('appointments and deadlines', () => {
+  const features = (on: Record<string, boolean>) =>
+    t.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify(on))
+  beforeEach(() => { features({ appointments: true }) })
+
+  it('a report on what a switched-off feature recorded says so instead of showing it; saving it still works', () => {
+    features({ appointments: false, timeTracking: false, mileage: true })
+    const appts = { source: 'appointments', values: [{ fn: 'count' }] }
+    expect(() => runReport(gridId, appts, NOW)).toThrow(new ReportError('This report uses appointments, turned off in Settings → Words & features.'))
+    const minutes = { source: 'activities', values: [{ fn: 'sum', field: 'act:minutes' }] }
+    expect(() => runReport(gridId, minutes, NOW)).toThrow(/uses the time on case notes, turned off/)
+    expect(runReport(gridId, { source: 'activities', values: [{ fn: 'sum', field: 'act:miles' }] }, NOW).rows).toHaveLength(1)
+    expect(saveReport({ name: 'Visits', gridId, config: appts }).id).toBeGreaterThan(0)
+    features({ appointments: true, timeTracking: true })
+    expect(runReport(gridId, appts, NOW).rows).toEqual([{ v0: 0 }])
+    expect(runReport(gridId, minutes, NOW).rows).toHaveLength(1)
+  })
+
   it('counts appointments by status with their length', () => {
     const ins = t.db.prepare('INSERT INTO appointments (row_id, title, start_at, end_at, status) VALUES (?, ?, ?, ?, ?)')
     ins.run(rows[0], 'Oil change', '2026-10-01T09:00', '2026-10-01T10:30', 'done')

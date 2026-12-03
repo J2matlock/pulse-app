@@ -12,7 +12,7 @@ import { loadDeadlines, type DeadlineItem } from './deadlines'
 import { listActivityTypes } from './activity-types'
 import { listMeasures } from './measures'
 import { stageDurations } from './stages'
-import { word } from './vocab'
+import { featureOn, word } from './vocab'
 import { holdsOne, linkColumnSpecs, linkValueText, type LinkColumnSpec } from '../shared/links'
 import { getLinkType } from './links'
 import { fileCountColumnIds } from '../shared/attachments'
@@ -334,12 +334,33 @@ function ageFrom(dob: string | null, today: string): number | null {
 }
 
 /** Run a report; throws ReportError for problems the person can fix */
+/**
+ * What of a report belongs to a feature that is switched off now: record
+ * appointments, or the minutes or miles on notes. Null when nothing does.
+ * Saving such a report still works (a template may turn the feature on).
+ */
+function switchedOffPart(config: ReportConfig, gridId: number): string | null {
+  if (config.source === 'appointments' && !featureOn('appointments')) return word('appointment', { many: true }, gridId)
+  if (config.source !== 'activities') return null
+  const used = new Set<string>([
+    ...config.filters.map(f => f.field), ...(config.anyOf ?? []).map(f => f.field), ...config.groupBy.map(g => g.field), ...(config.columns ?? []),
+    ...config.values.flatMap(v => v.field ? [v.field] : []), ...(config.dateRange ? [config.dateRange.field] : []), ...(config.sort ? [config.sort.field] : []),
+  ])
+  const notes = word('activity', { many: true }, gridId)
+  if (used.has('act:minutes') && !featureOn('timeTracking')) return `the time on ${notes}`
+  if (used.has('act:miles') && !featureOn('mileage')) return `the miles on ${notes}`
+  return null
+}
+
 export function runReport(gridId: number, input: unknown, now = new Date()): ReportResult {
   const started = Date.now()
   const tick = () => { if (Date.now() - started > REPORT_LIMITS.timeoutMs) throw new ReportError('This report is taking too long. Add a filter or a shorter date range.') }
   const db = getDb()
   if (!db.prepare(`SELECT 1 FROM grids WHERE id = ? AND ${liveGrid('')}`).get(gridId)) throw new ReportError(`That ${word('list')} is no longer available.`)
   const { config, fields } = validateReportConfig(gridId, input)
+  // A pinned report doesn't keep showing what a switched-off feature recorded
+  const off = switchedOffPart(config, gridId)
+  if (off) throw new ReportError(`This report uses ${off}, turned off in Settings → Words & features.`)
   const byId = new Map(fields.map(f => [f.id, f]))
   const today = localDateString(now)
   let truncated: string | null = null

@@ -25,6 +25,7 @@ let gridId: number, row: number
 beforeEach(() => {
   t = createTestDb()
   setDbWords(t.db)
+  t.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify({ appointments: true }))
   const g = seedGrid(t.db, { rowCount: 1, columnCount: 1 })
   gridId = g.gridId; row = g.rowIds[0]!
   const note = t.db.prepare("INSERT INTO case_log (row_id, content, log_type, occurred_at, created_at, updated_at) VALUES (?, 'x', 'visit', datetime(?, 'utc'), datetime(?, 'utc'), datetime('now'))")
