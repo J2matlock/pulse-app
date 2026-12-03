@@ -17,6 +17,7 @@ import { pushDiscardedTyping } from '../../utils/discardedTyping'
 import { getClientName } from '../../utils/clientName'
 import { Sparkline, NumberHistoryDialog, type SeriesPoint } from './NumberHistory'
 import { isEmptyCell } from '../../utils/emptyCell'
+import { isRequiredColumn } from '../../../shared/requiredFields'
 import { shortDate, ymdLocalDate } from '../../../shared/dates'
 import { useEverydayMode } from '../../stores/everydayModeStore'
 
@@ -156,6 +157,8 @@ function renderValue(col: Column, rawValue: string | null, row: GridRow, allColu
   // Worked-out columns (age, days, deadline, links) have a value even with an empty cell;
   // an empty typed-in one says "Add…", since clicking it starts editing (C-13)
   if (isEmptyCell(col, rawValue)) {
+    // A column marked required says "Missing", as in the list
+    if (isRequiredColumn(col)) return <span className="italic text-base text-amber-800 dark:text-amber-300">Missing</span>
     return <span className="text-slate-500 dark:text-slate-400 italic text-base">{editable ? 'Add…' : '—'}</span>
   }
   const badge = deadlineBadge(col, rawValue, row, alertRules)
@@ -289,8 +292,10 @@ export function GridDataSummary({ row, columns, alertRules, gridId, onCellSave }
     return (row[`col_${col.id}` as keyof GridRow] as string | null) ?? null
   }
 
-  const emptyCount = displayCols.filter(c => isEmptyCell(c, getValue(c))).length
-  const shownCols = showEmpty ? displayCols : displayCols.filter(c => !isEmptyCell(c, getValue(c)))
+  // A required column that is empty always shows (as "Missing"): it's what the page is opened to fill in
+  const missingCount = displayCols.filter(c => isEmptyCell(c, getValue(c)) && isRequiredColumn(c)).length
+  const emptyCount = displayCols.filter(c => isEmptyCell(c, getValue(c)) && !isRequiredColumn(c)).length
+  const shownCols = showEmpty ? displayCols : displayCols.filter(c => !isEmptyCell(c, getValue(c)) || isRequiredColumn(c))
 
   if (allCols.length === 0) return null
 
@@ -300,6 +305,7 @@ export function GridDataSummary({ row, columns, alertRules, gridId, onCellSave }
         <LayoutList className="w-4 h-4 text-slate-500 flex-shrink-0" />
         {/* The record page's section already says "Client details"; this line says what's shown */}
         <span className="text-base text-slate-600 dark:text-slate-300">Showing {shownCols.length} of {allCols.length} columns</span>
+        {missingCount > 0 && <span className="text-base text-amber-800 dark:text-amber-300">· {missingCount} missing</span>}
         {emptyCount > 0 && (
           <span className="text-base text-slate-600 dark:text-slate-300">
             · {emptyCount} empty —{' '}

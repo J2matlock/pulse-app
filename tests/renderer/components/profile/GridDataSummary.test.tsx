@@ -179,6 +179,17 @@ describe('GridDataSummary', () => {
     expect(screen.getByDisplayValue('')).toBeTruthy()
   })
 
+  it('always shows an empty required column, saying "Missing" as the list does', async () => {
+    const cols = [makeColumn({ id: 2, name: 'Status' }), makeColumn({ id: 3, name: 'Medicaid ID', config: JSON.stringify({ required: true }) }), makeColumn({ id: 4, name: 'Phone' })]
+    render(<GridDataSummary row={makeRow({ col_2: 'Active', col_3: '', col_4: '' })} columns={cols} alertRules={[]} gridId={1} onCellSave={onCellSave} />)
+    expect(await screen.findByText('Showing 2 of 3 columns')).toBeTruthy()
+    expect(screen.getByText('· 1 missing')).toBeTruthy()
+    expect(screen.getByText('· 1 empty —')).toBeTruthy()
+    expect(screen.getByText('Medicaid ID')).toBeTruthy()
+    expect(screen.getByText('Missing')).toBeTruthy()
+    expect(screen.queryByText('Phone')).toBeNull()
+  })
+
   it('edits a value in place with the list\'s editor and saves it like a list edit', async () => {
     const col = makeColumn({ id: 2, name: 'Status', column_type: 'text' })
     render(

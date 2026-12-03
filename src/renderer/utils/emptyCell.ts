@@ -8,3 +8,12 @@ import { isNotTypedColumnType, type Column } from '../../shared/types'
 export function isEmptyCell(col: Pick<Column, 'column_type'>, value: string | null | undefined): boolean {
   return (value == null || value === '') && !isNotTypedColumnType(col.column_type)
 }
+
+/**
+ * A column a person types into that has something in it: the record page's
+ * "(4 filled)". Worked-out columns (links, files, summaries, ages) don't count,
+ * or the count could never be 0.
+ */
+export function isFilledIn(col: Pick<Column, 'column_type'>, value: string | null | undefined): boolean {
+  return !isNotTypedColumnType(col.column_type) && !isEmptyCell(col, value)
+}

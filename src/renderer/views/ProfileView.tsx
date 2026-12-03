@@ -18,7 +18,7 @@ import { Checklist } from '../components/profile/Checklist'
 import { ScratchPad } from '../components/profile/ScratchPad'
 import { CaseLog } from '../components/profile/CaseLog'
 import { GridDataSummary } from '../components/profile/GridDataSummary'
-import { isEmptyCell } from '../utils/emptyCell'
+import { isFilledIn } from '../utils/emptyCell'
 import { MoreSectionsOffer, settingsFeaturePath, useHiddenSections } from '../components/profile/MoreSectionsOffer'
 import { LinkedProviders } from '../components/profile/LinkedProviders'
 import { IPC } from '../../shared/ipc-channels'
@@ -228,7 +228,7 @@ export default function ProfileView(): React.ReactElement {
   }, [row, nameCol, columns])
   const clientName = knownName ?? `Unknown ${t('record')}`
   // "Client details (4 filled)": how many typed-in columns have something in them (C-02)
-  const filledCount = useMemo(() => row ? [...columns, ...hiddenColumns].filter(c => !isEmptyCell(c, (row[`col_${c.id}` as keyof GridRow] as string | null) ?? null)).length : 0, [row, columns, hiddenColumns])
+  const filledCount = useMemo(() => row ? [...columns, ...hiddenColumns].filter(c => isFilledIn(c, (row[`col_${c.id}` as keyof GridRow] as string | null) ?? null)).length : 0, [row, columns, hiddenColumns])
   // A late contact-like deadline opens the note box with the kind that brings it up to date (Q2)
   const noteTypes = useActivityTypes().active
   const noteSuggestion = useMemo(() => row && !isArchived && alertsLoaded
