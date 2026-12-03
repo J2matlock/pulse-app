@@ -66,6 +66,13 @@ describe('offline catalog topics', () => {
     }
   })
 
+  it('never tells people to turn on a password: Pulse always has one, and its data is always encrypted', () => {
+    for (const t of CATALOG_TOPICS) {
+      const text = [t.intro, ...t.steps, ...t.guide.flatMap(s => [s.do, s.why, s.next])].join(' ')
+      expect(text, t.id).not.toMatch(/turn on a (workspace )?password/i)
+    }
+  })
+
   it('contains zero paid .pulse JSON schemas or forbidden strings', () => {
     const src = readFileSync(join(__dirname, '../../src/shared/help/catalog.ts'), 'utf8')
     for (const schemaKey of [

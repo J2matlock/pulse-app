@@ -44,9 +44,9 @@ function makeCatalogTopic(spec: CatalogSpec): HelpTopic {
     guide: [
       {
         target: { tour: 'new-caseload' },
-        do: 'Click the + next to Lists in the sidebar to start building your own list for free.',
+        do: 'Click the + next to {List:many} in the sidebar to start building your own {list} for free.',
         why: `You can build a simple ${spec.name.toLowerCase()} setup yourself in Pulse at no cost, or load ${tierSummary}.`,
-        next: 'A box opens asking what to call your first list.',
+        next: 'A box opens asking what to call your first {list}.',
         place: { screen: 'grid' },
       },
     ],
@@ -362,7 +362,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
     diySteps: [
       'Build it yourself for free: create a Family Members list and a Personal Records list (Category, Holder, Number, Where kept, Expires).',
       'Put 90-day and 30-day deadline rules on Passport, License, and Policy expiration dates.',
-      'Turn on a workspace password in Settings → Security if you store sensitive personal records.',
+      'Your data is already encrypted with your Pulse password; keep a backup somewhere safe as well (Settings → Backup).',
     ],
     asks: [
       'do you have something for personal documents',

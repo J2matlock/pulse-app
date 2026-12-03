@@ -177,7 +177,7 @@ export const START_TOPICS: HelpTopic[] = [
     go: GRID,
     needs: [],
     guide: [
-      step(tour('new-caseload'), 'First, create your main {list} (such as Customers or Units) with the + button.', 'Keeping people or units separate from payment history prevents overwriting old receipts.', 'Next you will add a second list for Payments and link them.', GRID),
+      step(tour('new-caseload'), 'First, create your main {list} (such as Customers or Units) with the + button.', 'Keeping people or units separate from payment history prevents overwriting old receipts.', 'Next you will add a second {list} for Payments and link them.', GRID),
     ],
     related: ['list-new', 'link-setup', 'col-summary', 'col-calculated', 'form-make'],
     sections: {
@@ -215,7 +215,7 @@ export const START_TOPICS: HelpTopic[] = [
     go: GRID,
     needs: [],
     guide: [
-      step(tour('new-caseload'), 'Start by creating a {list} for the people or equipment whose dates you track.', 'Each row holds one person, vehicle, or asset with its renewal dates.', 'After creating the list, add your Date columns and deadline rules.', GRID),
+      step(tour('new-caseload'), 'Start by creating a {list} for the people or equipment whose dates you track.', 'Each line holds one {record}, such as a person, vehicle or asset, with its renewal dates.', 'After making the {list}, add your Date columns and deadline rules.', GRID),
     ],
     related: ['col-date', 'dl-recipes', 'dl-only-when', 'dash-what'],
     sections: {
@@ -253,7 +253,7 @@ export const START_TOPICS: HelpTopic[] = [
     go: GRID,
     needs: [],
     guide: [
-      step(tour('new-caseload'), 'Create your Jobs or Bookings {list} with the + button first.', 'Once the list exists, add a Stage column to unlock the Board view.', 'You can switch between Table and Board views anytime.', GRID),
+      step(tour('new-caseload'), 'Create your Jobs or Bookings {list} with the + button first.', 'Once the {list} exists, add a Stage column to unlock the Board view.', 'You can switch between Table and Board views anytime.', GRID),
     ],
     related: ['col-status', 'stage-setup', 'stage-on-enter', 'cl-template', 'stage-board'],
     sections: {

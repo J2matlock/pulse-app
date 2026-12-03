@@ -13,12 +13,12 @@ import { WINDOWS_BUILD_SIGNED } from '../../buildSigning'
 export const DIY_SECTIONS: Record<string, TopicSections> = {
   // ── Lists (18) ───────────────────────────────────────────────────────────────
   'list-name-format': {
-    why: ['When records are vehicles, rental units, or parcels rather than people, building a display name like 2024 Ford F-350 or Unit B-14 saves typing the same title twice.'],
+    why: ['When {record:many} are vehicles, rental units, or parcels rather than people, building a display name like 2024 Ford F-350 or Unit B-14 saves typing the same title twice.'],
     fits: ['Every place that shows the record — the Dashboard, search box, link pickers, and calendar — uses this combined title automatically.'],
     mistakes: ['Picking columns that are frequently left blank creates empty-looking titles; include at least one column that is always filled in.'],
   },
   'list-switch': {
-    why: ['A growing workspace separates customers, units, payments, and jobs into distinct lists so nothing turns into a giant cluttered sheet.'],
+    why: ['A growing workspace splits customers, units, payments, and jobs into separate {list:many} so nothing turns into a giant cluttered sheet.'],
     fits: ['The active list in the sidebar drives the Grid, Board, Forms, and Add Record actions.'],
   },
   'list-reorder': {
