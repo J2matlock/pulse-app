@@ -44,8 +44,18 @@ npm-debug.log*
 .env
 .env.local
 
-# Website screenshots (scripts/website-copy/screenshots.sh)
-plans/website/screenshots/
+# Plans and working notes stay local, except the public design documents below.
+# Audit reports, security findings, business plans and the progress log never go
+# into the public repo; a new file in plans/ is ignored unless it is listed here.
+plans/*
+!plans/BUILD_PLAN.md
+!plans/Pulse_Complete_Spec.md
+!plans/UPGRADE_PLAN.md
+!plans/PERF_NOTES.md
+!plans/SECURITY_ARCHITECTURE_BRIEF.md
+!plans/security-review/
+plans/security-review/*
+!plans/security-review/security-at-a-glance.md
 
 # Private: audit reports and security findings stay local (not in the public repo)
 SUPER_AUDIT_REPORT.md
@@ -55,25 +65,13 @@ POLISH.md
 .moonshot/
 .SUPER_AUDIT_REPORT.md*
 audit-findings-*.md
-plans/AUDIT_*.md
-plans/REMEDIATION_*.md
-plans/PHI_SECURITY_REMEDIATION_PLAN.md
-plans/CODE_REVIEW_*.md
-plans/it-security-review-plan.md
-plans/security-review/gaps-and-roadmap.md
-plans/LicSpec.md
-plans/PLAN-licensing.md
 
 # Test output
 test-results/
 
-# Audit screenshots (large; regenerate with the UI tour)
-plans/audit-2026-10/screens/
-
 # Agent worktrees
 .agents/worktrees/
 .agents/skills/moonshot/
-plans/polish-2026-10/screens/
 
 # Sweep working files (security findings; kept local, see AGENTS.md Decision Log)
 sweep/
@@ -82,8 +80,8 @@ pulse-sweep-plan.md
 # Scratch folders agents and test runs leave behind
 .tmp/
 
-# Local Antigravity continuation / workspace rule file (never shipped in public repo)
-GEMINI.md
+# Local editor/assistant notes at the top level (never shipped in the public repo)
+/G*.md
 .r2tmp/
 .r4-e2e/
 
