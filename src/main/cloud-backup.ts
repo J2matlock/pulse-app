@@ -656,9 +656,13 @@ async function sendChunks(sessionUrl: string, file: string, size: number): Promi
     if (res && res.status === 308) {
       const got = receivedFromRange(res.headers['range'], size)
       if (got === null) throw new CloudBackupError(UPLOAD_FAILED)
-      if (got > offset) failures = 0
+      if (got > offset) {
+        failures = 0
+        offset = got
+        continue
+      }
+      // Drive kept nothing of this chunk: counts as a failed try, so it can't go round for ever
       offset = got
-      continue
     }
     if (res && res.status === 404) {
       throw new CloudBackupError('Google Drive stopped this upload part-way. Pulse will start it again next time.')

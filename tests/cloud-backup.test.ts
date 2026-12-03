@@ -120,7 +120,7 @@ describe('Cloud Backup (Google Drive)', () => {
   let requestCount = 0
   const sessions = new Map<string, { name: string; total: number; data: Buffer; fileId?: string }>()
   /** Per chunk PUT: 'stall' never answers, a number answers after that many ms */
-  let chunkHook: ((range: string, attempt: number) => 'stall' | number | undefined) | null = null
+  let chunkHook: ((range: string, attempt: number) => 'stall' | 'drop' | number | undefined) | null = null
   /** Download: send the body in pieces this far apart, or stall after the first piece */
   let downloadPace: { pieces: number; gapMs: number; stallAfterFirst?: boolean } | null = null
 
@@ -221,6 +221,7 @@ describe('Cloud Backup (Google Drive)', () => {
           chunkPuts.push(range)
           const hook = chunkHook?.(range, chunkPuts.filter(r => r === range).length)
           if (hook === 'stall') return
+          if (hook === 'drop') { reply(); return }
           const start = Number(/^bytes (\d+)-/.exec(range)?.[1])
           if (start === sess.data.length) sess.data = Buffer.concat([sess.data, body])
           if (typeof hook === 'number') setTimeout(reply, hook)
@@ -413,6 +414,17 @@ describe('Cloud Backup (Google Drive)', () => {
       expect(st.lastError).toMatch(/taking too long/)
       expect(driveFiles).toHaveLength(0)
       expect(chunkPuts.filter(r => r.startsWith(`bytes ${CHUNK}-`))).toHaveLength(3)
+    })
+
+    it('a chunk Drive keeps answering without keeping counts as a failed try, so the upload ends instead of going round', async () => {
+      backupBytes.current = PAYLOAD_1MIB
+      setCloudTuningForTest({ chunkBytes: CHUNK, chunkRetries: 2, retryDelayMs: 5 })
+      chunkHook = (range) => (range.startsWith(`bytes ${CHUNK}-`) ? 'drop' : undefined)
+      setGoogleTokensForTest({ clientId: 'test-client-id', accessToken: 'test-access-token' })
+      const st = await uploadCloudBackupNow()
+      expect(st.lastError).toMatch(/could not upload the backup/)
+      expect(chunkPuts.filter(r => r.startsWith(`bytes ${CHUNK}-`))).toHaveLength(3)
+      expect(driveFiles).toHaveLength(0)
     })
 
     it('a download that keeps arriving finishes however long it takes; one that stops gives up and leaves no file', async () => {
