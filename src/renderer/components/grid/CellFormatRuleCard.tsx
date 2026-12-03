@@ -3,6 +3,7 @@ import { Trash2, Pipette, ChevronUp, ChevronDown } from 'lucide-react'
 import type { CellFormatRule, CellFormatSourceType, CellFormatOperator, Column, GridRow } from '../../../shared/types'
 import { useVocab } from '../../hooks/useVocab'
 import { operatorsForType, NO_VALUE_OPS, rowLabel, colorRuleType } from './cellFormatRules'
+import { columnOptionLabels } from '../../../shared/stages'
 
 // ── The condition as words in a sentence ("Color this cell when its own value is after…", UX-B-24)
 
@@ -116,14 +117,15 @@ export function CellFormatRuleCard({
   const srcColId = rule.sourceColumnId
   const srcCol   = srcColId != null ? columns.find(c => c.id === srcColId) : thisColumn
   const effectiveType = colorRuleType(srcCol ?? thisColumn)
-  const operators  = operatorsForType(effectiveType)
+  // A rule saved before its column's conditions changed (a money "Contains") keeps its condition on show
+  const typeOps    = operatorsForType(effectiveType)
+  const operators  = typeOps.some(o => o.value === rule.operator) ? typeOps : [...typeOps, { value: rule.operator, label: '' }]
   const needsValue = !NO_VALUE_OPS.includes(rule.operator)
   const isDropdown = effectiveType === 'dropdown'
   const isDate     = effectiveType === 'date'
   const isNumber   = effectiveType === 'number' || effectiveType === 'age_from_dob' || effectiveType === 'calculated_days'
-  const dropdownOptions: string[] = (() => {
-    try { return JSON.parse(srcCol?.config ?? thisColumn?.config ?? '{}').options ?? [] } catch { return [] }
-  })()
+  // A status's choices are stored as { label }, a dropdown's as plain text
+  const dropdownOptions: string[] = srcCol ? columnOptionLabels(srcCol) : []
 
   return (
     <div className="border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden">

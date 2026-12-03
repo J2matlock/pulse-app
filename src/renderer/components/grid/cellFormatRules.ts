@@ -1,6 +1,7 @@
 import { actsAs, isWorkedOutType } from '../../../shared/workedOut'
 import type { CellFormatRule, CellFormatOperator, GridRow } from '../../../shared/types'
 import { unhandledCase } from '../../../shared/assertNever'
+import { autoNumberValue } from '../../../shared/autoNumber'
 
 // Which conditions each column type offers, and whether a rule matches a cell
 
@@ -52,11 +53,23 @@ const DROPDOWN_OPS: OpDef[] = [
   { value: 'is_not_empty', label: 'Is not empty' },
 ]
 
-/** The type a column's colour rules compare as: a summary or calculation as the number or date it works out to */
+/**
+ * The type a column's colour rules compare as: a summary or calculation as the number or date it works out to;
+ * money, an auto number ("J-0042") and a file count as numbers; a status as a choice
+ */
 export function colorRuleType(col: { column_type: string; config: string | null } | undefined): string {
   if (!col) return 'text'
+  if (col.column_type === 'currency' || col.column_type === 'auto_number' || col.column_type === 'file_count') return 'number'
+  if (col.column_type === 'status') return 'dropdown'
   if (!isWorkedOutType(col.column_type)) return col.column_type
   return actsAs(col) === 'date' ? 'date' : 'number'
+}
+
+/** A value as a number for greater/less than: "$1,200.50" is 1200.5, "J-0042" is 42; NaN when it isn't one */
+function asNumber(text: string): number {
+  const cleaned = text.replace(/[$,\s]/g, '')
+  const n = cleaned === '' ? NaN : Number(cleaned)
+  return isNaN(n) ? autoNumberValue(text) ?? NaN : n
 }
 
 export function operatorsForType(colType: string): OpDef[] {
@@ -97,14 +110,16 @@ export function evalCellFormat(
   if (rules.length === 0) return null
 
   for (const rule of rules) {
-    let value: string | null
+    // A Files column comes back as a number (a COUNT): compare its text, never call string methods on a number
+    let raw: unknown
     if (rule.sourceType === 'same_row_column' && rule.sourceColumnId != null) {
-      value = rowOriginal[`col_${rule.sourceColumnId}`] ?? null
+      raw = rowOriginal[`col_${rule.sourceColumnId}`]
     } else if (rule.sourceType === 'specific_cell' && rule.sourceRowId != null && rule.sourceColumnId != null) {
-      value = rowMap.get(rule.sourceRowId)?.[`col_${rule.sourceColumnId}`] ?? null
+      raw = rowMap.get(rule.sourceRowId)?.[`col_${rule.sourceColumnId}`]
     } else {
-      value = selfValue
+      raw = selfValue
     }
+    const value: string | null = raw == null ? null : String(raw)
 
     // No-value operators — evaluate regardless of whether value is empty
     if (rule.operator === 'is_empty')     { if (!value || value.trim() === '') return rule; continue }
@@ -117,8 +132,8 @@ export function evalCellFormat(
     // Skip rules where the comparison value is blank (user left the field empty)
     if (!rule.value && !['not_equals', 'not_contains'].includes(rule.operator)) continue
 
-    const num  = parseFloat(value)
-    const rNum = parseFloat(rule.value)
+    const num  = asNumber(value)
+    const rNum = asNumber(rule.value)
     let match = false
 
     switch (rule.operator) {
@@ -132,7 +147,7 @@ export function evalCellFormat(
       case 'greater_than_or_equal': match = !isNaN(num) && num >= rNum; break
       case 'less_than':             match = !isNaN(num) && num < rNum; break
       case 'less_than_or_equal':    match = !isNaN(num) && num <= rNum; break
-      case 'between':               match = !isNaN(num) && rule.value2 !== undefined && num >= rNum && num <= parseFloat(rule.value2); break
+      case 'between':               match = !isNaN(num) && rule.value2 !== undefined && num >= rNum && num <= asNumber(rule.value2); break
       case 'before':                match = value < rule.value; break
       case 'after':                 match = value > rule.value; break
       case 'on_date':               match = value.startsWith(rule.value); break

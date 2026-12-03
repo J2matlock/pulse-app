@@ -12,6 +12,7 @@ import { ACUITY_GROUP_KEY } from '../../../shared/types'
 import type { CustomGroupDef, CustomGroupBucket } from '../../../shared/types'
 import { useVocab } from '../../hooks/useVocab'
 import { useFeature } from '../../hooks/useFeature'
+import { groupValue } from '../../hooks/useGridGrouping'
 
 // Only these column types produce discrete groupable values
 const GROUPABLE_TYPES = new Set(['dropdown', 'status', 'tag', 'checkbox', 'text'])
@@ -71,6 +72,14 @@ export function CustomGroupEditor({ gridId, initialDef, onClose }: CustomGroupEd
     return level ? level.name : idStr
   }
 
+  const selectedCol = columns.find(c => c.id === selectedColId)
+  // How a value shows: a priority by its name, a checkbox as Checked or Unchecked
+  function valueLabel(v: string): string {
+    if (selectedColId === ACUITY_GROUP_KEY) return acuityDisplayLabel(v)
+    if (selectedCol?.column_type === 'checkbox') return v === 'true' ? 'Checked' : v === 'false' ? 'Unchecked' : v
+    return v
+  }
+
   // Derive all unique values for the selected column
   const allValues = useMemo<string[]>(() => {
     if (selectedColId === ACUITY_GROUP_KEY) {
@@ -87,12 +96,13 @@ export function CustomGroupEditor({ gridId, initialDef, onClose }: CustomGroupEd
     }
     const colKey = `col_${selectedColId}` as `col_${number}`
     const seen = new Set<string>()
+    // The values grouping shows ("urgent, new", not the stored ["urgent","new"]; "true" for a "1" checkbox)
     rows.forEach(r => {
-      const v = r[colKey]
-      if (v !== null && v !== undefined && v !== '') seen.add(v)
+      const v = groupValue(selectedCol, r[colKey])
+      if (v !== '') seen.add(v)
     })
     return Array.from(seen).sort()
-  }, [selectedColId, rows, acuityLevels])
+  }, [selectedColId, selectedCol, rows, acuityLevels])
 
   // Values not assigned to any bucket
   const assignedValues = useMemo<Set<string>>(() => {
@@ -249,7 +259,7 @@ export function CustomGroupEditor({ gridId, initialDef, onClose }: CustomGroupEd
                 className="hit-44 px-2 py-1 rounded-md text-base bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-500 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-600 hover:border-slate-400 transition-colors cursor-pointer"
                 style={{ minHeight: 30 }}
               >
-                {selectedColId === ACUITY_GROUP_KEY ? acuityDisplayLabel(v) : v}
+                {valueLabel(v)}
               </button>
             ))}
           </div>
@@ -319,7 +329,7 @@ export function CustomGroupEditor({ gridId, initialDef, onClose }: CustomGroupEd
                     className="hit-44 px-2 py-0.5 rounded-md text-base text-white flex items-center gap-1 hover:opacity-80 transition-opacity"
                     style={{ minHeight: 26, backgroundColor: bucket.color }}
                   >
-                    {selectedColId === ACUITY_GROUP_KEY ? acuityDisplayLabel(v) : v}
+                    {valueLabel(v)}
                     <X className="w-3 h-3" />
                   </button>
                 ))}

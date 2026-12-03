@@ -15,6 +15,20 @@ function tagText(raw: string): string {
   return raw.split(',').map(t => t.trim()).filter(Boolean).join(', ')
 }
 
+/**
+ * The value a record groups under: a checkbox as "true"/"false", a link by its names, tags as "urgent, new".
+ * Custom groups use it too, so their values match what plain grouping shows. A Files column is a number (a COUNT).
+ */
+export function groupValue(col: Pick<Column, 'column_type'> | undefined, stored: unknown): string {
+  const raw = stored == null ? '' : String(stored)
+  switch (col?.column_type) {
+    case 'checkbox': return raw === 'true' || raw === '1' ? 'true' : 'false'
+    case 'link': return linkValueText(raw)
+    case 'tag': return tagText(raw)
+    default: return raw
+  }
+}
+
 /** A single item in the flat display list: either a group header or a row reference. */
 export type DisplayItem =
   | { kind: 'group-header'; value: string; count: number; groupKey: string; isCollapsed: boolean }
@@ -82,18 +96,23 @@ export function useGridGrouping({
       }
       bucketMap.set('__other__', { label: 'Other', rowIndices: [] })
 
+      const customCol = columns.find(c => c.id === activeCustomGroup.columnId)
       tableRows.forEach((tr, i) => {
         const colId = activeCustomGroup.columnId
         let raw: string
+        // Groups saved before values were shown as words hold the stored text (["urgent","new"], "1")
+        let stored = ''
         if (colId === '__acuity__') {
           raw = String(tr.original.acuity_level_id ?? '')
         } else {
-          raw = (tr.original[`col_${colId}` as keyof typeof tr.original] as string | null) ?? ''
+          const v = tr.original[`col_${colId}` as keyof typeof tr.original]
+          raw = groupValue(customCol, v)
+          stored = v == null ? '' : String(v)
         }
 
         let matched = false
         for (const bucket of activeCustomGroup.buckets) {
-          if (bucket.values.includes(raw)) {
+          if (bucket.values.includes(raw) || (stored !== raw && bucket.values.includes(stored))) {
             bucketMap.get(bucket.label)!.rowIndices.push(i)
             matched = true
             break
@@ -149,17 +168,14 @@ export function useGridGrouping({
     // Standard column grouping
     const groupCol = columns.find(c => c.id === groupByColumnId)
     const isCheckbox = groupCol?.column_type === 'checkbox'
-    const isLink = groupCol?.column_type === 'link'
-    const isTag = groupCol?.column_type === 'tag'
     // Status and dropdown groups come in the column's own order (Intake, Active, Closed), not A–Z
     const optionOrder = groupCol && (groupCol.column_type === 'status' || groupCol.column_type === 'dropdown')
       ? new Map(columnOptionLabels(groupCol).map((label, i) => [label, i]))
       : null
     const groups = new Map<string, number[]>()
     tableRows.forEach((tr, i) => {
-      const raw = (tr.original[`col_${groupByColumnId}` as keyof typeof tr.original] as string | null) ?? ''
       // Link columns (W04) group by the linked names: "Owner: Jane Smith"; tags by "urgent, new", not the stored ["urgent","new"]
-      const val = isCheckbox ? ((raw === 'true' || raw === '1') ? 'true' : 'false') : isLink ? linkValueText(raw) : isTag ? tagText(raw) : raw
+      const val = groupValue(groupCol, tr.original[`col_${groupByColumnId}` as keyof typeof tr.original])
       if (!groups.has(val)) groups.set(val, [])
       groups.get(val)!.push(i)
     })

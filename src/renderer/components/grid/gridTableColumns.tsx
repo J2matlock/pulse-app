@@ -5,6 +5,7 @@ import type { GridFeatures } from './gridTable'
 import type { AcuityLevel, ParsedAlertRule, Column, GridRow } from '../../../shared/types'
 import { takesDeadlineRule } from '../../../shared/types'
 import { linkValueText } from '../../../shared/links'
+import { columnOptionLabels } from '../../../shared/stages'
 import { deadlineCompare, numberCompare, dateCompare, textCompare, keyCompare, daysUntilSource, memoKey } from './gridSort'
 import { CellDisplay } from './CellDisplay'
 import type { ParsedColumnConfig } from '../../hooks/useGridRuleInfo'
@@ -21,6 +22,20 @@ interface TableColumnsInput {
   parsedColumnConfigs: Map<number, ParsedColumnConfig>
   /** Sort direction per column id, read when the table sorts (blanks stay last either way) */
   sortDescRef: React.RefObject<Map<string, boolean>>
+}
+
+/** A birth date as a sort key that goes up as the age does (a later date first); null when it isn't a date */
+function birthKey(v: unknown): number | null {
+  const m = typeof v === 'string' ? /^(\d{4})-(\d{2})-(\d{2})/.exec(v) : null
+  return m ? -Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null
+}
+
+/** Where a choice comes in the column's list; a value that isn't one of them after every choice, A to Z */
+function choiceKey(options: string[], v: unknown): string | null {
+  if (v == null || v === '') return null
+  const text = String(v)
+  const i = options.indexOf(text)
+  return i >= 0 ? `0${String(i).padStart(6, '0')}` : `1${text.toLowerCase()}`
 }
 
 /** The table's column definitions: how each column shows and sorts, plus the hidden priority sort column */
@@ -72,8 +87,11 @@ export function buildTableColumns({
     const srcId = compCfg?.source_column_id
     // The same days the cell shows: to when it's due when the date has a rule (R4)
     const byDaysUntil = keyCompare(memoKey(r => srcId ? daysUntilSource(srcId, r, alertRules) : null), desc)
-    // Ages sort by date of birth (an earlier date is older)
-    const byAge = keyCompare(r => srcId ? (r[`col_${srcId}` as keyof GridRow] as string | null) || null : null, desc)
+    // Ages sort by date of birth, youngest first going up (a later birth date is a lower age)
+    const byAge = keyCompare(r => srcId ? birthKey(r[`col_${srcId}` as keyof GridRow]) : null, desc)
+    // Choices sort in the column's own order (Intake, Active, Closed), like grouping; others after them, A to Z
+    const options = (col.column_type === 'status' || col.column_type === 'dropdown') ? columnOptionLabels(col) : null
+    const byChoice = options ? keyCompare(r => choiceKey(options, r[`col_${col.id}` as keyof GridRow]), desc) : null
     // Link columns (W04) sort by the linked names, not the stored ids
     const byText = textCompare(r => {
       const v = r[`col_${col.id}` as keyof GridRow] as string | null
@@ -90,7 +108,8 @@ export function buildTableColumns({
       sortFn: isCalcDays ? (rowA, rowB) => byDaysUntil(rowA.original, rowB.original)
         : isAge ? (rowA, rowB) => byAge(rowA.original, rowB.original)
         : deadlineRule ? (rowA, rowB) => byDeadline!(rowA.original, rowB.original)
-        : (as === 'number' || as === 'currency') ? (rowA, rowB) => byNumber(rowA.original, rowB.original)
+        : byChoice ? (rowA, rowB) => byChoice(rowA.original, rowB.original)
+        : (as === 'number' || as === 'currency' || col.column_type === 'file_count') ? (rowA, rowB) => byNumber(rowA.original, rowB.original)
         : as === 'date' ? (rowA, rowB) => byDate(rowA.original, rowB.original)
         : (rowA, rowB) => byText(rowA.original, rowB.original),
       enableSorting: true,

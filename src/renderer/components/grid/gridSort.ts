@@ -27,9 +27,22 @@ const nullsLast = (a: unknown, b: unknown, desc: IsDesc): number | null => {
   return null
 }
 
+/**
+ * A cell's value as text, null when blank. Most cells come back as text, but a
+ * Files column is a number (a COUNT), so nothing here may assume a string.
+ */
+export function cellString(v: unknown): string | null {
+  if (v == null) return null
+  return typeof v === 'string' ? v : String(v)
+}
+
 export function numberCompare(columnId: number, desc: IsDesc = ASC): Cmp {
   return (ra, rb) => {
-    const parse = (v: unknown) => { const n = typeof v === 'string' && v.trim() !== '' ? Number(v.replace(/[$,]/g, '')) : NaN; return isNaN(n) ? null : n }
+    const parse = (v: unknown) => {
+      if (typeof v === 'number') return Number.isFinite(v) ? v : null
+      const n = typeof v === 'string' && v.trim() !== '' ? Number(v.replace(/[$,]/g, '')) : NaN
+      return isNaN(n) ? null : n
+    }
     const a = parse(ra[`col_${columnId}`]), b = parse(rb[`col_${columnId}`])
     return nullsLast(a, b, desc) ?? (a! - b!)
   }
@@ -37,7 +50,7 @@ export function numberCompare(columnId: number, desc: IsDesc = ASC): Cmp {
 
 export function dateCompare(columnId: number, desc: IsDesc = ASC): Cmp {
   return (ra, rb) => {
-    const a = (ra[`col_${columnId}`] as string | null) || null, b = (rb[`col_${columnId}`] as string | null) || null
+    const a = cellString(ra[`col_${columnId}`]) || null, b = cellString(rb[`col_${columnId}`]) || null
     return nullsLast(a, b, desc) ?? (a! < b! ? -1 : a! > b! ? 1 : 0)
   }
 }
@@ -45,7 +58,7 @@ export function dateCompare(columnId: number, desc: IsDesc = ASC): Cmp {
 /** Text A to Z, numbers inside it in order ("Unit 2" before "Unit 10"); an empty cell counts as blank */
 export function textCompare(text: (r: GridRow) => string | null, desc: IsDesc = ASC): Cmp {
   return (ra, rb) => {
-    const a = text(ra) || null, b = text(rb) || null
+    const a = cellString(text(ra)) || null, b = cellString(text(rb)) || null
     return nullsLast(a, b, desc) ?? a!.localeCompare(b!, undefined, { numeric: true, sensitivity: 'base' })
   }
 }

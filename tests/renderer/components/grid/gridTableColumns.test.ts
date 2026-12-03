@@ -8,8 +8,10 @@ const col = (id: number, type = 'text'): Column => ({
 } as Column)
 
 function build(columns: Column[], acuityEnabled = false) {
+  // As DataGrid reads them: each column's settings parsed once
+  const parsedColumnConfigs = new Map(columns.filter(c => c.config).map(c => [c.id, { config: JSON.parse(c.config!) as Record<string, unknown>, conditionalFormat: [] }]))
   return buildTableColumns({
-    columns, acuityEnabled, acuityLevels: [], alertRuleMap: new Map(), alertRules: [], parsedColumnConfigs: new Map(),
+    columns, acuityEnabled, acuityLevels: [], alertRuleMap: new Map(), alertRules: [], parsedColumnConfigs,
     sortDescRef: { current: new Map() },
   })
 }
@@ -27,5 +29,29 @@ describe('buildTableColumns: the search', () => {
 
   it('a list without columns still has a column to search tags through when priorities are on', () => {
     expect(build([], true).filter(d => d.enableGlobalFilter === true).map(d => d.id)).toEqual(['_acuity_points'])
+  })
+})
+
+describe('buildTableColumns: sort order', () => {
+  const rowOf = (id: number, values: Record<string, string | null>) => ({ row_id: id, ...values })
+  const sortBy = (defs: ReturnType<typeof build>, colId: string, rows: Array<{ row_id: number }>) => {
+    const sortFn = defs.find(d => d.id === colId)!.sortFn as (a: unknown, b: unknown) => number
+    return [...rows].sort((a, b) => sortFn({ original: a }, { original: b })).map(r => r.row_id)
+  }
+
+  it('sorts an Age column youngest first going up, blanks last', () => {
+    const age = { ...col(2, 'age_from_dob'), config: JSON.stringify({ source_column_id: 1 }) } as Column
+    const defs = build([col(1, 'date'), age])
+    const rows = [rowOf(1, { col_1: '1940-05-01' }), rowOf(2, { col_1: null }), rowOf(3, { col_1: '2001-02-03' }), rowOf(4, { col_1: '1975-12-31' })]
+    expect(sortBy(defs, 'col_2', rows)).toEqual([3, 4, 1, 2])
+  })
+
+  it('sorts a status or dropdown column in its choices\' order, others after, blanks last', () => {
+    const stage = { ...col(2, 'status'), config: JSON.stringify({ options: [{ label: 'Intake' }, { label: 'Active' }, { label: 'Closed' }] }) } as Column
+    const pick = { ...col(3, 'dropdown'), config: JSON.stringify({ options: ['High', 'Low'] }) } as Column
+    const defs = build([col(1), stage, pick])
+    const rows = [rowOf(1, { col_2: 'Closed', col_3: 'Low' }), rowOf(2, { col_2: null, col_3: null }), rowOf(3, { col_2: 'Intake', col_3: 'Old one' }), rowOf(4, { col_2: 'Active', col_3: 'High' })]
+    expect(sortBy(defs, 'col_2', rows)).toEqual([3, 4, 1, 2])
+    expect(sortBy(defs, 'col_3', rows)).toEqual([4, 1, 3, 2])
   })
 })
