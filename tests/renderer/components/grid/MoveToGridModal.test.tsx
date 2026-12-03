@@ -149,3 +149,44 @@ describe('Copy to another list can be undone (bug sweep S3)', () => {
     expect(vi.mocked(safeInvoke).mock.calls.filter(c => c[0] === IPC.ROW_RESTORE_DELETED)).toEqual([[IPC.ROW_RESTORE_DELETED, 555]])
   })
 })
+
+describe('Undo of a move puts back what the move took away', () => {
+  it('moves back with the removed links and priority, and redo hands on what the move back removed', async () => {
+    const { safeInvoke } = await import('../../../../src/renderer/utils/safeInvoke')
+    const { useUndoStore } = await import('../../../../src/renderer/stores/undoStore')
+    useUndoStore.setState({ undoStack: [], redoStack: [], toast: null, isUndoing: false })
+    const away = { rowId: 7, links: [{ typeId: 3, fromRowId: 7, toRowId: 12 }], acuityLevelId: 4 }
+    const backAway = { rowId: 7, links: [{ typeId: 5, fromRowId: 7, toRowId: 20 }], acuityLevelId: null }
+    let moves = 0
+    vi.mocked(safeInvoke).mockImplementation(async (channel: string) => {
+      if (channel === 'grid:get-all') return { ok: true, data: [{ id: 1, name: 'Renters' }, { id: 2, name: 'Past renters' }] }
+      if (channel === 'row:move-to-grid') return { ok: true, data: moves++ === 1 ? backAway : away }
+      if (channel === 'grid:get') return { ok: true, data: { columns: [], hiddenColumns: [] } }
+      return { ok: true, data: [] }
+    })
+    const onDone = vi.fn()
+    render(<MoveToGridModal rowId={7} sourceGridId={1} sourceColumns={[]} onDone={onDone} onCancel={vi.fn()} />)
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: /^Move client/i }))
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalled())
+    await useUndoStore.getState().undo()
+    await useUndoStore.getState().redo()
+    expect(vi.mocked(safeInvoke).mock.calls.filter(c => c[0] === IPC.ROW_MOVE_TO_GRID)).toEqual([
+      [IPC.ROW_MOVE_TO_GRID, 7, 2, undefined],
+      [IPC.ROW_MOVE_TO_GRID, 7, 1, { links: away.links, acuityLevelId: 4 }],
+      [IPC.ROW_MOVE_TO_GRID, 7, 2, { links: backAway.links, acuityLevelId: null }],
+    ])
+  })
+})
+
+describe('ColumnCarryPreview: a same-named column of another kind', () => {
+  const typed = (id: number, name: string, column_type: string) => ({ ...makeColumn(id, name), column_type }) as Column
+  it('says which columns are a different kind and won\'t carry over, and which take only values that fit', () => {
+    render(<ColumnCarryPreview sourceColumns={[makeColumn(1, 'Name'), makeColumn(2, 'Case number'), makeColumn(3, 'Review')]}
+      targetColumns={[makeColumn(9, 'Name'), typed(10, 'Case number', 'auto_number'), typed(11, 'Review', 'date')]} targetName="Active" mode="move" many={false} />)
+    const text = screen.getByTestId('column-carry-preview').textContent!
+    expect(text).toContain('2 of 3 columns match by name in Active')
+    expect(text).toContain("Case number is a different kind of column in Active, so its data won't carry over.")
+    expect(text).toContain("Review is a different kind of column in Active: values that don't fit there")
+  })
+})

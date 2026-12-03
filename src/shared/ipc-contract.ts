@@ -56,6 +56,13 @@ export interface CaseLogQuery { query?: string; oldestFirst?: boolean; logType?:
 /** CASE_LOG_COUNTS: notes matching the filter, and the change entries and voided notes a record has */
 export interface CaseLogCounts { total: number; changes: number; voided: number }
 
+/** What moving a record to another list took away (links that don't fit there, its priority), handed back to undo the move */
+export interface MovedAway {
+  rowId: number
+  links: Array<{ typeId: number; fromRowId: number; toRowId: number }>
+  acuityLevelId: number | null
+}
+
 /** Where a record lives, so it can be opened from any screen */
 export interface RowLocation {
   gridId: number
@@ -305,7 +312,7 @@ export interface IPCContract {
   'row:get-deleted':         { args: [];                                                                                   return: DeletedRow[] }
   'row:count-deleted':       { args: [];                                                                                   return: number }
   'row:get':                 { args: [gridId: number, rowId: number];                                                      return: GridRow }
-  'row:move-to-grid':        { args: [rowId: number, targetGridId: number];                                                return: number }
+  'row:move-to-grid':        { args: [rowId: number, targetGridId: number, putBack?: Omit<MovedAway, 'rowId'>];            return: MovedAway }
   'row:copy-to-grid':        { args: [rowId: number, targetGridId: number];                                                return: number | bigint }
   'row:get-manual-contacts': { args: [rowId: number];                                                                      return: ManualContact[] }
   'row:set-manual-contacts': { args: [rowId: number, contacts: ManualContact[]];                                           return: true }

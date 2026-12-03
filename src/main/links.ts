@@ -376,12 +376,38 @@ export function linksThatWontFit(rowId: number, targetGridId: number): string[] 
   return misfits(rowId, targetGridId, true).map(m => `${m.label}: ${m.name}`)
 }
 
-/** Remove the links that don't fit the record's new list (call before moving it). */
-export function dropLinksThatWontFit(rowId: number, targetGridId: number): number {
+/** Remove the links that don't fit the record's new list (call before moving it); returns them, so Undo can put them back. */
+export function dropLinksThatWontFit(rowId: number, targetGridId: number): LinkRef[] {
   const del = getDb().prepare('DELETE FROM record_links WHERE link_type_id = ? AND from_row_id = ? AND to_row_id = ?')
   const list = misfits(rowId, targetGridId)
   for (const m of list) { del.run(m.typeId, m.fromRowId, m.toRowId); history(m, 'remove') }
-  return list.length
+  return list.map(m => ({ typeId: m.typeId, fromRowId: m.fromRowId, toRowId: m.toRowId }))
+}
+
+/**
+ * Put back links a move removed, once the record is back in a list they fit (Undo of a move).
+ * A link is skipped when its type or the other record is gone, it doesn't fit the lists the two
+ * records are in now, or the other record has since taken a link where it holds only one: a
+ * newer link is never replaced by an undo. Returns how many came back.
+ */
+export function putBackLinks(links: readonly LinkRef[]): number {
+  const db = getDb()
+  const ins = db.prepare('INSERT OR IGNORE INTO record_links (link_type_id, from_row_id, to_row_id) VALUES (?, ?, ?)')
+  let n = 0
+  for (const l of links) {
+    const type = getLinkType(l.typeId)
+    const from = rowInfo(l.fromRowId)
+    const to = rowInfo(l.toRowId)
+    if (!type || !from || !to || from.grid_id !== type.from_grid_id || to.grid_id !== type.to_grid_id) continue
+    const taken = (holdsOne(type.cardinality, 'forward') && db.prepare('SELECT 1 FROM record_links WHERE link_type_id = ? AND from_row_id = ?').get(l.typeId, l.fromRowId))
+      || (holdsOne(type.cardinality, 'backward') && db.prepare('SELECT 1 FROM record_links WHERE link_type_id = ? AND to_row_id = ?').get(l.typeId, l.toRowId))
+    if (taken) continue
+    if (ins.run(l.typeId, l.fromRowId, l.toRowId).changes === 0) continue
+    history(l, 'add')
+    n++
+  }
+  if (n > 0) carryChanged([...new Set(links.flatMap(l => [l.fromRowId, l.toRowId]))], { kind: 'link' })
+  return n
 }
 
 /** Link types and links touching a list, for the "delete list" warning */

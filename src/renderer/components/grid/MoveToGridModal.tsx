@@ -9,6 +9,8 @@ import { useUndoStore } from '../../stores/undoStore'
 import { useGridStore } from '../../stores/gridStore'
 import { rlog } from '../../utils/rendererLogger'
 import { useVocab } from '../../hooks/useVocab'
+import type { MovedAway } from '../../../shared/ipc-contract'
+import { carryKind } from '../../../shared/columnCarry'
 
 async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   const result = await safeInvoke<T>(channel, ...args)
@@ -39,13 +41,33 @@ function pushCopyUndo(copyIds: number[], description: string): void {
   })
 }
 
-/** Which columns carry over by name, and what waits behind (G-18): the same note in both dialogs */
+/**
+ * Move a record and, on Undo, move it back with what the move took away (links that
+ * don't fit the other list, its priority). Redo and Undo again keep handing it on.
+ */
+export function moveWithUndo(rowId: number, from: number, to: number) {
+  let away: MovedAway | null = null
+  const move = async (target: number) => {
+    away = await invoke<MovedAway>(IPC.ROW_MOVE_TO_GRID, rowId, target, away ? { links: away.links, acuityLevelId: away.acuityLevelId } : undefined)
+  }
+  return { first: () => move(to), back: () => move(from), again: () => move(to) }
+}
+
+/** Which columns carry over by name and kind, and what waits behind (G-18): the same note in both dialogs */
 export function ColumnCarryPreview({ sourceColumns, targetColumns, targetName, mode, many }: {
   sourceColumns: Column[]; targetColumns: Column[]; targetName: string; mode: 'move' | 'copy'; many: boolean
 }): React.ReactElement | null {
   if (targetColumns.length === 0) return null
-  const unmatched = sourceColumns.filter(sc => !targetColumns.some(tc => tc.name.toLowerCase() === sc.name.toLowerCase()))
-  const matched = sourceColumns.length - unmatched.length
+  // As the move matches them: the first target column of that name, if it can hold the values
+  const kindOf = (sc: Column) => {
+    const tc = targetColumns.find(c => c.name.toLowerCase() === sc.name.toLowerCase())
+    return tc ? carryKind(sc.column_type, tc.column_type) : null
+  }
+  const unmatched = sourceColumns.filter(sc => kindOf(sc) === null)
+  const otherKind = sourceColumns.filter(sc => kindOf(sc) === 'no')
+  const mayNotFit = sourceColumns.filter(sc => kindOf(sc) === 'convert')
+  const matched = sourceColumns.length - unmatched.length - otherKind.length
+  const kept = mode === 'move' ? ` It's kept, and comes back if you move ${many ? 'them' : 'it'} back.` : ''
   return (
     <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 space-y-2" data-testid="column-carry-preview">
       <p className="text-base text-slate-600 dark:text-slate-300">
@@ -56,7 +78,25 @@ export function ColumnCarryPreview({ sourceColumns, targetColumns, targetName, m
           <AlertCircle className="w-4 h-4 flex-shrink-0 mt-1" />
           <span>
             Data in {unmatched.length} {unmatched.length === 1 ? 'column' : 'columns'} won't show in {targetName}: {unmatched.map(c => c.name).join(', ')}.
-            {mode === 'move' && ` It's kept, and comes back if you move ${many ? 'them' : 'it'} back.`}
+            {kept}
+          </span>
+        </div>
+      )}
+      {otherKind.length > 0 && (
+        <div className="flex items-start gap-2 text-amber-700 dark:text-amber-400 text-base">
+          <AlertCircle className="w-4 h-4 flex-shrink-0 mt-1" />
+          <span>
+            {otherKind.map(c => c.name).join(', ')} {otherKind.length === 1 ? 'is a different kind of column' : 'are different kinds of column'} in {targetName}, so {otherKind.length === 1 ? 'its' : 'their'} data won't carry over.
+            {kept}
+          </span>
+        </div>
+      )}
+      {mayNotFit.length > 0 && (
+        <div className="flex items-start gap-2 text-slate-600 dark:text-slate-300 text-base">
+          <AlertCircle className="w-4 h-4 flex-shrink-0 mt-1" />
+          <span>
+            {mayNotFit.map(c => c.name).join(', ')} {mayNotFit.length === 1 ? 'is a different kind of column' : 'are different kinds of column'} in {targetName}: values that don't fit there (text in a date column, a choice it doesn't have) won't carry over.
+            {kept}
           </span>
         </div>
       )}
@@ -110,20 +150,22 @@ export function MoveToGridModal({ rowId, sourceGridId, sourceColumns, onDone, on
       const targetGrid = grids.find(g => g.id === targetGridId)
       const targetName = targetGrid?.name ?? `another ${t('list')}`
       if (mode === 'move') {
-        await invoke(IPC.ROW_MOVE_TO_GRID, rowId, targetGridId, true)
+        const moved = moveWithUndo(rowId, sourceGridId, targetGridId)
+        await moved.first()
         useUndoStore.getState().pushWithToast({
           id: crypto.randomUUID(),
           description: `Moved ${t('record')} to ${targetName}`,
           timestamp: Date.now(),
           category: 'structural',
           icon: 'arrow-right-left',
+          // Back with the links and priority the move removed
           undo: async () => {
-            await invoke(IPC.ROW_MOVE_TO_GRID, rowId, sourceGridId, true)
+            await moved.back()
             const gId = useGridStore.getState().activeGridId
             if (gId) await useGridStore.getState().loadGrid(gId)
           },
           redo: async () => {
-            await invoke(IPC.ROW_MOVE_TO_GRID, rowId, targetGridId, true)
+            await moved.again()
             const gId = useGridStore.getState().activeGridId
             if (gId) await useGridStore.getState().loadGrid(gId)
           },
@@ -266,10 +308,13 @@ export function BulkMoveToGridModal({ rowIds, sourceGridId, sourceColumns, onDon
     setError(null)
     try {
       const copyIds: number[] = []
+      const moves: Array<ReturnType<typeof moveWithUndo>> = []
       try {
         for (const rowId of rowIds) {
           if (mode === 'move') {
-            await invoke(IPC.ROW_MOVE_TO_GRID, rowId, targetGridId, true)
+            const moved = moveWithUndo(rowId, sourceGridId, targetGridId)
+            await moved.first()
+            moves.push(moved)
           } else {
             copyIds.push(await invoke<number>(IPC.ROW_COPY_TO_GRID, rowId, targetGridId))
           }
@@ -284,24 +329,20 @@ export function BulkMoveToGridModal({ rowIds, sourceGridId, sourceColumns, onDon
       if (mode === 'move') {
         const targetGrid = grids.find(g => g.id === targetGridId)
         const targetName = targetGrid?.name ?? `another ${t('list')}`
-        const movedIds = [...rowIds]
         useUndoStore.getState().pushWithToast({
           id: crypto.randomUUID(),
-          description: `Moved ${movedIds.length} ${t('record', { count: movedIds.length })} to ${targetName}`,
+          description: `Moved ${moves.length} ${t('record', { count: moves.length })} to ${targetName}`,
           timestamp: Date.now(),
           category: 'structural',
           icon: 'arrow-right-left',
+          // Back with the links and priority the move removed
           undo: async () => {
-            for (const id of movedIds) {
-              await invoke(IPC.ROW_MOVE_TO_GRID, id, sourceGridId, true)
-            }
+            for (const moved of moves) await moved.back()
             const gId = useGridStore.getState().activeGridId
             if (gId) await useGridStore.getState().loadGrid(gId)
           },
           redo: async () => {
-            for (const id of movedIds) {
-              await invoke(IPC.ROW_MOVE_TO_GRID, id, targetGridId, true)
-            }
+            for (const moved of moves) await moved.again()
             const gId = useGridStore.getState().activeGridId
             if (gId) await useGridStore.getState().loadGrid(gId)
           },

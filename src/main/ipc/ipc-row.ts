@@ -2,12 +2,12 @@
  * ipc-row.ts — ROW_* IPC handlers
  */
 
-import { copyForwardLinks, dropLinksThatWontFit } from '../links'
+import { copyForwardLinks, dropLinksThatWontFit, putBackLinks } from '../links'
 import { z } from 'zod'
 import { IPC } from '../../shared/ipc-channels'
-import type { RowLocation } from '../../shared/ipc-contract'
+import type { RowLocation, MovedAway } from '../../shared/ipc-contract'
 import { logNonFatal, ok, fail, buildSafeSetClause, notifyCaseLogChanged } from './ipc-utils'
-import { handlersFor, idArg, idListArg, textArg } from './ipc-define'
+import { handlersFor, idArg, idListArg, textArg, schemaArg } from './ipc-define'
 import { getDb, getRow, cachedStmt } from '../database'
 import { word } from '../vocab'
 import { refreshDisplayNames } from '../display-names'
@@ -20,6 +20,9 @@ import { COLUMN_TYPES, COLUMN_TRAITS } from '../../shared/columnTraits'
 import { isStartingValue } from '../../shared/columnDefault'
 import { localDateString, parseDbTimestamp } from '../../shared/dates'
 import { applyStartingValues } from '../starting-values'
+import { carryKind } from '../../shared/columnCarry'
+import { columnOptionLabels } from '../../shared/stages'
+import { convertValue } from '../column-type'
 
 // ── IPC payload size limits ────────────────────────────────────────────────
 const MAX_REORDER_ROWS = 5000
@@ -31,32 +34,58 @@ const ALLOWED_BULK_ACTIONS = new Set(['archive', 'unarchive', 'delete', 'restore
 interface ColumnMapping {
   srcColMap: Map<number, string>  // source column id → name
   toTarget: Map<number, number>   // source column id → the same-named target column id
+  /** Source columns whose target is the same kind of column: values go as they are, deadline marks follow */
+  same: Set<number>
+  /** Source columns whose target is another kind: source type, target type and its choices, to check each value */
+  convert: Map<number, { from: string; to: string; choices: string[] | null }>
 }
 
 /**
- * Match columns between two lists by name (case-insensitive). Names can repeat
- * within a list ("Phone" and "phone"), so each target column takes at most one
- * source column, the first by position; the others count as unmatched (parked
- * on a move, left out of a copy) instead of colliding in one cell.
+ * Match columns between two lists by name (case-insensitive) and kind: a value
+ * only goes into a column that can hold it (never an auto number, a link, a
+ * summary or a deadline of another kind; carryKind). Names can repeat within a
+ * list ("Phone" and "phone"), so each target column takes at most one source
+ * column, the first by position; the others count as unmatched (parked on a
+ * move, left out of a copy) instead of colliding in one cell.
  */
 function buildColumnMapping(srcGridId: number, tgtGridId: number): ColumnMapping {
-  const select = cachedStmt('row_col_map_select_ordered', 'SELECT id, name FROM columns WHERE grid_id = ? ORDER BY position, id')
-  const srcCols = select.all(srcGridId) as { id: number; name: string }[]
-  const tgtCols = select.all(tgtGridId) as { id: number; name: string }[]
-  const byName = new Map<string, number>()
-  for (const c of tgtCols) if (!byName.has(c.name.toLowerCase())) byName.set(c.name.toLowerCase(), c.id)
+  const select = cachedStmt('row_col_map_select_typed', 'SELECT id, name, column_type, config FROM columns WHERE grid_id = ? ORDER BY position, id')
+  type Col = { id: number; name: string; column_type: string; config: string | null }
+  const srcCols = select.all(srcGridId) as Col[]
+  const tgtCols = select.all(tgtGridId) as Col[]
+  const byName = new Map<string, Col>()
+  for (const c of tgtCols) if (!byName.has(c.name.toLowerCase())) byName.set(c.name.toLowerCase(), c)
   const toTarget = new Map<number, number>()
+  const same = new Set<number>()
+  const convert: ColumnMapping['convert'] = new Map()
   const taken = new Set<number>()
   for (const c of srcCols) {
     const tgt = byName.get(c.name.toLowerCase())
-    if (tgt === undefined || taken.has(tgt)) continue
-    taken.add(tgt)
-    toTarget.set(c.id, tgt)
+    if (tgt === undefined || taken.has(tgt.id)) continue
+    const kind = carryKind(c.column_type, tgt.column_type)
+    if (kind === 'no') continue
+    taken.add(tgt.id)
+    toTarget.set(c.id, tgt.id)
+    if (kind === 'same') same.add(c.id)
+    else convert.set(c.id, { from: c.column_type, to: tgt.column_type, choices: tgt.column_type === 'dropdown' || tgt.column_type === 'status' ? columnOptionLabels(tgt) : null })
   }
-  return { srcColMap: new Map(srcCols.map(c => [c.id, c.name])), toTarget }
+  return { srcColMap: new Map(srcCols.map(c => [c.id, c.name])), toTarget, same, convert }
 }
 
-/** Copy cells from sourceRowId into targetRowId, remapping column IDs by name. */
+/**
+ * The value as the target column holds it, or null when it doesn't fit there
+ * ("Spring 2026" for a date, a choice the dropdown doesn't have), as paste checks.
+ */
+function carriedValue(mapping: ColumnMapping, srcColId: number, value: string | null): string | null {
+  const conv = mapping.convert.get(srcColId)
+  if (!conv || value == null || value.trim() === '') return value
+  const v = convertValue(value, conv.to, conv.from)
+  if (v === null) return null
+  if (conv.choices && !conv.choices.includes(v)) return null
+  return v
+}
+
+/** Copy cells from sourceRowId into targetRowId, remapping column IDs by name (values that don't fit are left out). */
 function copyCellsToGrid(
   sourceRowId: number,
   targetRowId: number,
@@ -66,9 +95,9 @@ function copyCellsToGrid(
   const insertCell = cachedStmt('row_copy_cells_insert', "INSERT INTO cells (row_id, column_id, value, updated_at) VALUES (?, ?, ?, datetime('now'))")
   for (const cell of srcCells) {
     const tgtColId = mapping.toTarget.get(cell.column_id)
-    if (tgtColId !== undefined) {
-      insertCell.run(targetRowId, tgtColId, cell.value)
-    }
+    if (tgtColId === undefined) continue
+    const value = carriedValue(mapping, cell.column_id, cell.value)
+    if (value !== null || cell.value === null) insertCell.run(targetRowId, tgtColId, value)
   }
 }
 
@@ -147,11 +176,15 @@ function remapCellsForMove(
   const updateCell = cachedStmt('row_remap_cell_col', 'UPDATE cells SET column_id = ? WHERE id = ?')
   const updateHist = cachedStmt('row_remap_hist_by_cell', 'UPDATE cell_history SET column_id = ? WHERE cell_id = ?')
   const deleteCell = cachedStmt('row_remap_cell_delete', 'DELETE FROM cells WHERE id = ?')
+  const setValue = cachedStmt('row_remap_cell_value', "UPDATE cells SET value = ?, updated_at = datetime('now') WHERE id = ?")
+  const addHist = cachedStmt('row_remap_hist_add', "INSERT INTO cell_history (cell_id, row_id, column_id, old_value, new_value, changed_at) VALUES (?, ?, ?, ?, ?, datetime('now'))")
   for (const cell of srcCells) {
     const colName = mapping.srcColMap.get(cell.column_id)
     const tgtColId = mapping.toTarget.get(cell.column_id)
-    if (tgtColId === undefined) {
-      // A value for a column the target doesn't have: park it with its history (history cascades with the cell)
+    const value = tgtColId === undefined ? null : carriedValue(mapping, cell.column_id, cell.value)
+    if (tgtColId === undefined || (value === null && cell.value !== null)) {
+      // A value for a column the target doesn't have, or one that doesn't fit the target's kind of
+      // column: park it with its history (history cascades with the cell)
       if (colName !== undefined) parkCell(rowId, cell.column_id, cell.id, cell.value, true)
       deleteCell.run(cell.id)
       continue
@@ -160,13 +193,18 @@ function remapCellsForMove(
     if (autoSrc.has(cell.column_id) && cell.value?.trim()) parkCell(rowId, cell.column_id, cell.id, cell.value, false)
     updateCell.run(tgtColId, cell.id)
     updateHist.run(tgtColId, cell.id)
+    // Rewritten in the target's form ("$1,200" as 1200, tags as "urgent, new"), with a history line
+    if (value !== cell.value) {
+      setValue.run(value, cell.id)
+      addHist.run(cell.id, rowId, tgtColId, cell.value, value)
+    }
   }
   // A deadline's finished marks, done steps and extensions follow it to the same-named column.
   // Ones for a column the target doesn't have stay keyed to it, so a move back finds them.
   const follow = ['deadline_done', 'deadline_progress', 'deadline_extensions'].map(table =>
     cachedStmt(`row_remap_${table}`, `UPDATE OR REPLACE ${table} SET column_id = ? WHERE row_id = ? AND column_id = ?`))
   for (const [srcColId, tgtColId] of mapping.toTarget) {
-    if (tgtColId === srcColId) continue
+    if (tgtColId === srcColId || !mapping.same.has(srcColId)) continue
     for (const stmt of follow) stmt.run(tgtColId, rowId, srcColId)
   }
 }
@@ -237,6 +275,12 @@ function parseManualContacts(raw: string | null): Array<{ type: string; label: s
 }
 
 const define = handlersFor('ipc-row')
+
+/** What a move took away (links that don't fit the new list, the priority), handed back on Undo */
+const MOVED_AWAY = z.object({
+  links: z.array(z.object({ typeId: z.number().int().positive(), fromRowId: z.number().int().positive(), toRowId: z.number().int().positive() })).max(10000),
+  acuityLevelId: z.number().int().positive().nullable(),
+})
 
 export function registerRowHandlers(): void {
   // The action's message names it and the list's use the workspace words, so they stay in the body
@@ -502,11 +546,11 @@ export function registerRowHandlers(): void {
     return ok(newRowId)
   }, { write: true })
 
-  define(IPC.ROW_MOVE_TO_GRID, [idArg(), idArg()], (rowId, targetGridId) => {
+  define(IPC.ROW_MOVE_TO_GRID, [idArg(), idArg(), schemaArg(MOVED_AWAY.optional(), 'Invalid move details')], (rowId, targetGridId, putBack) => {
     const db = getDb()
-    const srcRow = cachedStmt('row_select_by_id', 'SELECT * FROM rows WHERE id = ?').get(rowId) as { id: number; grid_id: number } | undefined
+    const srcRow = cachedStmt('row_select_by_id', 'SELECT * FROM rows WHERE id = ?').get(rowId) as { id: number; grid_id: number; acuity_level_id: number | null } | undefined
     if (!srcRow) return fail('Row not found')
-    if (srcRow.grid_id === targetGridId) return ok(rowId)
+    if (srcRow.grid_id === targetGridId) return ok({ rowId, links: [], acuityLevelId: null } satisfies MovedAway)
 
     const mapping = buildColumnMapping(srcRow.grid_id, targetGridId)
 
@@ -528,8 +572,8 @@ export function registerRowHandlers(): void {
       // 6. Clear acuity_level_id — acuity levels are grid-specific, old ID is invalid in target grid
       cachedStmt('row_move_clear_acuity', 'UPDATE rows SET acuity_level_id = NULL WHERE id = ?').run(rowId)
 
-      // 6b. Links whose type doesn't connect the target list go (the move dialog warned)
-      dropLinksThatWontFit(rowId, targetGridId)
+      // 6b. Links whose type doesn't connect the target list go (the move dialog warned); Undo puts them back
+      const links = dropLinksThatWontFit(rowId, targetGridId)
 
       // 7. Move the row itself — preserves row_id so all profile data stays
       cachedStmt('row_move_grid', 'UPDATE rows SET grid_id = ?, position = ?, updated_at = datetime(\'now\') WHERE id = ?').run(targetGridId, maxPos, rowId)
@@ -541,11 +585,19 @@ export function registerRowHandlers(): void {
       assignAutoNumbers(targetGridId, [rowId], { overwrite: true, keep: restoredAuto })
       refreshDisplayNames(targetGridId, [rowId])
 
-      return rowId
+      // 10. Undo of an earlier move: its links and priority come back, where they fit this list
+      if (putBack) {
+        putBackLinks(putBack.links)
+        if (putBack.acuityLevelId != null) {
+          cachedStmt('row_move_put_back_acuity', 'UPDATE rows SET acuity_level_id = ? WHERE id = ? AND EXISTS (SELECT 1 FROM acuity_levels WHERE id = ? AND grid_id = ?)')
+            .run(putBack.acuityLevelId, rowId, putBack.acuityLevelId, targetGridId)
+        }
+      }
+
+      return { rowId, links, acuityLevelId: srcRow.acuity_level_id ?? null } satisfies MovedAway
     })
 
-    const keptRowId = run()
-    return ok(keptRowId)
+    return ok(run())
   }, { write: true })
 
   define(IPC.ROW_COPY_TO_GRID, [idArg(), idArg()], (rowId, targetGridId) => {

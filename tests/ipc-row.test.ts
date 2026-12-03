@@ -440,7 +440,7 @@ describe('IPC Row — ROW_MOVE_TO_GRID', () => {
 
     const result = await invoke(IPC.ROW_MOVE_TO_GRID, src.rowIds[0], tgt.gridId) as any
     expect(result.ok).toBe(true)
-    expect(result.data).toBe(src.rowIds[0]) // Same row ID preserved
+    expect(result.data.rowId).toBe(src.rowIds[0]) // Same row ID preserved
 
     const row = testDb.db.prepare('SELECT grid_id FROM rows WHERE id = ?').get(src.rowIds[0]) as any
     expect(row.grid_id).toBe(tgt.gridId)
@@ -511,7 +511,7 @@ describe('IPC Row — ROW_MOVE_TO_GRID', () => {
     const { gridId, rowIds } = seedGrid(testDb.db, { rowCount: 1, columnCount: 1 })
     const result = await invoke(IPC.ROW_MOVE_TO_GRID, rowIds[0], gridId) as any
     expect(result.ok).toBe(true)
-    expect(result.data).toBe(rowIds[0])
+    expect(result.data.rowId).toBe(rowIds[0])
   })
 
   it('rejects non-existent row', async () => {
@@ -524,6 +524,91 @@ describe('IPC Row — ROW_MOVE_TO_GRID', () => {
   it('rejects invalid IDs', async () => {
     const result = await invoke(IPC.ROW_MOVE_TO_GRID, -1, -1) as any
     expect(result.ok).toBe(false)
+  })
+
+  it('Undo (a move back with what the move took away) brings back the links and priority the move removed', async () => {
+    const db = testDb.db
+    const renters = seedGrid(db, { name: 'Renters', rowCount: 1, columnCount: 1 })
+    const past = seedGrid(db, { name: 'Past renters', rowCount: 0, columnCount: 1 })
+    const units = seedGrid(db, { name: 'Units', rowCount: 1, columnCount: 1 })
+    const rowId = renters.rowIds[0]!
+    const unitId = units.rowIds[0]!
+    const typeId = Number(db.prepare("INSERT INTO link_types (from_grid_id, to_grid_id, label_forward, label_backward, cardinality) VALUES (?, ?, 'Unit', 'Renter', 'many_to_one')").run(renters.gridId, units.gridId).lastInsertRowid)
+    db.prepare('INSERT INTO record_links (link_type_id, from_row_id, to_row_id) VALUES (?, ?, ?)').run(typeId, rowId, unitId)
+    const level = Number(db.prepare("INSERT INTO acuity_levels (grid_id, name, abbreviation, points) VALUES (?, 'High', 'H', 3)").run(renters.gridId).lastInsertRowid)
+    db.prepare('UPDATE rows SET acuity_level_id = ? WHERE id = ?').run(level, rowId)
+    const other = Number(db.prepare("INSERT INTO rows (grid_id, position, created_at, updated_at) VALUES (?, 1, datetime('now'), datetime('now'))").run(units.gridId).lastInsertRowid)
+
+    const moved = await invoke(IPC.ROW_MOVE_TO_GRID, rowId, past.gridId) as any
+    expect(moved.ok).toBe(true)
+    expect(moved.data).toEqual({ rowId, links: [{ typeId, fromRowId: rowId, toRowId: unitId }], acuityLevelId: level })
+    expect(db.prepare('SELECT COUNT(*) AS n FROM record_links').get()).toEqual({ n: 0 })
+
+    const back = await invoke(IPC.ROW_MOVE_TO_GRID, rowId, renters.gridId, { links: moved.data.links, acuityLevelId: moved.data.acuityLevelId }) as any
+    expect(back.ok).toBe(true)
+    expect(db.prepare('SELECT link_type_id, from_row_id, to_row_id FROM record_links').all()).toEqual([{ link_type_id: typeId, from_row_id: rowId, to_row_id: unitId }])
+    expect(db.prepare('SELECT acuity_level_id FROM rows WHERE id = ?').get(rowId)).toEqual({ acuity_level_id: level })
+    // Nothing else was touched
+    expect(db.prepare('SELECT COUNT(*) AS n FROM rows WHERE id IN (?, ?)').get(unitId, other)).toEqual({ n: 2 })
+  })
+
+  it('Undo never replaces a link made since: a one-link side that has a newer link keeps it', async () => {
+    const db = testDb.db
+    const renters = seedGrid(db, { name: 'Renters', rowCount: 2, columnCount: 1 })
+    const past = seedGrid(db, { name: 'Past renters', rowCount: 0, columnCount: 1 })
+    const units = seedGrid(db, { name: 'Units', rowCount: 1, columnCount: 1 })
+    const [ann, ben] = renters.rowIds as [number, number]
+    const unitId = units.rowIds[0]!
+    const typeId = Number(db.prepare("INSERT INTO link_types (from_grid_id, to_grid_id, label_forward, label_backward, cardinality) VALUES (?, ?, 'Unit', 'Renter', 'one_to_one')").run(renters.gridId, units.gridId).lastInsertRowid)
+    db.prepare('INSERT INTO record_links (link_type_id, from_row_id, to_row_id) VALUES (?, ?, ?)').run(typeId, ann, unitId)
+    const moved = await invoke(IPC.ROW_MOVE_TO_GRID, ann, past.gridId) as any
+    db.prepare('INSERT INTO record_links (link_type_id, from_row_id, to_row_id) VALUES (?, ?, ?)').run(typeId, ben, unitId)
+    await invoke(IPC.ROW_MOVE_TO_GRID, ann, renters.gridId, { links: moved.data.links, acuityLevelId: null })
+    expect(db.prepare('SELECT from_row_id FROM record_links').all()).toEqual([{ from_row_id: ben }])
+  })
+
+  it('matches columns by kind too: a value never goes into a same-named auto number, link or summary, and comes back on a move back', async () => {
+    const db = testDb.db
+    const src = seedGrid(db, { name: 'Intake', rowCount: 1, columnCount: 4, columnTypes: ['text', 'text', 'text', 'text'] })
+    const tgt = seedGrid(db, { name: 'Active', rowCount: 0, columnCount: 4, columnTypes: ['text', 'auto_number', 'link', 'summary'] })
+    const names = ['Name', 'Case number', 'Owner', 'Balance']
+    names.forEach((n, i) => db.prepare('UPDATE columns SET name = ? WHERE id IN (?, ?)').run(n, src.columnIds[i], tgt.columnIds[i]))
+    db.prepare("UPDATE columns SET config = ? WHERE id = ?").run(JSON.stringify({ prefix: 'J-', digits: 4 }), tgt.columnIds[1])
+    const rowId = src.rowIds[0]!
+    const put = db.prepare("INSERT INTO cells (row_id, column_id, value, updated_at) VALUES (?, ?, ?, datetime('now'))")
+    ;['Alice', 'ABC-123', 'Jane Smith', '40'].forEach((v, i) => put.run(rowId, src.columnIds[i], v))
+
+    const copy = await invoke(IPC.ROW_COPY_TO_GRID, rowId, tgt.gridId) as any
+    expect(copy.ok).toBe(true)
+    for (const i of [2, 3]) expect(db.prepare('SELECT COUNT(*) AS n FROM cells WHERE row_id = ? AND column_id = ?').get(copy.data, tgt.columnIds[i])).toEqual({ n: 0 })
+    expect((db.prepare('SELECT value FROM cells WHERE row_id = ? AND column_id = ?').get(copy.data, tgt.columnIds[1]) as { value: string } | undefined)?.value).not.toBe('ABC-123')
+
+    expect((await invoke(IPC.ROW_MOVE_TO_GRID, rowId, tgt.gridId) as any).ok).toBe(true)
+    expect(db.prepare('SELECT column_id, value FROM parked_cells WHERE row_id = ? ORDER BY column_id').all(rowId))
+      .toEqual([1, 2, 3].map(i => ({ column_id: src.columnIds[i], value: ['ABC-123', 'Jane Smith', '40'][i - 1] })))
+    await invoke(IPC.ROW_MOVE_TO_GRID, rowId, src.gridId)
+    expect(db.prepare('SELECT column_id, value FROM cells WHERE row_id = ? ORDER BY column_id').all(rowId))
+      .toEqual(src.columnIds.map((id, i) => ({ column_id: id, value: ['Alice', 'ABC-123', 'Jane Smith', '40'][i] })))
+  })
+
+  it('a value goes into a different kind of column only when it fits there, as paste checks', async () => {
+    const db = testDb.db
+    const src = seedGrid(db, { name: 'Intake', rowCount: 2, columnCount: 3, columnTypes: ['text', 'text', 'text'] })
+    const tgt = seedGrid(db, { name: 'Active', rowCount: 0, columnCount: 3, columnTypes: ['date', 'dropdown', 'currency'] })
+    ;['Review', 'Stage', 'Balance'].forEach((n, i) => db.prepare('UPDATE columns SET name = ? WHERE id IN (?, ?)').run(n, src.columnIds[i], tgt.columnIds[i]))
+    db.prepare('UPDATE columns SET config = ? WHERE id = ?').run(JSON.stringify({ options: ['Open', 'Closed'] }), tgt.columnIds[1])
+    const put = db.prepare("INSERT INTO cells (row_id, column_id, value, updated_at) VALUES (?, ?, ?, datetime('now'))")
+    const [fits, doesNot] = src.rowIds as [number, number]
+    ;['2026-03-04', 'Open', '$1,200'].forEach((v, i) => put.run(fits, src.columnIds[i], v))
+    ;['Spring 2026', 'Waiting', 'about 40'].forEach((v, i) => put.run(doesNot, src.columnIds[i], v))
+
+    await invoke(IPC.ROW_MOVE_TO_GRID, fits, tgt.gridId)
+    await invoke(IPC.ROW_MOVE_TO_GRID, doesNot, tgt.gridId)
+    expect(db.prepare('SELECT column_id, value FROM cells WHERE row_id = ? ORDER BY column_id').all(fits))
+      .toEqual([{ column_id: tgt.columnIds[0], value: '2026-03-04' }, { column_id: tgt.columnIds[1], value: 'Open' }, { column_id: tgt.columnIds[2], value: '1200' }])
+    expect(db.prepare('SELECT COUNT(*) AS n FROM cells WHERE row_id = ?').get(doesNot)).toEqual({ n: 0 })
+    expect(db.prepare('SELECT value FROM parked_cells WHERE row_id = ? ORDER BY column_id').all(doesNot).map(r => (r as { value: string }).value))
+      .toEqual(['Spring 2026', 'Waiting', 'about 40'])
   })
 })
 
