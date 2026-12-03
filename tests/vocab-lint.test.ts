@@ -75,6 +75,12 @@ describe('vocabulary lint rule', () => {
     expect(lint('const a = <Offer message={`Record minutes on ${t("activity")}?`} />')).toHaveLength(0)
   })
 
+  it('flags words in setError calls in components too', () => {
+    expect(lint('setError("We couldn\'t bring in those contacts, try again")')).toHaveLength(1)
+    expect(lint('setError(`Choose a caseload first`)')).toHaveLength(1)
+    expect(lint("setError(`We couldn't export the ${t('contact', { many: true })}`)")).toHaveLength(0)
+  })
+
   it('flags words in renderer .ts toasts and setError', () => {
     expect(lintRendererTs('toast.error("Could not save the client")')).toHaveLength(1)
     expect(lintRendererTs('setError(`Choose a caseload first`)')).toHaveLength(1)

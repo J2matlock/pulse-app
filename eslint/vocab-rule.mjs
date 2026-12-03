@@ -76,6 +76,8 @@ export const vocabRuleOptions = [
   `JSXText[value=/${WORDS}/i]:not(JSXText[value=/Built by a care coordinator/])`,
   ...inLabelsAndToasts(WORDS, ATTR_ALL),
   ...inLabelsAndToasts(GENERIC),
+  // Error lines set from a component, as in renderer .ts files
+  ...[WORDS, GENERIC].flatMap(words => argsOf(`CallExpression[callee.name='setError']`, words)),
 ].map(selector => ({ selector, message: MESSAGE }))
 
 /**

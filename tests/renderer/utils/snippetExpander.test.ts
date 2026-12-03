@@ -56,6 +56,11 @@ describe('expandVariables', () => {
     expect(expandVariables('{client_name}', 'Jane Smith')).toBe('Jane Smith')
   })
 
+  it('{name} is filled in the same way, and left as typed when there is no record', () => {
+    expect(expandVariables('Met {name} today', 'Jane Smith')).toBe('Met Jane Smith today')
+    expect(expandVariables('{name} / {client_name}')).toBe('{name} / {client_name}')
+  })
+
   it('{client_name} left as-is when not provided', () => {
     expect(expandVariables('{client_name}')).toBe('{client_name}')
   })

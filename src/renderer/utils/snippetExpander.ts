@@ -1,7 +1,7 @@
 /**
  * snippetExpander.ts — Expands snippet triggers and date-aware variables.
  *
- * Variables supported: {today}, {today+N}, {today-N}, {client_name}, {now}
+ * Variables supported: {today}, {today+N}, {today-N}, {name}, {now} ({client_name} is the older name for {name})
  */
 
 import { formatDateAs, type DateFormat } from '../../shared/cellText'
@@ -36,7 +36,7 @@ function addDays(d: Date, n: number): Date {
 
 /**
  * Expand date-aware variables in a snippet expansion string.
- * {client_name} requires clientName param; if not provided, left as-is.
+ * {name} (or the older {client_name}) requires the clientName param; if not provided, left as-is.
  * Dates follow `dateFormat` and {now} follows `clockFormat` (Settings), US and 12-hour by default.
  */
 export function expandVariables(text: string, clientName?: string, opts: { dateFormat?: DateFormat; clockFormat?: '12h' | '24h' } = {}): string {
@@ -49,7 +49,8 @@ export function expandVariables(text: string, clientName?: string, opts: { dateF
     .replace(/\{today-(\d+)\}/g, (_match, n) => formatDate(addDays(now, -Math.max(-MAX_DATE_OFFSET_DAYS, Math.min(MAX_DATE_OFFSET_DAYS, parseInt(n, 10)))), dateFormat))
     .replace(/\{today\}/g, formatDate(now, dateFormat))
     .replace(/\{now\}/g, formatTime(now, clockFormat))
-    .replace(/\{client_name\}/g, clientName ?? '{client_name}')
+    // {client_name} is what snippets said before the words became the workspace's own: still filled in
+    .replace(/\{(?:name|client_name)\}/g, whole => clientName ?? whole)
 }
 
 /**
