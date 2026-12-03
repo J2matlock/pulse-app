@@ -5,8 +5,9 @@
  * in the clear. No schema change: the settings table is key/value.
  *
  * A draft for a record in the Trash (or in a list in the Trash) is hidden,
- * and comes back with the record. Purged records' drafts are swept when the
- * drafts are listed, so the four purge paths need no hook.
+ * and comes back with the record. A record deleted for good takes its draft
+ * with it (purgeRecordLeftovers in purge-hooks.ts); any left from before that
+ * are swept after each purge, on unlock, and when the drafts are listed.
  */
 import { getDb, cachedStmt } from './database'
 import { NOT_TRASHED_ROW, LIVE_GRID } from '../shared/liveRecords'

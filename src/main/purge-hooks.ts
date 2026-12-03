@@ -35,6 +35,8 @@ export function purgeRecordLeftovers(db: Database, rowIds: number[]): void {
   for (const r of used) delUsed.run(r.key)
   // What a record's answers carried elsewhere ("form_carry:<rowId>", form-carry.ts): nothing more happens once it's gone
   for (const id of rowIds) delUsed.run(`form_carry:${id}`)
+  // An unsent note ("note_draft:<rowId>", note-drafts.ts): its text mustn't outlive the record
+  for (const id of rowIds) delUsed.run(`note_draft:${id}`)
 }
 
 /**
@@ -51,6 +53,10 @@ export function pruneAfterPurge(db: Database, rowIds: number[]): void {
   // Trash still has its row, so its matches are there when it comes back
   db.prepare(`DELETE FROM settings WHERE substr(key, 1, ${BOOKKEEPER_PREFIX.length}) = '${BOOKKEEPER_PREFIX}'
     AND CAST(substr(key, ${BOOKKEEPER_PREFIX.length + 1}) AS INTEGER) NOT IN (SELECT id FROM grids)`).run()
+  // Unsent notes of records already gone (a purge from before drafts went with their record);
+  // this also runs on every unlock, with the 30-day purge
+  db.prepare(`DELETE FROM settings WHERE substr(key, 1, ${NOTE_DRAFT_KEY.length}) = '${NOTE_DRAFT_KEY}'
+    AND CAST(substr(key, ${NOTE_DRAFT_KEY.length + 1}) AS INTEGER) NOT IN (SELECT id FROM rows)`).run()
   if (rowIds.length) {
     inChunks(rowIds, (chunk, marks) => {
       db.prepare(`DELETE FROM record_link_history WHERE (from_row_id IN (${marks}) OR to_row_id IN (${marks}))
@@ -66,6 +72,9 @@ export function pruneAfterPurge(db: Database, rowIds: number[]): void {
   const next = ids.filter(id => typeof id === 'number' && exists.get(id))
   if (next.length !== ids.length) db.prepare("UPDATE settings SET value = ? WHERE key = 'dashboard_reports'").run(JSON.stringify(next))
 }
+
+/** NOTE_DRAFT_PREFIX in shared/noteDraft.ts (this module has no imports) */
+const NOTE_DRAFT_KEY = 'note_draft:'
 
 /** The settings key prefix of a list's saved bookkeeper matches (bookkeeper-export.ts presetKey) */
 export const BOOKKEEPER_PREFIX = 'bookkeeper_presets:'

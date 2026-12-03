@@ -165,10 +165,13 @@ describe('IPC Row — ROW_HARD_DELETE', () => {
     const { gridId } = seedGrid(testDb.db, { rowCount: 0, columnCount: 1 })
     const createResult = await invoke(IPC.ROW_CREATE, gridId) as any
     const rowId = createResult.data
+    // What no foreign key reaches goes too, like any delete for good
+    testDb.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(`note_draft:${rowId}`, '{}')
     const result = await invoke(IPC.ROW_HARD_DELETE, rowId) as any
     expect(result.ok).toBe(true)
     const row = testDb.db.prepare('SELECT * FROM rows WHERE id = ?').get(rowId) as any
     expect(row).toBeUndefined()
+    expect(testDb.db.prepare('SELECT 1 FROM settings WHERE key = ?').get(`note_draft:${rowId}`)).toBeUndefined()
   })
 
   it('rejects hard-delete of old rows', async () => {

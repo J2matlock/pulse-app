@@ -349,6 +349,7 @@ export function registerRowHandlers(): void {
         const exists = cachedStmt('row_exists', "SELECT 1 FROM rows WHERE id = ?").get(rowId)
         return exists ? fail("That can't be undone any more.") : fail('Row not found')
       }
+      purgeRecordLeftovers(db, [rowId])
       cachedStmt('row_hard_delete', 'DELETE FROM rows WHERE id = ?').run(rowId)
       return ok(true)
     })()

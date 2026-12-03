@@ -150,6 +150,24 @@ describe('note drafts', () => {
     expect(stored(rowB)).toBeDefined()
   })
 
+  it('a record deleted for good takes its draft with it, and every purge sweeps drafts left by older purges', async () => {
+    const { purgeRecordLeftovers, pruneAfterPurge } = await import('../src/main/purge-hooks')
+    await invoke(IPC.NOTE_DRAFT_PUT, rowA, draft('Gone with the record'))
+    await invoke(IPC.NOTE_DRAFT_PUT, rowB, draft('Stays'))
+    testDb.db.prepare("INSERT INTO settings (key, value) VALUES ('note_draft:99999', 'left behind'), ('noteXdraft:99999', 'x')").run()
+    testDb.db.transaction(() => {
+      purgeRecordLeftovers(testDb.db, [rowA])
+      testDb.db.prepare('DELETE FROM rows WHERE id = ?').run(rowA)
+    })()
+    expect(stored(rowA)).toBeUndefined()
+    expect(stored(rowB)).toBeDefined()
+    expect(stored(99999)).toBeDefined()
+    pruneAfterPurge(testDb.db, [])
+    expect(stored(99999)).toBeUndefined()
+    expect(stored(rowB)).toBeDefined()
+    expect(testDb.db.prepare("SELECT COUNT(*) AS n FROM settings WHERE key = 'noteXdraft:99999'").get()).toEqual({ n: 1 })
+  })
+
   it('the sweep leaves other settings alone', async () => {
     testDb.db.prepare("INSERT INTO settings (key, value) VALUES ('note_formats', '[]'), ('noteXdraft:5', 'x')").run()
     await invoke(IPC.NOTE_DRAFT_LIST)
