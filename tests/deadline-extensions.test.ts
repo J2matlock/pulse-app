@@ -88,6 +88,21 @@ describe('extensions in main', () => {
     expect(t.db.prepare('SELECT original_due FROM deadline_extensions WHERE revoked_at IS NULL').get()).toEqual({ original_due: localDateFromToday(-1) })
   })
 
+  it('says which extension a second one replaced, so Undo can put the first one back', () => {
+    const first = extendDeadline(rowId, col, localDateFromToday(10), 'One')
+    expect(first.replacedIds).toEqual([])
+    const second = extendDeadline(rowId, col, localDateFromToday(20), 'Two')
+    expect(second.replacedIds).toEqual([first.id])
+    // Undo, as the renderer does it: the second off, the one it replaced back on
+    setExtensionActive(second.id, false)
+    for (const id of second.replacedIds) setExtensionActive(id, true)
+    expect(loadDeadlines({ gridId })[0]).toMatchObject({ due: localDateFromToday(10), extension_id: first.id })
+    // Redo
+    for (const id of second.replacedIds) setExtensionActive(id, false)
+    setExtensionActive(second.id, true)
+    expect(loadDeadlines({ gridId })[0]).toMatchObject({ due: localDateFromToday(20), extension_id: second.id })
+  })
+
   it('needs a date, a reason and something due', () => {
     expect(() => extendDeadline(rowId, col, 'soon', 'x')).toThrow(/new date/)
     expect(() => extendDeadline(rowId, col, localDateFromToday(5), '   ')).toThrow(/why/)

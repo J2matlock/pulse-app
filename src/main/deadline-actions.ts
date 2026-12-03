@@ -226,7 +226,7 @@ export function reanchorProgress(rowId: number, columnId: number, from: string, 
  * It's tied to the date it extends, so a new cycle doesn't inherit it, and
  * replaces any extension already in effect for the same deadline.
  */
-export function extendDeadline(rowId: number, columnId: number, newDue: string, reason: string): { id: number; sysLogId: number } {
+export function extendDeadline(rowId: number, columnId: number, newDue: string, reason: string): { id: number; sysLogId: number; replacedIds: number[] } {
   const { name, rule } = ruleFor(rowId, columnId)
   const due = toYmd(newDue)
   if (!due || due !== newDue) throw new DeadlineActionError('Choose the new date.')
@@ -243,13 +243,16 @@ export function extendDeadline(rowId: number, columnId: number, newDue: string, 
   const anchor = extensionAnchor(rule, recordColumnValues(getDb(), rowId, [columnId])[columnId] ?? null, values)
   const db = getDb()
   return db.transaction(() => {
+    // The extension this one replaces, so Undo can put it back
+    const replacedIds = (db.prepare('SELECT id FROM deadline_extensions WHERE row_id = ? AND column_id = ? AND revoked_at IS NULL AND COALESCE(step, -1) = COALESCE(?, -1)')
+      .all(rowId, columnId, current.step ?? null) as Array<{ id: number }>).map(e => e.id)
     db.prepare("UPDATE deadline_extensions SET revoked_at = datetime('now') WHERE row_id = ? AND column_id = ? AND revoked_at IS NULL AND COALESCE(step, -1) = COALESCE(?, -1)")
       .run(rowId, columnId, current.step ?? null)
     const id = Number(db.prepare('INSERT INTO deadline_extensions (row_id, column_id, step, original_due, new_due, reason, anchor_value) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(rowId, columnId, current.step ?? null, original, due, why, anchor).lastInsertRowid)
     const sysLogId = Number(db.prepare("INSERT INTO case_log (row_id, content, log_type, created_at, updated_at) VALUES (?, ?, 'system', datetime('now'), datetime('now'))")
       .run(rowId, `${name} extended to ${formatDue(due)} (was ${formatDue(original)}): ${why}`).lastInsertRowid)
-    return { id, sysLogId }
+    return { id, sysLogId, replacedIds }
   })()
 }
 

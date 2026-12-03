@@ -7,9 +7,11 @@ import { friendlyError } from '../../utils/friendlyError'
 
 /** Extend a deadline (new date + reason), as one undo step. Returns whether it worked. */
 export async function extendDeadline(rowId: number, columnId: number, label: string, newDue: string, reason: string, onChanged?: () => Promise<void> | void): Promise<boolean> {
-  const res = await safeInvoke<{ id: number; sysLogId: number }>(IPC.DEADLINE_EXTEND, rowId, columnId, newDue, reason)
+  const res = await safeInvoke<{ id: number; sysLogId: number; replacedIds?: number[] }>(IPC.DEADLINE_EXTEND, rowId, columnId, newDue, reason)
   if (!res.ok) { toast.error(friendlyError(res.error)); return false }
   const { id, sysLogId } = res.data
+  // A second extension replaces the first: Undo puts the first one back, Redo takes it away again
+  const replaced = res.data.replacedIds ?? []
   useUndoStore.getState().pushWithToast({
     id: crypto.randomUUID(),
     description: `Extended "${label}" to ${formatDue(newDue)}`,
@@ -17,8 +19,16 @@ export async function extendDeadline(rowId: number, columnId: number, label: str
     category: 'logged',
     icon: 'calendar-plus',
     sideEffects: [{ type: 'void_case_log', caseLogId: sysLogId }],
-    undo: async () => { await mustInvoke(IPC.DEADLINE_EXTENSION_RESTORE, id, false); await onChanged?.() },
-    redo: async () => { await mustInvoke(IPC.DEADLINE_EXTENSION_RESTORE, id, true); await onChanged?.() },
+    undo: async () => {
+      await mustInvoke(IPC.DEADLINE_EXTENSION_RESTORE, id, false)
+      for (const r of replaced) await mustInvoke(IPC.DEADLINE_EXTENSION_RESTORE, r, true)
+      await onChanged?.()
+    },
+    redo: async () => {
+      for (const r of replaced) await mustInvoke(IPC.DEADLINE_EXTENSION_RESTORE, r, false)
+      await mustInvoke(IPC.DEADLINE_EXTENSION_RESTORE, id, true)
+      await onChanged?.()
+    },
   })
   await onChanged?.()
   return true
