@@ -38,6 +38,7 @@ import { rematerializeForRecord } from './appointments'
 import { logNonFatal, notifyCaseLogChanged } from './ipc/ipc-utils'
 import { IPC } from '../shared/ipc-channels'
 import { linkColumnSpecs } from '../shared/links'
+import { liveGrid } from '../shared/liveRecords'
 import { formatDue } from '../shared/deadlineEngine'
 import { FORM_CARRY_PREFIX, type FormChange } from '../shared/forms'
 
@@ -240,7 +241,9 @@ function syncRecord(rowId: number, reason: CarryReason): void {
   // An amount edit reaches only the questions on that column
   if (reason.kind === 'edit' && !memo.entries.some(e => e.from === reason.columnId)) return
   const db = getDb()
-  const row = db.prepare('SELECT grid_id, display_name, deleted_at FROM rows WHERE id = ?').get(rowId) as { grid_id: number; display_name: string | null; deleted_at: string | null } | undefined
+  // A record of a list in the Trash carries nothing either, as one in the Trash itself
+  const row = db.prepare(`SELECT r.grid_id, r.display_name, r.deleted_at, ${liveGrid('g')} AS list_live FROM rows r JOIN grids g ON g.id = r.grid_id WHERE r.id = ?`)
+    .get(rowId) as { grid_id: number; display_name: string | null; deleted_at: string | null; list_live: number } | undefined
   if (!row) return
   const colOf = db.prepare('SELECT id, grid_id, name, column_type, config FROM columns WHERE id = ?')
   const cell = db.prepare('SELECT value FROM cells WHERE row_id = ? AND column_id = ?')
@@ -252,7 +255,7 @@ function syncRecord(rowId: number, reason: CarryReason): void {
     // The column it went to was removed: nothing to keep in step
     if (!toCol) continue
     let targets: number[]
-    if (row.deleted_at !== null) targets = []
+    if (row.deleted_at !== null || !row.list_live) targets = []
     else if (e.link === undefined) targets = [rowId]
     else {
       const link = colOf.get(e.link) as Col | undefined

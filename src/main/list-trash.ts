@@ -19,6 +19,7 @@ import { deleteLinksForGrid } from './links'
 import { hasDisplayFormat, isLastNameColumnName, refreshDisplayNames } from './display-names'
 import { keepSamplesUntouched } from './sample-marks'
 import { word } from './vocab'
+import { carryChanged } from './carry-hooks'
 import { NOT_TRASHED_ROW } from '../shared/liveRecords'
 
 export class TrashError extends Error {}
@@ -291,7 +292,14 @@ export function trashList(gridId: number): void {
     const snapshot: ListSnapshot = { linkTypes, linkColumns, recordLinks }
     db.prepare("UPDATE grids SET is_active = 0, deleted_at = datetime('now'), deleted_snapshot = ?, updated_at = datetime('now') WHERE id = ?")
       .run(JSON.stringify(snapshot), gridId)
+    // What its records' form answers added on or took off elsewhere is taken back, as for a record moved to the Trash (form-carry.ts)
+    carryChanged(rowsOf(gridId), { kind: 'trash' })
   })()
+}
+
+/** The list's records that aren't in the Trash on their own */
+function rowsOf(gridId: number): number[] {
+  return (getDb().prepare(`SELECT id FROM rows r WHERE r.grid_id = ? AND ${NOT_TRASHED_ROW}`).all(gridId) as Array<{ id: number }>).map(r => r.id)
 }
 
 export interface DeletedList { id: number; name: string; deleted_at: string; records: number }
@@ -326,9 +334,18 @@ export function restoreList(gridId: number): void {
       insertRow('columns', { ...c.column, is_name_column: 0 })
       for (const { table, rows } of c.tables) for (const r of rows) if (!('row_id' in r) || rowExists.get(r.row_id as number)) insertRow(table, r)
     }
+    const relinked = new Set<number>()
     for (const l of snap.recordLinks) {
-      if (back.has(l.link_type_id as number) && rowExists.get(l.from_row_id as number) && rowExists.get(l.to_row_id as number)) insertRow('record_links', l)
+      if (back.has(l.link_type_id as number) && rowExists.get(l.from_row_id as number) && rowExists.get(l.to_row_id as number) && insertRow('record_links', l)) {
+        relinked.add(l.from_row_id as number); relinked.add(l.to_row_id as number)
+      }
     }
+    // Its records carry their amounts again, as a record restored from the Trash; records on
+    // other lists linked to them again are brought to what they say now
+    const own = rowsOf(gridId)
+    carryChanged(own, { kind: 'restore' })
+    const mine = new Set(own)
+    carryChanged([...relinked].filter(id => !mine.has(id)), { kind: 'link' })
   })()
 }
 
@@ -339,6 +356,8 @@ export function purgeList(gridId: number): boolean {
     if (!db.prepare('SELECT 1 FROM grids WHERE id = ? AND is_active = 0 AND deleted_at IS NOT NULL').get(gridId)) return false
     const ids = (db.prepare('SELECT id FROM rows WHERE grid_id = ?').all(gridId) as Array<{ id: number }>).map(r => r.id)
     forgetPurgedRows(ids)
+    // A list moved to the Trash before that took carried amounts back still has them applied: taken back now, before what it carried is forgotten
+    carryChanged(ids, { kind: 'trash' })
     purgeRecordLeftovers(db, ids)
     const gone = db.prepare('DELETE FROM grids WHERE id = ? AND is_active = 0 AND deleted_at IS NOT NULL').run(gridId).changes > 0
     pruneAfterPurge(db, ids)
@@ -348,3 +367,5 @@ export function purgeList(gridId: number): boolean {
 
 // The 30-day Trash purge in database.ts scrubs snapshots the same way "Delete forever" does
 rowsPurgedHooks.push(forgetPurgedRows)
+// ...and takes back what a list trashed by an older version left carried, as purgeList does
+rowsPurgedHooks.push(ids => carryChanged(ids, { kind: 'trash' }))

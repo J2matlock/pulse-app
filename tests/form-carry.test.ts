@@ -36,6 +36,7 @@ import { applyStarter } from '../src/main/starters'
 import { listForms, submitForm, undoFormSubmit, redoFormSubmit } from '../src/main/forms'
 import { addLink } from '../src/main/links'
 import { readCarryMemo } from '../src/main/form-carry'
+import { trashList, restoreList, purgeList } from '../src/main/list-trash'
 import type { FormChange } from '../src/shared/forms'
 
 const FIXTURE = join(__dirname, 'fixtures', 'templates', 'balance-kept-in-step.pulse')
@@ -135,6 +136,36 @@ describe('the target follows the record that carried it', () => {
     await invoke(IPC.ROW_DELETE, p)
     await tick()
     expect(written()).toEqual([[u2]])
+  })
+
+  it('the payments list moved to the Trash takes its amounts back, restored puts them on again, deleted for good leaves it', () => {
+    const [u1, u2] = units as [number, number]
+    submitForm(payForm().id, null, { [C.payName!]: 'R-1', [C.payUnit!]: [u1], [C.payAmount!]: '105' })
+    submitForm(payForm().id, null, { [C.payName!]: 'R-2', [C.payUnit!]: [u2], [C.payAmount!]: '40' })
+    expect([balance(u1), balance(u2)]).toEqual([1895, 1960])
+    trashList(payments)
+    expect([balance(u1), balance(u2)]).toEqual([2000, 2000])
+    const note = t.db.prepare("SELECT content FROM case_log WHERE row_id = ? AND log_type = 'system' ORDER BY id DESC LIMIT 1").get(u1) as { content: string }
+    expect(note.content).toMatch(/^Balance owed went back up by \$105\.00: .*R-1 was moved to the Trash$/)
+    restoreList(payments)
+    expect([balance(u1), balance(u2)]).toEqual([1895, 1960])
+    trashList(payments)
+    expect(purgeList(payments)).toBe(true)
+    expect([balance(u1), balance(u2)]).toEqual([2000, 2000])
+    // The units list itself is untouched
+    expect(units.every(u => t.db.prepare('SELECT 1 FROM rows WHERE id = ?').get(u))).toBe(true)
+  })
+
+  it('a payments list trashed before amounts followed the list gives them back when deleted for good', () => {
+    const [u] = units as [number]
+    submitForm(payForm().id, null, { [C.payName!]: 'R-9', [C.payUnit!]: [u], [C.payAmount!]: '70' })
+    expect(balance(u)).toBe(1930)
+    // As an older version left it: in the Trash, links gone, the amount still taken off
+    t.db.prepare('DELETE FROM record_links WHERE link_type_id = ?').run(linkTypeOf(payments))
+    t.db.prepare("UPDATE grids SET is_active = 0, deleted_at = datetime('now') WHERE id = ?").run(payments)
+    expect(balance(u)).toBe(1930)
+    expect(purgeList(payments)).toBe(true)
+    expect(balance(u)).toBe(2000)
   })
 
   it('a re-link moves the amount to the other unit', () => {
