@@ -31,6 +31,21 @@ const FIELD_SETTING_KEYS: Record<EmptyProfileField, string> = {
   title: 'profile_title',
 }
 
+/** The text main leaves where a blank profile field goes (main/placeholders.ts MY_FIELDS) */
+export const PROFILE_HOLES: Record<EmptyProfileField, string> = {
+  name: '[your name]', title: '[your title]', org: '[your organization]', phone: '[your phone]', email: '[your email]',
+}
+
+/** The profile details just saved put into a letter's holes, so whatever else was changed in it stays */
+export function fillProfileHoles(text: string, saved: Partial<Record<EmptyProfileField, string>>): string {
+  let out = text
+  for (const field of Object.keys(saved) as EmptyProfileField[]) {
+    const value = saved[field]
+    if (value) out = out.split(PROFILE_HOLES[field]).join(value)
+  }
+  return out
+}
+
 /** "name, title and organization" */
 function listWords(fields: EmptyProfileField[]): string {
   const words = fields.map(f => FIELD_WORDS[f])
@@ -52,7 +67,8 @@ export function UnknownPlaceholders({ unknown, empty = [], problems = [], onProf
   unknown: string[]
   empty?: EmptyProfileField[]
   problems?: PlaceholderProblem[]
-  onProfileSaved?: () => void
+  /** The details saved, by field: the caller fills them into its text (never filling it in again from scratch, which loses edits) */
+  onProfileSaved?: (saved: Partial<Record<EmptyProfileField, string>>) => void
 }): React.ReactElement | null {
   const [draft, setDraft] = useState<Partial<Record<EmptyProfileField, string>>>({})
   const [saving, setSaving] = useState(false)
@@ -65,18 +81,18 @@ export function UnknownPlaceholders({ unknown, empty = [], problems = [], onProf
 
   async function saveInlineProfile() {
     const entries = empty
-      .map(f => [FIELD_SETTING_KEYS[f], (draft[f] ?? '').trim()] as const)
+      .map(f => [f, (draft[f] ?? '').trim()] as const)
       .filter(([, v]) => v.length > 0)
     if (entries.length === 0) return
     setSaving(true)
     try {
-      const results = await Promise.all(entries.map(([k, v]) => safeInvoke(IPC.SETTINGS_UPDATE, k, v)))
+      const results = await Promise.all(entries.map(([f, v]) => safeInvoke(IPC.SETTINGS_UPDATE, FIELD_SETTING_KEYS[f], v)))
       if (results.some(r => !r.ok)) {
         toast.error("We couldn't save your details — try again.")
         return
       }
       toast.success('Saved to your profile and updated the letter.')
-      onProfileSaved?.()
+      onProfileSaved?.(Object.fromEntries(entries))
     } finally {
       setSaving(false)
     }
@@ -91,7 +107,7 @@ export function UnknownPlaceholders({ unknown, empty = [], problems = [], onProf
           <p className="flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 mt-1 flex-shrink-0" aria-hidden="true" />
             <span>
-              Your {listWords(empty)} {empty.length === 1 ? 'is' : 'are'} blank, so the text shows {empty.length === 1 ? 'a hole' : 'holes'} like "[your {FIELD_WORDS[empty[0]!]}]" —{' '}
+              Your {listWords(empty)} {empty.length === 1 ? 'is' : 'are'} blank, so the text shows {empty.length === 1 ? 'a hole' : 'holes'} like "{PROFILE_HOLES[empty[0]!]}" —{' '}
               {onProfileSaved ? (
                 'fill it in below to update this letter right away (saved for future letters too).'
               ) : (

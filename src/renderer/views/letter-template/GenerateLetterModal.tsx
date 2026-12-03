@@ -13,7 +13,7 @@ import { PrimaryButton, SecondaryButton } from '../../components/ui/Button'
 import { rlog } from '../../utils/rendererLogger'
 import { noteUnencryptedExport } from '../../utils/exportNotice'
 import { useVocab } from '../../hooks/useVocab'
-import { UnknownPlaceholders, type EmptyProfileField, type PlaceholderProblem } from '../../components/shared/UnknownPlaceholders'
+import { UnknownPlaceholders, fillProfileHoles, type EmptyProfileField, type PlaceholderProblem } from '../../components/shared/UnknownPlaceholders'
 import type { LetterTable } from '../../../shared/letterTable'
 import { useGridStore } from '../../stores/gridStore'
 import { rememberedList, rememberList } from './templateList'
@@ -59,6 +59,8 @@ export function GenerateLetterModal({ template, grids, onClose }: GenerateModalP
   })
   const { t, f } = useVocab(selectedGridId || null)
   const userChangedGridRef = useRef(false)
+  // The template the first-fitting list was looked for: once per template, not on every new grids array
+  const fitCheckedFor = useRef<number | null>(null)
   const [query, setQuery] = useState('')
   const [clientRowId, setClientRowId] = useState('')
   const [clientRows, setClientRows] = useState<{ row_id: number; name: string }[]>([])
@@ -76,7 +78,7 @@ export function GenerateLetterModal({ template, grids, onClose }: GenerateModalP
 
   // On open, query list fit across grids and preselect the first grid where this template fits cleanly
   useEffect(() => {
-    if (grids.length === 0) return
+    if (grids.length === 0 || fitCheckedFor.current === template.id) return
     let cancelled = false
     void Promise.all(
       grids.map(async g => {
@@ -85,7 +87,9 @@ export function GenerateLetterModal({ template, grids, onClose }: GenerateModalP
         return fitsHere ? g.id : null
       }),
     ).then(matches => {
-      if (cancelled || userChangedGridRef.current || hasRemembered) return
+      if (cancelled) return
+      fitCheckedFor.current = template.id
+      if (userChangedGridRef.current || hasRemembered) return
       const firstFit = matches.find((id): id is number => id !== null)
       if (firstFit !== undefined) {
         setSelectedGridId(firstFit)
@@ -94,8 +98,7 @@ export function GenerateLetterModal({ template, grids, onClose }: GenerateModalP
       }
     })
     return () => { cancelled = true }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- run on open for this template
-  }, [template.id])
+  }, [template.id, grids, hasRemembered])
 
   // Load client names when grid selection changes
   useEffect(() => {
@@ -344,7 +347,11 @@ export function GenerateLetterModal({ template, grids, onClose }: GenerateModalP
               unknown={unknown}
               empty={empty}
               problems={problems}
-              onProfileSaved={() => { setMissingProfile([]); void handleGenerate() }}
+              onProfileSaved={saved => {
+                setMissingProfile([])
+                setResult(r => r === null ? r : fillProfileHoles(r, saved))
+                setEmpty(e => e.filter(field => !saved[field]))
+              }}
             />
             <textarea
               id="generated-letter-text"

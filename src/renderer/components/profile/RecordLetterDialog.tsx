@@ -10,7 +10,7 @@ import { Dialog } from '../ui/Dialog'
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
 import { useVocab, useVocabByList } from '../../hooks/useVocab'
 import { noteUnencryptedExport } from '../../utils/exportNotice'
-import { UnknownPlaceholders, type EmptyProfileField, type PlaceholderProblem } from '../shared/UnknownPlaceholders'
+import { UnknownPlaceholders, fillProfileHoles, type EmptyProfileField, type PlaceholderProblem } from '../shared/UnknownPlaceholders'
 import type { LetterTable } from '../../../shared/letterTable'
 import { LetterTemplateSelect, defaultLetterId, linkedName, useLetterFits } from '../documents/LetterTemplateSelect'
 
@@ -206,7 +206,10 @@ export function RecordLetterDialog({ rowId, gridId, clientName, onClose }: {
               </p>
             )}
             {noWayIn && unknown.length > 0 && <p role="status" className={NOTICE}>{noWayIn}</p>}
-            <UnknownPlaceholders unknown={unknown} empty={empty} problems={problems} onProfileSaved={() => void generate()} />
+            <UnknownPlaceholders unknown={unknown} empty={empty} problems={problems} onProfileSaved={saved => {
+              setText(s => s === null ? s : fillProfileHoles(s, saved))
+              setEmpty(e => e.filter(field => !saved[field]))
+            }} />
             {through && throughWord && !madeFor && unknown.length > 0 && (
               <div>
                 <SecondaryButton onClick={() => { setSubjectPick(null); setText(null) }}>

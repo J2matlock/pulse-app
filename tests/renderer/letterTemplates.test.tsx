@@ -25,6 +25,9 @@ import { rememberList, rememberedList } from '../../src/renderer/views/letter-te
 import { useGridStore } from '../../src/renderer/stores/gridStore'
 import { IPC } from '../../src/shared/ipc-channels'
 import { setWords } from './vocabFixture'
+import { PROFILE_HOLES } from '../../src/renderer/components/shared/UnknownPlaceholders'
+import { readFileSync } from 'fs'
+import { join } from 'path'
 
 const template = { id: 4, name: 'Reminder', description: '', content: 'Dear {{client_name}}', is_system: 0, created_at: '', updated_at: '' }
 
@@ -151,6 +154,32 @@ describe('making one letter: empty profile details', () => {
     render(<GenerateLetterModal template={withName} grids={[{ id: 1, name: 'Intake' }] as never} onClose={vi.fn()} />)
     await waitFor(() => expect(invoke).toHaveBeenCalledWith(IPC.SETTINGS_GET_ALL))
     expect(screen.queryByText(/isn't set/)).toBeNull()
+  })
+
+  it('"Save & fill in letter" fills the blank into the letter as edited, keeping the edits', async () => {
+    const withName = { ...template, content: 'Dear {{client_name}}, from {{my_name}}' }
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'grid:get') return { ok: true, data: { columns: [{ id: 9, is_name_column: 1 }], rows: people } }
+      if (channel === 'letter-template:generate') return { ok: true, data: { text: 'Dear Maria, from [your name]', unknown: [], empty: ['name'] } }
+      return { ok: true, data: null }
+    })
+    render(<GenerateLetterModal template={withName} grids={[{ id: 1, name: 'Intake' }] as never} onClose={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('option', { name: 'Maria Garcia' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
+    const box = await screen.findByLabelText('Generated letter:') as HTMLTextAreaElement
+    fireEvent.change(box, { target: { value: 'Dear Maria, see you Tuesday. From [your name]' } })
+    fireEvent.change(within(screen.getByTestId('inline-profile-quickfill')).getByPlaceholderText('Your name'), { target: { value: 'Linda' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save & fill in letter' }))
+    await waitFor(() => expect((screen.getByLabelText('Generated letter:') as HTMLTextAreaElement).value).toBe('Dear Maria, see you Tuesday. From Linda'))
+    expect(invoke).toHaveBeenCalledWith(IPC.SETTINGS_UPDATE, 'profile_name', 'Linda')
+    expect(invoke.mock.calls.filter(c => c[0] === 'letter-template:generate')).toHaveLength(1)
+    expect(screen.queryByTestId('inline-profile-quickfill')).toBeNull()
+  })
+
+  it('knows the holes main leaves for blank profile details', () => {
+    const main = readFileSync(join(__dirname, '../../src/main/placeholders.ts'), 'utf8')
+    const holes = new Set([...main.matchAll(/hole: '(\[your [a-z ]+\])'/g)].map(m => m[1]))
+    expect([...holes].sort()).toEqual(Object.values(PROFILE_HOLES).sort())
   })
 })
 
