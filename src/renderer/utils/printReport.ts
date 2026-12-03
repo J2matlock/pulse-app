@@ -96,10 +96,15 @@ export function printReportResult(title: string, about: string | null, covers: s
 </html>`)
   doc.close()
 
-  iframe.contentWindow?.focus()
-  iframe.contentWindow?.print()
-  setTimeout(() => {
-    if (iframe.parentNode) document.body.removeChild(iframe)
-  }, 5000)
+  // Removed when printing is over, not after a fixed few seconds: whether print() waits for the
+  // system dialog differs by platform, and taking the frame away mid-dialog can cancel or blank the job.
+  // The long fallback only tidies up if afterprint never comes.
+  const cleanup = () => { if (iframe.parentNode) iframe.parentNode.removeChild(iframe) }
+  if (iframe.contentWindow) {
+    iframe.contentWindow.addEventListener('afterprint', cleanup)
+    iframe.contentWindow.focus()
+    iframe.contentWindow.print()
+  }
+  setTimeout(cleanup, 10 * 60_000)
   return true
 }

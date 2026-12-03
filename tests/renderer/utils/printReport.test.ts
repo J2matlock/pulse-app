@@ -4,7 +4,7 @@
  * A report's Print… says what Save as PDF says: what it covers, how many matched,
  * and that lines were left out when the report stopped at its limit (F-023).
  */
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { printReportResult } from '../../../src/renderer/utils/printReport'
 import type { ReportResult } from '../../../src/shared/reports'
 
@@ -21,7 +21,7 @@ function printed(): string {
   return frame.contentDocument!.documentElement.outerHTML
 }
 
-afterEach(() => { document.body.innerHTML = '' })
+afterEach(() => { vi.useRealTimers(); document.body.innerHTML = '' })
 
 describe('printReportResult', () => {
   it('names what the report covers and how many matched, and says when lines were left out', () => {
@@ -45,5 +45,17 @@ describe('printReportResult', () => {
     const html = printed()
     expect(html).not.toContain('<img src=x>')
     expect(html).toContain('&lt;img src=x&gt;')
+  })
+
+  it('keeps the print frame until printing is over, not a fixed few seconds', () => {
+    vi.useFakeTimers()
+    // jsdom has no printing: print() does nothing here, and the frame's life is what's checked
+    expect(printReportResult('Rent', null, 'Units', result(null))).toBe(true)
+    const frame = document.querySelector('iframe')
+    expect(frame).not.toBeNull()
+    vi.advanceTimersByTime(30_000)
+    expect(document.querySelector('iframe')).not.toBeNull()
+    frame!.contentWindow!.dispatchEvent(new Event('afterprint'))
+    expect(document.querySelector('iframe')).toBeNull()
   })
 })
