@@ -1,9 +1,21 @@
 import type { ColumnFilter, SortConfig } from '../../shared/types'
+import { ROW_TAG_COLUMN_ID, ANY_DEADLINE_COLUMN_ID } from '../../shared/types'
 import { IPC } from '../../shared/ipc-channels'
 import type { GridState } from './gridTypes'
 import { rlog } from '../utils/rendererLogger'
 import toast from 'react-hot-toast'
 import { storeInvoke as invoke } from '../utils/safeInvoke'
+
+/**
+ * A saved filter's conditions on columns this list still has. One on a column in the Trash
+ * (or deleted) would match nothing and hide every record, so it's left out, and said so.
+ */
+function withKnownColumns(filters: ColumnFilter[], state: Pick<GridState, 'columns' | 'hiddenColumns'>): ColumnFilter[] {
+  const known = new Set([...state.columns, ...state.hiddenColumns].map(c => c.id))
+  const kept = filters.filter(f => f.columnId === ROW_TAG_COLUMN_ID || f.columnId === ANY_DEADLINE_COLUMN_ID || known.has(f.columnId))
+  if (kept.length < filters.length) toast('Part of this filter uses a deleted column, so that part is left out.')
+  return kept
+}
 
 export interface SavedFilter {
   id: number
@@ -167,7 +179,7 @@ export const createFilterSlice = (set: Set, get: Get) => ({
         rlog.error('GridFilterSlice', `Corrupted filter_config for saved filter ${sf.id} — skipping`)
         return
       }
-      set({ activeFilters: parsed })
+      set({ activeFilters: withKnownColumns(parsed, get()) })
     } catch (err) {
       rlog.error('GridFilterSlice', 'Failed to parse saved filter config', err)
     }
@@ -227,7 +239,7 @@ export const createFilterSlice = (set: Set, get: Get) => ({
       set({
         sortConfig,
         activeFilters: Array.isArray(config.activeFilters) && config.activeFilters.every(isColumnFilter)
-          ? config.activeFilters
+          ? withKnownColumns(config.activeFilters, get())
           : [],
         filterMode: config.filterMode === 'or' ? 'or' : 'and',
         groupByColumnId: config.groupByColumnId ?? null,

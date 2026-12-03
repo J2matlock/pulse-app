@@ -9,14 +9,14 @@ const mockInvoke = vi.fn()
 ;(globalThis as Record<string, unknown>).window = { api: { invoke: mockInvoke } }
 
 // Mock react-hot-toast
-vi.mock('react-hot-toast', () => ({ default: { error: vi.fn() } }))
+vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { error: vi.fn() }) }))
 
 // Mock crypto.randomUUID
 vi.stubGlobal('crypto', { randomUUID: () => 'test-uuid-' + Math.random().toString(36).slice(2) })
 
 import { useGridStore } from '../../../src/renderer/stores/gridStore'
 import { useUndoStore } from '../../../src/renderer/stores/undoStore'
-import type { ColumnFilter } from '../../../src/shared/types'
+import type { Column, ColumnFilter } from '../../../src/shared/types'
 
 const baseState = {
   grids: [],
@@ -137,10 +137,29 @@ describe('gridFilterSlice', () => {
     it('applySavedFilter sets activeFilters from saved filter config', () => {
       const filters: ColumnFilter[] = [{ columnId: 2, operator: 'equals', value: 'yes' }]
       useGridStore.setState({
+        columns: [{ id: 2 } as Column],
         savedFilters: [{ id: 5, grid_id: 1, name: 'Preset', filter_config: JSON.stringify(filters) }],
       })
       useGridStore.getState().applySavedFilter(5)
       expect(useGridStore.getState().activeFilters).toEqual(filters)
+    })
+
+    it('applySavedFilter leaves out a condition on a deleted column, and says so, instead of hiding every record', async () => {
+      const toast = (await import('react-hot-toast')).default as unknown as ReturnType<typeof vi.fn>
+      toast.mockClear()
+      const filters: ColumnFilter[] = [
+        { columnId: 2, operator: 'equals', value: 'yes' },
+        { columnId: 57, operator: 'contains', value: 'school' },
+        { columnId: -1, operator: 'contains', value: 'urgent' },
+        { columnId: 3, operator: 'equals', value: 'no' },
+      ]
+      useGridStore.setState({
+        columns: [{ id: 2 } as Column], hiddenColumns: [{ id: 3 } as Column],
+        savedFilters: [{ id: 5, grid_id: 1, name: 'Waiting', filter_config: JSON.stringify(filters) }],
+      })
+      useGridStore.getState().applySavedFilter(5)
+      expect(useGridStore.getState().activeFilters.map(f => f.columnId)).toEqual([2, -1, 3])
+      expect(toast).toHaveBeenCalledWith('Part of this filter uses a deleted column, so that part is left out.')
     })
 
     it('applySavedFilter ignores corrupted config', () => {
