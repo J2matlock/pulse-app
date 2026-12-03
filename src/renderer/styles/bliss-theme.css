@@ -17,7 +17,7 @@ html.bliss {
   --text-secondary: #1E293B;
   --text-muted: #334155;
   --border: #B9CFE9;
-  --border-grid: #CEDDF2;
+  --border-grid: #B5CCE9;       /* at least as visible as gray-300 on white */
   --accent: #0C4BB8;
   --accent-hover: #08398F;
   --ring-color: #0284C7;
@@ -422,6 +422,33 @@ html.bliss [role="dialog"] > div:first-child:has(h1, h2) button[aria-label*="Clo
 html.bliss [role="alertdialog"] > div:first-child:has(h1, h2) button[aria-label*="Close"]:hover {
   background: linear-gradient(135deg, #D93829 0%, #B42318 100%) !important;
   border-color: #FFFFFF !important;
+}
+
+/* The shared Dialog draws its X as a later sibling of the title row (inside the
+   tooltip's display:contents wrapper), floating over the dark title gradient */
+html.bliss [role="dialog"]:has(> div:first-child h2) > div > button.absolute[aria-label="Close"],
+html.bliss [role="dialog"]:has(> div:first-child h2) > button.absolute[aria-label="Close"],
+html.bliss [role="alertdialog"]:has(> div:first-child h2) > div > button.absolute[aria-label="Close"],
+html.bliss [role="alertdialog"]:has(> div:first-child h2) > button.absolute[aria-label="Close"] {
+  background: rgba(255, 255, 255, 0.14) !important;
+  border: 1px solid rgba(255, 255, 255, 0.38) !important;
+  color: #FFFFFF !important;
+}
+
+html.bliss [role="dialog"]:has(> div:first-child h2) > div > button.absolute[aria-label="Close"]:hover,
+html.bliss [role="alertdialog"]:has(> div:first-child h2) > div > button.absolute[aria-label="Close"]:hover {
+  background: linear-gradient(135deg, #D93829 0%, #B42318 100%) !important;
+  border-color: #FFFFFF !important;
+}
+
+/* Focus rings on the dark top bar and the dialog X: white, 3px, well over
+   3:1 against every gradient stop (the blue rings were about 1.5:1 there).
+   Menus and lists that open from the bar are white panels and keep their own ring. */
+html.bliss header :focus-visible:not([role="menuitem"]):not([role="option"]):not(:is([role="menu"], [role="listbox"], [role="dialog"]) *),
+html.bliss [role="dialog"]:has(> div:first-child h2) > div > button.absolute[aria-label="Close"]:focus-visible,
+html.bliss [role="alertdialog"]:has(> div:first-child h2) > div > button.absolute[aria-label="Close"]:focus-visible {
+  --tw-ring-color: #FFFFFF !important;
+  outline-color: #FFFFFF !important;
 }
 
 /* Menus & popovers */
