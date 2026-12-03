@@ -163,6 +163,30 @@ describe('Providers CRUD', () => {
     expect(results[0].name).toBe('Dr. A')
   })
 
+  it('the directory gets every contact, past 1,000, and the list query still stops at 1,000', () => {
+    const ins = testDb.db.prepare('INSERT INTO providers (name) VALUES (?)')
+    testDb.db.transaction(() => { for (let i = 0; i < 1001; i++) ins.run(`P${String(i).padStart(4, '0')}`) })()
+    expect(getProviders({}, { all: true })).toHaveLength(1001)
+    expect(getProviders()).toHaveLength(1000)
+  })
+
+  it('search finds a contact by any field the page shows, its category, an extra detail, and a phone typed another way', () => {
+    const cat = createCategory('Housing', '#000000')
+    const field = createCustomField(cat.id, 'NPI', 'text')
+    const p = createProvider({ name: 'Dr. Search', phone_cell: '(212) 555-0199', address: '12 Elm St, Springfield', languages: 'Spanish', title: 'Case manager', category_id: cat.id })
+    createProvider({ name: 'Someone else' })
+    saveCustomValue(p.id, field.id, '1234567893')
+    for (const q of ['555 0199', '2125550199', 'Springfield', 'spanish', 'Case manager', 'Housing', '1234567893']) {
+      expect(getProviders({ search: q }).map(x => x.name), q).toEqual(['Dr. Search'])
+    }
+  })
+
+  it('sorts names ignoring case', () => {
+    for (const name of ['Zimmerman', 'de la Cruz', 'Adams', 'van Dijk']) createProvider({ name })
+    expect(getProviders().map(p => p.name)).toEqual(['Adams', 'de la Cruz', 'van Dijk', 'Zimmerman'])
+    expect(getProviders({ sortDir: 'desc' }).map(p => p.name)).toEqual(['Zimmerman', 'van Dijk', 'de la Cruz', 'Adams'])
+  })
+
   it('getProviders with availability filter', () => {
     createProvider({ name: 'Dr. A', availability_status: 'accepting' })
     createProvider({ name: 'Dr. B', availability_status: 'waitlist' })
@@ -307,10 +331,14 @@ describe('Client Links', () => {
   it('unlinkClient removes the link', () => {
     const { gridId, rowIds } = seedGrid(testDb.db, { rowCount: 1 })
     const p = createProvider({ name: 'Dr. Unlink' })
-    linkClient(p.id, rowIds[0], gridId, 'Test')
+    // Another contact's link first, so the link id is not the contact id by chance
+    linkClient(createProvider({ name: 'Dr. Other' }).id, rowIds[0], gridId)
+    const link = linkClient(p.id, rowIds[0], gridId, 'Test')
+    expect(link.id).not.toBe(p.id)
 
-    unlinkClient(p.id, rowIds[0])
+    unlinkClient(link.id)
     expect(getClientLinks({ providerId: p.id })).toHaveLength(0)
+    expect(testDb.db.prepare('SELECT COUNT(*) FROM provider_client_links').pluck().get()).toBe(1)
   })
 })
 

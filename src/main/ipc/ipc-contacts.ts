@@ -74,7 +74,8 @@ export function registerContactHandlers(): void {
     if (safe.search !== undefined && typeof safe.search === 'string' && safe.search.length > 500) {
       safe.search = safe.search.slice(0, 500)
     }
-    return ok(getProviders(safe))
+    // Every match: the directory's list is virtualized, and a cap hid contacts past it without a word
+    return ok(getProviders(safe, { all: true }))
   })
 
   define(IPC.CONTACTS_GET_ONE, [idArg()], (id) => {

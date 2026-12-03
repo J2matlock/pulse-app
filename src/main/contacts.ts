@@ -101,7 +101,16 @@ function validateProviderField(col: string, value: unknown): unknown {
   return value
 }
 
-/** `all`: no 1,000 cap (the directory PDF prints every contact the filter matches, Q-035) */
+const PHONE_FIELDS = ['phone_main', 'phone_direct', 'phone_fax', 'phone_cell', 'phone_after_hours'] as const
+const SEARCHED_FIELDS = ['name', 'org_name', 'title', 'email', ...PHONE_FIELDS, 'website', 'address', 'hours', 'languages',
+  'availability_notes', 'referral_process', 'notes'] as const
+/** SQL: a phone column without the usual separators */
+const digitsOnly = (col: string) => ['-', ' ', '(', ')', '.', '+'].reduce((expr, ch) => `replace(${expr}, '${ch}', '')`, `COALESCE(${col}, '')`)
+
+/**
+ * `all`: no 1,000 cap. The contact directory and its PDF ask for every contact the filter
+ * matches (Q-035): the directory's list is virtualized, and a cap there hid contacts silently.
+ */
 export function getProviders(params: ContactFilterParams = {}, opts: { all?: boolean } = {}): Provider[] {
   const db = getDb()
   const {
@@ -117,13 +126,19 @@ export function getProviders(params: ContactFilterParams = {}, opts: { all?: boo
   const binds: unknown[] = []
 
   if (search) {
-    wheres.push(`(
-      p.name LIKE ? ESCAPE '\\' OR p.org_name LIKE ? ESCAPE '\\' OR p.email LIKE ? ESCAPE '\\'
-      OR p.phone_main LIKE ? ESCAPE '\\' OR p.notes LIKE ? ESCAPE '\\' OR p.referral_process LIKE ? ESCAPE '\\'
-      OR EXISTS (SELECT 1 FROM provider_tags pt WHERE pt.provider_id = p.id AND pt.tag LIKE ? ESCAPE '\\')
-    )`)
+    // Every field the contact page shows, its category's name, its tags and its extra details
     const like = `%${search.replace(/[%_\\]/g, '\\$&')}%`
-    binds.push(like, like, like, like, like, like, like)
+    const parts = [...SEARCHED_FIELDS.map(c => `p.${c} LIKE ? ESCAPE '\\'`), `pc.name LIKE ? ESCAPE '\\'`,
+      `EXISTS (SELECT 1 FROM provider_tags pt WHERE pt.provider_id = p.id AND pt.tag LIKE ? ESCAPE '\\')`,
+      `EXISTS (SELECT 1 FROM provider_custom_values v WHERE v.provider_id = p.id AND v.value LIKE ? ESCAPE '\\')`]
+    binds.push(...parts.map(() => like))
+    // A phone number matches however it was typed: "555 0100" finds "(212) 555-0100"
+    const digits = /^[\d\s\-+().]+$/.test(search) ? search.replace(/\D/g, '') : ''
+    if (digits.length >= 3) {
+      for (const c of PHONE_FIELDS) parts.push(`${digitsOnly(`p.${c}`)} LIKE ?`)
+      binds.push(...PHONE_FIELDS.map(() => `%${digits}%`))
+    }
+    wheres.push(`(${parts.join(' OR ')})`)
   }
 
   if (categoryId !== undefined && categoryId !== null) {
@@ -146,14 +161,15 @@ export function getProviders(params: ContactFilterParams = {}, opts: { all?: boo
   const dir = sortDir === 'desc' ? 'DESC' : 'ASC'
   let orderExpr: string
   switch (sortBy) {
+    // Names sort ignoring case, as the vCard export does: "de la Cruz" sits among the D's
     case 'category':
-      orderExpr = `pc.name ${dir}, p.name ASC`
+      orderExpr = `pc.name COLLATE NOCASE ${dir}, p.name COLLATE NOCASE ASC`
       break
     case 'availability':
-      orderExpr = `p.availability_status ${dir}, p.name ASC`
+      orderExpr = `p.availability_status ${dir}, p.name COLLATE NOCASE ASC`
       break
     case 'last_contacted':
-      orderExpr = `li.last_at ${dir} NULLS LAST, p.name ASC`
+      orderExpr = `li.last_at ${dir} NULLS LAST, p.name COLLATE NOCASE ASC`
       break
     case 'created_at':
       orderExpr = `p.created_at ${dir}`
@@ -163,7 +179,7 @@ export function getProviders(params: ContactFilterParams = {}, opts: { all?: boo
       break
     case 'name':
     default:
-      orderExpr = `p.name ${dir}`
+      orderExpr = `p.name COLLATE NOCASE ${dir}`
       break
   }
 
