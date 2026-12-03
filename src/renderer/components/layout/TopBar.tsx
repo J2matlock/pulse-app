@@ -193,12 +193,12 @@ export function TopBar(): React.ReactElement {
           </kbd>
         </div>
       ) : (
-        <Tooltip content={modHelp('Search every list by name, address, phone or number (Ctrl+K)')} placement="bottom">
+        <Tooltip content={modHelp(`Search every ${t('list')} by name, address, phone or number (Ctrl+K)`)} placement="bottom">
           <button
             type="button"
             onClick={() => pulseEvents.emit('palette:open')}
             data-testid="topbar-global-search"
-            aria-label="Search all lists"
+            aria-label={`Search all ${t('list', { many: true })}`}
             className="hit-44 flex items-center gap-2 px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-600
                        bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100
                        hover:border-slate-300 dark:hover:border-slate-500 text-sm transition-colors max-w-xs w-full sm:w-auto

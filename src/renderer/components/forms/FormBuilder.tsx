@@ -246,7 +246,7 @@ export function FormBuilder({ gridId, form, onSwitchGrid, onSaved, onCancel }: {
     <div className="space-y-4">
       {childLists.length > 0 && onSwitchGrid && (
         <div className="rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 px-4 py-2 flex flex-wrap items-center gap-2 text-sm text-slate-700 dark:text-slate-200">
-          <span>Want a form that logs a new linked item (e.g. a payment or job) from each {t('record')}'s page? Build it on:</span>
+          <span>Want a form that logs a new linked item from each {t('record')}'s page? Build it on:</span>
           {childLists.map(ch => (
             <SecondaryButton key={ch.gridId} size="compact" onClick={() => onSwitchGrid(ch.gridId, ch.gridName)}>
               {ch.gridName} →
