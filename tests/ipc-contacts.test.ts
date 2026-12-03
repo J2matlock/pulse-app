@@ -63,7 +63,10 @@ vi.mock('../src/main/database', async () => {
 // Mock contacts.ts functions — they use getDb() internally from a binding
 // that vitest can't intercept (importActual captures real getDb reference).
 // These thin stubs operate directly on testDb.db.
-vi.mock('../src/main/contacts', () => ({
+vi.mock('../src/main/contacts', async () => {
+  // The real vCard parser: it reads only the text it is given
+  const vcard = await vi.importActual<typeof import('../src/main/contacts-vcard')>('../src/main/contacts-vcard')
+  return {
   getCategories: () => testDb.db.prepare('SELECT * FROM provider_categories ORDER BY position, id').all(),
   createCategory: (name: string, color: string) => {
     const maxPos = (testDb.db.prepare('SELECT MAX(position) as p FROM provider_categories').get() as any)?.p ?? -1
@@ -143,11 +146,12 @@ vi.mock('../src/main/contacts', () => ({
   saveCustomValue: (providerId: number, customFieldId: number, value: string | null) => {
     testDb.db.prepare("INSERT INTO provider_custom_values (provider_id, custom_field_id, value) VALUES (?, ?, ?) ON CONFLICT(provider_id, custom_field_id) DO UPDATE SET value = excluded.value").run(providerId, customFieldId, value)
   },
-  parseVCard: (content: string) => [],
+  parseVCard: (content: string) => vcard.parseVCard(content),
   emitVCard: (p: Record<string, unknown>) => { emitted.push(p); return '' },
   getAllCustomFieldsByCategory: () => ({}),
   getBatchCustomValues: () => ({}),
-}))
+  }
+})
 
 const emitted: Array<Record<string, unknown>> = []
 
@@ -755,6 +759,35 @@ describe('CONTACTS_CUSTOM_VALUES', () => {
   })
 })
 
+describe('CONTACTS_IMPORT_VCF', () => {
+  it('marks cards already in the directory (same name and email or phone), and imports tags; the ids come back for Undo', async () => {
+    const { writeFileSync, mkdirSync } = await import('fs')
+    const { join } = await import('path')
+    const { tmpdir } = await import('os')
+    await createProvider('Dr. Lee', { email: 'lee@example.org' })
+    await createProvider('Dr. Park', { phone_main: '(555) 010-0001' })
+    // app.getPath (mocked above) points home here, so assertSafePath allows it
+    const home = join(tmpdir(), 'pulse-test-contacts')
+    mkdirSync(home, { recursive: true })
+    const file = join(home, 'contacts.vcf')
+    const card = (lines: string[]) => ['BEGIN:VCARD', 'VERSION:3.0', ...lines, 'END:VCARD'].join('\r\n')
+    writeFileSync(file, [
+      card(['FN:dr. lee', 'EMAIL:LEE@example.org']),
+      card(['FN:Dr. Park', 'TEL;TYPE=WORK:555.010.0001']),
+      card(['FN:Dr. Lee', 'EMAIL:other@example.org']),
+      card(['FN:Dr. New', 'X-PULSE-TAGS:housing,Rent\\, deposits']),
+    ].join('\r\n'))
+    const r = await invoke(IPC.CONTACTS_IMPORT_VCF, file)
+    expect(r.ok).toBe(true)
+    expect(r.data.map((c: Record<string, unknown>) => !!c._duplicate)).toEqual([true, true, false, false])
+
+    const done = await invoke(IPC.CONTACTS_CONFIRM_IMPORT_VCF, [r.data[3]])
+    expect(done.data.count).toBe(1)
+    expect(done.data.ids).toHaveLength(1)
+    expect(testDb.db.prepare('SELECT tag FROM provider_tags WHERE provider_id = ? ORDER BY tag').pluck().all(done.data.ids[0])).toEqual(['Rent, deposits', 'housing'])
+  })
+})
+
 describe('CONTACTS_CONFIRM_IMPORT_VCF', () => {
   it('imports an array of providers', async () => {
     const r = await invoke(IPC.CONTACTS_CONFIRM_IMPORT_VCF, [
@@ -762,7 +795,7 @@ describe('CONTACTS_CONFIRM_IMPORT_VCF', () => {
       { name: 'Import B' },
     ]) as any
     expect(r.ok).toBe(true)
-    expect(r.data).toBe(2)
+    expect(r.data.count).toBe(2)
   })
 
   it('skips providers with no name', async () => {
@@ -772,7 +805,7 @@ describe('CONTACTS_CONFIRM_IMPORT_VCF', () => {
       { email: 'noname@test.com' },
     ]) as any
     expect(r.ok).toBe(true)
-    expect(r.data).toBe(1)
+    expect(r.data.count).toBe(1)
   })
 
   it('fails for non-array', async () => {
@@ -790,7 +823,7 @@ describe('CONTACTS_CONFIRM_IMPORT_VCF', () => {
     const providers = Array.from({ length: 600 }, (_, i) => ({ name: `P${i}` }))
     const r = await invoke(IPC.CONTACTS_CONFIRM_IMPORT_VCF, providers) as any
     expect(r.ok).toBe(true)
-    expect(r.data).toBe(600)
+    expect(r.data.count).toBe(600)
   })
 
   it('truncates long names to 500 chars', async () => {
@@ -798,7 +831,7 @@ describe('CONTACTS_CONFIRM_IMPORT_VCF', () => {
       { name: 'x'.repeat(600) },
     ]) as any
     expect(r.ok).toBe(true)
-    expect(r.data).toBe(1)
+    expect(r.data.count).toBe(1)
   })
 
   it('invalidates bad emails', async () => {
@@ -806,7 +839,7 @@ describe('CONTACTS_CONFIRM_IMPORT_VCF', () => {
       { name: 'Test', email: 'not-an-email' },
     ]) as any
     expect(r.ok).toBe(true)
-    expect(r.data).toBe(1)
+    expect(r.data.count).toBe(1)
   })
 })
 

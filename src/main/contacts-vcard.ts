@@ -69,6 +69,36 @@ export function vcardFieldKey(name: string): string {
   return stripAccents(name).toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
+/**
+ * vCard 4.0 writes phones, emails and web addresses as URIs ("tel:+1-555-0100;ext=12",
+ * "mailto:a@b.org"). Pulse keeps what a person would type: "+1-555-0100 ext. 12".
+ */
+function telText(value: string): string {
+  const m = /^tel:(.*)$/i.exec(value.trim())
+  if (!m) return value
+  const [num = '', ...params] = (m[1] ?? '').split(';')
+  const ext = params.map(p => /^ext=(.+)$/i.exec(p.trim())?.[1]).find(Boolean)
+  return ext ? `${num} ext. ${ext}` : num
+}
+
+function mailText(value: string): string {
+  return value.trim().replace(/^mailto:/i, '')
+}
+
+/** A list written with unescaped commas between items ("a,b\, c" is "a" and "b, c") */
+function splitList(value: string): string[] {
+  return value.split(/(?<!\\),/).map(s => unescapeVCard(s).trim()).filter(Boolean)
+}
+
+/** The contact fields with no vCard property of their own, kept as X-PULSE-* so a round trip keeps them */
+const PULSE_TEXT_PROPS = {
+  'X-PULSE-HOURS': 'hours',
+  'X-PULSE-LANGUAGES': 'languages',
+  'X-PULSE-AVAILABILITY': 'availability_status',
+  'X-PULSE-AVAILABILITY-NOTES': 'availability_notes',
+  'X-PULSE-REFERRAL': 'referral_process',
+} as const satisfies Record<string, keyof Provider>
+
 function escapeVCard(value: string): string {
   return value
     .replace(/\\/g, '\\\\')
@@ -200,7 +230,7 @@ export function parseVCard(content: string, maxEntries = 1000): Array<Partial<Pr
         break
 
       case 'TEL': {
-        const telValue = unescapeVCard(value)
+        const telValue = telText(unescapeVCard(value))
         if (paramsStr.includes('FAX')) {
           current.phone_fax = current.phone_fax || telValue
         } else if (paramsStr.includes('CELL')) {
@@ -218,7 +248,7 @@ export function parseVCard(content: string, maxEntries = 1000): Array<Partial<Pr
       }
 
       case 'EMAIL':
-        current.email = current.email || unescapeVCard(value)
+        current.email = current.email || mailText(unescapeVCard(value))
         break
 
       case 'URL':
@@ -243,7 +273,21 @@ export function parseVCard(content: string, maxEntries = 1000): Array<Partial<Pr
         ;(current as Record<string, unknown>)['_vcardCategories'] = value
         break
 
+      case 'X-PULSE-STARRED':
+        if (value.trim() === '1') current.is_starred = 1
+        break
+
+      case 'X-PULSE-TAGS':
+        // Added after the contact is made, in the IPC handler
+        ;(current as Record<string, unknown>)['_vcardTags'] = splitList(value)
+        break
+
       default:
+        if (Object.prototype.hasOwnProperty.call(PULSE_TEXT_PROPS, propName)) {
+          const field = PULSE_TEXT_PROPS[propName as keyof typeof PULSE_TEXT_PROPS]
+          ;(current as Record<string, unknown>)[field] = unescapeVCard(value)
+          break
+        }
         // X-PULSE-FIELD-* custom field extensions
         if (propName.startsWith('X-PULSE-FIELD-')) {
           const fieldTag = propName.substring('X-PULSE-FIELD-'.length)
@@ -317,6 +361,13 @@ export function emitVCard(
     // Import matches this back to the category, which also brings back custom fields.
     lines.push(`CATEGORIES:${escapeVCard(provider.category_name)}`)
   }
+  for (const [prop, field] of Object.entries(PULSE_TEXT_PROPS)) {
+    const v = provider[field]
+    // "unknown" is what a contact has when nothing was said
+    if (typeof v === 'string' && v && !(field === 'availability_status' && v === 'unknown')) lines.push(`${prop}:${escapeVCard(v)}`)
+  }
+  if (provider.is_starred) lines.push('X-PULSE-STARRED:1')
+  if (provider.tags?.length) lines.push(`X-PULSE-TAGS:${provider.tags.map(escapeVCard).join(',')}`)
 
   // X-PULSE-* custom field extensions
   if (provider.category_id) {

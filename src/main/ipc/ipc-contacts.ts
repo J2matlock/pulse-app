@@ -257,6 +257,26 @@ export function registerContactHandlers(): void {
       }
     }
 
+    // Already in the directory: the same name and the same email or phone (or a card with neither).
+    // The preview leaves these unticked, so importing a file twice doesn't copy everyone again.
+    const digits = (v: unknown) => typeof v === 'string' ? v.replace(/\D/g, '') : ''
+    const PHONES = ['phone_main', 'phone_direct', 'phone_fax', 'phone_cell', 'phone_after_hours'] as const
+    const existing = new Map<string, Array<{ email: string; phones: string[] }>>()
+    for (const e of getDb().prepare(`SELECT name, email, ${PHONES.join(', ')} FROM providers`).all() as Array<Record<string, string | null>>) {
+      const key = (e.name ?? '').trim().toLowerCase()
+      const list = existing.get(key) ?? []
+      list.push({ email: (e.email ?? '').trim().toLowerCase(), phones: PHONES.map(p => digits(e[p])).filter(Boolean) })
+      existing.set(key, list)
+    }
+    for (const item of parsed) {
+      const same = existing.get((item.name ?? '').trim().toLowerCase())
+      if (!same) continue
+      const email = (item.email ?? '').trim().toLowerCase()
+      const phones = PHONES.map(p => digits(item[p])).filter(Boolean)
+      const dup = same.some(e => (email && e.email === email) || phones.some(p => e.phones.includes(p)) || (!email && !phones.length))
+      if (dup) (item as Record<string, unknown>)['_duplicate'] = true
+    }
+
     return ok(parsed)
   }, { write: true })
 
@@ -266,6 +286,8 @@ export function registerContactHandlers(): void {
     if (providers.length > 1000) return fail(`You can import up to 1,000 ${word('contact', { many: true })} at a time.`)
     const db = getDb()
     let count = 0
+    // The new contacts' ids, so the import can be undone in one step
+    const ids: number[] = []
     const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
     db.transaction(() => {
       for (const data of providers) {
@@ -302,6 +324,14 @@ export function registerContactHandlers(): void {
         }
         const provider = createProvider(data)
         count++
+        ids.push(provider.id)
+
+        const tags = (data as Record<string, unknown>)['_vcardTags']
+        if (Array.isArray(tags)) {
+          for (const tag of tags.slice(0, 50)) {
+            if (typeof tag === 'string' && tag.trim() && tag.length <= 100) addTag(provider.id, tag)
+          }
+        }
 
         // Restore X-PULSE-* custom field values if present
         const vcardCustomFields = (data as Record<string, unknown>)['_vcardCustomFields'] as Record<string, string> | undefined
@@ -316,7 +346,7 @@ export function registerContactHandlers(): void {
         }
       }
     })()
-    return ok(count)
+    return ok({ count, ids })
   }, { write: true })
 
   // The cap's message uses the workspace words, so it and the id check after it stay in the body

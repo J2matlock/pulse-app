@@ -575,7 +575,7 @@ export interface IPCContract {
   'contacts:get-custom-values':         { args: [providerId: number];                                                                   return: ProviderCustomValue[] }
   'contacts:save-custom-value':         { args: [providerId: number, customFieldId: number, value: string | null];                      return: true }
   'contacts:import-vcf':                { args: [filePath: string];                                                                     return: Array<Partial<Provider>> }
-  'contacts:confirm-import-vcf':        { args: [providers: Array<Partial<Provider>>];                                                  return: number }
+  'contacts:confirm-import-vcf':        { args: [providers: Array<Partial<Provider>>];                                                  return: { count: number; ids: number[] } }
   'contacts:export-vcf':                { args: [providerIds: number[] | null];                                                         return: string | null }
 
   // ── Checklist groups ────────────────────────────────────────────────────

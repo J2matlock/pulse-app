@@ -45,6 +45,33 @@ describe('vCard round trip', () => {
     expect(p.address).toBe('12 Main St; Suite 4')
   })
 
+  it('keeps hours, languages, availability, referral process, the star and tags', () => {
+    const p = provider({
+      hours: 'Mon–Fri 9-5', languages: 'Spanish, English', availability_status: 'waitlist', availability_notes: 'About 3 weeks; call first',
+      referral_process: 'Fax the form\nthen call', is_starred: 1, tags: ['housing', 'Rent, deposits'],
+    })
+    const parsed = parseVCard(emitVCard(p, new Map(), new Map()))[0] as Record<string, unknown>
+    expect(parsed).toMatchObject({
+      hours: 'Mon–Fri 9-5', languages: 'Spanish, English', availability_status: 'waitlist', availability_notes: 'About 3 weeks; call first',
+      referral_process: 'Fax the form\nthen call', is_starred: 1,
+    })
+    expect(parsed['_vcardTags']).toEqual(['housing', 'Rent, deposits'])
+    // Nothing said about availability or the star: nothing written
+    const plain = emitVCard(provider({}), new Map(), new Map())
+    expect(plain).not.toContain('X-PULSE-AVAILABILITY')
+    expect(plain).not.toContain('X-PULSE-STARRED')
+  })
+
+  it('reads vCard 4.0 phone, email and web addresses written as URIs', () => {
+    const vcf = ['BEGIN:VCARD', 'VERSION:4.0', 'FN:Dr. Four', 'TEL;VALUE=uri;TYPE="work,voice":tel:+1-555-555-0100;ext=102',
+      'TEL;VALUE=uri;TYPE=cell:tel:+1-555-555-0199', 'EMAIL:mailto:four@example.org', 'URL:https://example.org/four', 'END:VCARD'].join('\r\n')
+    expect(parseVCard(vcf)[0]).toMatchObject({
+      phone_main: '+1-555-555-0100 ext. 102', phone_cell: '+1-555-555-0199', email: 'four@example.org', website: 'https://example.org/four',
+    })
+    // What the edit form accepts as a phone number
+    expect(/^[\d\s\-+().ext]+$/i.test('+1-555-555-0100 ext. 102')).toBe(true)
+  })
+
   it('writes the N property vCard 3.0 requires', () => {
     const vcf = emitVCard(provider({ name: 'Test, Person' }))
     expect(vcf.split('\r\n')).toContain('N:Test\\, Person;;;;')

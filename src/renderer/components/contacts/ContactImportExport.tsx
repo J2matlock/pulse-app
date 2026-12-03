@@ -9,6 +9,8 @@ import { rlog } from '../../utils/rendererLogger'
 import { useVocab } from '../../hooks/useVocab'
 import { friendlyError } from '../../utils/friendlyError'
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
+import { pushContactUndo } from '../../stores/contactsUndo'
+import { storeInvoke } from '../../utils/safeInvoke'
 
 interface Props {
   open: boolean
@@ -21,6 +23,7 @@ interface ParsedRow {
   selected: boolean
   categoryName?: string       // resolved category name (matched)
   unmatchedCategory?: string  // raw category string that had no match
+  duplicate?: boolean         // the same name and email or phone is in the directory already
 }
 
 type ImportStep = 'pick' | 'preview' | 'done'
@@ -87,9 +90,12 @@ export function ContactImportExport({ open, onClose, mode }: Props) {
         const raw = d as Record<string, unknown>
         const categoryName = raw['_categoryName'] as string | undefined
         const unmatchedCategory = raw['_unmatchedCategory'] as string | undefined
+        const duplicate = raw['_duplicate'] === true
         delete raw['_categoryName']
         delete raw['_unmatchedCategory']
-        return { data: d, selected: true, categoryName, unmatchedCategory }
+        delete raw['_duplicate']
+        // Already there: left unticked, so importing the same file again doesn't copy everyone
+        return { data: d, selected: !duplicate, categoryName, unmatchedCategory, duplicate }
       }))
       setStep('preview')
     } catch (err: unknown) {
@@ -122,14 +128,16 @@ export function ContactImportExport({ open, onClose, mode }: Props) {
     setImporting(true)
     setError(null)
     try {
-      const res = await safeInvoke<number>(IPC.CONTACTS_CONFIRM_IMPORT_VCF, selected)
+      const res = await safeInvoke<{ count: number; ids: number[] }>(IPC.CONTACTS_CONFIRM_IMPORT_VCF, selected)
       if (!res.ok) {
-        setError(friendlyError(res.error, "We couldn't bring in those contacts — try again"))
+        setError(friendlyError(res.error, `We couldn't bring in those ${t('contact', { many: true })} — try again`))
         setImporting(false)
         return
       }
 
-      setImportCount(res.data as number)
+      const { count, ids } = res.data
+      setImportCount(count)
+      if (ids.length) pushImportUndo(ids)
       setUncategorizedCount(uncategorized)
       setStep('done')
 
@@ -137,10 +145,32 @@ export function ContactImportExport({ open, onClose, mode }: Props) {
       useContactsStore.getState().loadProviders()
     } catch (err: unknown) {
       rlog.error('ContactImportExport', 'Contact import failed', err)
-      setError("We couldn't bring in those contacts — nothing was added; try again")
+      setError(`We couldn't bring in those ${t('contact', { many: true })} — nothing was added; try again`)
     } finally {
       setImporting(false)
     }
+  }
+
+  /** One Undo step for the whole import: the new contacts go, and Redo brings them back as they were */
+  function pushImportUndo(ids: number[]) {
+    let token: string | null = null
+    const reload = () => useContactsStore.getState().loadProviders()
+    pushContactUndo(
+      `Imported ${ids.length} ${t('contact', { count: ids.length })}`, 'plus',
+      async () => {
+        token = (await storeInvoke<{ token: string | null }>(IPC.CONTACTS_DELETE_MANY, ids)).token
+        const open = useContactsStore.getState().selectedProviderId
+        if (open != null && ids.includes(open)) await useContactsStore.getState().selectProvider(null)
+        await reload()
+      },
+      async () => {
+        if (!token) throw new Error("That can't be brought back any more.")
+        await storeInvoke(IPC.CONTACTS_RESTORE, token)
+        token = null
+        await reload()
+      },
+      { category: 'structural', toast: true },
+    )
   }
 
   // ── Export ───────────────────────────────────────────────────────────────
@@ -152,7 +182,7 @@ export function ContactImportExport({ open, onClose, mode }: Props) {
     try {
       const res = await safeInvoke<string | null>(IPC.CONTACTS_EXPORT_VCF, null)
       if (!res.ok) {
-        setError(friendlyError(res.error, "We couldn't export the contacts — try again"))
+        setError(friendlyError(res.error, `We couldn't export the ${t('contact', { many: true })} — try again`))
         setExporting(false)
         return
       }
@@ -160,7 +190,7 @@ export function ContactImportExport({ open, onClose, mode }: Props) {
       if (res.data) setExportDone(true)
     } catch (err: unknown) {
       rlog.error('ContactImportExport', 'Contact export failed', err)
-      setError("We couldn't export the contacts — try again")
+      setError(`We couldn't export the ${t('contact', { many: true })} — try again`)
     } finally {
       setExporting(false)
     }
@@ -169,6 +199,7 @@ export function ContactImportExport({ open, onClose, mode }: Props) {
   // ── Render ───────────────────────────────────────────────────────────────
 
   const selectedCount = parsedRows.filter(r => r.selected).length
+  const duplicateCount = parsedRows.filter(r => r.duplicate).length
 
   return (
     <>
@@ -219,6 +250,7 @@ export function ContactImportExport({ open, onClose, mode }: Props) {
           <p className="text-gray-600 dark:text-gray-300" style={{ fontSize: 15 }}>
             {parsedRows.length} {t('contact', { count: parsedRows.length })} found.
             Select which ones to import.
+            {duplicateCount > 0 && <> {duplicateCount === 1 ? 'One is' : `${duplicateCount} are`} already in your {t('contact', { many: true })}, so {duplicateCount === 1 ? "it isn't" : "they aren't"} ticked: tick {duplicateCount === 1 ? 'it' : 'them'} to add a second copy.</>}
           </p>
 
           {/* Table */}
@@ -265,6 +297,9 @@ export function ContactImportExport({ open, onClose, mode }: Props) {
                     </td>
                     <td className="px-3 py-2 text-gray-900 dark:text-gray-100">
                       {row.data.name || '(No name)'}
+                      {row.duplicate && (
+                        <span className="block text-sm text-amber-700 dark:text-amber-400">Already in your {t('contact', { many: true })}</span>
+                      )}
                     </td>
                     <td className="px-3 py-2 text-gray-600 dark:text-gray-400">
                       {row.data.org_name || '-'}
@@ -307,7 +342,7 @@ export function ContactImportExport({ open, onClose, mode }: Props) {
               ) : (
                 <>
                   <Upload className="h-4 w-4" />
-                  Import {selectedCount} Contact{selectedCount !== 1 ? 's' : ''}
+                  Import {selectedCount} {t('contact', { count: selectedCount })}
                 </>
               )}
             </PrimaryButton>
@@ -323,7 +358,7 @@ export function ContactImportExport({ open, onClose, mode }: Props) {
             <Check className="h-7 w-7 text-green-600 dark:text-green-400" />
           </div>
           <p className="text-center text-gray-900 dark:text-gray-100" style={{ fontSize: 15 }}>
-            Imported {importCount} {t('contact', { count: importCount })}.
+            Imported {importCount} {t('contact', { count: importCount })}. Undo takes them all out again.
           </p>
           {uncategorizedCount > 0 && (
             <p className="text-center text-amber-700 dark:text-amber-400 max-w-sm" style={{ fontSize: 15 }}>
