@@ -190,3 +190,47 @@ describe('ColumnCarryPreview: a same-named column of another kind', () => {
     expect(text).toContain("Review is a different kind of column in Active: values that don't fit there")
   })
 })
+
+describe('A bulk move that fails partway', () => {
+  it('keeps an Undo step for the records that moved and says how many moved', async () => {
+    const { safeInvoke } = await import('../../../../src/renderer/utils/safeInvoke')
+    const { useUndoStore } = await import('../../../../src/renderer/stores/undoStore')
+    const toast = (await import('react-hot-toast')).default
+    useUndoStore.setState({ undoStack: [], redoStack: [], toast: null, isUndoing: false })
+    vi.mocked(safeInvoke).mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'grid:get-all') return { ok: true, data: [{ id: 1, name: 'Renters' }, { id: 2, name: 'Past renters' }] }
+      if (channel === 'row:move-to-grid') return args[0] === 3 ? { ok: false, error: 'boom' } : { ok: true, data: { rowId: args[0], links: [], acuityLevelId: null } }
+      if (channel === 'grid:get') return { ok: true, data: { columns: [], hiddenColumns: [] } }
+      return { ok: true, data: [] }
+    })
+    const onDone = vi.fn()
+    render(<BulkMoveToGridModal rowIds={[1, 2, 3, 4]} sourceGridId={1} sourceColumns={[]} onDone={onDone} onCancel={vi.fn()} />)
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Move 4' }))
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalled())
+    expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('Moved 2 of 4 clients to Past renters')
+    expect(useUndoStore.getState().undoStack).toHaveLength(1)
+    expect(useUndoStore.getState().undoStack[0].description).toBe('Moved 2 clients to Past renters')
+    vi.mocked(safeInvoke).mockClear()
+    await useUndoStore.getState().undo()
+    expect(vi.mocked(safeInvoke).mock.calls.filter(c => c[0] === IPC.ROW_MOVE_TO_GRID).map(c => [c[1], c[2]])).toEqual([[1, 1], [2, 1]])
+  })
+
+  it('says nothing changed when the first one fails', async () => {
+    const { safeInvoke } = await import('../../../../src/renderer/utils/safeInvoke')
+    const { useUndoStore } = await import('../../../../src/renderer/stores/undoStore')
+    useUndoStore.setState({ undoStack: [], redoStack: [], toast: null, isUndoing: false })
+    vi.mocked(safeInvoke).mockImplementation(async (channel: string) => {
+      if (channel === 'grid:get-all') return { ok: true, data: [{ id: 1, name: 'Renters' }, { id: 2, name: 'Past renters' }] }
+      if (channel === 'row:move-to-grid') return { ok: false, error: 'boom' }
+      return { ok: true, data: { columns: [], hiddenColumns: [] } }
+    })
+    const onDone = vi.fn()
+    render(<BulkMoveToGridModal rowIds={[1, 2]} sourceGridId={1} sourceColumns={[]} onDone={onDone} onCancel={vi.fn()} />)
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Move 2' }))
+    expect(await screen.findByText(/nothing was changed/)).toBeTruthy()
+    expect(onDone).not.toHaveBeenCalled()
+    expect(useUndoStore.getState().undoStack).toHaveLength(0)
+  })
+})

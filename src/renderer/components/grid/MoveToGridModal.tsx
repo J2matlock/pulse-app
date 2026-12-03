@@ -8,6 +8,7 @@ import { safeInvoke } from '../../utils/safeInvoke'
 import { useUndoStore } from '../../stores/undoStore'
 import { useGridStore } from '../../stores/gridStore'
 import { rlog } from '../../utils/rendererLogger'
+import toast from 'react-hot-toast'
 import { useVocab } from '../../hooks/useVocab'
 import type { MovedAway } from '../../../shared/ipc-contract'
 import { carryKind } from '../../../shared/columnCarry'
@@ -306,9 +307,10 @@ export function BulkMoveToGridModal({ rowIds, sourceGridId, sourceColumns, onDon
     if (!targetGridId) return
     setBusy(true)
     setError(null)
+    const copyIds: number[] = []
+    const moves: Array<ReturnType<typeof moveWithUndo>> = []
+    const targetName = grids.find(g => g.id === targetGridId)?.name ?? `another ${t('list')}`
     try {
-      const copyIds: number[] = []
-      const moves: Array<ReturnType<typeof moveWithUndo>> = []
       try {
         for (const rowId of rowIds) {
           if (mode === 'move') {
@@ -320,38 +322,47 @@ export function BulkMoveToGridModal({ rowIds, sourceGridId, sourceColumns, onDon
           }
         }
       } finally {
-        // Copies made before a failure can still be undone
+        // Copies and moves made before a failure can still be undone
         if (copyIds.length) {
-          const targetName = grids.find(g => g.id === targetGridId)?.name ?? `another ${t('list')}`
           pushCopyUndo(copyIds, `Copied ${copyIds.length} ${t('record', { count: copyIds.length })} to ${targetName}`)
         }
-      }
-      if (mode === 'move') {
-        const targetGrid = grids.find(g => g.id === targetGridId)
-        const targetName = targetGrid?.name ?? `another ${t('list')}`
-        useUndoStore.getState().pushWithToast({
-          id: crypto.randomUUID(),
-          description: `Moved ${moves.length} ${t('record', { count: moves.length })} to ${targetName}`,
-          timestamp: Date.now(),
-          category: 'structural',
-          icon: 'arrow-right-left',
-          // Back with the links and priority the move removed
-          undo: async () => {
-            for (const moved of moves) await moved.back()
-            const gId = useGridStore.getState().activeGridId
-            if (gId) await useGridStore.getState().loadGrid(gId)
-          },
-          redo: async () => {
-            for (const moved of moves) await moved.again()
-            const gId = useGridStore.getState().activeGridId
-            if (gId) await useGridStore.getState().loadGrid(gId)
-          },
-        })
+        if (moves.length) {
+          useUndoStore.getState().pushWithToast({
+            id: crypto.randomUUID(),
+            description: `Moved ${moves.length} ${t('record', { count: moves.length })} to ${targetName}`,
+            timestamp: Date.now(),
+            category: 'structural',
+            icon: 'arrow-right-left',
+            // Back with the links and priority the move removed
+            undo: async () => {
+              for (const moved of moves) await moved.back()
+              const gId = useGridStore.getState().activeGridId
+              if (gId) await useGridStore.getState().loadGrid(gId)
+            },
+            redo: async () => {
+              for (const moved of moves) await moved.again()
+              const gId = useGridStore.getState().activeGridId
+              if (gId) await useGridStore.getState().loadGrid(gId)
+            },
+          })
+        }
       }
       onDone()
     } catch (err) {
       rlog.error('MoveToGridModal', 'Bulk move/copy failed', err)
-      setError("We couldn't finish the move — nothing was changed; try again")
+      const done = mode === 'move' ? moves.length : copyIds.length
+      if (done === 0) {
+        setError(`We couldn't finish the ${mode} — nothing was changed; try again`)
+      } else {
+        // Some went: say how many truthfully, keep their Undo step, and close on the list as it now is
+        // (trying again from here would act on the ones that already went)
+        const rest = mode === 'move'
+          ? "the rest weren't moved. Undo moves back the ones that were."
+          : "the rest weren't copied. Undo removes the copies that were made."
+        toast.error(`${mode === 'move' ? 'Moved' : 'Copied'} ${done} of ${rowIds.length} ${t('record', { count: rowIds.length })} to ${targetName}, then something went wrong, so ${rest}`)
+        onDone()
+        return
+      }
       setBusy(false)
     }
   }
