@@ -34,7 +34,7 @@ vi.mock('../src/main/export-shared', async () => {
   }
 })
 
-import { exportPdfGrid } from '../src/main/export-pdf'
+import { exportPdfGrid, exportPdfProfile } from '../src/main/export-pdf'
 import { exportSupervisorReport } from '../src/main/export-supervisor'
 
 beforeAll(async () => {
@@ -83,5 +83,34 @@ describe.each(['us', 'eu', 'iso'] as const)('date format %s', (format) => {
     await exportSupervisorReport({ ...opts, format: 'pdf', destPath: join(testDb.tmpDir, 'summary.pdf') })
     const roster = tables.find(body => body.some(r => r[0] === 'Person 1'))
     expect(roster?.map(r => r[1])).toEqual(EXPECTED[format])
+  })
+
+  it("a record PDF's checklist due dates", async () => {
+    setFormat(format)
+    const rowId = (testDb.db.prepare('SELECT id FROM rows WHERE grid_id = ? ORDER BY id LIMIT 1').get(gridId) as { id: number }).id
+    testDb.db.prepare("INSERT INTO checklist_items (row_id, title, position, due_date) VALUES (?, 'Call landlord', 0, '2026-03-05')").run(rowId)
+    const dest = join(testDb.tmpDir, 'record.pdf')
+    const sections = { deadlines: false, checklist: true, caseLog: false, scratchPad: false, contactInfo: false, gridData: false }
+    await exportPdfProfile({ rowId, gridId, destPath: dest, includeSections: sections })
+    expect(readFileSync(dest, 'latin1')).toContain(`due ${EXPECTED[format][0]}`)
+  })
+})
+
+describe("the summary report PDF's lists of records archived, removed and added", () => {
+  it('write their dates as the rest of the PDF does, never as stored', async () => {
+    // 09:00 UTC is the same calendar day from Los Angeles to Auckland, so the local date printed is the same everywhere
+    const [first, second] = (testDb.db.prepare('SELECT id FROM rows WHERE grid_id = ? ORDER BY id').all(gridId) as Array<{ id: number }>).map(r => r.id)
+    testDb.db.prepare("UPDATE rows SET is_active = 0, archived_at = '2026-03-04 09:00:00', display_name = 'Person 1' WHERE id = ?").run(first)
+    testDb.db.prepare("UPDATE rows SET created_at = '2026-03-09 09:00:00', display_name = 'Person 2' WHERE id = ?").run(second)
+    const dest = join(testDb.tmpDir, 'summary-lists.pdf')
+    await exportSupervisorReport({
+      gridId, columnIds: [nameCol], dateRange: { start: '2026-03-01', end: '2026-03-31' },
+      includeActivityLog: false, includeSystemActivity: false, includeTaskSummary: false, format: 'pdf', destPath: dest,
+    })
+    const pdf = readFileSync(dest, 'latin1')
+    expect(pdf).toContain('(Mar 4, 2026)')
+    expect(pdf).toContain('(Mar 9, 2026)')
+    expect(pdf).not.toContain('(2026-03-04)')
+    expect(pdf).not.toContain('(2026-03-09)')
   })
 })

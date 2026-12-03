@@ -515,7 +515,7 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
       doc.setFont('helvetica', 'normal')
       doc.text(nameLines, marginL + 4, y)
       doc.setTextColor(100)
-      doc.text(a.archived_date, marginL + 70, y)
+      doc.text(pdfDay(ymdToDate(a.archived_date)), marginL + 70, y)
       if (reasonLines.length > 0) {
         doc.text(reasonLines, marginL + 100, y)
       }
@@ -536,7 +536,7 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
       doc.setFont('helvetica', 'normal')
       doc.text(nameLines, marginL + 4, y)
       doc.setTextColor(100)
-      doc.text(d.deleted_date, marginL + 90, y)
+      doc.text(pdfDay(ymdToDate(d.deleted_date)), marginL + 90, y)
       doc.setTextColor(0)
       y += 5.5 + extra
     }
@@ -554,7 +554,7 @@ export async function exportSupervisorReport(options: SupervisorReportOptions): 
       doc.setFont('helvetica', 'normal')
       doc.text(nameLines, marginL + 4, y)
       doc.setTextColor(100)
-      doc.text(n.added_date, marginL + 90, y)
+      doc.text(pdfDay(ymdToDate(n.added_date)), marginL + 90, y)
       doc.setTextColor(0)
       y += 5.5 + extra
     }

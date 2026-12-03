@@ -15,7 +15,6 @@ import {
   lastTableY,
   atomicWriteFileAsync,
   stripHtml,
-  formatDate,
   cellDisplayText,
   loadGridData,
   pickColumns,
@@ -410,7 +409,7 @@ export function renderProfileToDoc(
 
       // Render ungrouped items first
       for (const item of ungrouped) {
-        const dueStr = item.due_date ? `  (due ${formatDate(item.due_date, 'us')})` : ''
+        const dueStr = item.due_date ? `  (due ${cellDisplayText(item.due_date.slice(0, 10), 'date')})` : ''
         addChecklistItem(`${item.title}${dueStr}`, 0)
       }
 
@@ -427,7 +426,7 @@ export function renderProfileToDoc(
         doc.setFont('helvetica', 'normal')
         // Group items (indented)
         for (const item of groupItems) {
-          const dueStr = item.due_date ? `  (due ${formatDate(item.due_date, 'us')})` : ''
+          const dueStr = item.due_date ? `  (due ${cellDisplayText(item.due_date.slice(0, 10), 'date')})` : ''
           addChecklistItem(`${item.title}${dueStr}`, 4)
         }
       }
