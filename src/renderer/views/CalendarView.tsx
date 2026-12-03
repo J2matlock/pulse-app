@@ -12,6 +12,7 @@ import type { DeadlineState } from '../../shared/deadlineEngine'
 import { addDays, addMonths } from '../../shared/appointments'
 import { CALENDAR_LAYERS, apptLayer, formatTime, longDay, monthGrid, monthTitle, readCalendarLayers, sameMonth, startOfWeek, writeCalendarLayers, type CalendarItem, type CalendarLayer } from '../../shared/calendar'
 import { useToday } from '../hooks/useToday'
+import { pulseEvents } from '../events'
 import { safeInvoke } from '../utils/safeInvoke'
 import { useSettingsStore } from '../stores/settingsStore'
 import { useFeature } from '../hooks/useFeature'
@@ -184,6 +185,8 @@ export default function CalendarView(): React.ReactElement {
     const off2 = window.api.on(IPC.CASE_LOG_CHANGED, () => { void load() })
     return () => { off1(); off2() }
   }, [load])
+  // Past midnight, yesterday's "due today" is overdue: fetch the states again
+  useEffect(() => pulseEvents.on('day:changed', () => { void load() }), [load])
 
   // The open panel shows the appointment (or item) as it is now; a deadline marked done leaves the calendar, and the panel with it
   useEffect(() => { if (selected) setSelected(appts.find(a => a.id === selected.id) ?? null) }, [appts]) // eslint-disable-line react-hooks/exhaustive-deps

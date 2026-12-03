@@ -80,6 +80,14 @@ describe('the calendar', () => {
     expect(marker(today)).not.toContain('bg-blue-600')
   })
 
+  it('fetches deadline states again at midnight, so "due today" turns overdue', async () => {
+    await show()
+    const { pulseEvents } = await import('../../src/renderer/events')
+    invoke.mockClear()
+    await act(async () => { pulseEvents.emit('day:changed', { date: today }) })
+    expect(invoke.mock.calls.filter(c => c[0] === 'calendar:items')).toHaveLength(1)
+  })
+
   it('leaves tasks off the calendar while the Tasks feature is switched off', async () => {
     useWorkspaceStore.setState({ features: { appointments: true, tasks: false } } as never)
     await show()

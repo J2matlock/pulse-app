@@ -40,6 +40,12 @@ describe('the tray tooltip', () => {
     expect(trayTooltip(null, false)).toMatch(/\(locked\)$/)
     expect(trayTooltip({ counts: { dueToday: 0, overdue: 0, appointments: 4 } }, false)).toMatch(/\(locked\)$/)
   })
+
+  it('drops counts taken on an earlier day, once it is past midnight', () => {
+    const snap = { date: '2026-12-02', counts: { dueToday: 2, overdue: 0, appointments: 0 } }
+    expect(trayTooltip(snap, false, '2026-12-02')).toMatch(/locked\): 2 due today$/)
+    expect(trayTooltip(snap, false, '2026-12-03')).toMatch(/locked\): unlock to see what's due$/)
+  })
 })
 
 describe('closing the window in background mode', () => {

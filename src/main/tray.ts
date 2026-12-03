@@ -15,17 +15,25 @@ import { snapshotForLock, setLockedSnapshot, type LockedSnapshot } from './remin
 import { logger } from './logger'
 import { logNonFatal } from './ipc/ipc-utils'
 import { PRODUCT_NAME } from '../shared/constants'
+import { localDateString } from '../shared/dates'
 
 let tray: Tray | null = null
 let pendingLock: Promise<void> | null = null
+/** Refreshes the tooltip just after midnight */
+let dayTimer: ReturnType<typeof setTimeout> | null = null
 
 export function isTrayMode(): boolean {
   try { return prefs().get('trayMode', false) === true } catch { return false }
 }
 
-/** "Pulse: 3 due today, 1 overdue" — counts only; the window title when there's nothing */
-export function trayTooltip(snap: Pick<LockedSnapshot, 'counts'> | null, unlocked: boolean): string {
+/**
+ * "Pulse: 3 due today, 1 overdue" — counts only; the window title when there's nothing.
+ * Counts taken on an earlier day are out of date after midnight ("due today" is now overdue),
+ * so they aren't shown then.
+ */
+export function trayTooltip(snap: Pick<LockedSnapshot, 'counts'> & { date?: string } | null, unlocked: boolean, today: string = localDateString()): string {
   if (unlocked) return PRODUCT_NAME
+  if (snap?.date && snap.date !== today) return `${PRODUCT_NAME} (locked): unlock to see what's due`
   const parts: string[] = []
   if (snap && snap.counts.dueToday > 0) parts.push(`${snap.counts.dueToday} due today`)
   if (snap && snap.counts.overdue > 0) parts.push(`${snap.counts.overdue} overdue`)
@@ -73,6 +81,11 @@ export function refreshTray(snap: LockedSnapshot | null = null): void {
   const unlocked = hooks?.isUnlocked() ?? false
   tray.setToolTip(trayTooltip(snap, unlocked))
   tray.setContextMenu(buildMenu())
+  // Again just after midnight, so yesterday's counts don't stay up overnight
+  if (dayTimer) clearTimeout(dayTimer)
+  const now = new Date()
+  dayTimer = setTimeout(() => refreshTray(snap), new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 5).getTime() - now.getTime())
+  dayTimer.unref?.()
 }
 
 function createTray(): void {
@@ -91,6 +104,8 @@ function createTray(): void {
 function destroyTray(): void {
   tray?.destroy()
   tray = null
+  if (dayTimer) clearTimeout(dayTimer)
+  dayTimer = null
 }
 
 /** Called once at startup with how to reach the window and lock */
