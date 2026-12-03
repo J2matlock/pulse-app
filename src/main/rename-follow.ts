@@ -43,7 +43,7 @@ import { linkColumnSpecs } from '../shared/links'
 import { liveGrid } from '../shared/liveRecords'
 import { columnOptionLabels, stageColumnOf, stageConfigOf } from '../shared/stages'
 import { AUTO_MOVE_LEDGER_PREFIX, AUTO_MOVE_LOG_PREFIX } from '../shared/autoMoves'
-import { FORM_MOVE_PREFIX } from '../shared/forms'
+import { FORM_CLEAR_PREFIX, FORM_MOVE_PREFIX } from '../shared/forms'
 import { FOLLOWER_KINDS, type FollowerKind, type LeftBehind, type RenameNotice, type RenamedKind } from '../shared/renameFollow'
 
 export type Renamed =
@@ -61,6 +61,7 @@ const STORES = {
   letter: { table: 'letter_templates', key: 'id', field: 'content' },
   report: { table: 'report_definitions', key: 'id', field: 'config' },
   rule: { table: 'alert_rules', key: 'id', field: 'rule_condition' },
+  ruleConfig: { table: 'alert_rules', key: 'id', field: 'rule_config' },
   columnConfig: { table: 'columns', key: 'id', field: 'config' },
   columnFormat: { table: 'columns', key: 'id', field: 'conditional_format' },
   cellFormat: { table: 'cell_formats', key: 'rowid', field: 'rules' },
@@ -406,6 +407,8 @@ function planChoices(renames: Array<Extract<Renamed, { kind: 'choice' }>>, out: 
   for (const [columnId, { gridId, map }] of byColumn) {
     const choices = (v: unknown) => mapChoices(v, columnId, map)
     for (const r of db.prepare('SELECT id, rule_condition FROM alert_rules WHERE rule_condition IS NOT NULL').all() as Array<{ id: number; rule_condition: string }>) jsonChange(out, 'rule', r.id, r.rule_condition, 'rule', choices)
+    // "Show as missing only when Role is Volunteer" (missingWhen, and its `and`) lives in the rule's settings
+    for (const r of db.prepare('SELECT id, rule_config FROM alert_rules WHERE rule_config IS NOT NULL').all() as Array<{ id: number; rule_config: string }>) jsonChange(out, 'ruleConfig', r.id, r.rule_config, 'rule', choices)
     for (const c of db.prepare("SELECT id, config FROM columns WHERE column_type = 'summary'").all() as Array<{ id: number; config: string | null }>) jsonChange(out, 'columnConfig', c.id, c.config, 'column', choices)
     for (const f of db.prepare('SELECT id, fields FROM forms').all() as Array<{ id: number; fields: string }>) jsonChange(out, 'form', f.id, f.fields, 'form', choices)
     // A form's moves name stages of the list they move records on
@@ -435,6 +438,10 @@ function planChoices(renames: Array<Extract<Renamed, { kind: 'choice' }>>, out: 
         return { ...x, stage: m(x.stage), ...(Array.isArray(x.onlyFrom) ? { onlyFrom: x.onlyFrom.map(m) } : {}) }
       }
       jsonChange(out, 'setting', s.key, s.value, 'form', v => choices(Array.isArray(v) ? v.map(move) : move(v)))
+    }
+    // A form's emptying "only when Status is Paid" names a choice of a question on the form
+    for (const s of db.prepare('SELECT key, value FROM settings WHERE substr(key, 1, ?) = ?').all(FORM_CLEAR_PREFIX.length, FORM_CLEAR_PREFIX) as Array<{ key: string; value: string }>) {
+      jsonChange(out, 'setting', s.key, s.value, 'form', choices)
     }
     // Report filters on this column, on this list or through a link
     // "col:12", or "lnk:7:12" (column 12 through link column 7)

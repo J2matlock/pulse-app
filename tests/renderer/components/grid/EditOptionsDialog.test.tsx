@@ -13,6 +13,7 @@ Object.defineProperty(window, 'api', { value: { invoke }, writable: true, config
 
 import { EditOptionsDialog } from '../../../../src/renderer/components/grid/EditOptionsDialog'
 import { useUndoStore } from '../../../../src/renderer/stores/undoStore'
+import { useGridStore } from '../../../../src/renderer/stores/gridStore'
 import type { Column } from '../../../../src/shared/types'
 import { setWords } from '../../vocabFixture'
 
@@ -42,5 +43,28 @@ describe('EditOptionsDialog', () => {
     await waitFor(() => expect(screen.getByText('3')).toBeTruthy())
     fireEvent.click(screen.getByLabelText('Remove Pending'))
     expect(screen.getByRole('status').textContent).toMatch(/3 clients still use “Pending”/)
+  })
+
+  it('the filter on screen follows a renamed choice, and back on undo', async () => {
+    useGridStore.setState({ activeFilters: [{ columnId: 4, operator: 'equals', value: 'Scheduled' }, { columnId: 5, operator: 'equals', value: 'Scheduled' }] })
+    render(<EditOptionsDialog column={column} onClose={vi.fn()} onSaved={vi.fn()} />)
+    await waitFor(() => expect(screen.getByText('12')).toBeTruthy())
+    fireEvent.change(screen.getByLabelText('Choice 1'), { target: { value: 'Booked' } })
+    fireEvent.click(screen.getByText('Save'))
+    await waitFor(() => expect(useGridStore.getState().activeFilters.map(f => f.value)).toEqual(['Booked', 'Scheduled']))
+    await useUndoStore.getState().undo()
+    expect(useGridStore.getState().activeFilters.map(f => f.value)).toEqual(['Scheduled', 'Scheduled'])
+  })
+
+  it('unticked, says rules and filters keep the old choice, and the filter on screen keeps it too', async () => {
+    useGridStore.setState({ activeFilters: [{ columnId: 4, operator: 'equals', value: 'Scheduled' }] })
+    render(<EditOptionsDialog column={column} onClose={vi.fn()} onSaved={vi.fn()} />)
+    await waitFor(() => expect(screen.getByText('12')).toBeTruthy())
+    fireEvent.change(screen.getByLabelText('Choice 1'), { target: { value: 'Booked' } })
+    fireEvent.click(screen.getByRole('checkbox'))
+    expect(screen.getByText(/Rules, filters and color rules that use “Scheduled” keep using it, so they still match the clients that keep it/)).toBeTruthy()
+    fireEvent.click(screen.getByText('Save'))
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('column:set-options', 4, { options: ['Booked', 'Pending'], renames: { Scheduled: 'Booked' }, updateRecords: false }))
+    expect(useGridStore.getState().activeFilters.map(f => f.value)).toEqual(['Scheduled'])
   })
 })

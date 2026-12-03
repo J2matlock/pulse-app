@@ -511,8 +511,12 @@ export function registerGridHandlers(): void {
       // Rules, forms, reports, filters and letters that hold a renamed choice (or stage) follow it
       const col = getDb().prepare('SELECT grid_id FROM columns WHERE id = ?').get(columnId) as { grid_id: number } | undefined
       const options = change.options.map(o => typeof o === 'string' ? o.trim() : '')
+      // Records left on the old choice ("Also change N records" unticked) keep matching the
+      // rules, filters and colour rules that name it, so those follow only a choice nobody holds
+      const usage = change.updateRecords === true ? null : optionUsage(columnId)
       const renamed = col ? Object.entries(change.renames ?? {})
         .filter((e): e is [string, string] => typeof e[1] === 'string' && e[0] !== e[1] && options.includes(e[1]))
+        .filter(([from]) => !usage || (usage[from] ?? 0) === 0)
         .map(([from, to]) => ({ kind: 'choice' as const, columnId, gridId: col.grid_id, from, to })) : []
       const res = followRenames(renamed, () => saveColumnOptions(columnId, change))
       invalidateColumnCache(columnId)

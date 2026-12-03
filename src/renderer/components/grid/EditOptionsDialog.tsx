@@ -16,8 +16,22 @@ import { Dialog } from '../ui/Dialog'
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
 import { useVocab } from '../../hooks/useVocab'
 import { friendlyError } from '../../utils/friendlyError'
+import { useGridStore } from '../../stores/gridStore'
 
 interface Row { key: number; original: string | null; value: string }
+
+/** The filter on screen follows a renamed choice, as the saved filters and views do */
+function followActiveFilters(columnId: number, renames: Record<string, string>): void {
+  const { activeFilters } = useGridStore.getState()
+  let changed = false
+  const next = activeFilters.map(f => {
+    const to = f.columnId === columnId ? renames[f.value] : undefined
+    if (to === undefined) return f
+    changed = true
+    return { ...f, value: to }
+  })
+  if (changed) useGridStore.setState({ activeFilters: next })
+}
 
 interface Props {
   column: Column
@@ -44,6 +58,8 @@ export function EditOptionsDialog({ column, onClose, onSaved }: Props): React.Re
   const kept = new Set(rows.map(r => r.original).filter((o): o is string => o !== null))
   const removed = columnOptionLabels(column).filter(o => !kept.has(o))
   const removedRecords = removed.reduce((n, o) => n + (usage[o] ?? 0), 0)
+  // Choices renamed while records stay on the old one (the box below unticked)
+  const heldOld = renames.filter(r => (usage[r.original!] ?? 0) > 0).map(r => r.original!)
 
   const set = (key: number, value: string) => setRows(rs => rs.map(r => r.key === key ? { ...r, value } : r))
   const move = (i: number, by: -1 | 1) => setRows(rs => {
@@ -66,14 +82,19 @@ export function EditOptionsDialog({ column, onClose, onSaved }: Props): React.Re
     const before = columnOptionLabels(column)
     const back = Object.fromEntries(renames.map(r => [r.value.trim(), r.original!]))
     const carried = res.data.updated > 0
+    // Rules and filters follow a rename only when no record is left on the old choice (main does the same)
+    const followed = renames.filter(r => updateRecords || !(usage[r.original!] ?? 0))
+    const forward = Object.fromEntries(followed.map(r => [r.original!, r.value.trim()]))
+    const backward = Object.fromEntries(followed.map(r => [r.value.trim(), r.original!]))
+    followActiveFilters(column.id, forward)
     useUndoStore.getState().pushWithToast({
       id: crypto.randomUUID(),
       description: `Changed the choices for "${column.name}"`,
       timestamp: Date.now(),
       category: 'structural',
       icon: 'list',
-      undo: async () => { await mustInvoke(IPC.COLUMN_SET_OPTIONS, column.id, { options: before, renames: back, updateRecords: carried }); await onSaved(0) },
-      redo: async () => { await mustInvoke(IPC.COLUMN_SET_OPTIONS, column.id, { options, renames: Object.fromEntries(renames.map(r => [r.original!, r.value.trim()])), updateRecords: carried }); await onSaved(0) },
+      undo: async () => { await mustInvoke(IPC.COLUMN_SET_OPTIONS, column.id, { options: before, renames: back, updateRecords: carried }); followActiveFilters(column.id, backward); await onSaved(0) },
+      redo: async () => { await mustInvoke(IPC.COLUMN_SET_OPTIONS, column.id, { options, renames: Object.fromEntries(renames.map(r => [r.original!, r.value.trim()])), updateRecords: carried }); followActiveFilters(column.id, forward); await onSaved(0) },
     })
     await onSaved(res.data.updated)
     onClose()
@@ -110,6 +131,11 @@ export function EditOptionsDialog({ column, onClose, onSaved }: Props): React.Re
             Also change {renamedRecords} {t('record', { count: renamedRecords })}: {renames.filter(r => (usage[r.original!] ?? 0) > 0).map(r => `${r.original} → ${r.value.trim()}`).join(', ')}
           </span>
         </label>
+      )}
+      {renamedRecords > 0 && !updateRecords && (
+        <p className="mt-2 text-base text-slate-600 dark:text-slate-300" role="status">
+          Rules, filters and color rules that use {heldOld.map(o => `“${o}”`).join(', ')} keep using {heldOld.length === 1 ? 'it' : 'them'}, so they still match the {t('record', { many: true })} that keep {heldOld.length === 1 ? 'it' : 'them'}.
+        </p>
       )}
       {removedRecords > 0 && (
         <p className="mt-3 text-base text-amber-700 dark:text-amber-400" role="status">

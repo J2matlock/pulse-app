@@ -220,7 +220,7 @@ const observed = () => ({ letters: filled(), reports: reportRows(), deadlines: d
 const stored = () => JSON.stringify({
   letters: all('SELECT id, name, content FROM letter_templates ORDER BY id'),
   reports: all('SELECT id, name, config FROM report_definitions ORDER BY id'),
-  rules: all('SELECT id, rule_condition FROM alert_rules ORDER BY id'),
+  rules: all('SELECT id, rule_condition, rule_config FROM alert_rules ORDER BY id'),
   forms: all('SELECT id, name, fields FROM forms ORDER BY id'),
   settings: all("SELECT key, value FROM settings WHERE key LIKE 'form_%' OR key LIKE 'custom_groups_%' OR key LIKE 'auto_move_%' ORDER BY key"),
   tips: all('SELECT id, title, guide FROM template_tips ORDER BY id'),
@@ -345,6 +345,38 @@ describe('a renamed choice or stage', () => {
     expect(observed().letters[`${L.late}@${S.units}`]).toBe(before.letters[`${L.late}@${S.units}`]!.replace('"Rent"', '"Monthly rent"'))
     await invoke(IPC.COLUMN_SET_OPTIONS, C.kind, { options: ['Rent', 'Fee'], renames: { 'Monthly rent': 'Rent' }, updateRecords: true })
     expect(stored()).toBe(bytes)
+  })
+
+  it('a form\'s "empty these only when" and a rule\'s "show as missing only when" follow the choice, and back on undo', async () => {
+    t.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(`form_clear:${askId}`, JSON.stringify({ columnIds: [C.rent], when: { columnId: C.status, values: ['Rented'] } }))
+    t.db.prepare('UPDATE alert_rules SET rule_config = ? WHERE id = ?').run(JSON.stringify({ missingWhenEmpty: true, missingWhen: { columnId: C.status, op: 'is', values: ['Rented'] } }), ruleId)
+    const bytes = stored()
+    const ruleConfig = () => JSON.parse((t.db.prepare('SELECT rule_config FROM alert_rules WHERE id = ?').get(ruleId) as { rule_config: string }).rule_config) as { missingWhen: { values: string[] } }
+    await invoke(IPC.COLUMN_SET_OPTIONS, C.status, { options: ['Vacant', 'Occupied'], renames: { Rented: 'Occupied' }, updateRecords: true })
+    const clear = () => JSON.parse((t.db.prepare('SELECT value FROM settings WHERE key = ?').get(`form_clear:${askId}`) as { value: string }).value) as { when: unknown }
+    expect(clear().when).toEqual({ columnId: C.status, values: ['Occupied'] })
+    expect(ruleConfig().missingWhen.values).toEqual(['Occupied'])
+    await invoke(IPC.COLUMN_SET_OPTIONS, C.status, { options: ['Vacant', 'Rented'], renames: { Occupied: 'Rented' }, updateRecords: true })
+    expect(stored()).toBe(bytes)
+    expect(ruleConfig().missingWhen.values).toEqual(['Rented'])
+  })
+
+  it('with "Also change N records" unticked, the records keep the old choice and so do the rules, filters and colour rules that name it', async () => {
+    const bytes = stored()
+    const res = await invoke<{ updated: number }>(IPC.COLUMN_SET_OPTIONS, C.status, { options: ['Vacant', 'Occupied'], renames: { Rented: 'Occupied' }, updateRecords: false })
+    expect(res.ok).toBe(true)
+    expect(res.data!.updated).toBe(0)
+    const now = JSON.parse(stored()) as Record<string, unknown>
+    const was = JSON.parse(bytes) as Record<string, unknown>
+    // Only the column's own choices changed: the unit still says Rented, and everything naming Rented still matches it
+    for (const k of ['rules', 'reports', 'forms', 'settings', 'views', 'filters', 'cells', 'tips']) expect(now[k], k).toEqual(was[k])
+    expect(t.db.prepare('SELECT conditional_format FROM columns WHERE id = ?').get(C.status)).toEqual({ conditional_format: JSON.stringify([{ sourceType: 'self', operator: 'equals', value: 'Rented', bgColor: '#dbeafe' }]) })
+  })
+
+  it('unticked, a renamed choice that no record holds still follows everywhere', async () => {
+    t.db.prepare('UPDATE cells SET value = ? WHERE row_id = ? AND column_id = ?').run('Vacant', R.unit, C.status)
+    await invoke(IPC.COLUMN_SET_OPTIONS, C.status, { options: ['Vacant', 'Occupied'], renames: { Rented: 'Occupied' }, updateRecords: false })
+    expect(JSON.parse((t.db.prepare('SELECT rule_condition FROM alert_rules WHERE id = ?').get(ruleId) as { rule_condition: string }).rule_condition)).toMatchObject({ values: ['Occupied'] })
   })
 })
 
