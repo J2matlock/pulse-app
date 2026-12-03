@@ -106,3 +106,17 @@ describe('Dashboard tiles past the list cap (F-024)', () => {
     expect(all.data.stats.followUpsPending).toBe(brief.data.followUpsDue)
   })
 })
+
+describe('The morning briefing with features switched off', () => {
+  it('counts tasks and checklist items only while their feature is on', async () => {
+    const { rowIds } = seedGrid(testDb.db, { columnTypes: ['text'], columnCount: 1, rowCount: 1 })
+    testDb.db.prepare("INSERT INTO caseload_tasks (title, due_date, is_completed, position, created_at, updated_at) VALUES ('Report', date('now', 'localtime'), 0, 0, datetime('now'), datetime('now'))").run()
+    testDb.db.prepare("INSERT INTO checklist_items (row_id, title, due_date, is_completed, position) VALUES (?, 'Call', date('now', 'localtime'), 0, 0)").run(rowIds[0])
+    const brief = async () => (await invoke(IPC.DASHBOARD_GET_BRIEFING) as { ok: true; data: { tasksDue: number; checklistDue: number } }).data
+    const features = (on: boolean) => testDb.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify({ tasks: on, checklists: on }))
+    features(true)
+    expect(await brief()).toMatchObject({ tasksDue: 1, checklistDue: 1 })
+    features(false)
+    expect(await brief()).toMatchObject({ tasksDue: 0, checklistDue: 0 })
+  })
+})

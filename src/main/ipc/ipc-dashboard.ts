@@ -13,6 +13,7 @@ import type { RecentActivityItem } from '../../shared/ipc-contract'
 import type { DashboardStats } from '../../shared/types'
 import { countDeadlineTiles } from '../../shared/deadlineTiles'
 import { appointmentsToday, appointmentsNeedingOutcome } from '../appointments'
+import { featureOn } from '../vocab'
 import { ARCHIVED_ROW, LIVE_GRID, LIVE_ROW, NOT_TRASHED_ROW } from '../../shared/liveRecords'
 
 // --- Shared query functions (each query defined exactly once) ---
@@ -103,6 +104,10 @@ export interface Briefing {
   checklistDue: number
   /** Past appointments still marked scheduled (S-09) */
   needsOutcome?: number
+  appointmentsToday?: number
+  /** Today's events (no record), shown with the Appointments feature off too */
+  eventsToday?: number
+  firstAppointment?: string | null
 }
 
 function queryBriefing(): Briefing {
@@ -116,7 +121,8 @@ function queryBriefing(): Briefing {
       AND cl.follow_up_completed = 0 AND cl.voided_at IS NULL
   `).get() as { n: number }).n
 
-  const tasksDue = (cachedStmt('dash_briefing_tasks', `
+  // Switched off: nothing to act on, so nothing to count
+  const tasksDue = !featureOn('tasks') ? 0 : (cachedStmt('dash_briefing_tasks', `
     SELECT COUNT(*) AS n FROM caseload_tasks ct
     LEFT JOIN grids g ON g.id = ct.grid_id
     WHERE ct.is_completed = 0 AND ct.due_date IS NOT NULL AND ct.due_date <= date('now', 'localtime')
@@ -124,7 +130,7 @@ function queryBriefing(): Briefing {
       AND (ct.grid_id IS NULL OR ${LIVE_GRID})
   `).get() as { n: number }).n
 
-  const checklistDue = (cachedStmt('dash_briefing_checklist', `
+  const checklistDue = !featureOn('checklists') ? 0 : (cachedStmt('dash_briefing_checklist', `
     SELECT COUNT(*) AS n FROM checklist_items ci
     JOIN rows r  ON r.id = ci.row_id AND ${LIVE_ROW}
     JOIN grids g ON g.id = r.grid_id AND ${LIVE_GRID}
