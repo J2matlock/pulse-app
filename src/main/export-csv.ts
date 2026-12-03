@@ -12,7 +12,10 @@ import { LAST_DONE_SUFFIX } from '../shared/constants'
 import type { Column } from '../shared/types'
 import { logger } from './logger'
 import { getDb } from './database'
-import { word } from './vocab'
+import { featureOn, word } from './vocab'
+import { activityLabel } from './activity-types'
+import { listMeasures } from './measures'
+import { parseExtraMeasures } from '../shared/measures'
 import { LIVE_GRID, NOT_TRASHED_ROW } from '../shared/liveRecords'
 
 /** "Guardian cell: 555-0199; Work email: a@b.org" for each record that has any */
@@ -88,27 +91,42 @@ export async function exportCsv(options: CsvExportOptions): Promise<void> {
 
 /**
  * Every note of every list in one file (X-21), for Export All: when it
- * happened, the list, the record, the kind of note, the text and any follow-up.
+ * happened, the list, the record, the kind of note, the text and any follow-up,
+ * then the minutes, miles and the workspace's own numbers on notes, each where
+ * the feature is on or any note has one, so leaving Pulse keeps a mileage claim.
  */
 export async function exportNotesCsv(destPath: string, dateFormat: 'iso' | 'us' | 'eu' = savedDateFormat()): Promise<number> {
   const notes = getDb().prepare(`
-    SELECT COALESCE(cl.occurred_at, cl.created_at) AS occurred_at, g.name AS list, r.display_name AS record, COALESCE(at.label, cl.log_type) AS kind, cl.content, cl.follow_up_date
+    SELECT COALESCE(cl.occurred_at, cl.created_at) AS occurred_at, g.name AS list, r.display_name AS record, cl.log_type, cl.content, cl.follow_up_date,
+      cl.minutes, cl.miles, cl.extra_measures
     FROM case_log cl
     JOIN rows r ON r.id = cl.row_id AND ${NOT_TRASHED_ROW}
     JOIN grids g ON g.id = r.grid_id AND ${LIVE_GRID}
-    LEFT JOIN activity_types at ON at.key = cl.log_type
     WHERE cl.voided_at IS NULL
     ORDER BY g.position, g.id, r.display_name, COALESCE(cl.occurred_at, cl.created_at)
-  `).all() as Array<{ occurred_at: string; list: string; record: string | null; kind: string | null; content: string; follow_up_date: string | null }>
-  const data = notes.map(n => {
+  `).all() as Array<{ occurred_at: string; list: string; record: string | null; log_type: string; content: string; follow_up_date: string | null; minutes: number | null; miles: number | null; extra_measures: string | null }>
+  const extras = notes.map(n => parseExtraMeasures(n.extra_measures))
+  const withMinutes = featureOn('timeTracking') || notes.some(n => n.minutes !== null)
+  const withMiles = featureOn('mileage') || notes.some(n => n.miles !== null)
+  const measuresOn = featureOn('measures')
+  const measures = listMeasures().filter(m => (measuresOn && !m.archived) || extras.some(e => m.key in e))
+  const num = (v: number | null | undefined) => v === null || v === undefined ? '' : String(v)
+  const data = notes.map((n, i) => {
     // The day it happened (a note can be backdated), as the PDFs and summary report show it
     const at = parseDbTimestamp(n.occurred_at)
     return [
       formatCellValue(localDateString(at), 'date', dateFormat), sanitizeCsvFormula(n.list), sanitizeCsvFormula(n.record ?? ''),
-      sanitizeCsvFormula(n.kind ?? ''), sanitizeCsvFormula(stripHtml(n.content)), formatCellValue(n.follow_up_date, 'date', dateFormat),
+      // The kind as the app names it, Pulse's own entries included (not "system")
+      sanitizeCsvFormula(activityLabel(n.log_type)), sanitizeCsvFormula(stripHtml(n.content)), formatCellValue(n.follow_up_date, 'date', dateFormat),
+      ...(withMinutes ? [num(n.minutes)] : []), ...(withMiles ? [num(n.miles)] : []),
+      ...measures.map(m => num(extras[i]![m.key])),
     ]
   })
-  const fields = ['Date', word('list', { cap: true }), word('record', { cap: true }), 'Kind', word('activity', { cap: true }), 'Follow-up']
+  const fields = [
+    'Date', word('list', { cap: true }), word('record', { cap: true }), 'Kind', word('activity', { cap: true }), 'Follow-up',
+    ...(withMinutes ? ['Minutes'] : []), ...(withMiles ? ['Miles'] : []),
+    ...measures.map(m => m.kind === 'currency' ? `${m.label} ($)` : m.kind === 'hours' ? `${m.label} (hours)` : m.unit ? `${m.label} (${m.unit})` : m.label),
+  ]
   const csv = Papa.unparse({ fields: fields.map(sanitizeCsvFormula), data })
   await atomicWriteFileAsync(destPath, '\uFEFF' + csv, 'utf-8')
   return notes.length

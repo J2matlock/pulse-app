@@ -304,6 +304,26 @@ describe('notes CSV', () => {
     expect(readFileSync(destPath, 'utf8').slice(1).split('\r\n')[0]).toBe('Date,Caseload,Client,Kind,Case note,Follow-up')
   })
 
+  it('carries minutes, miles and the workspace\'s own numbers, and names Pulse\'s own entries as the app does', async () => {
+    const db = testDb.db
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_measures', ?)").run(JSON.stringify([
+      { key: 'labor', label: 'Labor', kind: 'hours', decimals: 2 },
+      { key: 'boxes', label: 'Boxes', kind: 'number', decimals: 0, unit: 'boxes' },
+    ]))
+    db.prepare("INSERT INTO case_log (row_id, content, log_type, minutes, miles, extra_measures) VALUES (?, 'Drove out', 'note', 45, 12.5, ?)")
+      .run(grid.rowIds[0], JSON.stringify({ labor: 1.5 }))
+    db.prepare("INSERT INTO case_log (row_id, content, log_type) VALUES (?, 'Status changed to Open', 'system')").run(grid.rowIds[0])
+    const destPath = join(testDb.tmpDir, 'notes-measures.csv')
+    await exportNotesCsv(destPath, 'iso')
+    const lines = readFileSync(destPath, 'utf8').slice(1).split('\r\n')
+    // Minutes and miles because a note has them; Labor because a note has it; Boxes isn't used and the feature is off
+    expect(lines[0]).toBe('Date,List,Record,Kind,Note,Follow-up,Minutes,Miles,Labor (hours)')
+    expect(lines.find(l => l.includes('Drove out'))!.endsWith(',45,12.5,1.5')).toBe(true)
+    const change = lines.find(l => l.includes('Status changed'))!
+    expect(change).toContain(',Change,')
+    expect(change).not.toContain('system')
+  })
+
   it('dates a backdated note by when it happened, not when it was typed', async () => {
     // SQLite stores UTC; build the timestamps from local noon so the expected
     // local calendar day holds in every time zone (Auckland is UTC+13)
