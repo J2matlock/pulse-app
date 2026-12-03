@@ -96,7 +96,17 @@ describe('adding files', () => {
   it('stays within the total limit', () => {
     t.db.prepare("INSERT INTO settings (key, value) VALUES ('attachments_max_mb', '100')").run()
     t.db.prepare("INSERT INTO attachments (row_id, file_name, mime_type, size_bytes, sha256) VALUES (?, 'old', 'application/pdf', ?, 'x')").run(g.rowIds[1], 100 * 1024 * 1024 - 5)
-    expect(() => addAttachments(g.rowIds[0]!, [file('order.pdf', PDF)])).toThrow(/set aside for files/)
+    expect(() => addAttachments(g.rowIds[0]!, [file('order.pdf', PDF)])).toThrow(/set aside for files\. Remove some files, or raise the limit/)
+  })
+
+  it('says what in the Trash frees room: its files, and records whose files it does not list', () => {
+    t.db.prepare("INSERT INTO settings (key, value) VALUES ('attachments_max_mb', '100')").run()
+    const big = t.db.prepare("INSERT INTO attachments (row_id, file_name, mime_type, size_bytes, sha256) VALUES (?, 'old', 'application/pdf', ?, 'x')").run(g.rowIds[1], 100 * 1024 * 1024 - 5).lastInsertRowid
+    t.db.prepare("UPDATE rows SET deleted_at = datetime('now') WHERE id = ?").run(g.rowIds[1])
+    expect(() => addAttachments(g.rowIds[0]!, [file('order.pdf', PDF)])).toThrow(/Delete (clients|records|[a-z]+) that have files from the Trash for good/)
+    t.db.prepare("UPDATE attachments SET deleted_at = datetime('now') WHERE id = ?").run(big)
+    t.db.prepare('UPDATE rows SET deleted_at = NULL WHERE id = ?').run(g.rowIds[1])
+    expect(() => addAttachments(g.rowIds[0]!, [file('order.pdf', PDF)])).toThrow(/Delete files from the Trash for good/)
   })
 
   it('asks before adding a file that is already there', () => {

@@ -11,7 +11,7 @@ import { getDb } from './database'
 import { scheduleReclaimFreePages } from './purge-hooks'
 import { word } from './vocab'
 import { ALLOWED_TYPES_TEXT, DEFAULT_LIMIT_MB, LIMIT_MB_RANGE, MAX_FILE_BYTES, formatBytes, type Attachment, type AttachmentUsage } from '../shared/attachments'
-import { notTrashedRow } from '../shared/liveRecords'
+import { notTrashedRow, liveGrid } from '../shared/liveRecords'
 
 export class AttachmentError extends Error {}
 
@@ -104,6 +104,22 @@ export function attachmentUsage(): AttachmentUsage {
   return { ...r, limitBytes: limitBytes() }
 }
 
+/**
+ * What frees room for files. The limit counts files in the Trash and files of
+ * records in the Trash (and of lists in the Trash), which the Trash's Files
+ * section doesn't list: those go only when their record is deleted for good.
+ */
+function makeRoomText(): string {
+  const db = getDb()
+  const trashedFiles = !!db.prepare('SELECT 1 FROM attachments WHERE deleted_at IS NOT NULL LIMIT 1').get()
+  const ofTrashedRecords = !!db.prepare(`SELECT 1 FROM attachments a JOIN rows r ON r.id = a.row_id JOIN grids g ON g.id = r.grid_id
+    WHERE a.deleted_at IS NULL AND NOT (${notTrashedRow('r')} AND ${liveGrid('g')}) LIMIT 1`).get()
+  const what = [...(trashedFiles ? ['files'] : []), ...(ofTrashedRecords ? [`${word('record', { many: true })} that have files`] : [])]
+  return what.length
+    ? `Delete ${what.join(', or ')} from the Trash for good, or raise the limit in Settings → Data.`
+    : 'Remove some files, or raise the limit in Settings → Data.'
+}
+
 /** An audit-trail entry on the record (shown in its activity timeline with system entries) */
 function auditNote(rowId: number | null, text: string): void {
   if (rowId === null) return
@@ -171,7 +187,7 @@ export function addAttachments(rowId: number, paths: string[], opts: { caseLogId
   const adding = toAdd.reduce((n, f) => n + f.data.length, 0)
   const usage = attachmentUsage()
   if (usage.bytes + adding > usage.limitBytes) {
-    throw new AttachmentError(`That would use ${formatBytes(usage.bytes + adding)} of the ${formatBytes(usage.limitBytes)} set aside for files. Remove files from the Trash, or raise the limit in Settings → Data.`)
+    throw new AttachmentError(`That would use ${formatBytes(usage.bytes + adding)} of the ${formatBytes(usage.limitBytes)} set aside for files. ${makeRoomText()}`)
   }
   return db.transaction((): AddResult => {
     const ins = db.prepare('INSERT INTO attachments (row_id, case_log_id, file_name, mime_type, size_bytes, sha256, description) VALUES (?, ?, ?, ?, ?, ?, ?)')
