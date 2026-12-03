@@ -5,7 +5,7 @@ import { createTestDb, cleanupTestDb, seedGrid, type TestDb } from './helpers'
 let t: TestDb
 vi.mock('../src/main/database', () => ({ getDb: () => t.db, cachedStmt: (_k: string, sql: string) => t.db.prepare(sql) }))
 
-import { resolvePlaceholders, placeholderFields } from '../src/main/placeholders'
+import { resolvePlaceholders, placeholderFields, placeholderScope, unknownPlaceholders } from '../src/main/placeholders'
 import { saveLinkType, addLink } from '../src/main/links'
 
 let vehicles: { gridId: number; rowIds: number[]; columnIds: number[] }
@@ -129,6 +129,36 @@ describe('placeholders that used to print the wrong thing or nothing', () => {
     set(customers.rowIds[0]!, dob, '1980-02-03')
     addLink(owner.id, vehicles.rowIds[0]!, customers.rowIds[0]!)
     expect(fill('{{linked:Owner.D.O.B.}}')).toEqual({ text: 'February 3, 1980', unknown: [], empty: [] })
+  })
+
+  it('"Insert field" says a Deadline column\'s field is the day it was last done, and offers when it\'s due beside it', () => {
+    t.db.prepare("UPDATE columns SET column_type = 'deadline' WHERE name = 'Last service'").run()
+    const groups = placeholderFields(vehicles.gridId)
+    expect(groups.find(g => g.label === 'Columns')!.items.find(i => i.key === '{{field:Last service}}')!.desc).toBe('Last service (last done)')
+    expect(groups.find(g => g.label === 'Deadlines')!.items).toEqual([{ key: '{{deadline:Last service}}', desc: 'When Last service is due' }])
+    // What each prints: the day it was done, and when it's due next
+    expect(fill('{{field:Last service}} / {{deadline:Last service}}').text).toBe('September 20, 2026 / October 20, 2026')
+  })
+
+  it('{{deadline:…}} names a summary date that carries a deadline rule, and "Insert field" offers it', () => {
+    const rule = Number(t.db.prepare("INSERT INTO alert_rules (name, thresholds, interval_days) VALUES ('Inspection', '[]', 0)").run().lastInsertRowid)
+    const lt = saveLinkType({ from_grid_id: vehicles.gridId, to_grid_id: customers.gridId, label_forward: 'Owner', label_backward: 'Vehicles', cardinality: 'many_to_one' })
+    addCol(vehicles.gridId, 'Next inspection', 'summary', JSON.stringify({ summary: { link_type_id: lt.id, direction: 'forward', show: 'latest', column_id: customers.columnIds[1]! }, alert_rule_id: rule }))
+    // A summary that is a count can't be due
+    addCol(vehicles.gridId, 'Visits', 'summary', JSON.stringify({ summary: { link_type_id: lt.id, direction: 'forward', show: 'count' }, alert_rule_id: rule }))
+    expect(fill('{{deadline:Next inspection}}').unknown).toEqual([])
+    expect(fill('{{deadline:Visits}}').unknown).toEqual(['{{deadline:Visits}}'])
+    expect(placeholderFields(vehicles.gridId).find(g => g.label === 'Deadlines')!.items.map(i => i.key))
+      .toEqual(['{{deadline:Last service}}', '{{deadline:Next inspection}}'])
+  })
+
+  it('a column whose name holds a brace isn\'t offered to insert, and a placeholder that can never be read is reported, not printed as if fine', () => {
+    addCol(vehicles.gridId, 'Rent {monthly}', 'currency')
+    expect(placeholderFields(vehicles.gridId).flatMap(g => g.items.map(i => i.key)).some(k => k.includes('Rent'))).toBe(false)
+    const r = fill('Rent: {{field:Rent {monthly}}} for {{name}}')
+    expect(r.unknown).toEqual(['{{field:Rent {monthly}}'])
+    expect(unknownPlaceholders('Rent: {{field:Rent {monthly}}}', placeholderScope(vehicles.gridId))).toEqual(['{{field:Rent {monthly}}'])
+    expect(r.text).toBe('Rent: {{field:Rent {monthly}}} for 2017 Civic')
   })
 
   it('a Tags column prints as a list, not JSON', () => {

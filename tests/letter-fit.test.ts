@@ -77,6 +77,11 @@ describe('does a template fit a list', () => {
     for (const g of [books, members, vendors]) expect(unknownIn('{{nobody_has_this}}', g.gridId)).toEqual(['{{nobody_has_this}}'])
   })
 
+  it('a placeholder that can never be read (a brace in its name) fits nowhere', () => {
+    const stray = template('Rent', 'Rent: {{field:Rent {monthly}}} for {{name}}')
+    for (const g of [books, members]) expect(byName(fits(g.rowIds[0]!, g.gridId)).Rent).toMatchObject({ template: { id: stray }, fit: 'other', list_id: null })
+  })
+
   it('agrees with filling a letter, key by key', () => {
     const keys = ['name', 'client_name', 'today:long', 'field:Due back', 'field:due back ', 'field:Phone', 'deadline:Due back', 'deadline:Book',
       'linked:Borrower.Name', 'linked:borrower.phone', 'linked:Borrower.Fax', 'linked:Borrower.', 'linked:Books.Phone', 'appointment.time', 'book', 'due_back', 'nope', 'field:', 'dob']

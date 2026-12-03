@@ -41,6 +41,19 @@ describe('{{if …}} leaves a line out', () => {
     expect(fill('{{if field:Note}}Note: {{field:Note}}').text).toBe('Note: 0 left to do')
   })
 
+  it('treats a checkbox that was ticked and then unticked like one never touched', () => {
+    const paid = Number(t.db.prepare("INSERT INTO columns (grid_id, name, column_type, position) VALUES (?, 'Paid', 'checkbox', 9)").run(g.gridId).lastInsertRowid)
+    const letter = 'Hello\n{{if field:Paid}}Thank you for your payment.\nPaid: {{field:Paid}}'
+    expect(fill(letter).text).toBe('Hello\nPaid: No')
+    set(g.rowIds[0]!, paid, 'false')
+    expect(fill(letter).text).toBe('Hello\nPaid: No')
+    set(g.rowIds[0]!, paid, 'true')
+    expect(fill(letter).text).toBe('Hello\nThank you for your payment.\nPaid: Yes')
+    // The older snake-case name tests the same box
+    set(g.rowIds[0]!, paid, 'false')
+    expect(fill('{{if paid}}Thanks\nEnd').text).toBe('End')
+  })
+
   it('keeps an unknown one visible, reported, with its line', () => {
     const r = fill('{{if field:Discount}}Discount: {{field:Discount}}\nEnd')
     expect(r.text).toBe('{{if field:Discount}}Discount: {{field:Discount}}\nEnd')

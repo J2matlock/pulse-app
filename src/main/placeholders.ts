@@ -12,7 +12,7 @@
  * kept.
  */
 import { WorkedOutBuilder } from './worked-out'
-import { workedOutText } from '../shared/workedOut'
+import { actsAs, workedOutText } from '../shared/workedOut'
 import { getDb } from './database'
 import { loadDeadlines, type DeadlineItem } from './deadlines'
 import { daysUntilText } from './export-shared'
@@ -41,10 +41,11 @@ function longDate(ymd: string): string {
 
 /** A value as a document shows it */
 function formatValue(value: string | null | undefined, type: string): string {
+  // A box never ticked and one ticked and then unticked ('false') are both unticked
+  if (type === 'checkbox') return value === 'true' || value === '1' ? 'Yes' : 'No'
   if (value == null || value === '') return ''
   switch (type) {
     case 'date': case 'deadline': return longDate(value)
-    case 'checkbox': return value === 'true' || value === '1' ? 'Yes' : 'No'
     case 'currency': {
       const n = Number(value)
       return Number.isFinite(n) ? n.toLocaleString('en-US', { style: 'currency', currency: 'USD' }) : value
@@ -202,7 +203,7 @@ function classify(key: string, scope: PlaceholderScope): Hit | undefined {
     return col ? { kind: 'field', col } : undefined
   }
   if (kind === 'deadline') {
-    const col = scope.columns.find(x => norm(x.name) === norm(arg) && (x.column_type === 'date' || x.column_type === 'deadline'))
+    const col = scope.columns.find(x => norm(x.name) === norm(arg) && canBeDue(x))
     return col ? { kind: 'deadline', col } : undefined
   }
   if (kind === 'used' || kind === 'left') {
@@ -289,6 +290,23 @@ export function replacePlaceholders(content: string, fn: (key: string, whole: st
   return content.replace(PLACEHOLDER_RE, (whole: string, key: string) => fn(key.trim(), whole) ?? whole)
 }
 
+const hasRuleId = (c: { config: string | null }): boolean => {
+  try { return typeof (JSON.parse(c.config || '{}') as { alert_rule_id?: unknown }).alert_rule_id === 'number' } catch { return false }
+}
+
+/**
+ * Whether `{{deadline:…}}` can name a column: a date or Deadline column, or a
+ * summary that works out a date and carries a deadline rule (the grid, the
+ * dashboard and reports show its due state too)
+ */
+function canBeDue(c: { column_type: string; config: string | null }): boolean {
+  if (c.column_type === 'date' || c.column_type === 'deadline') return true
+  return c.column_type === 'summary' && actsAs(c) === 'date' && hasRuleId(c)
+}
+
+/** A name a placeholder can't spell: `{{field:Rent {monthly}}}` would never be read */
+const hasBrace = (name: string): boolean => /[{}]/.test(name)
+
 /** Whether a column's deadline rule is a limited number (so it has a "6 of 10" to show) */
 function limitedNumberColumn(c: Col): boolean {
   let ruleId: unknown
@@ -311,7 +329,23 @@ export function placeholderKnown(key: string, scope: PlaceholderScope): boolean 
 export function unknownPlaceholders(content: string, scope: PlaceholderScope): string[] {
   const unknown = new Set<string>()
   for (const m of content.matchAll(PLACEHOLDER_RE)) if (!classify(m[1]!.trim(), scope)) unknown.add(m[0])
+  for (const s of strayPlaceholders(content)) unknown.add(s)
   return [...unknown]
+}
+
+/** `{{ … }}` text the placeholder pattern can't read (a brace inside, as in "Rent {monthly}") */
+const STRAY_RE = /\{\{[^\n]{0,1500}?\}\}/g
+
+/**
+ * Text that looks like a placeholder but can never be read, so it would be
+ * printed as typed without a word: `{{field:Rent {monthly}}}`. Each once, as
+ * typed up to its first `}}`. In no list does it fit.
+ */
+export function strayPlaceholders(content: string): string[] {
+  if (!content.includes('{{')) return []
+  // The placeholders that can be read are blanked out first, keeping every position
+  const rest = content.replace(PLACEHOLDER_RE, m => ' '.repeat(m.length))
+  return [...new Set(Array.from(rest.matchAll(STRAY_RE), m => content.slice(m.index, m.index + m[0].length)))]
 }
 
 /** Fill a document's placeholders for one record. */
@@ -424,6 +458,12 @@ export function resolvePlaceholders(content: string, rowId: number, gridId: numb
     return deadlines.get(columnId) ?? null
   }
 
+  /** Whether a placeholder names a checkbox column: its own, a linked record's, or by an older snake-case name */
+  const checkboxOf = (key: string): boolean => {
+    const ref = placeholderRef(key, scope)
+    const id = ref?.kind === 'column' ? ref.columnId : ref?.kind === 'linked' ? ref.columnId : null
+    return id !== null && (db.prepare('SELECT column_type FROM columns WHERE id = ?').get(id) as { column_type: string } | undefined)?.column_type === 'checkbox'
+  }
   const resolveOne = (key: string): string | undefined => {
     const hit = classify(key, scope)
     if (!hit) return undefined
@@ -453,6 +493,8 @@ export function resolvePlaceholders(content: string, rowId: number, gridId: numb
       case 'if': {
         const v = resolveOne(hit.inner)
         if (v === undefined) return undefined
+        // An unticked box ("No") leaves the line out, as a box never ticked does
+        if (checkboxOf(hit.inner)) return v === 'Yes' ? '' : DROP_LINE
         return v.trim() === '' || parseNumberCell(v) === 0 ? DROP_LINE : ''
       }
       case 'table': {
@@ -496,6 +538,8 @@ export function resolvePlaceholders(content: string, rowId: number, gridId: numb
     if (mine && v === '') { empty.add(mine.field); return mine.hole }
     return v
   })
+  // Placeholder-like text that can never be read stays as typed, and is said, not passed off as filled in
+  for (const s of strayPlaceholders(content)) unknown.add(s)
   // A line an {{if …}} left out goes with its line break, so no gap is left
   const text = filledText.includes(DROP_LINE) ? filledText.split('\n').filter(line => !line.includes(DROP_LINE)).join('\n') : filledText
   return {
@@ -543,9 +587,12 @@ export interface FieldGroup { label: string; items: Array<{ key: string; desc: s
 /** "Insert field" groups for a list: its columns, deadlines, and linked records' columns */
 export function placeholderFields(gridId: number): FieldGroup[] {
   const db = getDb()
-  const columns = db.prepare("SELECT id, name, column_type, config FROM columns WHERE grid_id = ? AND is_visible = 1 ORDER BY position").all(gridId) as Array<{ id: number; name: string; column_type: string; config: string | null }>
-  const groups: FieldGroup[] = [{ label: 'Columns', items: columns.map(c => ({ key: `{{field:${c.name}}}`, desc: c.name })) }]
-  const withRules = columns.filter(c => (c.column_type === 'date' || c.column_type === 'deadline') && /"alert_rule_id"\s*:\s*\d/.test(c.config ?? ''))
+  // A name with a brace can't be spelled as a placeholder, so it isn't offered (it would print as typed)
+  const columns = (db.prepare("SELECT id, name, column_type, config FROM columns WHERE grid_id = ? AND is_visible = 1 ORDER BY position").all(gridId) as Array<{ id: number; name: string; column_type: string; config: string | null }>)
+    .filter(c => !hasBrace(c.name))
+  // A Deadline column holds the day it was last done; when it's due is under Deadlines (as reports say it)
+  const groups: FieldGroup[] = [{ label: 'Columns', items: columns.map(c => ({ key: `{{field:${c.name}}}`, desc: c.column_type === 'deadline' ? `${c.name} (last done)` : c.name })) }]
+  const withRules = columns.filter(c => canBeDue(c) && hasRuleId(c))
   if (withRules.length) groups.push({ label: 'Deadlines', items: withRules.map(c => ({ key: `{{deadline:${c.name}}}`, desc: `When ${c.name} is due` })) })
   const limited = columns.filter(c => limitedNumberColumn({ ...c, grid_id: gridId, is_name_column: 0 }))
   if (limited.length) groups.push({ label: 'Limited numbers', items: limited.flatMap(c => [
@@ -562,8 +609,10 @@ export function placeholderFields(gridId: number): FieldGroup[] {
       if (mine !== gridId || !holdsOne(lt.cardinality, side)) continue
       const label = side === 'forward' ? lt.label_forward : lt.label_backward
       const other = side === 'forward' ? lt.to_grid_id : lt.from_grid_id
+      if (hasBrace(label)) continue
       linked.push({ key: `{{linked:${label}.name}}`, desc: `${label}: name` })
       for (const c of db.prepare("SELECT name FROM columns WHERE grid_id = ? AND is_visible = 1 AND is_name_column = 0 AND column_type != 'link' ORDER BY position LIMIT 12").all(other) as Array<{ name: string }>) {
+        if (hasBrace(c.name)) continue
         linked.push({ key: `{{linked:${label}.${c.name}}}`, desc: `${label}: ${c.name}` })
       }
     }

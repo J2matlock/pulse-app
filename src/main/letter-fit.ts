@@ -6,7 +6,7 @@
  */
 import { getDb } from './database'
 import { getLetterTemplates } from './templates'
-import { placeholderScope, placeholderKeys, placeholderKnown, type PlaceholderScope } from './placeholders'
+import { placeholderScope, placeholderKeys, placeholderKnown, strayPlaceholders, type PlaceholderScope } from './placeholders'
 import { liveGrid, notTrashedRow } from '../shared/liveRecords'
 import type { LetterLinkTarget, LetterTemplateFit } from '../shared/letterFit'
 
@@ -48,11 +48,12 @@ export function letterTemplateFits(gridId: number, rowId: number | null): Letter
     if (k === undefined) { k = placeholderKnown(key, scopeOf(id)); byKey.set(key, k) }
     return k
   }
-  const keysOf = new Map<number, string[]>()
+  const keysOf = new Map<number, string[] | null>()
   const fits = (template: { id: number; content: string }, id: number): boolean => {
     let keys = keysOf.get(template.id)
-    if (!keys) { keys = placeholderKeys(template.content); keysOf.set(template.id, keys) }
-    return keys.every(key => knownIn(key, id))
+    // A placeholder that can never be read (a brace in it) fits no list: null
+    if (keys === undefined) { keys = strayPlaceholders(template.content).length ? null : placeholderKeys(template.content); keysOf.set(template.id, keys) }
+    return keys !== null && keys.every(key => knownIn(key, id))
   }
 
   // The lists this record links into, in sidebar order, with their records
