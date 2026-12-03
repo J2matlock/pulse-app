@@ -1,6 +1,7 @@
 // Chromium's spellchecker on Windows and Linux uses Hunspell dictionaries that
 // it downloads from Google's CDN the first time a text field is focused. Pulse
-// promises that the update check is its only network request, so the
+// promises no network request of its own beyond the update check (and Google
+// Drive backup, once someone connects it), so the
 // spellchecker is turned off there. macOS uses the OS spellchecker and never
 // downloads anything, so it stays on.
 

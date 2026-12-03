@@ -4,7 +4,7 @@ import { join } from 'path'
 import { configureSpellchecker, spellcheckAllowed } from '../src/main/spellcheck'
 
 // AUDIT-018: on Windows and Linux Chromium downloads Hunspell dictionaries from
-// Google's CDN. The update check must stay Pulse's only network request.
+// Google's CDN. Pulse makes no request of its own beyond the update check (and Google Drive backup once connected).
 describe('spellchecker setup', () => {
   function mockSession() {
     return { setSpellCheckerEnabled: vi.fn() }

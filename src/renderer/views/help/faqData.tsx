@@ -36,7 +36,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'gs-data-storage',
     question: 'What happens to my data? Is it stored online?',
-    answer: 'Your data is kept on your computer, in an encrypted file that opens only with your password or recovery key. Pulse never sends it over the internet. Backups are saved on this computer, and also in a second place if you choose one (a USB drive, or a folder your cloud service syncs); they\'re encrypted too.',
+    answer: 'Your data is kept on your computer, in an encrypted file that opens only with your password or recovery key. Pulse doesn\'t send it over the internet. Backups are saved on this computer, and also in a second place if you choose one (a USB drive, or a folder your cloud service syncs); they\'re encrypted too. The only exception is an advanced option: if you connect Pulse straight to your own Google Drive, it uploads those encrypted backups there.',
     category: 'getting-started',
   },
   {

@@ -8,7 +8,7 @@ This page explains what BaringaSoft LLC ("we" or "us") collects, and what we don
 
 ## 1. Data you store in Pulse
 
-Everything you enter into Pulse (names, notes, deadlines, appointments, forms, attached files and anything else) is stored on your computer, in an encrypted database (SQLCipher, AES-256). Its backups are encrypted too. Pulse itself sends nothing anywhere: a backup goes to a cloud folder only if you pick one (a folder Dropbox, OneDrive or a similar service syncs) as the second place for backups, and then your sync service copies that encrypted backup, not Pulse.
+Everything you enter into Pulse (names, notes, deadlines, appointments, forms, attached files and anything else) is stored on your computer, in an encrypted database (SQLCipher, AES-256). Its backups are encrypted too. Pulse sends none of it to BaringaSoft, and none of it leaves your computer unencrypted. A backup goes to a cloud folder only if you pick one (a folder Dropbox, OneDrive or a similar service syncs) as the second place for backups, and then your sync service copies that encrypted backup, not Pulse. The only other way a backup leaves your computer is the optional direct Google Drive backup in section 2.
 
 One exception for computers that used Pulse version 1: documents attached there were kept as ordinary files, not encrypted. If any are still on the computer, Settings → Security says so, shows where they are and can remove them.
 
@@ -25,7 +25,7 @@ Because Pulse never sends your data to us, you're responsible for:
 By default, Pulse never sends your data anywhere. It goes online only in two optional situations you control:
 
 - **Optional update check** (can be turned off in Settings → About): reads a small public file on GitHub that says what the newest version is. It sends nothing about you or your data. Like any web request, it lets GitHub see your computer's IP address; GitHub's privacy statement covers that.
-- **Optional direct Cloud Backup** (off by default, turned on in Settings → Backup): if you connect **Google Drive Backup**, Pulse uploads only your client-side AES-256 encrypted `.pulse-backup` archive over TLS 1.3 (with hybrid post-quantum `X25519MLKEM768` key exchange). Neither BaringaSoft nor Google can open or read the contents without your Pulse password or recovery key.
+- **Optional direct Google Drive backup** (off by default; an advanced option in Settings → Backup that needs your own Google OAuth app, because Pulse doesn't include one): if you connect it, you sign in to Google in your web browser, and Pulse listens briefly on this computer only (`127.0.0.1`) for Google's answer. Pulse then uploads only your AES-256 encrypted `.pulse-backup` file to your own Google Drive, about once a day while Pulse is unlocked until you turn it off, keeps the newest few copies it made there and removes older ones, and downloads one when you test or restore a backup. The connection uses TLS 1.3, with hybrid post-quantum `X25519MLKEM768` key exchange when Google's servers support it. Neither BaringaSoft nor Google can open or read the contents without your Pulse password or recovery key. Most people don't need this: a synced folder (section 1) gets an encrypted copy off the computer without Pulse going online.
 
 When you download Pulse, the file comes from GitHub, so GitHub's privacy statement applies to the download.
 
@@ -47,7 +47,7 @@ If you've emailed us or placed an order and want to know what we have, or want i
 
 Because Pulse stores everything on your computer and BaringaSoft has no access to it, you, not BaringaSoft, are the data controller for any personal information you keep in Pulse, including information about other people.
 
-That means following data protection rules (HIPAA, state privacy laws, your organization's policies) is up to you and your organization. Pulse is designed to help, with local storage, strong encryption and nothing sent over the internet, but software alone can't make you compliant. That depends on how it's used, how your computer is secured, and your organization's own policies.
+That means following data protection rules (HIPAA, state privacy laws, your organization's policies) is up to you and your organization. Pulse is designed to help, with local storage, strong encryption and nothing sent over the internet unencrypted, but software alone can't make you compliant. That depends on how it's used, how your computer is secured, and your organization's own policies.
 
 ## 5. Children
 

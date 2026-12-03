@@ -168,7 +168,7 @@ async function chromiumHttpRequest(
   }, timeoutMs)
 
   try {
-    // Uses Chromium/BoringSSL networking so TLS 1.3 negotiates hybrid post-quantum X25519MLKEM768
+    // Chromium/BoringSSL networking: TLS 1.3, with hybrid post-quantum X25519MLKEM768 when the server offers it
     const res = await net.fetch(u.href, {
       method: options.method,
       headers,

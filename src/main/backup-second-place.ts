@@ -1,7 +1,7 @@
 /**
  * backup-second-place.ts — a second place for backups (6d): a folder on a
  * USB drive, or a folder a cloud service already keeps in sync on this
- * computer. Pulse itself never sends anything anywhere; it only writes files
+ * computer. For this Pulse itself sends nothing anywhere; it only writes files
  * into a folder, and whatever syncs that folder does the rest.
  *
  * Every copy is a .pulse-backup: the encrypted database, a little metadata

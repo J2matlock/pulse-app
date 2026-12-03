@@ -848,7 +848,10 @@ export function setStoredDbPath(dbPath: string): void {
 // computer. Each .pulse-backup therefore carries the DB key wrapped by the
 // password and (if set) the recovery key — WITHOUT the OS keystore layer, which
 // is tied to one machine/account. A stolen backup still requires the password
-// or recovery key (PBKDF2-600k + AES-256-GCM), like any password-protected archive.
+// or recovery key (scrypt + AES-256-GCM, or PBKDF2-600k for a slot written before
+// 4.0 and not yet re-wrapped: the password slot is re-wrapped at the next password
+// unlock, the recovery slot when a new recovery key is made), like any
+// password-protected archive.
 
 export interface KeyEnvelope {
   v: 1

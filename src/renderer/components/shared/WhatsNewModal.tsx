@@ -30,7 +30,7 @@ export const RELEASES: ReleaseEntry[] = [
       'Luminous Bliss theme option in Settings → Appearance alongside Light, Dark, and System',
       'Cleaner toolbar with direct Table and Board tabs, one-click board setup, and one-click column choices and link settings',
       'Itemised letter tables, conditional lines, and ready-to-import bookkeeper exports (QuickBooks Online and plain CSV)',
-      'A second backup destination (USB drive or synced folder), memory-hard scrypt key wrapping, post-quantum TLS 1.3 on optional cloud backups, and immediate lock on sleep',
+      'A second backup destination (USB drive or synced folder), memory-hard scrypt key wrapping, TLS 1.3 on optional direct Google Drive backups (post-quantum where the server supports it), and immediate lock on sleep',
     ],
   },
   {

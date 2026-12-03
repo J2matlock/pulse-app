@@ -36,7 +36,7 @@ Pulse is {a list} tracker that runs entirely on one computer. BaringaSoft never 
 
 Where the data lives
 - On this computer: one encrypted file, plus encrypted backups in folders the user chooses.
-- No accounts and no telemetry. By default, Pulse sends nothing anywhere. A backup goes to a cloud folder or optional Cloud Backup (Google Drive) only if the user turns it on, and every copy is encrypted on this computer before upload.
+- No accounts and no telemetry. Pulse sends no {record} information to BaringaSoft or anyone else, and nothing leaves this computer unencrypted. A backup goes to a cloud folder only if the user picks one (that folder's sync app uploads it), or to the user's own Google Drive only if they connect it; every copy is encrypted on this computer first.
 - A computer that used Pulse 1's attached documents may still hold those old files, unencrypted; Settings > Security says so and can remove them.
 
 How it's protected
@@ -49,9 +49,10 @@ How it's protected
 - If "keep running in the background" is on, closing the window locks Pulse (the database closes and the key is wiped) and it waits in the system tray. Reminders then use only counts and appointment times kept in memory, never names, and never written to disk.
 - Changes are kept: the history of every change, every version of edited {activity:many}, and {activity:many} older than 15 minutes can only be voided (kept, hidden), not deleted.
 
-What it connects to (HTTPS with post-quantum TLS 1.3, no unencrypted {record} data)
-- An optional update check when Pulse opens (reads a version number; can be turned off).
-- Optional encrypted Cloud Backup (off by default): only if you turn on Google Drive backup in Settings > Backup, Pulse uploads AES-256 encrypted .pulse-backup files to your Google Drive. Google cannot read them without your password or recovery key.
+What it connects to (HTTPS only, no unencrypted {record} data)
+- An optional update check when Pulse opens (reads a version number; can be turned off). Nothing else goes online unless the user connects Google Drive backup.
+- Optional direct Google Drive backup (off by default; an advanced option in Settings > Backup that needs the organization's own Google OAuth app): once connected, Pulse uploads AES-256 encrypted .pulse-backup files to that Google Drive about once a day while it is unlocked. Sign-in happens in the web browser, with a short-lived listener on this computer only (127.0.0.1). Google cannot read the files without the password or recovery key.
+- Connections use Chromium's TLS 1.3, with hybrid post-quantum key exchange (X25519MLKEM768) when the server supports it.
 - Pulse is free and open source under the GNU GPL v3 (GPL-3.0-only), so your IT team can read every line of what it does: github.com/J2matlock/pulse-app
 ${WINDOWS_BUILD_SIGNED
   ? '- Windows builds are Authenticode-signed by BARINGASOFT LLC via Azure Trusted Signing. Every release also publishes SHA-256 checksums (SHA256SUMS.txt) alongside the public source code.'

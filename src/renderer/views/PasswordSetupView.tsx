@@ -258,7 +258,7 @@ export function PasswordSetupView(): React.ReactElement {
           {/* Whether anything goes online is answered here, not only behind the Privacy Policy link
               (persona study, Bobby). Two lines, so the button still fits a 768 px screen (UX-A-04) */}
           <p className="text-slate-500 dark:text-slate-400 text-base" data-testid="stays-here">
-            Set a password to protect your data. It stays on this computer and is never sent anywhere.
+            Set a password to protect your data. It stays on this computer and goes nowhere you don&rsquo;t choose.
           </p>
         </div>
 
