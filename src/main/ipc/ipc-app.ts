@@ -268,8 +268,8 @@ export function registerAppHandlers(): void {
     // the automatic check stays silent, as before
     const unknown = () => ok(manual ? { available: false, unreachable: true } : { available: false })
     try {
-      // Prefer Chromium/BoringSSL net.fetch when Electron is running so TLS 1.3 negotiates
-      // hybrid post-quantum X25519MLKEM768 with GitHub; fall back to Node fetch in unit tests.
+      // Prefer Chromium/BoringSSL net.fetch when Electron is running: TLS 1.3, with hybrid
+      // post-quantum X25519MLKEM768 when the server offers it; fall back to Node fetch in unit tests.
       const useChromiumFetch = typeof app.isReady === 'function' && app.isReady() === true && typeof net?.fetch === 'function'
       const res = useChromiumFetch
         ? await net.fetch(UPDATE_CHECK_URL, { signal: AbortSignal.timeout(8000), bypassCustomProtocolHandlers: true })
@@ -285,11 +285,16 @@ export function registerAppHandlers(): void {
     if (typeof data.version !== 'string') return unknown()
     const cleanVersion = data.version.trim().replace(/^v/i, '')
     if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(cleanVersion)) return unknown()
-    // Per-platform links when the release lists them (older files have only downloadUrl)
-    const platformKey = process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : 'linux'
-    const platformUrl = data.downloads && typeof data.downloads === 'object' ? data.downloads[platformKey] : undefined
+    // Only a file built for this computer: releases carry a Windows .exe and an x86-64 Linux
+    // AppImage, and the older single downloadUrl is the .exe. Anything else (a Mac, arm64 Linux)
+    // gets no link, so the banner opens the release page instead of a file that won't run.
+    const platformKey = process.platform === 'win32' ? 'win'
+      : process.platform === 'darwin' ? 'mac'
+      : process.platform === 'linux' && process.arch === 'x64' ? 'linux'
+      : null
+    const platformUrl = platformKey && data.downloads && typeof data.downloads === 'object' ? data.downloads[platformKey] : undefined
     // Validate downloadUrl: must be HTTPS, no userinfo/port, and match the expected repo prefix after normalization
-    const rawDownloadUrl = typeof platformUrl === 'string' ? platformUrl : data.downloadUrl
+    const rawDownloadUrl = typeof platformUrl === 'string' ? platformUrl : process.platform === 'win32' ? data.downloadUrl : undefined
     let safeDownloadUrl: string | undefined
     if (typeof rawDownloadUrl === 'string' && rawDownloadUrl.length > 0) {
       try {

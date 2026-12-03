@@ -20,6 +20,19 @@ const mockAppRelaunch = vi.fn()
 const mockAppExit = vi.fn()
 const mockGetVersion = vi.fn(() => '1.2.3')
 
+/** Runs `fn` as if on another operating system and processor, then puts both back */
+async function onPlatform<T>(platform: NodeJS.Platform, arch: string, fn: () => Promise<T>): Promise<T> {
+  const was = { platform: process.platform, arch: process.arch }
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true })
+  Object.defineProperty(process, 'arch', { value: arch, configurable: true })
+  try {
+    return await fn()
+  } finally {
+    Object.defineProperty(process, 'platform', { value: was.platform, configurable: true })
+    Object.defineProperty(process, 'arch', { value: was.arch, configurable: true })
+  }
+}
+
 vi.mock('electron', () => ({
   app: {
     isPackaged: false,
@@ -575,12 +588,36 @@ describe('APP_CHECK_FOR_UPDATES honours the setting in main (AUDIT-188) and stay
     })
     expect(traversed.data.available).toBe(true)
     expect(traversed.data.downloadUrl).toBeUndefined()
-    // Valid downloadUrl is preserved
-    const valid = await check('1.2.3', {
+    // Valid downloadUrl is preserved (it's the Windows .exe, so only on Windows)
+    const valid = await onPlatform('win32', 'x64', () => check('1.2.3', {
       version: '9.9.9',
       downloadUrl: 'https://github.com/J2matlock/pulse-releases/releases/download/v9.9.9/Pulse.exe',
-    })
+    }))
     expect(valid.data.downloadUrl).toBe('https://github.com/J2matlock/pulse-releases/releases/download/v9.9.9/Pulse.exe')
+  })
+
+  it('links only to a file built for this computer; a Mac or an arm64 Linux computer gets the release page', async () => {
+    const base = 'https://github.com/J2matlock/pulse-releases/releases/download/v9.9.9'
+    const manifest = {
+      version: '9.9.9',
+      downloadUrl: `${base}/PULSE.exe`,
+      downloads: { win: `${base}/PULSE.exe`, linux: `${base}/BaringaSoftPulse-9.9.9.AppImage` },
+    }
+    const check = async () => {
+      mockGetVersion.mockReturnValueOnce('1.2.3')
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify(manifest), { status: 200 }))
+      try {
+        return await invoke(IPC.APP_CHECK_FOR_UPDATES, { manual: true }) as { ok: true; data: { available: boolean; downloadUrl?: string } }
+      } finally { fetchSpy.mockRestore() }
+    }
+    expect((await onPlatform('win32', 'x64', check)).data.downloadUrl).toBe(`${base}/PULSE.exe`)
+    expect((await onPlatform('linux', 'x64', check)).data.downloadUrl).toBe(`${base}/BaringaSoftPulse-9.9.9.AppImage`)
+    const mac = await onPlatform('darwin', 'arm64', check)
+    expect(mac.data.available).toBe(true)
+    expect(mac.data.downloadUrl).toBeUndefined()
+    const armLinux = await onPlatform('linux', 'arm64', check)
+    expect(armLinux.data.available).toBe(true)
+    expect(armLinux.data.downloadUrl).toBeUndefined()
   })
 
   it('uses Chromium net.fetch (BoringSSL PQ-TLS) when Electron app.isReady() is true', async () => {
