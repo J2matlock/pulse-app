@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import toast from 'react-hot-toast'
 import { IPC } from '../../shared/ipc-channels'
 import { rlog } from '../utils/rendererLogger'
-import { pushContactUndo, snapshotProvider, liveContactId, restoreProvider, pickProviderFields, type ProviderSnapshot } from './contactsUndo'
+import { pushContactUndo } from './contactsUndo'
 import { storeInvoke, ReadOnlyError } from '../utils/safeInvoke'
 import { wordNow } from '../utils/vocab'
 import { pulseEvents } from '../events'
@@ -13,6 +13,24 @@ import type {
 } from '../../shared/types'
 import type { ContactsStore } from './contactsTypes'
 import { createContactActivitySlice } from './contactsActivitySlice'
+
+/** Undo of a delete: main puts the contacts back from its own copy, under their old ids. A failure throws, so Undo says so. */
+async function restoreContacts(token: string | null): Promise<void> {
+  if (!token) throw new Error("That can't be brought back any more.")
+  await storeInvoke(IPC.CONTACTS_RESTORE, token)
+  await useContactsStore.getState().loadProviders()
+}
+
+/** Category name and colour show on cards, rows and the open contact, so they reload with the list */
+async function refreshAfterCategoryChange(): Promise<void> {
+  const s = useContactsStore.getState()
+  const selectedId = s.selectedProviderId
+  await Promise.all([
+    s.loadCategories(),
+    s.loadProviders(),
+    selectedId != null ? s.selectProvider(selectedId) : Promise.resolve(),
+  ])
+}
 
 /** After an undo or redo removes a contact: close it if it was open, and refresh the list. */
 async function afterProviderRemoved(id: number): Promise<void> {
@@ -74,21 +92,17 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
     // A failure throws, so the form stays open with what was typed.
     const created = await storeInvoke<Provider>(IPC.CONTACTS_CREATE, data)
     await get().loadProviders()
-    // Redo makes a new contact with a new id; undo must delete whichever is current.
-    let currentId = created.id
-    let snapshot: ProviderSnapshot | null = null
+    // Undo keeps main's copy of everything added since (tags, details, history, links), so redo brings all of it back
+    let token: string | null = null
     pushContactUndo(
       `Created ${wordNow('contact', {}, null)} "${created.name}"`, 'plus',
       async () => {
-        // Snapshot first, so redo also brings back tags and custom fields added after creating.
-        currentId = liveContactId(currentId)
-        snapshot = await snapshotProvider(currentId)
-        await storeInvoke(IPC.CONTACTS_DELETE, currentId)
-        await afterProviderRemoved(currentId)
+        token = (await storeInvoke<{ token: string | null }>(IPC.CONTACTS_DELETE, created.id)).token
+        await afterProviderRemoved(created.id)
       },
       async () => {
-        currentId = await restoreProvider(snapshot ?? { fields: data, tags: [], customValues: [], interactions: [], links: [] }, currentId)
-        await useContactsStore.getState().loadProviders()
+        await restoreContacts(token)
+        token = null
       },
     )
     return created
@@ -128,7 +142,7 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
       pushContactUndo(
         `Updated ${wordNow('contact', {}, null)} "${before.name}"`, 'edit',
         async () => {
-          const now = liveContactId(id)
+          const now = id
           await storeInvoke(IPC.CONTACTS_UPDATE, now, prevValues)
           await useContactsStore.getState().loadProviders()
           if (useContactsStore.getState().selectedProviderId === now) {
@@ -136,7 +150,7 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
           }
         },
         async () => {
-          const now = liveContactId(id)
+          const now = id
           await storeInvoke(IPC.CONTACTS_UPDATE, now, data)
           await useContactsStore.getState().loadProviders()
           if (useContactsStore.getState().selectedProviderId === now) {
@@ -152,38 +166,24 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
       ?? (get().selectedProvider?.id === id ? get().selectedProvider : null)
     if (!provider) return
 
-    // Snapshot the full contact (not the list row) BEFORE delete, so undo brings everything back
-    let snapshot: ProviderSnapshot
+    // Main keeps a copy of the contact as stored (every link, all history), so Undo brings it back exactly, same id
+    let token: string | null
     try {
-      snapshot = await snapshotProvider(id)
-    } catch (err) {
-      rlog.error('contactsStore', 'deleteProvider snapshot failed', err)
-      snapshot = { fields: pickProviderFields(provider), tags: provider.tags ?? [], customValues: [], interactions: [], links: [] }
-    }
-
-    try {
-      await storeInvoke(IPC.CONTACTS_DELETE, id)
+      token = (await storeInvoke<{ token: string | null }>(IPC.CONTACTS_DELETE, id)).token
     } catch (err) { rlog.error('contactsStore', 'deleteProvider failed', err); return }
     if (get().selectedProviderId === id) {
       set({ selectedProviderId: null, selectedProvider: null })
     }
     await get().loadProviders()
-    // Undo makes a new contact; redo deletes that one, not a look-alike found by name.
-    let currentId: number | null = null
     pushContactUndo(
       `Deleted ${wordNow('contact', {}, null)} "${provider.name}". It doesn't go to the Trash.`, 'trash',
       async () => {
-        currentId = await restoreProvider(snapshot, currentId ?? id)
-        await useContactsStore.getState().loadProviders()
+        await restoreContacts(token)
+        token = null
       },
       async () => {
-        if (currentId != null) {
-          currentId = liveContactId(currentId)
-          await storeInvoke(IPC.CONTACTS_DELETE, currentId)
-          await afterProviderRemoved(currentId)
-        } else {
-          await useContactsStore.getState().loadProviders()
-        }
+        token = (await storeInvoke<{ token: string | null }>(IPC.CONTACTS_DELETE, id)).token
+        await afterProviderRemoved(id)
       },
       // The Undo toast has a button, so undoing doesn't depend on knowing Ctrl+Z (UX review E-14)
       { toast: true },
@@ -220,11 +220,11 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
     pushContactUndo(
       `${newStarred ? 'Starred' : 'Unstarred'} ${wordNow('contact', {}, null)}`, 'star',
       async () => {
-        await storeInvoke(IPC.CONTACTS_UPDATE, liveContactId(id), { is_starred: prevStarred })
+        await storeInvoke(IPC.CONTACTS_UPDATE, id, { is_starred: prevStarred })
         await useContactsStore.getState().loadProviders()
       },
       async () => {
-        await storeInvoke(IPC.CONTACTS_UPDATE, liveContactId(id), { is_starred: newStarred })
+        await storeInvoke(IPC.CONTACTS_UPDATE, id, { is_starred: newStarred })
         await useContactsStore.getState().loadProviders()
       },
     )
@@ -274,18 +274,39 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
   },
 
   deleteCategory: async (id) => {
-    await storeInvoke(IPC.CONTACTS_DELETE_CATEGORY, id).catch((err) => { rlog.error('contactsStore', 'deleteCategory failed', err) })
+    const name = get().categories.find(c => c.id === id)?.name ?? ''
+    let res: { token: string | null; contacts: number; values: number }
+    try {
+      res = await storeInvoke(IPC.CONTACTS_DELETE_CATEGORY, id)
+    } catch (err) { rlog.error('contactsStore', 'deleteCategory failed', err); return }
     // A filter on the deleted category would match nothing and leave no chip to clear it.
     if (get().filterParams.categoryId === id) {
       const { categoryId: _dropped, ...rest } = get().filterParams
       set({ filterParams: rest })
     }
-    const selectedId = get().selectedProviderId
-    await Promise.all([
-      get().loadCategories(),
-      get().loadProviders(),
-      selectedId != null ? get().selectProvider(selectedId) : Promise.resolve(),
-    ])
+    await refreshAfterCategoryChange()
+    // Its details and their values went with it: the Undo toast says so and brings all of it back
+    let token = res.token
+    if (!token) return
+    const people = (n: number) => `${n} ${wordNow('contact', { count: n }, null)}`
+    const what = [
+      res.contacts ? `${people(res.contacts)} now ${res.contacts === 1 ? 'has' : 'have'} no category` : '',
+      res.values ? `${res.values} saved ${res.values === 1 ? 'detail' : 'details'} removed` : '',
+    ].filter(Boolean).join('; ')
+    pushContactUndo(
+      `Deleted category "${name}"${what ? ` (${what})` : ''}`, 'trash',
+      async () => {
+        if (!token) throw new Error("That can't be brought back any more.")
+        await storeInvoke(IPC.CONTACTS_RESTORE, token)
+        token = null
+        await refreshAfterCategoryChange()
+      },
+      async () => {
+        token = (await storeInvoke<{ token: string | null }>(IPC.CONTACTS_DELETE_CATEGORY, id)).token
+        await refreshAfterCategoryChange()
+      },
+      { toast: true, category: 'structural' },
+    )
   },
 
   addTag: async (providerId, tag) => {
@@ -307,14 +328,14 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
     pushContactUndo(
       `Added tag "${tag}"`, 'tag',
       async () => {
-        const now = liveContactId(providerId)
+        const now = providerId
         await storeInvoke(IPC.CONTACTS_REMOVE_TAG, now, tag)
         if (useContactsStore.getState().selectedProviderId === now) {
           await useContactsStore.getState().selectProvider(now)
         }
       },
       async () => {
-        const now = liveContactId(providerId)
+        const now = providerId
         await storeInvoke(IPC.CONTACTS_ADD_TAG, now, tag)
         if (useContactsStore.getState().selectedProviderId === now) {
           await useContactsStore.getState().selectProvider(now)
@@ -339,14 +360,14 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
     pushContactUndo(
       `Removed tag "${tag}"`, 'tag',
       async () => {
-        const now = liveContactId(providerId)
+        const now = providerId
         await storeInvoke(IPC.CONTACTS_ADD_TAG, now, tag)
         if (useContactsStore.getState().selectedProviderId === now) {
           await useContactsStore.getState().selectProvider(now)
         }
       },
       async () => {
-        const now = liveContactId(providerId)
+        const now = providerId
         await storeInvoke(IPC.CONTACTS_REMOVE_TAG, now, tag)
         if (useContactsStore.getState().selectedProviderId === now) {
           await useContactsStore.getState().selectProvider(now)
@@ -374,7 +395,7 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
     pushContactUndo(
       'Marked availability checked', 'check',
       async () => {
-        const now = liveContactId(providerId)
+        const now = providerId
         await storeInvoke(IPC.CONTACTS_UPDATE, now, { availability_checked_at: prevCheckedAt })
         await useContactsStore.getState().loadProviders()
         if (useContactsStore.getState().selectedProviderId === now) {
@@ -382,7 +403,7 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
         }
       },
       async () => {
-        await storeInvoke(IPC.CONTACTS_MARK_AVAILABILITY_CHECKED, liveContactId(providerId))
+        await storeInvoke(IPC.CONTACTS_MARK_AVAILABILITY_CHECKED, providerId)
         await useContactsStore.getState().loadProviders()
       },
     )
@@ -404,11 +425,35 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
   },
 
   deleteCustomField: async (fieldId, categoryId) => {
+    const name = get().customFields.find(f => f.id === fieldId)?.field_name ?? ''
+    // The category list carries each category's field count
+    const reload = async () => {
+      const s = useContactsStore.getState()
+      await Promise.all([s.loadCustomFields(categoryId), s.loadCategories()])
+    }
+    let token: string | null
+    let values: number
     try {
-      await storeInvoke(IPC.CONTACTS_DELETE_CUSTOM_FIELD, fieldId)
-      // The category list carries each category's field count
-      await Promise.all([get().loadCustomFields(categoryId), get().loadCategories()])
-    } catch (err) { rlog.error('contactsStore', 'deleteCustomField failed', err) }
+      ({ token, values } = await storeInvoke<{ token: string | null; values: number }>(IPC.CONTACTS_DELETE_CUSTOM_FIELD, fieldId))
+      await reload()
+    } catch (err) { rlog.error('contactsStore', 'deleteCustomField failed', err); return }
+    if (!token) return
+    // Every contact's value for it went too: the Undo toast says how many and brings them back
+    const had = values ? ` and its value on ${values} ${wordNow('contact', { count: values }, null)}` : ''
+    pushContactUndo(
+      `Removed the detail "${name}"${had}`, 'trash',
+      async () => {
+        if (!token) throw new Error("That can't be brought back any more.")
+        await storeInvoke(IPC.CONTACTS_RESTORE, token)
+        token = null
+        await reload()
+      },
+      async () => {
+        token = (await storeInvoke<{ token: string | null }>(IPC.CONTACTS_DELETE_CUSTOM_FIELD, fieldId)).token
+        await reload()
+      },
+      { toast: true, category: 'structural' },
+    )
   },
 
   saveCustomValue: async (providerId, customFieldId, value) => {

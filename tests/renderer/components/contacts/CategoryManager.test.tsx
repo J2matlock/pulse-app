@@ -119,24 +119,13 @@ describe('CategoryManager', () => {
     expect(mockCreateCategory).toHaveBeenCalledWith('Housing', expect.any(String))
   })
 
-  it('shows delete confirmation when delete button clicked', () => {
+  it('deletes at once (the Undo toast brings it back), without asking first', () => {
     render(<CategoryManager {...defaultProps} />)
     // Each category row has a Delete text button, named after the category
     const deleteButtons = screen.getAllByRole('button', { name: /^Delete / })
     fireEvent.click(deleteButtons[0]!)
-    expect(screen.getByText(/Contacts will become Uncategorized/)).toBeTruthy()
-  })
-
-  it('calls deleteCategory when confirming delete', async () => {
-    render(<CategoryManager {...defaultProps} />)
-    const deleteButtons = screen.getAllByRole('button', { name: /^Delete / })
-    fireEvent.click(deleteButtons[0]!)
-    // The confirmation row has a Delete button with red bg styling
-    const confirmBtns = screen.getAllByRole('button', { name: 'Delete' })
-    // The confirm delete button is the shared red button
-    const confirmDeleteBtn = confirmBtns.find(btn => btn.className.includes('btn-compact-danger'))!
-    fireEvent.click(confirmDeleteBtn)
     expect(mockDeleteCategory).toHaveBeenCalledWith(1)
+    expect(screen.queryByText(/Uncategorized/)).toBeNull()
   })
 
   it('enters edit mode when Edit button is clicked', () => {

@@ -23,6 +23,10 @@ let tags: Map<number, string[]>
 let customValues: Map<number, Array<{ custom_field_id: number; value: string }>>
 let nextId: number
 let failNext: string | null
+let nextToken = 1
+let kept: Map<string, { row?: Row; tags?: string[]; values?: Array<{ custom_field_id: number; value: string }>; restore?: () => void }>
+let deletedFields: number[]
+let deletedCategories: number[]
 
 const LIST_COLS = ['id', 'name', 'org_name', 'title', 'phone_main', 'email', 'category_id', 'is_starred']
 
@@ -54,9 +58,38 @@ function handle(channel: string, ...args: unknown[]): { ok: boolean; data?: unkn
       for (const [k, v] of Object.entries(args[1] as Record<string, unknown>)) if (v !== undefined) r[k] = v
       return { ok: true, data: true }
     }
-    case 'contacts:delete':
-      rows.delete(args[0] as number); tags.delete(args[0] as number); customValues.delete(args[0] as number)
-      return { ok: true, data: true }
+    case 'contacts:delete': {
+      // Like main: a copy of everything as stored, under a token
+      const id = args[0] as number
+      const row = rows.get(id)
+      if (!row) return { ok: true, data: { token: null } }
+      const token = `tok-${nextToken++}`
+      kept.set(token, { row, tags: tags.get(id) ?? [], values: customValues.get(id) ?? [] })
+      rows.delete(id); tags.delete(id); customValues.delete(id)
+      return { ok: true, data: { token } }
+    }
+    case 'contacts:restore': {
+      const copy = kept.get(args[0] as string)
+      if (!copy) return { ok: false, error: "That can't be brought back any more." }
+      if (copy.row) {
+        rows.set(copy.row.id, copy.row); tags.set(copy.row.id, copy.tags ?? []); customValues.set(copy.row.id, copy.values ?? [])
+      }
+      copy.restore?.()
+      kept.delete(args[0] as string)
+      return { ok: true, data: { ids: copy.row ? [copy.row.id] : [] } }
+    }
+    case 'contacts:delete-custom-field': {
+      const token = `tok-${nextToken++}`
+      deletedFields.push(args[0] as number)
+      kept.set(token, { restore: () => { deletedFields = deletedFields.filter(f => f !== args[0]) } })
+      return { ok: true, data: { token, values: 12 } }
+    }
+    case 'contacts:delete-category': {
+      const token = `tok-${nextToken++}`
+      deletedCategories.push(args[0] as number)
+      kept.set(token, { restore: () => { deletedCategories = deletedCategories.filter(c => c !== args[0]) } })
+      return { ok: true, data: { token, contacts: 2, values: 3 } }
+    }
     case 'contacts:add-tag': {
       const list = tags.get(args[0] as number) ?? []
       if (!list.includes(args[1] as string)) list.push(args[1] as string)
@@ -86,6 +119,7 @@ function handle(channel: string, ...args: unknown[]): { ok: boolean; data?: unkn
 beforeEach(() => {
   setWords()
   rows = new Map(); tags = new Map(); customValues = new Map(); nextId = 1; failNext = null
+  kept = new Map(); deletedFields = []; deletedCategories = []
   mockInvoke.mockReset()
   mockInvoke.mockImplementation(async (channel: string, ...args: unknown[]) => handle(channel, ...args))
   useUndoStore.getState().clear()
@@ -130,27 +164,40 @@ describe('contactsStore undo keeps every detail', () => {
     expect(useUndoStore.getState().toast?.description).toBe('Deleted provider "Dr. Full". It doesn\'t go to the Trash.')
   })
 
+  it('undo asks main to put back its own copy, so nothing is rebuilt from what the page shows', async () => {
+    const id = seed({})
+    await useContactsStore.getState().loadProviders()
+    await useContactsStore.getState().deleteProvider(id)
+    mockInvoke.mockClear()
+    await undo()
+    const channels = mockInvoke.mock.calls.map(c => c[0])
+    expect(channels).toContain('contacts:restore')
+    expect(channels).not.toContain('contacts:create')
+    expect(channels).not.toContain('contacts:link-client')
+    expect(channels).not.toContain('contacts:add-interaction')
+  })
+
   it('redo of a delete removes the contact undo brought back, not a look-alike', async () => {
     const id = seed({ email: 'same@x.org' })
-    seed({ name: 'Dr. Full', email: 'same@x.org' }) // same name and email
+    const twin = seed({ name: 'Dr. Full', email: 'same@x.org' }) // same name and email
     await useContactsStore.getState().loadProviders()
     await useContactsStore.getState().deleteProvider(id)
     await undo()
-    const restoredId = Math.max(...rows.keys())
+    expect(rows.has(id)).toBe(true)
     await redo()
-    expect(rows.has(restoredId)).toBe(false)
-    expect(rows.size).toBe(1)
+    expect(rows.has(id)).toBe(false)
+    expect([...rows.keys()]).toEqual([twin])
   })
 
-  it('steps older than a deleted-and-undone contact reach it under its new id (Q-046)', async () => {
+  it('a deleted-and-undone contact comes back under its own id, so older steps still reach it', async () => {
     const id = seed({ phone_main: '555-0001' })
     await useContactsStore.getState().loadProviders()
     await useContactsStore.getState().updateProvider(id, { phone_main: '555-9999' })
     await useContactsStore.getState().addTag(id, 'housing')
     await useContactsStore.getState().deleteProvider(id)
-    await undo() // the contact comes back under a new id
+    await undo()
     const [back] = [...rows.values()]
-    expect(back!.id).not.toBe(id)
+    expect(back!.id).toBe(id)
     expect(tags.get(back!.id)).toEqual(['housing'])
     await undo() // the tag
     expect(tags.get(back!.id)).toEqual([])
@@ -175,7 +222,7 @@ describe('contactsStore undo keeps every detail', () => {
     const id = seed({})
     await useContactsStore.getState().loadProviders()
     await useContactsStore.getState().deleteProvider(id)
-    failNext = 'contacts:create'
+    failNext = 'contacts:restore'
     await undo()
     expect(rows.size).toBe(0)
     expect(useUndoStore.getState().undoStack).toHaveLength(1)
@@ -200,7 +247,7 @@ describe('contactsStore undo keeps every detail', () => {
     await redo()
     expect(rows.size).toBe(1)
     const [again] = [...rows.values()]
-    expect(again!.id).not.toBe(created.id)
+    expect(again!.id).toBe(created.id)
     expect(tags.get(again!.id)).toEqual(['added-after'])
     await undo()
     expect(rows.size).toBe(0)
@@ -245,6 +292,26 @@ describe('contactsStore tags and categories', () => {
     expect(useContactsStore.getState().filterParams).toEqual({ starred: true })
     const getAll = mockInvoke.mock.calls.filter(c => c[0] === 'contacts:get-all')
     expect(getAll.at(-1)![1]).toEqual({ starred: true })
+  })
+
+  it('deleting a category acts at once, names what went in the Undo toast, and Undo brings it back', async () => {
+    useContactsStore.setState({ categories: [{ id: 4, name: 'Housing', color: '#000000', position: 0, created_at: '' }] })
+    await useContactsStore.getState().deleteCategory(4)
+    expect(deletedCategories).toEqual([4])
+    expect(useUndoStore.getState().toast?.description).toBe('Deleted category "Housing" (2 providers now have no category; 3 saved details removed)')
+    await undo()
+    expect(deletedCategories).toEqual([])
+    await redo()
+    expect(deletedCategories).toEqual([4])
+  })
+
+  it('removing a detail says how many contacts had a value, and Undo brings it back', async () => {
+    useContactsStore.setState({ customFields: [{ id: 9, category_id: 4, field_name: 'NPI #', field_type: 'text', position: 0 }] })
+    await useContactsStore.getState().deleteCustomField(9, 4)
+    expect(deletedFields).toEqual([9])
+    expect(useUndoStore.getState().toast?.description).toBe('Removed the detail "NPI #" and its value on 12 providers')
+    await undo()
+    expect(deletedFields).toEqual([])
   })
 
   it('renaming or recolouring a category reloads the contacts and the open contact', async () => {

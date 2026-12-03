@@ -387,6 +387,133 @@ describe('CONTACTS_DELETE', () => {
   })
 })
 
+describe('undoing deletes (CONTACTS_RESTORE)', () => {
+  const count = (sql: string, ...args: unknown[]) => (testDb.db.prepare(sql).pluck().get(...args) as number)
+
+  it('brings a deleted contact back as stored: same id, every link whatever its record, all history, no new notes', async () => {
+    const db = testDb.db
+    const cat = (await createCategory('Medical')).data
+    const field = (await invoke(IPC.CONTACTS_CREATE_CUSTOM_FIELD, cat.id, 'NPI', 'text')).data
+    const p = (await createProvider('Dr. Lee', { category_id: cat.id })).data
+    db.prepare("UPDATE providers SET created_at = '2020-01-02 03:04:05' WHERE id = ?").run(p.id)
+    await invoke(IPC.CONTACTS_ADD_TAG, p.id, 'spanish')
+    await invoke(IPC.CONTACTS_SAVE_CUSTOM_VALUE, p.id, field.id, '12345')
+    // A live, an archived and a trashed record, and a record of a list in the Trash
+    const other = seedGrid(db, { name: 'Other', rowCount: 1 })
+    const [live, archived] = seedGrid(db, { name: 'More', rowCount: 3 }).rowIds
+    const trashed = rowId
+    db.prepare("UPDATE rows SET is_active = 0, archived_at = datetime('now') WHERE id = ?").run(archived)
+    db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now') WHERE id = ?").run(trashed)
+    db.prepare("UPDATE grids SET is_active = 0, deleted_at = datetime('now') WHERE id = ?").run(other.gridId)
+    const grid = (id: number) => db.prepare('SELECT grid_id FROM rows WHERE id = ?').pluck().get(id) as number
+    const ins = db.prepare("INSERT INTO provider_client_links (provider_id, row_id, grid_id, notes) VALUES (?, ?, ?, ?)")
+    for (const r of [live!, archived!, trashed, other.rowIds[0]!]) ins.run(p.id, r, grid(r), `note ${r}`)
+    const addI = db.prepare("INSERT INTO provider_interactions (provider_id, contact_type, content, created_at) VALUES (?, 'call', ?, ?)")
+    for (let i = 0; i < 600; i++) addI.run(p.id, `call ${i}`, `2025-01-01 00:00:${String(i % 60).padStart(2, '0')}`)
+    const before = {
+      provider: db.prepare('SELECT * FROM providers WHERE id = ?').get(p.id),
+      links: db.prepare('SELECT * FROM provider_client_links ORDER BY id').all(),
+      interactions: db.prepare('SELECT * FROM provider_interactions ORDER BY id').all(),
+    }
+    const notes = count('SELECT COUNT(*) FROM case_log')
+
+    const del = await invoke(IPC.CONTACTS_DELETE, p.id)
+    expect(del.ok).toBe(true)
+    expect(typeof del.data.token).toBe('string')
+    expect(count('SELECT COUNT(*) FROM provider_client_links')).toBe(0)
+
+    const back = await invoke(IPC.CONTACTS_RESTORE, del.data.token)
+    expect(back.ok).toBe(true)
+    expect(back.data.ids).toEqual([p.id])
+    expect(db.prepare('SELECT * FROM providers WHERE id = ?').get(p.id)).toEqual(before.provider)
+    expect(db.prepare('SELECT * FROM provider_client_links ORDER BY id').all()).toEqual(before.links)
+    expect(db.prepare('SELECT * FROM provider_interactions ORDER BY id').all()).toEqual(before.interactions)
+    expect(db.prepare('SELECT tag FROM provider_tags WHERE provider_id = ?').pluck().all(p.id)).toEqual(['spanish'])
+    expect(db.prepare('SELECT value FROM provider_custom_values WHERE provider_id = ?').pluck().all(p.id)).toEqual(['12345'])
+    expect(count('SELECT COUNT(*) FROM case_log')).toBe(notes)
+    // The token works once
+    expect((await invoke(IPC.CONTACTS_RESTORE, del.data.token)).ok).toBe(false)
+  })
+
+  it('leaves out links to records deleted forever meanwhile, and refuses when the id was taken', async () => {
+    const db = testDb.db
+    const p = (await createProvider('Dr. Gone')).data
+    await invoke(IPC.CONTACTS_LINK_CLIENT, p.id, rowId, gridId)
+    const del = await invoke(IPC.CONTACTS_DELETE, p.id)
+    db.prepare('DELETE FROM rows WHERE id = ?').run(rowId)
+    expect((await invoke(IPC.CONTACTS_RESTORE, del.data.token)).ok).toBe(true)
+    expect(count('SELECT COUNT(*) FROM provider_client_links WHERE provider_id = ?', p.id)).toBe(0)
+
+    const q = (await createProvider('Dr. Taken')).data
+    const del2 = await invoke(IPC.CONTACTS_DELETE, q.id)
+    db.prepare("INSERT INTO providers (id, name) VALUES (?, 'Someone new')").run(q.id)
+    const r = await invoke(IPC.CONTACTS_RESTORE, del2.data.token)
+    expect(r.ok).toBe(false)
+    expect(db.prepare('SELECT name FROM providers WHERE id = ?').pluck().get(q.id)).toBe('Someone new')
+  })
+
+  it('deleting a category says what goes, and Undo brings back its details, their values and its contacts', async () => {
+    const db = testDb.db
+    const cat = (await createCategory('Housing')).data
+    const keep = (await createCategory('Legal')).data
+    const unit = (await invoke(IPC.CONTACTS_CREATE_CUSTOM_FIELD, cat.id, 'Unit type', 'text')).data
+    const voucher = (await invoke(IPC.CONTACTS_CREATE_CUSTOM_FIELD, cat.id, 'Voucher #', 'text')).data
+    const lawyer = (await invoke(IPC.CONTACTS_CREATE_CUSTOM_FIELD, keep.id, 'Bar #', 'text')).data
+    const a = (await createProvider('A', { category_id: cat.id })).data
+    const b = (await createProvider('B', { category_id: cat.id })).data
+    const c = (await createProvider('C', { category_id: keep.id })).data
+    await invoke(IPC.CONTACTS_SAVE_CUSTOM_VALUE, a.id, unit.id, '2BR')
+    await invoke(IPC.CONTACTS_SAVE_CUSTOM_VALUE, a.id, voucher.id, 'V-1')
+    await invoke(IPC.CONTACTS_SAVE_CUSTOM_VALUE, b.id, unit.id, '1BR')
+    await invoke(IPC.CONTACTS_SAVE_CUSTOM_VALUE, c.id, lawyer.id, 'BAR-9')
+    const fields = db.prepare('SELECT * FROM provider_custom_fields ORDER BY id').all()
+    const values = db.prepare('SELECT * FROM provider_custom_values ORDER BY id').all()
+
+    const del = await invoke(IPC.CONTACTS_DELETE_CATEGORY, cat.id)
+    expect(del.ok).toBe(true)
+    expect(del.data).toMatchObject({ contacts: 2, values: 3 })
+    expect(count('SELECT COUNT(*) FROM provider_custom_values')).toBe(1)
+    // Someone picks a new category for B before undoing: that choice stays
+    db.prepare('UPDATE providers SET category_id = ? WHERE id = ?').run(keep.id, b.id)
+
+    expect((await invoke(IPC.CONTACTS_RESTORE, del.data.token)).ok).toBe(true)
+    expect(db.prepare('SELECT * FROM provider_custom_fields ORDER BY id').all()).toEqual(fields)
+    expect(db.prepare('SELECT * FROM provider_custom_values ORDER BY id').all()).toEqual(values)
+    expect(db.prepare('SELECT category_id FROM providers WHERE id = ?').pluck().get(a.id)).toBe(cat.id)
+    expect(db.prepare('SELECT category_id FROM providers WHERE id = ?').pluck().get(b.id)).toBe(keep.id)
+    expect(db.prepare('SELECT category_id FROM providers WHERE id = ?').pluck().get(c.id)).toBe(keep.id)
+  })
+
+  it('removing a detail says how many contacts had a value, and Undo puts the detail and every value back', async () => {
+    const db = testDb.db
+    const cat = (await createCategory('Medical')).data
+    const npi = (await invoke(IPC.CONTACTS_CREATE_CUSTOM_FIELD, cat.id, 'NPI #', 'text')).data
+    const other = (await invoke(IPC.CONTACTS_CREATE_CUSTOM_FIELD, cat.id, 'Specialty', 'text')).data
+    const a = (await createProvider('A', { category_id: cat.id })).data
+    const b = (await createProvider('B', { category_id: cat.id })).data
+    await invoke(IPC.CONTACTS_SAVE_CUSTOM_VALUE, a.id, npi.id, '111')
+    await invoke(IPC.CONTACTS_SAVE_CUSTOM_VALUE, b.id, npi.id, '222')
+    await invoke(IPC.CONTACTS_SAVE_CUSTOM_VALUE, a.id, other.id, 'Cardio')
+    const values = db.prepare('SELECT * FROM provider_custom_values ORDER BY id').all()
+
+    const del = await invoke(IPC.CONTACTS_DELETE_CUSTOM_FIELD, npi.id)
+    expect(del.data.values).toBe(2)
+    expect(count('SELECT COUNT(*) FROM provider_custom_values')).toBe(1)
+    expect((await invoke(IPC.CONTACTS_RESTORE, del.data.token)).ok).toBe(true)
+    expect(db.prepare('SELECT * FROM provider_custom_values ORDER BY id').all()).toEqual(values)
+    expect(db.prepare('SELECT field_name FROM provider_custom_fields WHERE id = ?').pluck().get(npi.id)).toBe('NPI #')
+  })
+
+  it('deletes many contacts (Undo of an import) and brings them all back', async () => {
+    const ids = [(await createProvider('One')).data.id, (await createProvider('Two')).data.id]
+    const del = await invoke(IPC.CONTACTS_DELETE_MANY, ids)
+    expect(count('SELECT COUNT(*) FROM providers')).toBe(0)
+    const back = await invoke(IPC.CONTACTS_RESTORE, del.data.token)
+    expect(back.data.ids.sort()).toEqual(ids.sort())
+    expect(count('SELECT COUNT(*) FROM providers')).toBe(2)
+  })
+})
+
 describe('CONTACTS_ADD_TAG / REMOVE_TAG', () => {
   it('adds and removes a tag', async () => {
     const p = await createProvider('Tagged Provider')

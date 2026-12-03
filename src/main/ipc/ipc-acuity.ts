@@ -8,6 +8,7 @@ import { ok, fail, buildSafeSetClause } from './ipc-utils'
 import { handlersFor, idArg, idListArg, textArg } from './ipc-define'
 import { getDb } from '../database'
 import { word } from '../vocab'
+import { deleteLevelKeepingCopy, restoreKeptRows, KeptRestoreError } from '../kept-copies'
 
 const define = handlersFor('ipc-acuity')
 
@@ -58,13 +59,23 @@ export function registerAcuityHandlers(): void {
     return ok(true)
   }, { write: true })
 
+  // Kept in memory with the records that had it, so Undo puts the level and those records' choice back
   define(IPC.ACUITY_DELETE_LEVEL, [idArg()], (levelId) => {
     const db = getDb()
-    db.transaction(() => {
+    return ok(deleteLevelKeepingCopy(levelId, () => {
       db.prepare('UPDATE rows SET acuity_level_id = NULL WHERE acuity_level_id = ?').run(levelId)
       db.prepare('DELETE FROM acuity_levels WHERE id = ?').run(levelId)
-    })()
-    return ok(true)
+    }))
+  }, { write: true })
+
+  define(IPC.ACUITY_RESTORE_LEVEL, [textArg('Invalid request', { min: 1, max: 100 })], (token) => {
+    try {
+      restoreKeptRows(token, ['priority-level'])
+      return ok(true)
+    } catch (err) {
+      if (err instanceof KeptRestoreError) return fail(err.message)
+      throw err
+    }
   }, { write: true })
 
   define(IPC.ACUITY_REORDER_LEVELS, [

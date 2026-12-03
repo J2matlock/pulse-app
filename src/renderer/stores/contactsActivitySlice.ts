@@ -1,7 +1,7 @@
 import { IPC } from '../../shared/ipc-channels'
 import { rlog } from '../utils/rendererLogger'
 import { type SideEffect } from './undoStore'
-import { pushContactUndo, liveContactId } from './contactsUndo'
+import { pushContactUndo } from './contactsUndo'
 import type { ProviderInteraction, ProviderClientLink } from '../../shared/types'
 import { storeInvoke } from '../utils/safeInvoke'
 import { wordNow } from '../utils/vocab'
@@ -31,10 +31,10 @@ export const createContactActivitySlice = (set: SetState, get: GetState): Contac
         'Added interaction log', 'plus',
         async () => {
           await storeInvoke(IPC.CONTACTS_DELETE_INTERACTION, created.id)
-          await get().loadInteractions(liveContactId(providerId))
+          await get().loadInteractions(providerId)
         },
         async () => {
-          const now = liveContactId(providerId)
+          const now = providerId
           await storeInvoke(IPC.CONTACTS_ADD_INTERACTION, now, created.contact_type, created.content, created.created_at)
           await get().loadInteractions(now)
         },
@@ -82,14 +82,14 @@ export const createContactActivitySlice = (set: SetState, get: GetState): Contac
         'Deleted interaction log', 'trash',
         async () => {
           // Recreate with original timestamp to preserve order
-          await storeInvoke(IPC.CONTACTS_ADD_INTERACTION, liveContactId(interaction.provider_id), interaction.contact_type, interaction.content, interaction.created_at)
+          await storeInvoke(IPC.CONTACTS_ADD_INTERACTION, interaction.provider_id, interaction.contact_type, interaction.content, interaction.created_at)
           const pid = get().selectedProviderId
           if (pid) await get().loadInteractions(pid)
         },
         async () => {
           // Find the restored interaction and delete it
           const currentInteractions = get().interactions
-          const restored = currentInteractions.find(i => i.provider_id === liveContactId(interaction.provider_id) && i.content === interaction.content && i.created_at === interaction.created_at)
+          const restored = currentInteractions.find(i => i.provider_id === interaction.provider_id && i.content === interaction.content && i.created_at === interaction.created_at)
           if (restored) await storeInvoke(IPC.CONTACTS_DELETE_INTERACTION, restored.id)
           const pid = get().selectedProviderId
           if (pid) await get().loadInteractions(pid)
@@ -123,9 +123,9 @@ export const createContactActivitySlice = (set: SetState, get: GetState): Contac
           pulseEvents.emit('linkedproviders:changed', { rowId })
         },
         async () => {
-          const r = await storeInvoke<ProviderClientLink & { sysLogId: number | null }>(IPC.CONTACTS_LINK_CLIENT, liveContactId(providerId), rowId, gridId, notes)
+          const r = await storeInvoke<ProviderClientLink & { sysLogId: number | null }>(IPC.CONTACTS_LINK_CLIENT, providerId, rowId, gridId, notes)
           currentLinkId = r.id
-          await get().loadClientLinks({ providerId: liveContactId(providerId) })
+          await get().loadClientLinks({ providerId: providerId })
           pulseEvents.emit('linkedproviders:changed', { rowId })
         },
         { sideEffects },
@@ -150,9 +150,9 @@ export const createContactActivitySlice = (set: SetState, get: GetState): Contac
         pushContactUndo(
           providerName ? `Unlinked "${providerName}" from ${wordNow('record')}` : `Unlinked ${wordNow('contact', {}, null)} from ${wordNow('record')}`, 'unlink',
           async () => {
-            const r = await storeInvoke<ProviderClientLink & { sysLogId: number | null }>(IPC.CONTACTS_LINK_CLIENT, liveContactId(link.provider_id), link.row_id, link.grid_id, link.notes ?? undefined)
+            const r = await storeInvoke<ProviderClientLink & { sysLogId: number | null }>(IPC.CONTACTS_LINK_CLIENT, link.provider_id, link.row_id, link.grid_id, link.notes ?? undefined)
             restoredLinkId = r.id
-            await get().loadClientLinks({ providerId: liveContactId(link.provider_id) })
+            await get().loadClientLinks({ providerId: link.provider_id })
             pulseEvents.emit('linkedproviders:changed', { rowId: link.row_id })
           },
           async () => {

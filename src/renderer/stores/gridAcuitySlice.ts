@@ -101,16 +101,44 @@ export const createAcuitySlice = (set: Set, get: Get) => ({
 
   deleteAcuityLevel: async (levelId: number) => {
     const prev = get().acuityLevels
+    const name = prev.find(l => l.id === levelId)?.name ?? ''
+    // Rows shown here that had it, to show it on them again after Undo (main puts it back on every record that had it)
+    const shownWith = new Set(get().rows.filter(r => r.acuity_level_id === levelId).map(r => r.row_id))
     set(s => ({ acuityLevels: s.acuityLevels.filter(l => l.id !== levelId) }))
+    let res: { token: string | null; records: number }
     try {
-      await invoke(IPC.ACUITY_DELETE_LEVEL, levelId)
+      res = await invoke<{ token: string | null; records: number }>(IPC.ACUITY_DELETE_LEVEL, levelId)
       // Clear assignments locally for rows that had this level
       get().mapRows(r => r.acuity_level_id === levelId ? { ...r, acuity_level_id: null } : r)
     } catch (err) {
       set({ acuityLevels: prev })
       rlog.error('GridAcuitySlice', 'Failed to delete acuity level', err)
       toast.error(`We couldn't delete the ${wordNow('priority')} — try again`)
+      return
     }
+    let token = res.token
+    if (!token) return
+    // It came off every record that had it (archived and in the Trash too): the Undo toast puts it back (Q4)
+    const from = res.records ? ` (taken off ${res.records} ${wordNow('record', { count: res.records })})` : ''
+    useUndoStore.getState().pushWithToast({
+      id: crypto.randomUUID(),
+      description: `Deleted the ${wordNow('priority')} "${name}"${from}`,
+      timestamp: Date.now(),
+      category: 'structural',
+      icon: 'trash',
+      undo: async () => {
+        if (!token) throw new Error("That can't be brought back any more.")
+        await invoke(IPC.ACUITY_RESTORE_LEVEL, token)
+        token = null
+        await get().reloadAcuityLevels()
+        get().mapRows(r => shownWith.has(r.row_id) && r.acuity_level_id == null ? { ...r, acuity_level_id: levelId } : r)
+      },
+      redo: async () => {
+        token = (await invoke<{ token: string | null }>(IPC.ACUITY_DELETE_LEVEL, levelId)).token
+        set(s => ({ acuityLevels: s.acuityLevels.filter(l => l.id !== levelId) }))
+        get().mapRows(r => r.acuity_level_id === levelId ? { ...r, acuity_level_id: null } : r)
+      },
+    })
   },
 
   reorderAcuityLevels: async (orderedIds: number[]) => {

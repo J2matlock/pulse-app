@@ -205,5 +205,27 @@ describe('gridAcuitySlice', () => {
       // Row with level 2 should be unchanged
       expect(useGridStore.getState().rows[1]!.acuity_level_id).toBe(2)
     })
+
+    it('shows the Undo toast with how many records lost it, and Undo puts the level back on them', async () => {
+      const a = makeAcuityLevel(1, 'High')
+      useGridStore.setState({
+        acuityLevels: [a, makeAcuityLevel(2, 'Low')],
+        rows: [makeRow(1, { acuity_level_id: 1 }), makeRow(2, { acuity_level_id: 2 }), makeRow(3, { acuity_level_id: 1 })],
+      })
+      mockInvoke.mockImplementation(async (channel: string) => {
+        if (channel === 'acuity:delete-level') return { ok: true, data: { token: 'tok', records: 5 } }
+        if (channel === 'acuity:get-levels') return { ok: true, data: [a, makeAcuityLevel(2, 'Low')] }
+        return { ok: true, data: true }
+      })
+
+      await useGridStore.getState().deleteAcuityLevel(1)
+      expect(useUndoStore.getState().toast?.description).toBe('Deleted the acuity level "High" (taken off 5 clients)')
+      await useUndoStore.getState().undo()
+      expect(mockInvoke).toHaveBeenCalledWith('acuity:restore-level', 'tok')
+      expect(useGridStore.getState().acuityLevels.map(l => l.id)).toEqual([1, 2])
+      expect(useGridStore.getState().rows.map(r => r.acuity_level_id)).toEqual([1, 2, 1])
+      await useUndoStore.getState().redo()
+      expect(useGridStore.getState().rows.map(r => r.acuity_level_id)).toEqual([null, 2, null])
+    })
   })
 })

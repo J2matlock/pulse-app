@@ -4,7 +4,7 @@ import { Dialog } from '../ui/Dialog'
 import { useShallow } from 'zustand/react/shallow'
 import { useContactsStore } from '../../stores/contactsStore'
 import { normalizeHexColor } from '../../../shared/color'
-import { PrimaryButton, SecondaryButton, DangerButton, IconButton } from '../ui/Button'
+import { PrimaryButton, SecondaryButton, IconButton } from '../ui/Button'
 import { EmptyState } from '../shared/EmptyState'
 
 
@@ -38,7 +38,6 @@ export function CategoryManager({ open, onClose }: { open: boolean; onClose: () 
   const [colorError, setColorError] = useState(false)
   const [newName, setNewName] = useState('')
   const [newColor, setNewColor] = useState('#6b7280')
-  const [deletingId, setDeletingId] = useState<number | null>(null)
   const [newFieldName, setNewFieldName] = useState('')
   const [newFieldType, setNewFieldType] = useState<string>('text')
 
@@ -52,7 +51,6 @@ export function CategoryManager({ open, onClose }: { open: boolean; onClose: () 
     setEditName(name)
     setEditColor(color)
     setColorError(false)
-    setDeletingId(null)
   }
 
   async function commitEdit() {
@@ -62,11 +60,6 @@ export function CategoryManager({ open, onClose }: { open: boolean; onClose: () 
     if (!color) { setColorError(true); return }
     await updateCategory(editingId, { name: editName.trim(), color })
     setEditingId(null)
-  }
-
-  async function handleDelete(id: number) {
-    await deleteCategory(id)
-    setDeletingId(null)
   }
 
   async function handleAdd() {
@@ -243,21 +236,6 @@ export function CategoryManager({ open, onClose }: { open: boolean; onClose: () 
                     )}
                   </div>
                 </div>
-              ) : deletingId === cat.id ? (
-                /* Delete confirmation row */
-                <div className="rounded-lg border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/20 p-3">
-                  <p className="text-sm text-red-700 dark:text-red-300 mb-2" style={{ fontSize: 15 }}>
-                    Delete &ldquo;{cat.name}&rdquo;? Contacts will become Uncategorized.
-                  </p>
-                  <div className="flex gap-2">
-                    <DangerButton size="compact" onClick={() => handleDelete(cat.id)}>
-                      Delete
-                    </DangerButton>
-                    <SecondaryButton size="compact" onClick={() => setDeletingId(null)}>
-                      Cancel
-                    </SecondaryButton>
-                  </div>
-                </div>
               ) : (
                 /* Normal row: Edit and Delete always visible, and the field count says custom fields exist (E-12) */
                 <div className="flex flex-wrap items-center gap-3 rounded-lg px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-700/50" style={{ minHeight: 44 }}>
@@ -274,7 +252,8 @@ export function CategoryManager({ open, onClose }: { open: boolean; onClose: () 
                   </SecondaryButton>
                   <button
                     type="button"
-                    onClick={() => { setDeletingId(cat.id); setEditingId(null) }}
+                    // At once, with the Undo toast: it names what went and brings back the details and their values (Q4)
+                    onClick={() => { setEditingId(null); void deleteCategory(cat.id) }}
                     aria-label={`Delete ${cat.name}`}
                     className="px-3 rounded-md border border-red-300 dark:border-red-700 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-900/30 focus:outline-hidden focus-visible:ring-3 focus-visible:ring-red-500"
                     style={{ minHeight: 44, fontSize: 15 }}

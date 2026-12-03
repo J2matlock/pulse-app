@@ -133,14 +133,9 @@ describe('contactsStore', () => {
     const p1 = makeProvider(1, { name: 'To Delete' })
     useContactsStore.setState({ providers: [p1] })
 
-    // Snapshot: CONTACTS_GET_ONE, CONTACTS_GET_CUSTOM_VALUES, CONTACTS_GET_INTERACTIONS,
-    // CONTACTS_GET_CLIENT_LINKS; then CONTACTS_DELETE, then CONTACTS_GET_ALL (returns empty)
+    // CONTACTS_DELETE (main keeps the copy, answers its token), then CONTACTS_GET_ALL (returns empty)
     mockInvoke
-      .mockResolvedValueOnce({ ok: true, data: p1 })
-      .mockResolvedValueOnce({ ok: true, data: [] })
-      .mockResolvedValueOnce({ ok: true, data: [] })
-      .mockResolvedValueOnce({ ok: true, data: [] })
-      .mockResolvedValueOnce({ ok: true, data: true })
+      .mockResolvedValueOnce({ ok: true, data: { token: 't1' } })
       .mockResolvedValueOnce({ ok: true, data: [] })
 
     await act(async () => {
@@ -156,14 +151,9 @@ describe('contactsStore', () => {
     const p1 = makeProvider(1)
     useContactsStore.setState({ providers: [p1], selectedProviderId: 1, selectedProvider: p1 })
 
-    // CONTACTS_GET_ONE, CONTACTS_GET_CUSTOM_VALUES, CONTACTS_GET_INTERACTIONS, CONTACTS_GET_CLIENT_LINKS,
     // CONTACTS_DELETE, CONTACTS_GET_ALL
     mockInvoke
-      .mockResolvedValueOnce({ ok: true, data: p1 })
-      .mockResolvedValueOnce({ ok: true, data: [] })
-      .mockResolvedValueOnce({ ok: true, data: [] })
-      .mockResolvedValueOnce({ ok: true, data: [] })
-      .mockResolvedValueOnce({ ok: true, data: true })
+      .mockResolvedValueOnce({ ok: true, data: { token: 't1' } })
       .mockResolvedValueOnce({ ok: true, data: [] })
 
     await act(async () => {

@@ -243,6 +243,28 @@ describe('ACUITY_DELETE_LEVEL', () => {
     expect(remaining).toBeUndefined()
   })
 
+  it('says how many records had it, and Undo puts the level back under its id on those records (archived and trashed too)', async () => {
+    const db = testDb.db
+    const { gridId, rowIds } = seedGrid(testDb.db, { rowCount: 4 })
+    const hi = await invoke(IPC.ACUITY_CREATE_LEVEL, gridId, { name: 'High', abbreviation: 'H', points: 5, color: 'red' }) as any
+    const lo = await invoke(IPC.ACUITY_CREATE_LEVEL, gridId, { name: 'Low', abbreviation: 'L', points: 1, color: 'green' }) as any
+    const set = db.prepare('UPDATE rows SET acuity_level_id = ? WHERE id = ?')
+    set.run(hi.data.id, rowIds[0]); set.run(hi.data.id, rowIds[1]); set.run(hi.data.id, rowIds[2]); set.run(lo.data.id, rowIds[3])
+    db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now') WHERE id = ?").run(rowIds[1])
+    const level = db.prepare('SELECT * FROM acuity_levels WHERE id = ?').get(hi.data.id)
+
+    const del = await invoke(IPC.ACUITY_DELETE_LEVEL, hi.data.id) as any
+    expect(del.data.records).toBe(3)
+    // A newer choice on one record stays after Undo
+    set.run(lo.data.id, rowIds[2])
+    const back = await invoke(IPC.ACUITY_RESTORE_LEVEL, del.data.token) as any
+    expect(back.ok).toBe(true)
+    expect(db.prepare('SELECT * FROM acuity_levels WHERE id = ?').get(hi.data.id)).toEqual(level)
+    const levels = db.prepare('SELECT acuity_level_id FROM rows WHERE grid_id = ? ORDER BY id').pluck().all(gridId)
+    expect(levels).toEqual([hi.data.id, hi.data.id, lo.data.id, lo.data.id])
+    expect((await invoke(IPC.ACUITY_RESTORE_LEVEL, del.data.token) as any).ok).toBe(false)
+  })
+
   it('rejects invalid id', async () => {
     const r = await invoke(IPC.ACUITY_DELETE_LEVEL, 0) as any
     expect(r.ok).toBe(false)

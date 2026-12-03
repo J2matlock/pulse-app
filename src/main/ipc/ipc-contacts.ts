@@ -8,7 +8,7 @@ import { z } from 'zod'
 import { textLength } from '../../shared/textLength'
 import { IPC } from '../../shared/ipc-channels'
 import { logNonFatal, ok, fail, assertSafePath, validId, notifyCaseLogChanged, pickSavePath } from './ipc-utils'
-import { handlersFor, idArg, textArg } from './ipc-define'
+import { handlersFor, idArg, idListArg, textArg } from './ipc-define'
 import { getDb } from '../database'
 import {
   getCategories, createCategory, updateCategory, deleteCategory,
@@ -27,6 +27,7 @@ import { word } from '../vocab'
 import { atomicWriteFileAsync } from '../export-shared'
 import { vcardFieldKey } from '../contacts-vcard'
 import { decodeCsvBytes } from '../import'
+import { deleteCategoryKeepingCopy, deleteContactsKeepingCopy, deleteDetailKeepingCopy, restoreKeptRows, KeptRestoreError } from '../kept-copies'
 
 const BAD_COLOR = 'Choose a color from the swatches, or type one like #3b82f6.'
 
@@ -62,8 +63,9 @@ export function registerContactHandlers(): void {
     updateCategory(id, { name: data.name, color, position: data.position }); return ok(true)
   }, { write: true })
 
+  // Its details and their values go too: kept in memory, so Undo puts all of it back under the same ids
   define(IPC.CONTACTS_DELETE_CATEGORY, [idArg()], (id) => {
-    deleteCategory(id); return ok(true)
+    return ok(deleteCategoryKeepingCopy(id, () => deleteCategory(id)))
   }, { write: true })
 
   define(IPC.CONTACTS_GET_ALL, [z.custom<ContactFilterParams | null | undefined>()], (params) => {
@@ -93,8 +95,23 @@ export function registerContactHandlers(): void {
     updateProvider(id, data); return ok(true)
   }, { write: true })
 
+  // Copied from what's stored (every link, whatever state its record is in, and all history), so Undo is exact
   define(IPC.CONTACTS_DELETE, [idArg()], (id) => {
-    deleteProvider(id); return ok(true)
+    return ok({ token: deleteContactsKeepingCopy([id], () => deleteProvider(id)) })
+  }, { write: true })
+
+  // Undo of an import
+  define(IPC.CONTACTS_DELETE_MANY, [idListArg('Invalid request', 'Invalid ID', { min: 1, max: 5000 })], (ids) => {
+    return ok({ token: deleteContactsKeepingCopy(ids, () => { for (const id of ids) deleteProvider(id) }) })
+  }, { write: true })
+
+  define(IPC.CONTACTS_RESTORE, [textArg('Invalid request', { min: 1, max: 100 })], (token) => {
+    try {
+      return ok({ ids: restoreKeptRows(token, ['contact', 'contact-category', 'contact-detail']).ids })
+    } catch (err) {
+      if (err instanceof KeptRestoreError) return fail(err.message)
+      throw err
+    }
   }, { write: true })
 
   define(IPC.CONTACTS_ADD_TAG, [idArg(), textArg('Tag is required (max 200 chars)', { max: 200, notBlank: true })], (providerId, tag) => {
@@ -196,7 +213,7 @@ export function registerContactHandlers(): void {
   }, { write: true })
 
   define(IPC.CONTACTS_DELETE_CUSTOM_FIELD, [idArg()], (fieldId) => {
-    deleteCustomField(fieldId); return ok(true)
+    return ok(deleteDetailKeepingCopy(fieldId, () => deleteCustomField(fieldId)))
   }, { write: true })
 
   define(IPC.CONTACTS_GET_CUSTOM_VALUES, [idArg()], (providerId) => ok(getCustomValues(providerId)))

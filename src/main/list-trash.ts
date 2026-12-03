@@ -91,7 +91,7 @@ function withLiveParents(table: string, row: Row): Row | null {
   return out
 }
 
-function insertRow(table: string, saved: Row): boolean {
+export function insertRow(table: string, saved: Row): boolean {
   const row = withLiveParents(table, saved)
   if (!row) return false
   const keys = Object.keys(row)

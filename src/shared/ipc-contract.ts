@@ -527,7 +527,8 @@ export interface IPCContract {
   'acuity:get-levels':     { args: [gridId: number];                                                                                                 return: AcuityLevel[] }
   'acuity:create-level':   { args: [gridId: number, data: { name: string; abbreviation: string; points: number; color: string }];                    return: AcuityLevel }
   'acuity:update-level':   { args: [levelId: number, updates: Partial<{ name: string; abbreviation: string; points: number; color: string }>];       return: true }
-  'acuity:delete-level':   { args: [levelId: number];                                                                                                return: true }
+  'acuity:delete-level':   { args: [levelId: number];                                                                                                return: { token: string | null; records: number } }
+  'acuity:restore-level':  { args: [token: string];                                                                                                 return: true }
   'acuity:reorder-levels': { args: [gridId: number, orderedIds: number[]];                                                                           return: true }
   'acuity:set-row-level':  { args: [rowId: number, levelId: number | null];                                                                          return: true }
   'acuity:bulk-set-level': { args: [rowIds: number[], levelId: number | null];                                                                       return: true }
@@ -551,11 +552,13 @@ export interface IPCContract {
   'contacts:get-one':                   { args: [id: number];                                                                           return: Provider }
   'contacts:create':                    { args: [data: Partial<Provider>];                                                              return: Provider }
   'contacts:update':                    { args: [id: number, data: Partial<Provider>];                                                  return: true }
-  'contacts:delete':                    { args: [id: number];                                                                           return: true }
+  'contacts:delete':                    { args: [id: number];                                                                           return: { token: string | null } }
+  'contacts:delete-many':               { args: [ids: number[]];                                                                        return: { token: string | null } }
+  'contacts:restore':                   { args: [token: string];                                                                        return: { ids: number[] } }
   'contacts:get-categories':            { args: [];                                                                                     return: ProviderCategory[] }
   'contacts:create-category':           { args: [name: string, color: string];                                                          return: ProviderCategory }
   'contacts:update-category':           { args: [id: number, data: { name?: string; color?: string; position?: number }];               return: true }
-  'contacts:delete-category':           { args: [id: number];                                                                           return: true }
+  'contacts:delete-category':           { args: [id: number];                                                                           return: { token: string | null; contacts: number; values: number } }
   'contacts:add-tag':                   { args: [providerId: number, tag: string];                                                      return: true }
   'contacts:remove-tag':                { args: [providerId: number, tag: string];                                                      return: true }
   'contacts:get-client-links':          { args: [params: { providerId?: number; rowId?: number }];                                      return: ProviderClientLink[] }
@@ -568,7 +571,7 @@ export interface IPCContract {
   'contacts:mark-availability-checked': { args: [providerId: number];                                                                   return: true }
   'contacts:get-custom-fields':         { args: [categoryId: number];                                                                   return: ProviderCustomField[] }
   'contacts:create-custom-field':       { args: [categoryId: number, fieldName: string, fieldType: string];                             return: ProviderCustomField }
-  'contacts:delete-custom-field':       { args: [fieldId: number];                                                                      return: true }
+  'contacts:delete-custom-field':       { args: [fieldId: number];                                                                      return: { token: string | null; values: number } }
   'contacts:get-custom-values':         { args: [providerId: number];                                                                   return: ProviderCustomValue[] }
   'contacts:save-custom-value':         { args: [providerId: number, customFieldId: number, value: string | null];                      return: true }
   'contacts:import-vcf':                { args: [filePath: string];                                                                     return: Array<Partial<Provider>> }
