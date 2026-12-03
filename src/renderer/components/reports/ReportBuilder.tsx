@@ -9,7 +9,7 @@ import { FileDown, Pin, PinOff, Plus, Printer, Save, Sparkles, Trash2 } from 'lu
 import { IPC } from '../../../shared/ipc-channels'
 import {
   DATE_BUCKETS, DATE_PRESETS, FN_LABELS, FORWARD_PRESETS, RANGE_DAYS, forwardPresetFits, OPERATOR_LABELS, REPORT_LIMITS, SOURCE_LABELS, SOURCE_LABELS_ONE, chartableReport, defaultFilterField, defaultGroupField, defaultValueField,
-  explainReport, filterNeedsValue, followsYearStart, operatorsFor, ourBucketWord, rangeDays, reportListNames, suggestReportName, takesDays,
+  describeReport, explainReport, filterNeedsValue, followsYearStart, operatorsFor, ourBucketWord, rangeDays, reportListNames, suggestReportName, takesDays,
   type DateBucket, type DatePreset, type ReportConfig, type ReportField, type ReportLinkNote, type ReportResult, type ReportSource, type SavedReport, type ValueFn,
 } from '../../../shared/reports'
 import { safeInvoke } from '../../utils/safeInvoke'
@@ -664,6 +664,8 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
                 printReportResult(
                   name.trim() || suggested || 'Report',
                   config.about || null,
+                  // What Save as PDF names: the list, the filters and the period
+                  describeReport(config, fields, reportListNames([gridId, ...otherLists].map(id => grids.find(g => g.id === id)?.name ?? '')), words(config.source), yearStart),
                   result,
                 )
               }}

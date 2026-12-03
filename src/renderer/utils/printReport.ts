@@ -12,8 +12,11 @@ function esc(text: string): string {
 /**
  * Print a ReportResult cleanly via a hidden same-origin iframe so any user can
  * print a board-ready report directly from ReportBuilder without saving a PDF first.
+ * Like Save as PDF it says what the report covers (`covers`: list, filters, period),
+ * the day and how many matched, and when lines were left out (F-023), so a cut-off
+ * total never reads as the grand total.
  */
-export function printReportResult(title: string, subtitle: string | null, result: ReportResult): boolean {
+export function printReportResult(title: string, about: string | null, covers: string, result: ReportResult): boolean {
   if (typeof document === 'undefined') return false
   const iframe = document.createElement('iframe')
   iframe.style.position = 'fixed'
@@ -50,6 +53,9 @@ export function printReportResult(title: string, subtitle: string | null, result
       ).join('')}</tr></tfoot>`
     : ''
 
+  const today = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
+  const sub = [covers, today, `${result.matched.toLocaleString('en-US')} matched`].filter(Boolean).join('  ·  ')
+
   doc.open()
   doc.write(`<!DOCTYPE html>
 <html>
@@ -60,28 +66,32 @@ export function printReportResult(title: string, subtitle: string | null, result
     @page { margin: 0.6in; }
     body {
       font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-      color: #0f172a;
-      font-size: 10.5pt;
+      color: #000;
+      font-size: 12pt;
       line-height: 1.4;
       margin: 0;
     }
     h1 { font-size: 16pt; margin: 0 0 4px 0; }
-    .sub { color: #475569; font-size: 9.5pt; margin: 0 0 14px 0; }
+    .sub { font-size: 11pt; margin: 0 0 14px 0; }
+    .about { font-size: 11pt; margin: 0 0 6px 0; }
+    .cut { font-size: 11pt; font-weight: 600; margin: 10px 0 0 0; }
     table { width: 100%; border-collapse: collapse; }
-    th, td { padding: 6px 8px; border-bottom: 1px solid #cbd5e1; text-align: left; vertical-align: top; }
-    th { border-bottom: 2px solid #64748b; font-weight: 600; background: #f8fafc; }
-    tfoot td { border-top: 2px solid #64748b; font-weight: 600; }
+    th, td { padding: 6px 8px; border-bottom: 1px solid #000; text-align: left; vertical-align: top; }
+    th { border-bottom: 2px solid #000; font-weight: 600; }
+    tfoot td { border-top: 2px solid #000; font-weight: 600; }
     .num { text-align: right; font-variant-numeric: tabular-nums; }
   </style>
 </head>
 <body>
   <h1>${esc(title || 'Report')}</h1>
-  ${subtitle ? `<p class="sub">${esc(subtitle)}</p>` : ''}
+  ${about ? `<p class="about">${esc(about)}</p>` : ''}
+  <p class="sub">${esc(sub)}</p>
   <table>
     <thead>${thead}</thead>
     <tbody>${tbody}</tbody>
     ${tfoot}
   </table>
+  ${result.truncated ? `<p class="cut">${esc(result.truncated)}</p>` : ''}
 </body>
 </html>`)
   doc.close()
