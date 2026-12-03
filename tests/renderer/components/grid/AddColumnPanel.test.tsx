@@ -13,7 +13,7 @@ import { useGridStore } from '../../../../src/renderer/stores/gridStore'
 import { useAlertStore } from '../../../../src/renderer/stores/alertStore'
 import { AddColumnForm, useAddColumnDraft, freeColumnName, sameNamedColumn } from '../../../../src/renderer/components/grid/AddColumnPanel'
 import type { Column } from '../../../../src/shared/types'
-import { setWords } from '../../vocabFixture'
+import { setWords, setFeatures, EXISTING_FEATURES } from '../../vocabFixture'
 
 function col(id: number, name: string, type = 'text', visible = 1): Column {
   return { id, grid_id: 1, name, column_type: type, position: id, width: 100, is_visible: visible, is_required: 0, is_identifier: 0, is_name_column: 0, default_value: null, description: null, config: '{}', conditional_format: '[]', created_at: '' } as Column
@@ -100,5 +100,16 @@ describe('AddColumnForm', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add' })) })
     expect(addColumn).toHaveBeenCalledWith('Care plan due', 'date', undefined, { numberExisting: true })
     expect(onMoreOptions).toHaveBeenCalledWith(9)
+  })
+
+  it('offers an Age column only while People details are on', () => {
+    const typeValues = () => Array.from((screen.getByLabelText('Type') as HTMLSelectElement).options).map(o => o.value)
+    const { unmount } = render(<Harness />)
+    expect(typeValues()).toContain('age_from_dob')
+    unmount()
+    setFeatures({ ...EXISTING_FEATURES, personFields: false })
+    render(<Harness />)
+    expect(typeValues()).not.toContain('age_from_dob')
+    expect(typeValues()).toContain('date')
   })
 })

@@ -185,6 +185,8 @@ export function AddColumnForm({ draft, allColumns, rowCount, gridCount, linksOn,
   // The linked records belong to another list: the workspace's own word for them
   const { t: w } = useVocab(null)
   const stagesOn = useFeature('stages')
+  // Age from a birth date is one of the People details
+  const personFields = useFeature('personFields')
   const hasStage = stageColumnOf(allColumns) !== null
   const formId = useId()
   const sources = useWorkedOutSources(draft.newColType === 'summary' ? allColumns[0]?.grid_id ?? null : null)
@@ -262,7 +264,7 @@ export function AddColumnForm({ draft, allColumns, rowCount, gridCount, linksOn,
               draft.setDeadlineChoice(nextType === 'deadline' ? { mode: 'every', n: 12, unit: 'months' } : { mode: 'none' })
             }}
           >
-            {COLUMN_TYPES.map(({ type, label }) => (
+            {COLUMN_TYPES.filter(({ type }) => personFields || type !== 'age_from_dob' || draft.newColType === type).map(({ type, label }) => (
               <option key={type} value={type}>{label}</option>
             ))}
             {linksOn && <option value="link">Link to another {t('list')}…</option>}
