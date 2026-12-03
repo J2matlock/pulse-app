@@ -7,11 +7,11 @@ import toast from 'react-hot-toast'
 import { IPC } from '../../shared/ipc-channels'
 import type { Appointment, ApptInput, ApptPatch, ApptStatus, EditScope, SeriesRule } from '../../shared/appointments'
 import type { NoteDateUpdate, NoteDateRevert } from '../../shared/types'
+import type { ApptChange, ApptSnapshot } from '../../shared/ipc-contract'
 import { safeInvoke } from './safeInvoke'
 import { useUndoStore } from '../stores/undoStore'
 import { friendlyError } from './friendlyError'
 
-interface ApptChange { snapshot: unknown; ids: number[] }
 interface StatusChange { previous: ApptStatus; caseLogId: number | null; voidedNoteId: number | null; updatedDates: NoteDateUpdate[]; revertedDates?: NoteDateRevert[]; rowId: number | null }
 
 export interface StatusOptions { noteContent?: string; minutes?: number | null; miles?: number | null; extra?: Record<string, number> | null }
@@ -20,7 +20,7 @@ function push(description: string, undo: () => Promise<void>, redo: () => Promis
   useUndoStore.getState().pushWithToast({ id: crypto.randomUUID(), description, timestamp: Date.now(), category: 'logged', icon: 'calendar', undo, redo })
 }
 
-const restore = (snapshot: unknown) => safeInvoke(IPC.APPT_RESTORE, snapshot).then(() => undefined)
+const restore = (snapshot: ApptSnapshot) => safeInvoke(IPC.APPT_RESTORE, snapshot).then(() => undefined)
 
 export async function createAppointment(input: ApptInput, rule?: SeriesRule | null): Promise<number[] | null> {
   const res = await safeInvoke<ApptChange>(IPC.APPT_CREATE, input, rule ?? null)

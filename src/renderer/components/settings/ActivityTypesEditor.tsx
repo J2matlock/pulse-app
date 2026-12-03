@@ -15,6 +15,7 @@ import { dndAccessibility } from '../../utils/dndAnnouncements'
 import { IPC } from '../../../shared/ipc-channels'
 import { ACTIVITY_COLORS, ACTIVITY_LABEL_MAX, type ActivityColor, type ActivityType } from '../../../shared/activityTypes'
 import { safeInvoke } from '../../utils/safeInvoke'
+import type { ContractChannel, IPCContract } from '../../../shared/ipc-contract'
 import { useActivityTypes, ACTIVITY_SWATCH } from '../../hooks/useActivityTypes'
 import { useActivityTypeStore } from '../../stores/activityTypeStore'
 import { useVocab } from '../../hooks/useVocab'
@@ -25,7 +26,7 @@ const COLOR_NAMES: Record<ActivityColor, string> = {
 }
 
 /** Run a change, then refresh the shared list; problems come back as plain messages. */
-async function run(channel: Parameters<typeof safeInvoke>[0], ...args: unknown[]): Promise<boolean> {
+async function run<C extends ContractChannel>(channel: C, ...args: IPCContract[C]['args']): Promise<boolean> {
   const res = await safeInvoke(channel, ...args)
   if (!res.ok) { toast.error(friendlyError(res.error)); return false }
   await useActivityTypeStore.getState().load()

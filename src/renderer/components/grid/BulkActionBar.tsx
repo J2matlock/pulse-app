@@ -12,6 +12,7 @@ import { BatchDocumentsDialog } from '../documents/BatchDocumentsDialog'
 import { trashRows } from './GridDialogs'
 import { archiveReasonAction, voidReasonNotes } from '../../stores/archiveReasonStore'
 import type { ArchiveReasonState } from '../../stores/archiveReasonStore'
+import type { ApptSnapshot } from '../../../shared/ipc-contract'
 import { Trash2, X } from 'lucide-react'
 import { SecondaryButton, IconButton } from '../ui/Button'
 import { Tooltip } from '../shared/Tooltip'
@@ -84,11 +85,11 @@ export function BulkActionBar({
     })
     if (!(await safeInvoke(IPC.ROW_BULK_ACTION, 'archive', ids)).ok) return
     pulseEvents.emit('records:archive-changed')
-    let apptSnapshot: unknown = null
+    let apptSnapshot: ApptSnapshot | null = null
     let cancelled = 0
     const upcoming = await safeInvoke<number>(IPC.APPT_UPCOMING_COUNT, ids)
     if (upcoming.ok && upcoming.data > 0) {
-      const res = await safeInvoke<{ snapshot: unknown; ids?: number[] }>(IPC.APPT_CANCEL_UPCOMING, ids)
+      const res = await safeInvoke(IPC.APPT_CANCEL_UPCOMING, ids)
       if (res.ok) { apptSnapshot = res.data.snapshot; cancelled = res.data.ids?.length ?? 0 }
     }
     setSelectedRowIds(new Set())
@@ -114,7 +115,7 @@ export function BulkActionBar({
         if (reason) { for (const id of ids) await mustInvoke(IPC.ROW_ARCHIVE, id, reason) } else await mustInvoke(IPC.ROW_BULK_ACTION, 'archive', ids)
         pulseEvents.emit('records:archive-changed')
         if (apptSnapshot) {
-          const res = await mustInvoke<{ snapshot: unknown }>(IPC.APPT_CANCEL_UPCOMING, ids)
+          const res = await mustInvoke(IPC.APPT_CANCEL_UPCOMING, ids)
           if (res.ok) apptSnapshot = res.data.snapshot
         }
         if (activeGridId) await useGridStore.getState().loadGrid(activeGridId)

@@ -176,7 +176,7 @@ export async function completeDeadlines(
     undo: async () => {
       for (const d of done) {
         if (d.isStep) {
-          await mustInvoke(IPC.DEADLINE_STEP_UNDO, d.rowId, d.columnId, d.step)
+          await mustInvoke(IPC.DEADLINE_STEP_UNDO, d.rowId, d.columnId, d.step!)
         } else if (d.previous) {
           // Meter: put back the date and both readings, without new change notes (Undo puts a value back)
           for (const [col, value] of Object.entries(d.previous)) await mustInvoke(IPC.CELL_UPDATE, d.rowId, Number(col), value, { silent: true })
@@ -192,7 +192,7 @@ export async function completeDeadlines(
     redo: async () => {
       for (const d of done) {
         if (d.isStep) {
-          await mustInvoke(IPC.DEADLINE_STEP_DONE, d.rowId, d.columnId, d.step, d.doneOn ?? null)
+          await mustInvoke(IPC.DEADLINE_STEP_DONE, d.rowId, d.columnId, d.step!, d.doneOn ?? null)
         } else if (d.previous) {
           const res = await mustInvoke<{ previous: Record<number, string | null>; sysLogId: number }>(IPC.DEADLINE_METER_DONE, d.rowId, d.columnId, d.reading, d.doneOn ?? null)
           if (res.ok) d.previous = res.data.previous

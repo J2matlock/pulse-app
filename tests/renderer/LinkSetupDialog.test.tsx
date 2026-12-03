@@ -6,11 +6,12 @@ import { render, screen, fireEvent, act, within } from '@testing-library/react'
 
 vi.mock('lucide-react', async () => (await import('./lucideMock')).lucideMock)
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }))
-const invoke = vi.fn(async (channel: string, ..._args: unknown[]) => {
+const defaultInvoke = async (channel: string, ..._args: unknown[]) => {
   if (channel === 'links:type-count') return { ok: true, data: 4 }
   if (channel === 'links:types-get-all') return { ok: true, data: [] }
   return { ok: true, data: {} }
-})
+}
+const invoke = vi.fn(defaultInvoke)
 Object.defineProperty(window, 'api', { value: { invoke, on: () => () => {} }, writable: true, configurable: true })
 
 import { LinkSetupDialog } from '../../src/renderer/components/links/LinkSetupDialog'
@@ -22,6 +23,7 @@ import { setWords } from './vocabFixture'
 beforeEach(() => {
   setWords()
   invoke.mockClear()
+  invoke.mockImplementation(defaultInvoke)
   useGridStore.setState({ activeGridId: null, grids: [{ id: 3, name: 'Vehicles' }, { id: 2, name: 'Customers' }] } as never)
   useWorkspaceStore.setState({ gridVocab: {
     3: { record: { one: 'vehicle', many: 'vehicles', article: 'a' } },
@@ -70,6 +72,37 @@ describe('setting up a link', () => {
       { from_grid_id: 3, to_grid_id: 2, label_forward: 'Customer', label_backward: 'Fleet', cardinality: 'many_to_one' },
       { showOnOther: true, logChanges: true },
     )
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('adds the count column on the parent list with the column-create arguments in order', async () => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'links:setup') return { ok: true, data: { id: 11 } }
+      if (channel === 'links:types-get-all') return { ok: true, data: [] }
+      return { ok: true, data: {} }
+    })
+    const onClose = vi.fn()
+    render(<LinkSetupDialog mode="create" gridId={3} onClose={onClose} />)
+    fireEvent.click(screen.getByLabelText(/Also add a count column/))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add link' })) })
+    expect(invoke).toHaveBeenCalledWith(IPC.COLUMN_CREATE, 2, 'Vehicles count', 'summary',
+      JSON.stringify({ summary: { link_type_id: 11, direction: 'backward', show: 'count' } }))
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('says so when the count column could not be added, and still closes (the link is made)', async () => {
+    const toast = (await import('react-hot-toast')).default as unknown as { error: ReturnType<typeof vi.fn> }
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'links:setup') return { ok: true, data: { id: 11 } }
+      if (channel === 'column:create') return { ok: false, error: 'Invalid ID' }
+      if (channel === 'links:types-get-all') return { ok: true, data: [] }
+      return { ok: true, data: {} }
+    })
+    const onClose = vi.fn()
+    render(<LinkSetupDialog mode="create" gridId={3} onClose={onClose} />)
+    fireEvent.click(screen.getByLabelText(/Also add a count column/))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add link' })) })
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/link is set up, but we couldn't add the “Vehicles count” column/))
     expect(onClose).toHaveBeenCalled()
   })
 })

@@ -351,7 +351,7 @@ export interface IPCContract {
   'checklist:reorder':        { args: [rowId: number, orderedIds: number[]];                             return: true }
   'checklist:get-urgent':     { args: [];                                                                return: UrgentChecklistItem[] }
   'checklist:reset-cycle':    { args: [rowId: number];                                                   return: true }
-  'checklist:restore-item':   { args: [item: Record<string, unknown>];                                   return: true }
+  'checklist:restore-item':   { args: [item: ChecklistItem];                                   return: true }
 
   // ── Checklist Templates ─────────────────────────────────────────────────
   'cl-template:get-all': { args: [];                                                       return: ChecklistTemplate[] }
@@ -374,7 +374,7 @@ export interface IPCContract {
   'case-log:void':                { args: [id: number, reason: string];                      return: true }
   'case-log:get-edits':           { args: [id: number];                                      return: Array<{ content: string; replaced_at: string }> }
   'case-log:unvoid':              { args: [id: number, opts?: { logRestore?: boolean }]; return: true }
-  'case-log:restore':             { args: [entry: Record<string, unknown>];                  return: true }
+  'case-log:restore':             { args: [entry: CaseLogEntry];                  return: true }
 
   // ── Scrap Notes ─────────────────────────────────────────────────────────
   'scrap-note:get':     { args: [rowId: number];                    return: ScrapNote | null }
@@ -409,7 +409,7 @@ export interface IPCContract {
   'task:snooze':      { args: [id: number, until: string];                                                                                           return: true }
   'task:get-due':     { args: [];                                                                                                                    return: CaseloadTask[] }
   'task:reorder':     { args: [orderedIds: number[]];                                                                                                return: true }
-  'task:restore':     { args: [task: Record<string, unknown>];                                                                                       return: true }
+  'task:restore':     { args: [task: CaseloadTask];                                                                                       return: true }
   'task:uncomplete':  { args: [id: number, original: { is_completed: number; completed_at: string | null; due_date: string | null }];                return: true }
 
   // ── Dashboard ───────────────────────────────────────────────────────────
@@ -498,7 +498,7 @@ export interface IPCContract {
   'backup:get-info':             { args: [];                                return: unknown }
   'backup:verify':               { args: [backupPath: string];              return: { valid: boolean; error?: string; schemaVersion?: number; tableCount?: number; otherPulse?: boolean } }
   'backup:scheduled-get-config': { args: [];                                return: unknown }
-  'backup:scheduled-set-config': { args: [config: Record<string, unknown>]; return: true }
+  'backup:scheduled-set-config': { args: [config: object]; return: true }
   'backup:get-status':           { args: [];                                return: BackupStatusResult }
 
   // ── Export / Import ─────────────────────────────────────────────────────

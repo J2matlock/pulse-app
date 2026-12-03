@@ -54,7 +54,7 @@ export function AnchorChangeDialog(): React.ReactElement | null {
       for (const c of p.columnIds) await storeInvoke(IPC.DEADLINE_PROGRESS_REANCHOR, p.rowId, c, from, to)
       await useGridStore.getState().refreshDeadlineContext()
     }
-    const res = await safeInvoke(IPC.DEADLINE_PROGRESS_REANCHOR, p.rowId, p.columnIds[0], p.from, p.to)
+    const res = await safeInvoke(IPC.DEADLINE_PROGRESS_REANCHOR, p.rowId, p.columnIds[0]!, p.from, p.to)
     if (!res.ok) return
     for (const c of p.columnIds.slice(1)) await safeInvoke(IPC.DEADLINE_PROGRESS_REANCHOR, p.rowId, c, p.from, p.to)
     await useGridStore.getState().refreshDeadlineContext()

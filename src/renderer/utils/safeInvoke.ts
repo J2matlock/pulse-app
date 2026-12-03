@@ -17,15 +17,25 @@ import { IPC_READ_ONLY, PASSING_ERRORS } from '../../shared/constants'
 
 // ── safeInvoke — returns IPCResult<T>, never throws ─────────────────────
 
+/**
+ * The untyped overloads below only take a call that names its result type
+ * (`safeInvoke<Foo>(…)`). Without one, a call whose arguments don't fit the
+ * channel's contract would otherwise slip through to them unchecked: that is
+ * how link setup sent COLUMN_CREATE one object instead of four arguments.
+ */
+declare const unspecified: unique symbol
+type Unspecified = typeof unspecified
+type NamedResultChannel<T> = [T] extends [Unspecified] ? never : string
+
 /** Overload 1: typed channels from IPCContract — args and return auto-inferred. */
 export async function safeInvoke<C extends ContractChannel>(
   channel: C,
   ...args: IPCContract[C]['args']
 ): Promise<IPCResult<IPCContract[C]['return']>>
 
-/** Overload 2: fallback for unmapped channels (backward compat). */
-export async function safeInvoke<T = unknown>(
-  channel: string,
+/** Overload 2: fallback when the caller names the result type (arguments unchecked). */
+export async function safeInvoke<T = Unspecified>(
+  channel: NamedResultChannel<T>,
   ...args: unknown[]
 ): Promise<IPCResult<T>>
 
@@ -58,9 +68,9 @@ export async function storeInvoke<C extends ContractChannel>(
   ...args: IPCContract[C]['args']
 ): Promise<IPCContract[C]['return']>
 
-/** Overload 2: fallback for unmapped channels (backward compat). */
-export async function storeInvoke<T = unknown>(
-  channel: string,
+/** Overload 2: fallback when the caller names the result type (arguments unchecked). */
+export async function storeInvoke<T = Unspecified>(
+  channel: NamedResultChannel<T>,
   ...args: unknown[]
 ): Promise<T>
 
@@ -107,13 +117,13 @@ export async function mustInvoke<C extends ContractChannel>(
   ...args: IPCContract[C]['args']
 ): Promise<{ ok: true; data: IPCContract[C]['return'] }>
 
-export async function mustInvoke<T = unknown>(
-  channel: string,
+export async function mustInvoke<T = Unspecified>(
+  channel: NamedResultChannel<T>,
   ...args: unknown[]
 ): Promise<{ ok: true; data: T }>
 
 export async function mustInvoke(channel: string, ...args: unknown[]): Promise<{ ok: true; data: unknown }> {
-  const res = await safeInvoke(channel, ...args)
+  const res = await safeInvoke<unknown>(channel, ...args)
   if (!res.ok) throw new Error(res.error === IPC_READ_ONLY ? PASSING_ERRORS.cantSaveNow : res.error)
   return res
 }

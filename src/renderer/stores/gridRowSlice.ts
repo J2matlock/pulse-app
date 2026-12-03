@@ -4,6 +4,7 @@ import { IPC } from '../../shared/ipc-channels'
 import { useUndoStore, rethrowIfUndoing } from './undoStore'
 import { archiveReasonAction, voidReasonNotes } from './archiveReasonStore'
 import type { ArchiveReasonState } from './archiveReasonStore'
+import type { ApptSnapshot } from '../../shared/ipc-contract'
 import { getClientName } from '../utils/clientName'
 import { wordNow } from '../utils/vocab'
 import { rlog } from '../utils/rendererLogger'
@@ -280,13 +281,13 @@ export const createRowSlice = (set: SetState, get: GetState) => ({
       await invoke(IPC.ROW_ARCHIVE, rowId, reason)
       pulseEvents.emit('records:archive-changed')
       // Its upcoming appointments end with it, in the same undo step (audit 1.13)
-      let apptSnapshot: unknown = null
+      let apptSnapshot: ApptSnapshot | null = null
       let cancelled = 0
       if (opts?.cancelAppointments) {
         try {
           // Only when it has some, as the Archive dialog's box was only there then
           if (await invoke<number>(IPC.APPT_UPCOMING_COUNT, [rowId]) > 0) {
-            const res = await invoke<{ snapshot: unknown; ids?: number[] }>(IPC.APPT_CANCEL_UPCOMING, [rowId])
+            const res = await invoke(IPC.APPT_CANCEL_UPCOMING, [rowId])
             apptSnapshot = res.snapshot
             cancelled = res.ids?.length ?? 0
           }

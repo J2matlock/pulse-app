@@ -136,12 +136,9 @@ export function LinkSetupDialog(props: Props): React.ReactElement {
         const summaryConfig = JSON.stringify({
           summary: { link_type_id: res.data.id, direction: 'backward', show: 'count' },
         })
-        await safeInvoke(IPC.COLUMN_CREATE, {
-          grid_id: parentGridId,
-          name: childCountLabel,
-          column_type: 'summary',
-          config: summaryConfig,
-        })
+        const col = await safeInvoke(IPC.COLUMN_CREATE, parentGridId, childCountLabel, 'summary', summaryConfig)
+        // The link is already made, so the dialog still closes; saying so keeps a second Save from adding it twice
+        if (!col.ok) toast.error(`The link is set up, but we couldn't add the “${childCountLabel}” column. ${friendlyError(col.error)}`)
       }
 
       await afterChange()

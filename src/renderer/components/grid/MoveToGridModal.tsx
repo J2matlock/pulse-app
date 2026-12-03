@@ -13,9 +13,9 @@ import type { MovedAway } from '../../../shared/ipc-contract'
 import { carryKind } from '../../../shared/columnCarry'
 
 async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
-  const result = await safeInvoke<T>(channel, ...args)
+  const result = await safeInvoke<unknown>(channel, ...args)
   if (!result.ok) throw new Error(result.error)
-  return result.data
+  return result.data as T
 }
 
 /** Undo of a copy moves the new copies to the Trash; redo brings the same ones back */
