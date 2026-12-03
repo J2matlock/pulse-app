@@ -38,7 +38,7 @@ export function ApplyTemplateDialog({ template, grids, onClose, onApplied }: App
         IPC.SETUP_TEMPLATE_APPLY,
         template.pulse_json,
         applyMode,
-        applyMode === 'existing' ? selectedGridId : undefined
+        applyMode === 'existing' ? selectedGridId ?? undefined : undefined
       )
 
       if (!res.ok) {

@@ -78,7 +78,7 @@ export function ImportPreviewModal({ imported, grids, onClose, onApplied }: Impo
         IPC.SETUP_TEMPLATE_APPLY,
         JSON.stringify(res.data.pulse),
         applyMode,
-        applyMode === 'existing' ? selectedGridId : undefined,
+        applyMode === 'existing' ? selectedGridId ?? undefined : undefined,
         true  // save to library
       )
 
