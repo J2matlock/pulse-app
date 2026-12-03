@@ -86,8 +86,9 @@ export function evaluateRuleForRow(rule: ParsedAlertRule, columnValue: string | 
   const engineRule = engineRuleOf(rule)
   const values: Record<number, string | null> = {}
   for (const id of referencedColumns(engineRule)) {
-    const v = row[`col_${id}` as const]
-    values[id] = typeof v === 'string' ? v : null
+    // A Files column's count arrives as a number: read it as text, as main does
+    const v: unknown = row[`col_${id}` as const]
+    values[id] = typeof v === 'string' ? v : typeof v === 'number' ? String(v) : null
   }
   const cal = useWorkspaceStore.getState().calendar
   const meterCol = meterHistoryColumn(engineRule)

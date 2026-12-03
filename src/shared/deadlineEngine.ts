@@ -15,6 +15,7 @@ import { addBusinessDays, rollBackToBusinessDay, rollForwardToBusinessDay, DEFAU
 import { toYmd, ymdToDate, dateToYmd, daysBetween, addDays } from './ymd'
 import { parseNumberCell } from './numbers'
 import { unhandledCase } from './assertNever'
+import { LINK_FIELD_SEP, parseLinkValue } from './links'
 
 export { toYmd, ymdToDate, dateToYmd, daysBetween }
 
@@ -951,16 +952,20 @@ type PartResult = 'holds' | 'blank' | 'fails'
  * R4). "Is empty" and "has a date" are about the blank itself, so never 'blank'.
  */
 function testPart(p: ConditionPart, values: Record<number, string | null> | undefined): PartResult {
-  const raw = (values?.[p.columnId] ?? '').toString().trim()
+  const stored = (values?.[p.columnId] ?? '').toString()
+  // A link column holds its linked records' ids and names: test the names, any one of them for "is"
+  const names = stored.includes(LINK_FIELD_SEP) ? parseLinkValue(stored).map(c => c.name) : null
+  const raw = (names ? names.join(', ') : stored).trim()
   const norm = (v: string) => v.trim().toLowerCase()
+  const matches = (v: string) => names ? names.some(n => norm(n) === norm(v)) : norm(v) === norm(raw)
   const failed = (): PartResult => raw === '' && (p.op === 'is' || p.op === 'not_empty' || (NUMBER_OPS as readonly string[]).includes(p.op)) ? 'blank' : 'fails'
   const ok = (b: boolean): PartResult => b ? 'holds' : failed()
   switch (p.op) {
     case 'empty': return ok(raw === '')
     case 'not_empty': return ok(raw !== '')
     case 'has_date': return ok(toYmd(raw) !== null)
-    case 'is': return ok((p.values ?? []).some(v => norm(v) === norm(raw)))
-    case 'is_not': return ok(!(p.values ?? []).some(v => norm(v) === norm(raw)))
+    case 'is': return ok((p.values ?? []).some(matches))
+    case 'is_not': return ok(!(p.values ?? []).some(matches))
     case 'gt': case 'gte': case 'lt': case 'lte': case 'eq': {
       const n = toNumber(raw || null)
       const target = p.number ?? 0

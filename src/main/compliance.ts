@@ -21,6 +21,7 @@ import { vocabFor, word, featureOn } from './vocab'
 import { term } from '../shared/vocab'
 import { LIVE_ROW, liveGrid } from '../shared/liveRecords'
 import { WorkedOutBuilder, columnValueSql } from './worked-out'
+import { columnTypesSql } from '../shared/columnTraits'
 
 export interface ComplianceGrid {
   gridId: number
@@ -73,8 +74,8 @@ export function getComplianceSummary(month: string, gridId?: number): Compliance
     FROM columns col JOIN alert_rules ar ON ar.id = CAST(json_extract(col.config, '$.alert_rule_id') AS INTEGER)
     WHERE col.grid_id = ? AND col.column_type IN ('date', 'deadline', 'summary')
   `)
-  const workedOutIds = new Set((db.prepare("SELECT id FROM columns WHERE column_type IN ('summary', 'formula')").all() as Array<{ id: number }>).map(c => c.id))
-  // Summaries and calculations aren't stored, so they have no history: worked out from the
+  const workedOutIds = new Set((db.prepare(`SELECT id FROM columns WHERE column_type IN (${columnTypesSql(t => !t.storesCells)})`).all() as Array<{ id: number }>).map(c => c.id))
+  // Summaries, calculations, links and file counts aren't stored, so they have no history: worked out from the
   // records as they are now, with "this month" or "this year" counted to the as-of day,
   // the way deadlines.ts reads them (worked-out.ts)
   const workedOut = new WorkedOutBuilder(db, asOf, false)

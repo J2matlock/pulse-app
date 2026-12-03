@@ -131,13 +131,16 @@ export function linkSpecKey(specs: LinkColumnSpec[]): string {
  * trashed records left out. Still one statement and one round trip.
  */
 export function linkSelectSql(specs: LinkColumnSpec[]): string {
-  return specs.map(s => {
-    const id = Math.trunc(s.columnId), type = Math.trunc(s.typeId)
-    const [mine, other] = s.direction === 'forward' ? ['from_row_id', 'to_row_id'] : ['to_row_id', 'from_row_id']
-    return `(SELECT GROUP_CONCAT(v, char(31)) FROM (
+  return specs.map(s => `${linkValueSql(s)} AS col_${Math.trunc(s.columnId)}`).join(',\n      ')
+}
+
+/** One link column's value on the record `r`, as the grid holds it (what a deadline's "only when" reads too) */
+export function linkValueSql(s: LinkColumnSpec): string {
+  const type = Math.trunc(s.typeId)
+  const [mine, other] = s.direction === 'forward' ? ['from_row_id', 'to_row_id'] : ['to_row_id', 'from_row_id']
+  return `(SELECT GROUP_CONCAT(v, char(31)) FROM (
         SELECT t.id || char(30) || COALESCE(t.display_name, '') || CASE WHEN t.is_active = 0 THEN char(30) || 'a' ELSE '' END AS v
         FROM record_links l JOIN rows t ON t.id = l.${other}
         WHERE l.link_type_id = ${type} AND l.${mine} = r.id AND ${notTrashedRow('t')}
-        ORDER BY t.display_name COLLATE NOCASE, t.id)) AS col_${id}`
-  }).join(',\n      ')
+        ORDER BY t.display_name COLLATE NOCASE, t.id))`
 }

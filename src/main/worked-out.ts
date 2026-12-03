@@ -25,6 +25,7 @@ import { liveGrid, liveRow, notTrashedRow } from '../shared/liveRecords'
 import { formulaConfigOf, summaryConfigOf, periodBounds, limitBounds, actsAs, formulaInputKind as inputKind, type SummaryConfig } from '../shared/workedOut'
 import { readStoredFormula, type FormulaNode } from '../shared/formula'
 import { localDateString, yearStartMonth, YEAR_START_KEY } from '../shared/dates'
+import { linkColumnSpecs, linkValueSql } from '../shared/links'
 
 export interface WorkedOutColumn { id: number; grid_id: number; name: string; column_type: string; config: string | null }
 
@@ -87,6 +88,11 @@ const MAX_SQL_LENGTH = 65_536
 
 type Kind = 'number' | 'date'
 interface Expr { sql: string; kind: Kind }
+
+/** How many files the record `alias` has, as the grid's query counts them */
+function fileCountSql(alias: string): string {
+  return `(SELECT COUNT(*) FROM attachments a WHERE a.row_id = ${alias}.id AND a.deleted_at IS NULL)`
+}
 
 /** A SQL string literal */
 export function sqlText(s: string): string {
@@ -182,7 +188,7 @@ export class WorkedOutBuilder {
     switch (col.column_type) {
       case 'number': case 'currency': return { sql: numberSql(this.cell(col.id, alias)), kind: 'number' }
       case 'date': return { sql: dateSql(this.cell(col.id, alias)), kind: 'date' }
-      case 'file_count': return { sql: `(SELECT COUNT(*) FROM attachments a WHERE a.row_id = ${alias}.id AND a.deleted_at IS NULL)`, kind: 'number' }
+      case 'file_count': return { sql: fileCountSql(alias), kind: 'number' }
       case 'summary': case 'formula': {
         const kind = inputKind(col)
         const v = this.expandValue(col, alias, depth, visiting)
@@ -436,6 +442,13 @@ export function columnValueSql(db: Database, b: WorkedOutBuilder, columnId: numb
   const id = Math.trunc(columnId)
   const col = db.prepare('SELECT id, grid_id, name, column_type, config FROM columns WHERE id = ?').get(id) as WorkedOutColumn | undefined
   if (col && (col.column_type === 'summary' || col.column_type === 'formula')) return b.value(col) ?? 'NULL'
+  // Links and file counts aren't cells: read them exactly as the grid's query does, so an
+  // "only when Renter is empty" gives the same answer on the grid and everywhere else
+  if (col?.column_type === 'link') {
+    const spec = linkColumnSpecs([col])[0]
+    return spec ? linkValueSql(spec) : 'NULL'
+  }
+  if (col?.column_type === 'file_count') return `CAST(${fileCountSql('r')} AS TEXT)`
   return `(SELECT value FROM cells WHERE row_id = r.id AND column_id = ${id})`
 }
 
