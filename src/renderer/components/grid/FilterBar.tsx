@@ -18,9 +18,9 @@ export function FilterBar(): React.ReactElement | null {
     columns: s.columns,
   })))
 
-  const { removeFilter, clearFilters, setFilterMode, saveCurrentView } = useGridStore(useShallow(s => ({
+  const { removeFilter, clearFilters, setFilterMode, saveFilter } = useGridStore(useShallow(s => ({
     removeFilter: s.removeFilter, clearFilters: s.clearFilters,
-    setFilterMode: s.setFilterMode, saveCurrentView: s.saveCurrentView,
+    setFilterMode: s.setFilterMode, saveFilter: s.saveFilter,
   })))
 
   const [saveNameInput, setSaveNameInput] = useState('')
@@ -30,8 +30,9 @@ export function FilterBar(): React.ReactElement | null {
   async function handleSaveFilter() {
     const trimmed = saveNameInput.trim()
     if (!trimmed) return
-    await saveCurrentView(trimmed)
-    toast.success(`Saved "${trimmed}" to Saved views`)
+    // Only the filters: picking it later must not change the columns, sort or layout
+    if (!(await saveFilter(trimmed))) return
+    toast.success(`Saved "${trimmed}". Pick it under Filter any time.`)
     setSaveNameInput('')
     setShowSaveName(false)
   }
@@ -100,7 +101,7 @@ export function FilterBar(): React.ReactElement | null {
             Clear all
           </button>
           {!showSaveName && (
-            <Tooltip content="Save to Saved views to use again with one click" placement="bottom">
+            <Tooltip content="Keep these filters to use again with one click" placement="bottom">
               <button
                 onClick={() => setShowSaveName(true)}
                 className="hit-44 flex items-center gap-1 text-base text-blue-700 hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-100"

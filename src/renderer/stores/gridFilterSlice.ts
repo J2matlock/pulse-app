@@ -63,13 +63,16 @@ export interface FilterSliceState {
   setGroupByColumnId: (id: number | string | null) => void
   savedFilters: SavedFilter[]
   loadSavedFilters: () => Promise<void>
-  saveFilter: (name: string) => Promise<void>
+  /** Saves the filters only (not the sort, columns or layout); true once saved */
+  saveFilter: (name: string) => Promise<boolean>
   deleteSavedFilter: (id: number) => Promise<void>
   applySavedFilter: (id: number) => void
   savedViews: SavedView[]
   loadSavedViews: () => Promise<void>
-  saveCurrentView: (name: string) => Promise<void>
+  saveCurrentView: (name: string) => Promise<boolean>
   applySavedView: (id: number) => void
+  /** A saved view picked as a filter: only its filters change, not its columns, sort or layout */
+  applySavedViewFilters: (id: number) => void
   deleteSavedView: (id: number) => Promise<void>
   searchQuery: string
   setSearchQuery: (query: string) => void
@@ -150,14 +153,16 @@ export const createFilterSlice = (set: Set, get: Get) => ({
     const { activeGridId, activeFilters } = get()
     if (!activeGridId || activeFilters.length === 0) {
       rlog.warn('GridFilterSlice', `saveFilter bail: gridId=${activeGridId} filters=${activeFilters.length}`)
-      return
+      return false
     }
     try {
       await invoke(IPC.SAVED_FILTER_CREATE, activeGridId, name, JSON.stringify(activeFilters))
       await get().loadSavedFilters()
+      return true
     } catch (err) {
       rlog.error('GridFilterSlice', 'saveFilter failed', err)
       toast.error("We couldn't save the filter — try again")
+      return false
     }
   },
   deleteSavedFilter: async (id: number) => {
@@ -199,7 +204,7 @@ export const createFilterSlice = (set: Set, get: Get) => ({
   },
   saveCurrentView: async (name: string) => {
     const { activeGridId, sortConfig, activeFilters, filterMode, hiddenColumns, groupByColumnId, showStarredOnly, viewMode } = get()
-    if (!activeGridId) return
+    if (!activeGridId) return false
     const config: SavedViewConfig = {
       sortConfig,
       activeFilters,
@@ -212,9 +217,27 @@ export const createFilterSlice = (set: Set, get: Get) => ({
     try {
       await invoke(IPC.SAVED_VIEW_CREATE, activeGridId, name, JSON.stringify(config))
       await get().loadSavedViews()
+      return true
     } catch (err) {
       rlog.error('GridFilterSlice', 'saveCurrentView failed', err)
       toast.error("We couldn't save the view — try again")
+      return false
+    }
+  },
+  applySavedViewFilters: (id: number) => {
+    const sv = get().savedViews.find(v => v.id === id)
+    if (!sv) return
+    try {
+      const parsed: unknown = JSON.parse(sv.config)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+      const config = parsed as Partial<SavedViewConfig>
+      if (!Array.isArray(config.activeFilters) || !config.activeFilters.every(isColumnFilter)) {
+        rlog.error('GridFilterSlice', `Saved view ${sv.id} has no usable filters — skipping`)
+        return
+      }
+      set({ activeFilters: config.activeFilters, filterMode: config.filterMode === 'or' ? 'or' : 'and' })
+    } catch (err) {
+      rlog.error('GridFilterSlice', 'Failed to apply saved view filters', err)
     }
   },
   applySavedView: (id: number) => {

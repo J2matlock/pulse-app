@@ -170,9 +170,9 @@ function FilterBarInline({
   filterBtnRef: React.RefObject<HTMLButtonElement | null>
 }): React.ReactElement | null {
   const rows = useGridStore(s => s.rows)
-  const { columns, addFilter, savedFilters, savedViews, applySavedFilter, applySavedView } = useGridStore(useShallow(s => ({
+  const { columns, addFilter, savedFilters, savedViews, applySavedFilter, applySavedViewFilters } = useGridStore(useShallow(s => ({
     columns: s.columns, addFilter: s.addFilter, savedFilters: s.savedFilters,
-    savedViews: s.savedViews, applySavedFilter: s.applySavedFilter, applySavedView: s.applySavedView,
+    savedViews: s.savedViews, applySavedFilter: s.applySavedFilter, applySavedViewFilters: s.applySavedViewFilters,
   })))
   const filterViews = useMemo(() => {
     const filterNames = new Set(savedFilters.map(f => f.name.toLowerCase()))
@@ -255,7 +255,7 @@ function FilterBarInline({
                           key={`view-${sv.id}`}
                           type="button"
                           className="hit-44 flex items-center gap-2 px-3 py-1 text-base rounded-full border border-blue-300 dark:border-blue-600 text-blue-700 dark:text-blue-300 bg-white dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-900/30"
-                          onClick={() => { applySavedView(sv.id); onClosePanel() }}
+                          onClick={() => { applySavedViewFilters(sv.id); onClosePanel() }}
                         >
                           <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
                           {sv.name}

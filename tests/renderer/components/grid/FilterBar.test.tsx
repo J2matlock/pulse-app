@@ -221,17 +221,31 @@ describe('FilterBar', () => {
     expect(monoSpans?.length ?? 0).toBe(0)
   })
 
-  it('saving a filter set from FilterBar saves it to Saved views', async () => {
-    const saveCurrentView = vi.fn().mockResolvedValue(undefined)
-    useGridStore.setState({
-      activeFilters: [{ columnId: 1, operator: 'contains', value: 'Maple' }],
-      saveCurrentView,
-    })
+  it('"Save this filter" saves the filters only, not the sort, columns or layout', async () => {
+    const toast = (await import('react-hot-toast')).default as unknown as { success: ReturnType<typeof vi.fn> }
+    const filters = [{ columnId: 1, operator: 'contains' as const, value: 'Maple' }]
+    useGridStore.setState({ activeFilters: filters, sortConfig: [{ columnId: 2, direction: 'desc', priority: 1 }] })
+    mockInvoke.mockResolvedValue({ ok: true, data: [] })
     await renderSettled(<FilterBar />)
     fireEvent.click(screen.getByText('Save this filter'))
     fireEvent.change(screen.getByLabelText('Filter name'), { target: { value: 'Maple units' } })
-    fireEvent.submit(screen.getByLabelText('Filter name').closest('form')!)
-    expect(saveCurrentView).toHaveBeenCalledWith('Maple units')
+    await act(async () => { fireEvent.submit(screen.getByLabelText('Filter name').closest('form')!) })
+    expect(mockInvoke).toHaveBeenCalledWith('saved-filter:create', 1, 'Maple units', JSON.stringify(filters))
+    expect(mockInvoke).not.toHaveBeenCalledWith('saved-view:create', expect.anything(), expect.anything(), expect.anything())
+    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('Maple units'))
+  })
+
+  it('a failed save says so and never also says "Saved"', async () => {
+    const toast = (await import('react-hot-toast')).default as unknown as { success: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> }
+    useGridStore.setState({ activeFilters: [{ columnId: 1, operator: 'contains', value: 'Maple' }] })
+    mockInvoke.mockResolvedValue({ ok: false, error: 'disk full' })
+    await renderSettled(<FilterBar />)
+    fireEvent.click(screen.getByText('Save this filter'))
+    fireEvent.change(screen.getByLabelText('Filter name'), { target: { value: 'Maple units' } })
+    await act(async () => { fireEvent.submit(screen.getByLabelText('Filter name').closest('form')!) })
+    expect(toast.error).toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+    mockInvoke.mockResolvedValue({ ok: true, data: [] })
   })
 })
 
@@ -366,6 +380,30 @@ describe('FilterControls (G-12, G-30)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Housing only' }))
     expect(applySavedFilter).toHaveBeenCalledWith(7)
     expect(screen.queryByRole('dialog', { name: 'Show only clients where…' })).toBeNull()
+  })
+
+  it('a saved view picked under Filter changes only the filters, not hidden columns, sort or layout', async () => {
+    mockInvoke.mockResolvedValue({ ok: true, data: [] })
+    const sortConfig = [{ columnId: 1, direction: 'asc' as const, priority: 1 }]
+    const config = { activeFilters: [{ columnId: 1, operator: 'contains', value: 'Maple' }], filterMode: 'or', sortConfig: [], hiddenColumnIds: [1], groupByColumnId: 1, viewMode: 'board' }
+    useGridStore.setState({
+      columns: [makeColumn(1, 'Name')], savedFilters: [], loadSavedFilters: vi.fn(), activeFilters: [], filterMode: 'and',
+      sortConfig, groupByColumnId: null, viewMode: 'table',
+      savedViews: [{ id: 9, grid_id: 1, name: 'Maple units', config: JSON.stringify(config), created_at: '' }],
+    } as never)
+    await renderSettled(<FilterControls />)
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    await screen.findByRole('dialog', { name: 'Show only clients where…' })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Maple units' })) })
+    const s = useGridStore.getState()
+    expect(s.activeFilters).toEqual(config.activeFilters)
+    expect(s.filterMode).toBe('or')
+    expect(s.sortConfig).toBe(sortConfig)
+    expect(s.groupByColumnId).toBeNull()
+    expect(s.viewMode).toBe('table')
+    const channels = mockInvoke.mock.calls.map(c => c[0])
+    expect(channels).not.toContain('column:batch-update-visibility')
+    expect(channels).not.toContain('sort:update')
   })
 
   it('has no Overdue button without deadlines', async () => {
