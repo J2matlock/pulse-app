@@ -90,7 +90,8 @@ describe('migration 049', () => {
     for (const sql of byColumn) {
       const named = sql.includes('@columnId')
       const p = named ? plan(t.db, sql, { columnId: s.dateCol, until: null }) : plan(t.db, sql, ...Array(sql.split('?').length - 1).fill(s.dateCol))
-      expect(p, sql).not.toMatch(/\bSCAN\b/)
+      // A window over the indexed rows reads its own result ("SCAN (subquery-1)"); what must never appear is a scan of a table
+      expect(p, sql).not.toMatch(/\bSCAN (?!\(subquery-\d+\))/)
       expect(p, sql).toMatch(/SEARCH \w+ USING (COVERING )?INDEX (idx_cell_history_col_row|idx_deadline_done_column|idx_deadline_progress_column) \(column_id=\?/)
     }
   })

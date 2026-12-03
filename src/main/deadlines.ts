@@ -314,10 +314,13 @@ export function meterHistories(columnId: number | null): Map<number, Array<{ at:
   const out = new Map<number, Array<{ at: string; value: number }>>()
   if (!columnId) return out
   const rows = getDb().prepare(`
-    SELECT row_id, date(changed_at, 'localtime') AS at, new_value FROM cell_history
-    WHERE column_id = ? AND changed_at >= datetime('now', '-181 days') ORDER BY changed_at
-  `).all(columnId) as Array<{ row_id: number; at: string; new_value: string | null }>
-  for (const r of rows) {
+    SELECT row_id, date(changed_at, 'localtime') AS at, old_value, new_value FROM cell_history
+    WHERE column_id = ? AND changed_at >= datetime('now', '-181 days') ORDER BY changed_at, id
+  `).all(columnId) as Array<{ row_id: number; at: string; old_value: string | null; new_value: string | null }>
+  // A reading an Undo took back (meter Done, then Undo) was never really read
+  const kept = [...byRecord(rows).values()].flatMap(withoutUndone)
+  const changed = new Set(kept.map(r => r.row_id))
+  for (const r of kept) {
     const value = Number((r.new_value ?? '').replace(/,/g, ''))
     if (!r.new_value || !Number.isFinite(value)) continue
     let list = out.get(r.row_id)
@@ -334,7 +337,7 @@ export function meterHistories(columnId: number | null): Map<number, Array<{ at:
   `).all(columnId) as Array<{ row_id: number; old_value: string | null; created: string; changed: string }>
   for (const f of firsts) {
     const value = Number((f.old_value ?? '').replace(/,/g, ''))
-    if (!f.old_value || !Number.isFinite(value) || f.created >= f.changed) continue
+    if (!f.old_value || !Number.isFinite(value) || f.created >= f.changed || !changed.has(f.row_id)) continue
     const list = out.get(f.row_id)
     if (list) list.unshift({ at: f.created, value })
     else out.set(f.row_id, [{ at: f.created, value }])
@@ -350,18 +353,58 @@ export function meterHistories(columnId: number | null): Map<number, Array<{ at:
  * `until` (a stored UTC timestamp): the latest change made by then, for reports as of a past day.
  */
 export function previousValues(columnId: number, until?: string): Map<number, string | null> {
+  // The latest few changes per record are enough to see past an Undo or two
   const rows = getDb().prepare(`
-    SELECT h.row_id, h.old_value FROM cell_history h
-    WHERE h.column_id = @columnId AND h.id = (SELECT MAX(h2.id) FROM cell_history h2 WHERE h2.row_id = h.row_id AND h2.column_id = h.column_id
-      AND (@until IS NULL OR h2.changed_at <= @until))
-  `).all({ columnId, until: until ?? null }) as Array<{ row_id: number; old_value: string | null }>
-  return new Map(rows.map(r => [r.row_id, r.old_value]))
+    SELECT row_id, old_value, new_value FROM (
+      SELECT h.row_id, h.id, h.old_value, h.new_value, ROW_NUMBER() OVER (PARTITION BY h.row_id ORDER BY h.id DESC) AS n
+      FROM cell_history h WHERE h.column_id = @columnId AND (@until IS NULL OR h.changed_at <= @until))
+    WHERE n <= 16 ORDER BY row_id, id
+  `).all({ columnId, until: until ?? null }) as Array<HistoryChange & { row_id: number }>
+  const out = new Map<number, string | null>()
+  for (const [rowId, changes] of byRecord(rows)) {
+    const kept = withoutUndone(changes)
+    // Every change was undone: as if there had been none ("not known")
+    if (kept.length > 0) out.set(rowId, kept[kept.length - 1]!.old_value)
+  }
+  return out
 }
 
-/** One-off dates marked Finished on a column, by record (Decision E1). */
-export function finishedDates(columnId: number): Map<number, string[]> {
+interface HistoryChange { old_value: string | null; new_value: string | null }
+
+function byRecord<T extends { row_id: number }>(rows: T[]): Map<number, T[]> {
+  const out = new Map<number, T[]>()
+  for (const r of rows) {
+    const list = out.get(r.row_id)
+    if (list) list.push(r)
+    else out.set(r.row_id, [r])
+  }
+  return out
+}
+
+/**
+ * One record's changes, oldest first, without the ones an Undo took back: a
+ * change that puts back exactly what the one before it replaced cancels it
+ * (Done then Undo writes Nov 28 → Dec 3 → Nov 28, which is no change at all).
+ */
+export function withoutUndone<T extends HistoryChange>(changes: T[]): T[] {
+  const kept: T[] = []
+  const same = (a: string | null, b: string | null) => (a ?? '') === (b ?? '')
+  for (const c of changes) {
+    const top = kept[kept.length - 1]
+    if (top && same(c.old_value, top.new_value) && same(c.new_value, top.old_value)) kept.pop()
+    else kept.push(c)
+  }
+  return kept
+}
+
+/**
+ * One-off dates marked Finished on a column, by record (Decision E1).
+ * `until` (a stored UTC timestamp): only those marked by then, for reports as of a past day.
+ */
+export function finishedDates(columnId: number, until?: string): Map<number, string[]> {
   const out = new Map<number, string[]>()
-  for (const r of getDb().prepare('SELECT row_id, done_for FROM deadline_done WHERE column_id = ?').all(columnId) as Array<{ row_id: number; done_for: string }>) {
+  for (const r of getDb().prepare('SELECT row_id, done_for FROM deadline_done WHERE column_id = @columnId AND (@until IS NULL OR done_at <= @until)')
+    .all({ columnId, until: until ?? null }) as Array<{ row_id: number; done_for: string }>) {
     let list = out.get(r.row_id)
     if (!list) { list = []; out.set(r.row_id, list) }
     list.push(r.done_for)

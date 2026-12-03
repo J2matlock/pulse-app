@@ -13,6 +13,9 @@ import { setCellWithHistory } from './cell-write'
 import { applyChecklistTemplate } from './checklist-apply'
 import { addInterval } from '../shared/ruleInterval'
 import { checkOccurredOn } from './note-date-updates'
+import { columnAffectsDisplayName, refreshDisplayNames } from './display-names'
+import { rematerializeForRecord } from './appointments'
+import { logger } from './logger'
 
 /** "Done on another day…": a past day, or today when none is given */
 function doneDay(doneOn: string | null | undefined): string {
@@ -23,6 +26,17 @@ function doneDay(doneOn: string | null | undefined): string {
 
 /** A problem the person can fix; the message is shown as is. */
 export class DeadlineActionError extends Error {}
+
+/** What a cell edit does after a date changes: the record's name when the date is part of it (inside the write's transaction) */
+function refreshNameFor(rowId: number, columnIds: number[]): void {
+  const row = getDb().prepare('SELECT grid_id FROM rows WHERE id = ?').get(rowId) as { grid_id: number } | undefined
+  if (row && columnIds.some(id => columnAffectsDisplayName(row.grid_id, id))) refreshDisplayNames(row.grid_id, [rowId])
+}
+
+/** ...and, once it's saved, a repeating appointment series that ends on that date (as CELL_UPDATE does) */
+function extendSeriesFor(rowId: number): void {
+  try { rematerializeForRecord(rowId) } catch (err) { logger.warn('deadline-actions', 'appointment series not extended', err) }
+}
 
 export interface MeterDoneResult {
   /** Column id → value before, for undo */
@@ -53,7 +67,7 @@ export function markMeterDone(rowId: number, columnId: number, reading: number, 
 
   const today = doneDay(doneOn)
   const text = String(reading)
-  return db.transaction(() => {
+  const res = db.transaction(() => {
     const previous: Record<number, string | null> = {}
     previous[columnId] = setCellWithHistory(rowId, columnId, today)
     previous[cfg.lastServiceReadingColumnId] = setCellWithHistory(rowId, cfg.lastServiceReadingColumnId, text)
@@ -63,12 +77,15 @@ export function markMeterDone(rowId: number, columnId: number, reading: number, 
       previous[cfg.readingColumnId] = setCellWithHistory(rowId, cfg.readingColumnId, text)
     }
     db.prepare("UPDATE rows SET updated_at = datetime('now') WHERE id = ?").run(rowId)
+    refreshNameFor(rowId, Object.keys(previous).map(Number))
     const content = `${col.name} done ${formatDue(today)} at ${reading.toLocaleString('en-US')} ${cfg.unit}`
     // Tagged as a completion, so the dashboard's Completed list counts it (L-22)
     const sysLogId = Number(db.prepare("INSERT INTO case_log (row_id, content, log_type, source_action_id, created_at, updated_at) VALUES (?, ?, 'system', ?, datetime('now'), datetime('now'))")
       .run(rowId, content, `deadline_done:${columnId}`).lastInsertRowid)
     return { previous, sysLogId }
   })()
+  extendSeriesFor(rowId)
+  return res
 }
 
 /** How a deadline was done: a repeating one starts again today; a one-off was renewed or finished (Decision E1). */
@@ -116,7 +133,7 @@ export function markDone(rowId: number, columnId: number, choice: DoneChoice, ch
   // "Done on another day…": the day it was done (a past day), else today
   const today = doneDay(doneOn)
   const current = cellValue(rowId, columnId)
-  return db.transaction((): MarkDoneResult => {
+  const res = db.transaction((): MarkDoneResult => {
     let previous = current, newValue = current, finishedFor: string | null = null, nextDue: string | null = null, content: string
     if (choice.kind === 'repeat') {
       previous = setCellWithHistory(rowId, columnId, today)
@@ -137,12 +154,15 @@ export function markDone(rowId: number, columnId: number, choice: DoneChoice, ch
       content = `${name} finished (was due ${formatDue(base)})`
     }
     db.prepare("UPDATE rows SET updated_at = datetime('now') WHERE id = ?").run(rowId)
+    if (newValue !== previous) refreshNameFor(rowId, [columnId])
     const sysLogId = Number(db.prepare("INSERT INTO case_log (row_id, content, log_type, source_action_id, created_at, updated_at) VALUES (?, ?, 'system', ?, datetime('now'), datetime('now'))")
       .run(rowId, content, `deadline_done:${columnId}`).lastInsertRowid)
     const checklistItemIds = checklistTemplateId && db.prepare('SELECT 1 FROM checklist_templates WHERE id = ?').get(checklistTemplateId)
       ? applyChecklistTemplate(rowId, checklistTemplateId) : []
     return { previous, newValue, finishedFor, sysLogId, checklistItemIds, nextDue }
   })()
+  if (res.newValue !== res.previous) extendSeriesFor(rowId)
+  return res
 }
 
 /** Undo of markDone (its note is voided by the caller, like other undos): the date back, the flag and checklist items gone. */
@@ -152,10 +172,14 @@ export function undoMarkDone(rowId: number, columnId: number, snap: Pick<MarkDon
   if (!pair) return
   db.transaction(() => {
     if (snap.finishedFor) db.prepare('DELETE FROM deadline_done WHERE row_id = ? AND column_id = ? AND done_for = ?').run(rowId, columnId, snap.finishedFor)
-    else if (snap.previous !== snap.newValue && cellValue(rowId, columnId) === snap.newValue) setCellWithHistory(rowId, columnId, snap.previous)
+    else if (snap.previous !== snap.newValue && cellValue(rowId, columnId) === snap.newValue) {
+      setCellWithHistory(rowId, columnId, snap.previous)
+      refreshNameFor(rowId, [columnId])
+    }
     const del = db.prepare('DELETE FROM checklist_items WHERE id = ? AND row_id = ?')
     for (const id of snap.checklistItemIds) del.run(id, rowId)
   })()
+  if (!snap.finishedFor && snap.previous !== snap.newValue) extendSeriesFor(rowId)
 }
 
 /** A deadline column's rule and record, checked to belong together. */

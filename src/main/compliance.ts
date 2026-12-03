@@ -145,7 +145,7 @@ export function getComplianceSummary(month: string, gridId?: number): Compliance
       const meterCol = meterHistoryColumn(rule)
       const history = meterHistories(meterCol)
       const counts = rule.kind === 'quota' && rule.config ? quotaCounts(g.id, rule.config as QuotaConfig, cutoff) : new Map<number, number>()
-      const finished = rule.kind === 'interval' ? finishedDates(rc.column_id) : null
+      const finished = rule.kind === 'interval' ? finishedDates(rc.column_id, cutoff) : null
       const progress = rule.kind === 'sequence' ? progressEntries(rc.column_id, asOf) : new Map<number, Array<{ step: number; anchor: string | null }>>()
       // The done date before the latest change made by the cutoff, as the dashboard uses (AUDIT-074)
       const previous = rule.kind === 'calendar' ? previousValues(rc.column_id, cutoff) : null
