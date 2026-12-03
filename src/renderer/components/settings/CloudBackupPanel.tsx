@@ -2,19 +2,23 @@ import React, { useCallback, useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { Cloud, CloudUpload, CheckCircle, HardDrive, ShieldCheck, AlertCircle } from 'lucide-react'
 import { IPC } from '../../../shared/ipc-channels'
-import type { CloudBackupStatus, DetectedSyncFolder } from '../../../shared/cloudBackup'
+import type { CloudBackupStatus, CloudDisconnectResult, DetectedSyncFolder } from '../../../shared/cloudBackup'
 import type { SecondPlaceTestResult } from '../../../shared/backupPlace'
 import { parseDbTimestamp } from '../../../shared/dates'
 import { formatBytes } from '../../../shared/attachments'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { friendlyError } from '../../utils/friendlyError'
 import { pulseEvents } from '../../events'
+import { useVocab } from '../../hooks/useVocab'
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
 
 const when = (iso: string): string =>
   parseDbTimestamp(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 
+const DRIVE_COPIES_STAY = 'The copies already in your Google Drive stay there until you delete them in Google Drive.'
+
 export function CloudBackupPanel(): React.ReactElement {
+  const { t } = useVocab(null)
   const [status, setStatus] = useState<CloudBackupStatus | null>(null)
   const [folders, setFolders] = useState<DetectedSyncFolder[]>([])
   const [busy, setBusy] = useState<string | null>(null)
@@ -59,7 +63,8 @@ export function CloudBackupPanel(): React.ReactElement {
       setStatus(res.data)
       pulseEvents.emit('backup-place:changed')
       if (res.data.lastError) toast.error(friendlyError(res.data.lastError))
-      else toast.success('Google Drive is connected and your first encrypted backup is uploaded.')
+      else if (res.data.lastUploadISO) toast.success('Google Drive is connected and your first encrypted backup is uploaded.')
+      else toast.success('Google Drive is connected. Pulse will upload the first backup while it is unlocked.')
     })
   }
 
@@ -97,11 +102,25 @@ export function CloudBackupPanel(): React.ReactElement {
 
   async function disconnect() {
     await run('disconnect', async () => {
-      const res = await safeInvoke<CloudBackupStatus>(IPC.CLOUD_BACKUP_DISCONNECT)
+      const res = await safeInvoke<CloudDisconnectResult>(IPC.CLOUD_BACKUP_DISCONNECT)
       if (!res.ok) { toast.error(friendlyError(res.error)); return }
-      setStatus(res.data)
+      setStatus(res.data.status)
       setTestResult(null)
-      toast.success('Google Drive backup turned off on this computer.')
+      pulseEvents.emit('backup-place:changed')
+      toast.success(res.data.accessRevoked
+        ? `Google Drive backup is off, and Pulse can no longer reach your Google Drive. ${DRIVE_COPIES_STAY}`
+        : `Google Drive backup is off on this computer. Pulse couldn't reach Google to cancel its access, so remove Pulse under Security in your Google Account. ${DRIVE_COPIES_STAY}`)
+    })
+  }
+
+  async function forgetAppKey() {
+    await run('forget-key', async () => {
+      const res = await safeInvoke<CloudDisconnectResult>(IPC.CLOUD_BACKUP_DISCONNECT, { forgetAppKey: true })
+      if (!res.ok) { toast.error(friendlyError(res.error)); return }
+      setStatus(res.data.status)
+      setGoogleClientId('')
+      setGoogleClientSecret('')
+      toast.success('Pulse no longer keeps the Google app key on this computer.')
     })
   }
 
@@ -120,7 +139,10 @@ export function CloudBackupPanel(): React.ReactElement {
           Cloud backup (Google Drive)
         </h3>
         <p className="max-w-prose text-base text-slate-700 dark:text-slate-200">
-          Optional automatic offsite backup straight from Pulse. Every backup is encrypted with AES-256 on this computer before it is uploaded — Google cannot read your records without your Pulse password or recovery key.
+          Optional automatic offsite backup straight from Pulse. Every backup is encrypted with AES-256 on this computer before it is uploaded — Google cannot read your {t('record', { many: true })} without your Pulse password or recovery key.
+        </p>
+        <p className="max-w-prose text-sm text-slate-600 dark:text-slate-300">
+          Each copy carries your password and recovery key in locked form, so it is only as safe as your password: choose a long one. A copy made before you changed your password still opens with the old password.
         </p>
       </div>
 
@@ -156,6 +178,9 @@ export function CloudBackupPanel(): React.ReactElement {
               Turn off
             </SecondaryButton>
           </div>
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            Turning it off signs Pulse out of Google Drive. {DRIVE_COPIES_STAY}
+          </p>
 
           {testing && (
             <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-3 space-y-2">
@@ -185,7 +210,7 @@ export function CloudBackupPanel(): React.ReactElement {
               className={`text-base ${testResult.ok ? 'text-green-700 dark:text-green-300' : 'text-red-700 dark:text-red-300'}`}
             >
               {testResult.ok && testResult.contents
-                ? `Cloud backup verified: opens cleanly on a new computer (${testResult.contents.lists} lists, ${testResult.contents.records} records, ${testResult.contents.notes} notes, ${testResult.contents.files} files).`
+                ? `Cloud backup verified: opens cleanly on a new computer (${testResult.contents.lists} ${t('list', { count: testResult.contents.lists })}, ${testResult.contents.records} ${t('record', { count: testResult.contents.records })}, ${testResult.contents.notes} ${t('activity', { count: testResult.contents.notes })}, ${testResult.contents.files} ${testResult.contents.files === 1 ? 'file' : 'files'}).`
                 : (testResult.error || 'Could not verify the cloud backup.')}
             </p>
           )}
@@ -235,6 +260,17 @@ export function CloudBackupPanel(): React.ReactElement {
               <p className="text-sm text-slate-600 dark:text-slate-300 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 p-3">
                 No synced cloud folder was detected automatically. Install Google Drive for Desktop, OneDrive, or Dropbox — or click <strong>Choose a folder…</strong> above under <em>A second place for backups</em> to pick any synced folder or USB drive.
               </p>
+            )}
+
+            {status?.appKeySaved && (
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-2" data-testid="cloud-backup-key-kept">
+                <p className="text-sm text-slate-600 dark:text-slate-300 flex-1 min-w-[12rem]">
+                  Pulse still keeps the Google app key you entered, so signing in again is quicker.
+                </p>
+                <SecondaryButton size="compact" onClick={() => void forgetAppKey()} busy={busy === 'forget-key'}>
+                  Forget the app key
+                </SecondaryButton>
+              </div>
             )}
 
             {status?.googleClientConfigured ? (

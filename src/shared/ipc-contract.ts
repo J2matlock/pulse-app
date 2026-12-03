@@ -33,7 +33,7 @@ import type { LicenseDoc } from './constants'
 import type { DeadlineResult, MeterInfo, RuleKind } from './deadlineEngine'
 import type { LinkType, LinkTypeInput, LinkedRecord, RowLinks, LinkChange, LinkDirection } from './links'
 import type { StageConfig, StageMoveResult, StageDurations, StageSummary } from './stages'
-import type { CloudBackupStatus, DetectedSyncFolder, ConnectGoogleInput, DownloadRestoreInput } from './cloudBackup'
+import type { CloudBackupStatus, CloudDisconnectResult, DetectedSyncFolder, ConnectGoogleInput, DisconnectInput, DownloadRestoreInput } from './cloudBackup'
 import type { Appointment, ApptInput, ApptPatch, ApptStatus, EditScope, SeriesRule } from './appointments'
 import type { CalendarItem, DeadlineDayOption } from './calendar'
 import type { Form, FormInput, FormChange, FormBackLink } from './forms'
@@ -775,7 +775,8 @@ export interface IPCContract {
   'cloud-backup:upload-now':       { args: [];                                                 return: CloudBackupStatus }
   'cloud-backup:test':             { args: [secret: string];                                   return: SecondPlaceTestResult }
   'cloud-backup:download-restore': { args: [input?: DownloadRestoreInput];                     return: { filePath: string } }
-  'cloud-backup:disconnect':       { args: [];                                                 return: CloudBackupStatus }
+  'cloud-backup:disconnect':       { args: [input?: DisconnectInput];                          return: CloudDisconnectResult }
+  'cloud-backup:discard-download': { args: [];                                                 return: number }
 
   // Reports: columns one link away (app features 2026-11, feature 4)
   'reports:link-notes': { args: [gridId: number]; return: ReportLinkNote[] }

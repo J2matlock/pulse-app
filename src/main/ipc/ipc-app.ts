@@ -19,6 +19,7 @@ import { applyLoginItem } from '../login-item'
 import { clearPendingImport } from '../file-association'
 import { resolveDatabasePath, closeDatabase, getDb, getPortableDataDir } from '../database'
 import { verifyAndUnlock, lockApp } from '../auth'
+import { forgetCloudBackupForErase } from '../cloud-backup'
 import { stopScheduledBackup } from '../index'
 import { isLicenseDoc, licenseFilePath } from '../license-files'
 import { isAppLink } from '../external-links'
@@ -236,6 +237,8 @@ export function registerAppHandlers(): void {
       const p = dbPath + suffix
       if (existsSync(p)) try { unlinkSync(p) } catch (err) { logNonFatal('ipc-app', `APP_FACTORY_RESET delete ${suffix}`, err) }
     }
+    // Cancel Pulse's Google Drive access first (a few seconds at most, never stops the erase)
+    await forgetCloudBackupForErase()
     // Clear all electron-store credentials (wrapped keys, password hash, backup config)
     const dataDir = getPortableDataDir()
     // pulse-license is left over from versions that had a paid license

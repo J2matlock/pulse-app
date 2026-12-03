@@ -11,6 +11,7 @@ import {
   connectGoogleDrive,
   detectLocalSyncFolders,
   disconnectCloudBackup,
+  discardCloudRestoreDownloads,
   downloadCloudBackupForRestore,
   getCloudBackupStatus,
   prepareSyncFolder,
@@ -91,14 +92,21 @@ export function registerCloudBackupHandlers(): void {
       googleClientSecret: z.string().check(textLength({ max: 300 })).optional(),
     }).optional(),
   ], async (input) => {
+    // Works on the lock screen too (restoring on a new computer): it stores no sign-in
+    // unless Google Drive was already connected in Settings, so nothing starts uploading
     const res = await downloadCloudBackupForRestore(input ?? { provider: 'google_drive' })
     rememberUserChosenPaths([res.filePath])
     return ok(res)
   })
 
-  define(IPC.CLOUD_BACKUP_DISCONNECT, [], async () => {
+  // The restore form closed (restored, cancelled or left): its downloaded copy goes
+  define(IPC.CLOUD_BACKUP_DISCARD_DOWNLOAD, [], () => ok(discardCloudRestoreDownloads()))
+
+  define(IPC.CLOUD_BACKUP_DISCONNECT, [
+    z.object({ forgetAppKey: z.boolean().optional() }).optional(),
+  ], async (input) => {
     const locked = requireUnlocked()
     if (locked) return locked
-    return ok(await disconnectCloudBackup())
+    return ok(await disconnectCloudBackup(input ?? {}))
   })
 }

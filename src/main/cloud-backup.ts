@@ -8,18 +8,20 @@
  *     the AES-256 SQLCipher database + password/recovery-key envelope.
  *   - Google never sees plaintext records or encryption keys.
  *   - OAuth tokens are encrypted at rest via Electron `safeStorage` when available.
+ *   - Nothing uploads until someone connects Google Drive in Settings: signing in
+ *     only to download a backup for a restore keeps the tokens in memory and
+ *     writes nothing here.
  */
 import { createHash, randomBytes } from 'crypto'
-import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, unlinkSync, writeSync } from 'fs'
 import * as http from 'http'
-import * as https from 'https'
 import { homedir } from 'os'
 import { join } from 'path'
 import Store from 'electron-store'
 import { app, net, safeStorage, shell } from 'electron'
 import { getPortableDataDir } from './database'
-import { privateStoreOptions, tightenStore, ensurePrivateDir, makeFilePrivate } from './private-files'
-import { getDbKey } from './auth'
+import { privateStoreOptions, tightenStore, ensurePrivateDir } from './private-files'
+import { getDbKey, isUnlocked } from './auth'
 import { logger } from './logger'
 import { openBackupWithSecret, recordOffsiteBackup, verifyBackup, writePulseBackup } from './backup'
 import { trustedPastMs } from './backup-own-copies'
@@ -27,8 +29,10 @@ import type { SecondPlaceTestResult } from '../shared/backupPlace'
 import type {
   CloudBackupProvider,
   CloudBackupStatus,
+  CloudDisconnectResult,
   ConnectGoogleInput,
   DetectedSyncFolder,
+  DisconnectInput,
   DownloadRestoreInput,
 } from '../shared/cloudBackup'
 
@@ -39,13 +43,61 @@ export class CloudBackupError extends Error {
   }
 }
 
+/** Pulse is locked (or closed) right now: not a failure to report, the next tick tries again */
+class CloudBackupLockedError extends CloudBackupError {}
+
 const DAILY_MS = 20 * 60 * 60 * 1000
 const GOOGLE_DRIVE_FOLDER_NAME = 'Pulse Encrypted Backups'
 const GOOGLE_DRIVE_KEEP = 5
-const REQUEST_TIMEOUT_MS = 60_000
 const OAUTH_TIMEOUT_MS = 180_000
 const MAX_JSON_RESPONSE_BYTES = 2 * 1024 * 1024
 const MAX_BACKUP_DOWNLOAD_BYTES = 512 * 1024 * 1024
+const TEMP_DIR_NAME = 'tmp-cloud-backup'
+const RESTORE_FILE = /^restore-.*\.pulse-backup$/
+/** "Erase everything" waits at most this long for Google */
+const ERASE_REVOKE_LIMIT_MS = 5_000
+
+const UNREACHABLE = 'Pulse could not reach Google Drive. Check your internet connection and try again.'
+const TOO_SLOW = 'Google Drive is taking too long to answer. Check your internet connection and try again.'
+const UPLOAD_FAILED = 'Pulse could not upload the backup to Google Drive. Try again in a moment.'
+const LOCKED = 'Cloud backup waits until Pulse is unlocked. It will try again then.'
+
+/**
+ * Network timing. A backup can be hundreds of megabytes on a slow home line, so
+ * nothing that moves a backup has a whole-transfer limit: uploads go in chunks,
+ * each with its own limit and retries, and downloads stop only when nothing has
+ * arrived for a while. Small API calls keep a whole-request limit.
+ */
+interface CloudTuning {
+  /** Small JSON calls (token, list, folder): whole request */
+  requestTimeoutMs: number
+  /** One upload chunk; Drive wants chunk sizes in multiples of 256 KiB */
+  chunkBytes: number
+  chunkTimeoutMs: number
+  /** Retries per chunk before the upload gives up (it resumes where Drive says it got to) */
+  chunkRetries: number
+  retryDelayMs: number
+  /** A download gives up after this long with no bytes arriving */
+  downloadIdleMs: number
+  /** Cancelling Google's access on sign-out or erase never holds those up for longer */
+  revokeTimeoutMs: number
+}
+
+const DEFAULT_TUNING: CloudTuning = {
+  requestTimeoutMs: 60_000,
+  chunkBytes: 4 * 1024 * 1024,
+  chunkTimeoutMs: 180_000,
+  chunkRetries: 6,
+  retryDelayMs: 2_000,
+  downloadIdleMs: 60_000,
+  revokeTimeoutMs: 8_000,
+}
+let tuning: CloudTuning = { ...DEFAULT_TUNING }
+
+/** Test seam: shorter timeouts and smaller chunks; with no argument, back to the defaults */
+export function setCloudTuningForTest(next?: Partial<CloudTuning>): void {
+  tuning = { ...DEFAULT_TUNING, ...(next ?? {}) }
+}
 
 interface StoredCloudConfig {
   provider: CloudBackupProvider
@@ -56,6 +108,8 @@ interface StoredCloudConfig {
   googleAccessExpiryMs?: number
   googleFolderId?: string
   googleAccountLabel?: string
+  /** Names this computer's copies in Drive, so two computers on one account never prune each other's */
+  installId?: string
   autoDaily: boolean
   lastUploadISO: string | null
   lastUploadBytes: number | null
@@ -128,55 +182,94 @@ function defaultGoogleClientSecret(override?: string): string {
   return (override?.trim() || stored || process.env.PULSE_GOOGLE_CLIENT_SECRET || '').trim()
 }
 
-function getGoogleApiBases(): { tokenUrl: string; driveApiBase: string; driveUploadBase: string } {
+function isPackaged(): boolean {
+  return app?.isPackaged === true
+}
+
+/**
+ * Google's endpoints. The PULSE_GOOGLE_* overrides exist for tests against a
+ * local mock server; a packaged build ignores them, so nothing in the
+ * environment can send the bearer token or a backup somewhere else.
+ */
+function getGoogleApiBases(): { tokenUrl: string; revokeUrl: string; driveApiBase: string; driveUploadBase: string } {
+  const env = (name: string): string | undefined => (isPackaged() ? undefined : process.env[name] || undefined)
   return {
-    tokenUrl: process.env.PULSE_GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token',
-    driveApiBase: (process.env.PULSE_GOOGLE_DRIVE_API_BASE || 'https://www.googleapis.com/drive/v3').replace(/\/+$/, ''),
-    driveUploadBase: (process.env.PULSE_GOOGLE_DRIVE_UPLOAD_BASE || 'https://www.googleapis.com/upload/drive/v3').replace(/\/+$/, ''),
+    tokenUrl: env('PULSE_GOOGLE_TOKEN_URL') ?? 'https://oauth2.googleapis.com/token',
+    revokeUrl: env('PULSE_GOOGLE_REVOKE_URL') ?? 'https://oauth2.googleapis.com/revoke',
+    driveApiBase: (env('PULSE_GOOGLE_DRIVE_API_BASE') ?? 'https://www.googleapis.com/drive/v3').replace(/\/+$/, ''),
+    driveUploadBase: (env('PULSE_GOOGLE_DRIVE_UPLOAD_BASE') ?? 'https://www.googleapis.com/upload/drive/v3').replace(/\/+$/, ''),
   }
+}
+
+/** Only https leaves a packaged build; plain http is for the local mock server in tests */
+function endpointAllowed(u: URL): boolean {
+  if (u.protocol === 'https:') return true
+  return u.protocol === 'http:' && !isPackaged()
 }
 
 interface HttpResult {
   status: number
-  headers: http.IncomingHttpHeaders
+  /** Lower-case header names */
+  headers: Record<string, string>
   body: Buffer
+}
+
+interface RequestOptions {
+  method: string
+  headers?: Record<string, string>
+  body?: Uint8Array | string
+  /** Whole-request limit (small calls and upload chunks) */
+  timeoutMs?: number
+  /** Instead of a whole-request limit: give up only after this long with nothing arriving */
+  idleTimeoutMs?: number
+  maxBytes?: number
+  /** Write the response body to this file (owner-only) instead of returning it */
+  toFile?: string
 }
 
 function canUseChromiumNet(): boolean {
   return typeof app?.isReady === 'function' && app.isReady() === true && typeof net?.fetch === 'function'
 }
 
-async function chromiumHttpRequest(
-  urlStr: string,
-  options: { method: string; headers?: Record<string, string>; body?: Buffer | string; timeoutMs?: number; maxBytes?: number },
-): Promise<HttpResult> {
+/**
+ * One HTTP request. Chromium's network stack (net.fetch) once Electron is ready,
+ * so it uses Chromium's default TLS (which offers hybrid post-quantum key exchange
+ * where the server supports it); Node's fetch before that and in tests.
+ */
+async function httpRequest(urlStr: string, options: RequestOptions): Promise<HttpResult> {
   const u = new URL(urlStr)
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') {
-    throw new CloudBackupError('Pulse could not reach Google Drive. Check your internet connection and try again.')
-  }
-  const bodyBuf = typeof options.body === 'string' ? Buffer.from(options.body, 'utf8') : options.body
+  if (!endpointAllowed(u)) throw new CloudBackupError(UNREACHABLE)
+  const body = typeof options.body === 'string' ? new Uint8Array(Buffer.from(options.body, 'utf8')) : options.body
   const headers: Record<string, string> = {}
   for (const [k, v] of Object.entries(options.headers ?? {})) {
     if (k.toLowerCase() !== 'content-length') headers[k] = v
   }
   const maxBytes = options.maxBytes ?? MAX_JSON_RESPONSE_BYTES
-  const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS
   const controller = new AbortController()
   let timedOut = false
-  const timer = setTimeout(() => {
-    timedOut = true
-    controller.abort()
-  }, timeoutMs)
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const arm = (ms: number) => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => { timedOut = true; controller.abort() }, ms)
+  }
+  arm(options.idleTimeoutMs ?? options.timeoutMs ?? tuning.requestTimeoutMs)
+  let fd: number | null = null
 
   try {
-    // Chromium/BoringSSL networking: TLS 1.3, with hybrid post-quantum X25519MLKEM768 when the server offers it
-    const res = await net.fetch(u.href, {
-      method: options.method,
-      headers,
-      body: bodyBuf ? new Uint8Array(bodyBuf) : undefined,
-      signal: controller.signal,
-      bypassCustomProtocolHandlers: true,
+    // Chromium's network stack: TLS 1.3, with a hybrid post-quantum key exchange when the server supports it
+    const init: RequestInit = { method: options.method, headers, body, signal: controller.signal }
+    // The limit holds even if a network layer were to ignore the abort signal
+    const abandoned = new Promise<never>((_, rejectP) => {
+      controller.signal.addEventListener('abort', () => rejectP(new Error('aborted')), { once: true })
     })
+    abandoned.catch(() => { /* handled where it's raced */ })
+    const res = await Promise.race([
+      canUseChromiumNet()
+        ? net.fetch(u.href, { ...init, bypassCustomProtocolHandlers: true })
+        : globalThis.fetch(u.href, init),
+      abandoned,
+    ])
+    if (options.idleTimeoutMs) arm(options.idleTimeoutMs)
 
     const declaredLength = Number(res.headers.get('content-length') ?? '0')
     if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
@@ -184,94 +277,48 @@ async function chromiumHttpRequest(
       throw new CloudBackupError('The cloud backup file was larger than Pulse allows.')
     }
 
+    if (options.toFile) fd = openSync(options.toFile, 'w', 0o600)
     const chunks: Buffer[] = []
     let totalBytes = 0
     if (res.body) {
       const reader = res.body.getReader()
       while (true) {
-        const { done, value } = await reader.read()
+        const { done, value } = await Promise.race([reader.read(), abandoned])
         if (done) break
-        if (value) {
-          totalBytes += value.byteLength
-          if (totalBytes > maxBytes) {
-            await reader.cancel().catch(() => {})
-            throw new CloudBackupError('The cloud backup file was larger than Pulse allows.')
-          }
-          chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength))
+        if (!value) continue
+        if (options.idleTimeoutMs) arm(options.idleTimeoutMs)
+        totalBytes += value.byteLength
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {})
+          throw new CloudBackupError('The cloud backup file was larger than Pulse allows.')
         }
+        if (fd !== null) writeSync(fd, value)
+        else chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength))
       }
     }
 
-    const outHeaders: http.IncomingHttpHeaders = {}
+    const outHeaders: Record<string, string> = {}
     res.headers.forEach((val, key) => { outHeaders[key.toLowerCase()] = val })
     return { status: res.status, headers: outHeaders, body: Buffer.concat(chunks) }
   } catch (err) {
-    if (timedOut) {
-      throw new CloudBackupError('Google Drive is taking too long to answer. Check your internet connection and try again.')
-    }
+    if (timedOut) throw new CloudBackupError(TOO_SLOW)
     if (err instanceof CloudBackupError) throw err
-    throw new CloudBackupError('Pulse could not reach Google Drive. Check your internet connection and try again.')
+    throw new CloudBackupError(UNREACHABLE)
   } finally {
-    clearTimeout(timer)
+    if (timer) clearTimeout(timer)
+    if (fd !== null) { try { closeSync(fd) } catch { /* already closed */ } }
   }
 }
 
-function httpRequest(
-  urlStr: string,
-  options: { method: string; headers?: Record<string, string>; body?: Buffer | string; timeoutMs?: number; maxBytes?: number },
-): Promise<HttpResult> {
-  if (canUseChromiumNet()) {
-    return chromiumHttpRequest(urlStr, options)
+function readJson<T>(res: HttpResult): T {
+  try {
+    return JSON.parse(res.body.toString('utf8')) as T
+  } catch {
+    throw new CloudBackupError('Google Drive sent an answer Pulse could not read. Try again in a moment.')
   }
-  return new Promise((resolveP, rejectP) => {
-    const u = new URL(urlStr)
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') {
-      rejectP(new CloudBackupError('Pulse could not reach Google Drive. Check your internet connection and try again.'))
-      return
-    }
-    const mod = u.protocol === 'http:' ? http : https
-    const bodyBuf = typeof options.body === 'string' ? Buffer.from(options.body, 'utf8') : options.body
-    const headers: Record<string, string> = { ...(options.headers ?? {}) }
-    if (bodyBuf && !headers['content-length'] && !headers['Content-Length']) {
-      headers['content-length'] = String(bodyBuf.byteLength)
-    }
-    const maxBytes = options.maxBytes ?? MAX_JSON_RESPONSE_BYTES
-    const req = mod.request(
-      {
-        protocol: u.protocol,
-        hostname: u.hostname,
-        port: u.port || undefined,
-        path: `${u.pathname}${u.search}`,
-        method: options.method,
-        headers,
-        timeout: options.timeoutMs ?? REQUEST_TIMEOUT_MS,
-      },
-      res => {
-        const chunks: Buffer[] = []
-        let totalBytes = 0
-        let aborted = false
-        res.on('data', (c: Buffer) => {
-          if (aborted) return
-          totalBytes += c.byteLength
-          if (totalBytes > maxBytes) {
-            aborted = true
-            res.destroy()
-            req.destroy(new CloudBackupError('The cloud backup file was larger than Pulse allows.'))
-            return
-          }
-          chunks.push(c)
-        })
-        res.on('end', () => {
-          if (!aborted) resolveP({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) })
-        })
-      },
-    )
-    req.on('timeout', () => { req.destroy(new CloudBackupError('Google Drive is taking too long to answer. Check your internet connection and try again.')) })
-    req.on('error', err => rejectP(err instanceof CloudBackupError ? err : new CloudBackupError('Pulse could not reach Google Drive. Check your internet connection and try again.')))
-    if (bodyBuf) req.write(bodyBuf)
-    req.end()
-  })
 }
+
+const delay = (ms: number) => new Promise<void>(resolveP => setTimeout(resolveP, ms))
 
 function stamp(d = new Date()): string {
   const p = (n: number) => String(n).padStart(2, '0')
@@ -279,13 +326,52 @@ function stamp(d = new Date()): string {
 }
 
 function tempDir(): string {
-  const dir = join(getPortableDataDir(), 'tmp-cloud-backup')
+  const dir = join(getPortableDataDir(), TEMP_DIR_NAME)
   ensurePrivateDir(dir)
   return dir
 }
 
 function safeUnlink(p: string): void {
   try { if (existsSync(p)) unlinkSync(p) } catch { /* ignore */ }
+}
+
+/**
+ * Called once at startup, before anything else runs: what an upload, test or
+ * download cut short by a crash, power cut or quit left in the temp folder. Each
+ * is a full encrypted copy with its key envelope, so none is kept. Returns how
+ * many files were removed.
+ */
+export function wipeCloudBackupTemp(): number {
+  let dir: string
+  try { dir = join(getPortableDataDir(), TEMP_DIR_NAME) } catch { return 0 }
+  if (!existsSync(dir)) return 0
+  let removed = 0
+  try {
+    for (const name of readdirSync(dir)) {
+      try { rmSync(join(dir, name), { recursive: true, force: true }); removed++ } catch (err) { logger.warn('cloud-backup', 'Could not remove a cloud backup temp file', err) }
+    }
+  } catch (err) { logger.warn('cloud-backup', 'Could not list the cloud backup temp folder', err) }
+  if (removed) logger.info('cloud-backup', `Removed ${removed} cloud backup temp file(s)`)
+  return removed
+}
+
+/**
+ * Remove backups downloaded from Google Drive for a restore: after the restore,
+ * when the restore form closes, and before a new download. Returns how many went.
+ */
+export function discardCloudRestoreDownloads(): number {
+  let dir: string
+  try { dir = join(getPortableDataDir(), TEMP_DIR_NAME) } catch { return 0 }
+  if (!existsSync(dir)) return 0
+  let removed = 0
+  try {
+    for (const name of readdirSync(dir)) {
+      if (!RESTORE_FILE.test(name)) continue
+      safeUnlink(join(dir, name))
+      removed++
+    }
+  } catch (err) { logger.warn('cloud-backup', 'Could not remove a downloaded cloud backup', err) }
+  return removed
 }
 
 /** Detect common local cloud-sync folders so Google Drive Desktop / OneDrive / Dropbox / Mega can be chosen in 1 click. */
@@ -334,6 +420,7 @@ export function getCloudBackupStatus(): CloudBackupStatus {
     provider,
     accountLabel,
     googleClientConfigured: defaultGoogleClientId().length > 0,
+    appKeySaved: !!s.get('googleClientId') || !!s.get('googleClientSecretEnc'),
     autoDaily: s.get('autoDaily') !== false,
     lastUploadISO: provider === 'google_drive' ? (s.get('lastUploadISO') ?? null) : null,
     lastUploadBytes: provider === 'google_drive' ? (s.get('lastUploadBytes') ?? null) : null,
@@ -341,24 +428,44 @@ export function getCloudBackupStatus(): CloudBackupStatus {
   }
 }
 
-async function buildVerifiedBackupBuffer(): Promise<{ buf: Buffer; sizeBytes: number }> {
+/** This computer's copies are named `pulse-copy-<installId>-<time>.pulse-backup` */
+function ownCopyPrefix(): string {
+  const s = getStore()
+  let id = s.get('installId')
+  if (!id || !/^[0-9a-f]{12}$/.test(id)) {
+    id = randomBytes(6).toString('hex')
+    s.set('installId', id)
+  }
+  return `pulse-copy-${id}-`
+}
+
+/** A verified backup in the temp folder, ready to upload; the caller removes it */
+async function buildVerifiedBackupFile(): Promise<{ file: string; sizeBytes: number }> {
   const closedAtStart = closedCount
-  const keyHex = getDbKey().toString('hex')
+  let keyHex: string
+  try { keyHex = getDbKey().toString('hex') } catch { throw new CloudBackupLockedError(LOCKED) }
   const tmpFile = join(tempDir(), `upload-${Date.now()}-${randomBytes(4).toString('hex')}.pulse-backup`)
   try {
     await writePulseBackup(tmpFile, 'cloud-backup')
     if (closedCount !== closedAtStart) {
-      throw new CloudBackupError('Cloud backup stopped because Pulse locked or closed. It will try again next time Pulse is open.')
+      throw new CloudBackupLockedError('Cloud backup stopped because Pulse locked or closed. It will try again next time Pulse is open.')
     }
     const check = await verifyBackup(tmpFile, keyHex)
     if (!check.valid || check.hasKeyEnvelope !== true) {
       throw new CloudBackupError('Pulse could not verify the backup before uploading it. Nothing was sent.')
     }
-    const buf = readFileSync(tmpFile)
-    return { buf, sizeBytes: buf.byteLength }
-  } finally {
+    return { file: tmpFile, sizeBytes: statSync(tmpFile).size }
+  } catch (err) {
     safeUnlink(tmpFile)
+    throw err
   }
+}
+
+/** A signed-in Google Drive: the stored connection, or a sign-in made only for one download */
+interface DriveSession {
+  accessToken: string
+  /** Remember the folder id in the store (only for the connection made in Settings) */
+  persist: boolean
 }
 
 async function refreshGoogleAccessToken(): Promise<string> {
@@ -388,7 +495,7 @@ async function refreshGoogleAccessToken(): Promise<string> {
   if (res.status < 200 || res.status >= 300) {
     throw new CloudBackupError('Google Drive sign-in expired. Click "Sign in to Google Drive" to reconnect.')
   }
-  const parsed = JSON.parse(res.body.toString('utf8')) as { access_token?: string; expires_in?: number }
+  const parsed = readJson<{ access_token?: string; expires_in?: number }>(res)
   if (!parsed.access_token) {
     throw new CloudBackupError('Google Drive did not return a valid session token. Try connecting again.')
   }
@@ -397,27 +504,38 @@ async function refreshGoogleAccessToken(): Promise<string> {
   return parsed.access_token
 }
 
-async function ensureGoogleDriveFolder(accessToken: string): Promise<string> {
+async function storedSession(): Promise<DriveSession> {
+  return { accessToken: await refreshGoogleAccessToken(), persist: true }
+}
+
+/** The "Pulse Encrypted Backups" folder's id, or null when there isn't one */
+async function findGoogleDriveFolder(session: DriveSession): Promise<string | null> {
   const s = getStore()
-  const saved = s.get('googleFolderId')
+  const saved = session.persist ? s.get('googleFolderId') : undefined
   if (saved) return saved
   const { driveApiBase } = getGoogleApiBases()
   const q = encodeURIComponent(`name='${GOOGLE_DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`)
   const listRes = await httpRequest(`${driveApiBase}/files?q=${q}&fields=files(id,name)&pageSize=1`, {
     method: 'GET',
-    headers: { authorization: `Bearer ${accessToken}` },
+    headers: { authorization: `Bearer ${session.accessToken}` },
   })
-  if (listRes.status >= 200 && listRes.status < 300) {
-    const data = JSON.parse(listRes.body.toString('utf8')) as { files?: Array<{ id: string }> }
-    if (data.files && data.files[0]?.id) {
-      s.set('googleFolderId', data.files[0].id)
-      return data.files[0].id
-    }
+  if (listRes.status < 200 || listRes.status >= 300) {
+    throw new CloudBackupError('Pulse could not check your Google Drive backups. Try signing in again.')
   }
+  const data = readJson<{ files?: Array<{ id: string }> }>(listRes)
+  const id = data.files?.[0]?.id ?? null
+  if (id && session.persist) s.set('googleFolderId', id)
+  return id
+}
+
+async function ensureGoogleDriveFolder(session: DriveSession): Promise<string> {
+  const found = await findGoogleDriveFolder(session)
+  if (found) return found
+  const { driveApiBase } = getGoogleApiBases()
   const createRes = await httpRequest(`${driveApiBase}/files?fields=id`, {
     method: 'POST',
     headers: {
-      authorization: `Bearer ${accessToken}`,
+      authorization: `Bearer ${session.accessToken}`,
       'content-type': 'application/json',
     },
     body: JSON.stringify({
@@ -428,90 +546,207 @@ async function ensureGoogleDriveFolder(accessToken: string): Promise<string> {
   if (createRes.status < 200 || createRes.status >= 300) {
     throw new CloudBackupError('Pulse could not create the "Pulse Encrypted Backups" folder on Google Drive.')
   }
-  const created = JSON.parse(createRes.body.toString('utf8')) as { id?: string }
+  const created = readJson<{ id?: string }>(createRes)
   if (!created.id) throw new CloudBackupError('Google Drive did not finish creating the backup folder.')
-  s.set('googleFolderId', created.id)
+  if (session.persist) getStore().set('googleFolderId', created.id)
   return created.id
 }
 
-async function uploadToGoogleDrive(buf: Buffer): Promise<void> {
-  const accessToken = await refreshGoogleAccessToken()
-  const folderId = await ensureGoogleDriveFolder(accessToken)
-  const { driveApiBase, driveUploadBase } = getGoogleApiBases()
-  const boundary = `pulse_${randomBytes(12).toString('hex')}`
-  const filename = `pulse-copy-${stamp()}.pulse-backup`
-  const metaJson = JSON.stringify({ name: filename, parents: [folderId] })
-  const body = Buffer.concat([
-    Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metaJson}\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`, 'utf8'),
-    buf,
-    Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8'),
-  ])
-
-  const uploadRes = await httpRequest(`${driveUploadBase}/files?uploadType=multipart&fields=id,name`, {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${accessToken}`,
-      'content-type': `multipart/related; boundary=${boundary}`,
-    },
-    body,
-  })
-  if (uploadRes.status < 200 || uploadRes.status >= 300) {
-    throw new CloudBackupError('Pulse could not upload the backup to Google Drive. Try again in a moment.')
-  }
-
-  // Prune older Pulse-created backups in that folder, keeping newest GOOGLE_DRIVE_KEEP
-  const q = encodeURIComponent(`'${folderId}' in parents and trashed=false`)
-  const listRes = await httpRequest(`${driveApiBase}/files?q=${q}&orderBy=createdTime desc&fields=files(id,name)&pageSize=20`, {
-    method: 'GET',
-    headers: { authorization: `Bearer ${accessToken}` },
-  })
-  if (listRes.status >= 200 && listRes.status < 300) {
-    const parsed = JSON.parse(listRes.body.toString('utf8')) as { files?: Array<{ id: string; name: string }> }
-    const pulseFiles = (parsed.files ?? []).filter(f => /^pulse-copy-.*\.pulse-backup$/.test(f.name))
-    for (const stale of pulseFiles.slice(GOOGLE_DRIVE_KEEP)) {
-      await httpRequest(`${driveApiBase}/files/${encodeURIComponent(stale.id)}`, {
-        method: 'DELETE',
-        headers: { authorization: `Bearer ${accessToken}` },
-      }).catch(() => { /* non-fatal prune */ })
-    }
-  }
-}
-
-async function downloadLatestFromGoogleDrive(destFile: string): Promise<void> {
-  const accessToken = await refreshGoogleAccessToken()
-  const folderId = await ensureGoogleDriveFolder(accessToken)
+/** Pulse backups in the folder, newest first */
+async function listBackups(session: DriveSession, folderId: string): Promise<Array<{ id: string; name: string }>> {
   const { driveApiBase } = getGoogleApiBases()
   const q = encodeURIComponent(`'${folderId}' in parents and trashed=false`)
-  const listRes = await httpRequest(`${driveApiBase}/files?q=${q}&orderBy=createdTime desc&fields=files(id,name)&pageSize=5`, {
+  const listRes = await httpRequest(`${driveApiBase}/files?q=${q}&orderBy=createdTime desc&fields=files(id,name)&pageSize=100`, {
     method: 'GET',
-    headers: { authorization: `Bearer ${accessToken}` },
+    headers: { authorization: `Bearer ${session.accessToken}` },
   })
   if (listRes.status < 200 || listRes.status >= 300) {
     throw new CloudBackupError('Pulse could not check your Google Drive backups. Try signing in again.')
   }
-  const parsed = JSON.parse(listRes.body.toString('utf8')) as { files?: Array<{ id: string; name: string }> }
-  const newest = (parsed.files ?? []).find(f => f.name.endsWith('.pulse-backup'))
-  if (!newest) {
-    throw new CloudBackupError('No Pulse backup was found on Google Drive yet.')
-  }
-  const dlRes = await httpRequest(`${driveApiBase}/files/${encodeURIComponent(newest.id)}?alt=media`, {
-    method: 'GET',
-    headers: { authorization: `Bearer ${accessToken}` },
-    maxBytes: MAX_BACKUP_DOWNLOAD_BYTES,
-  })
-  if (dlRes.status < 200 || dlRes.status >= 300) {
-    throw new CloudBackupError('Pulse could not download the backup from Google Drive.')
-  }
-  writeFileSync(destFile, dlRes.body)
-  makeFilePrivate(destFile)
+  const parsed = readJson<{ files?: Array<{ id: string; name: string }> }>(listRes)
+  return (parsed.files ?? []).filter(f => typeof f?.id === 'string' && typeof f?.name === 'string' && f.name.endsWith('.pulse-backup'))
 }
 
-export async function connectGoogleDrive(input: ConnectGoogleInput = {}): Promise<CloudBackupStatus> {
-  const clientId = defaultGoogleClientId(input.clientId)
-  const clientSecret = defaultGoogleClientSecret(input.clientSecret)
-  if (!clientId) {
-    throw new CloudBackupError('Direct Google Drive sign-in needs a Google desktop app key. Or pick your local Google Drive folder above for instant backup without signing in.')
+/** Start a resumable upload; returns the session address Drive gives back */
+async function startResumableUpload(session: DriveSession, folderId: string, name: string, size: number): Promise<{ status: number; sessionUrl: string | null }> {
+  const { driveUploadBase } = getGoogleApiBases()
+  const res = await httpRequest(`${driveUploadBase}/files?uploadType=resumable&fields=id,name`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${session.accessToken}`,
+      'content-type': 'application/json; charset=UTF-8',
+      'x-upload-content-type': 'application/octet-stream',
+      'x-upload-content-length': String(size),
+    },
+    body: JSON.stringify({ name, parents: [folderId] }),
+  })
+  if (res.status < 200 || res.status >= 300) return { status: res.status, sessionUrl: null }
+  const location = res.headers['location']
+  let sessionUrl: URL
+  try { sessionUrl = new URL(location ?? '') } catch { throw new CloudBackupError(UPLOAD_FAILED) }
+  // The backup goes only to the upload host Pulse asked, never wherever a header points
+  if (sessionUrl.origin !== new URL(driveUploadBase).origin || !endpointAllowed(sessionUrl)) {
+    throw new CloudBackupError(UPLOAD_FAILED)
   }
+  return { status: res.status, sessionUrl: sessionUrl.href }
+}
+
+/** How many bytes Drive says it has, from a 308's `Range: bytes=0-N` (none yet: 0) */
+function receivedFromRange(range: string | undefined, size: number): number | null {
+  if (!range) return 0
+  const m = /^bytes=0-(\d+)$/.exec(range.trim())
+  if (!m) return null
+  const next = Number(m[1]) + 1
+  return Number.isSafeInteger(next) && next <= size ? next : null
+}
+
+function readChunk(file: string, offset: number, length: number): Uint8Array {
+  const buf = Buffer.alloc(length)
+  const fd = openSync(file, 'r')
+  try {
+    let read = 0
+    while (read < length) {
+      const n = readSync(fd, buf, read, length - read, offset + read)
+      if (n === 0) break
+      read += n
+    }
+    if (read !== length) throw new CloudBackupError(UPLOAD_FAILED)
+  } finally {
+    closeSync(fd)
+  }
+  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+}
+
+/** Ask Drive how far an interrupted upload got: 'done', a byte offset, or null when the session is gone */
+async function uploadProgress(sessionUrl: string, size: number): Promise<'done' | number | null> {
+  const res = await httpRequest(sessionUrl, {
+    method: 'PUT',
+    headers: { 'content-range': `bytes */${size}` },
+    timeoutMs: tuning.requestTimeoutMs,
+  })
+  if (res.status === 200 || res.status === 201) return 'done'
+  if (res.status === 308) return receivedFromRange(res.headers['range'], size)
+  return null
+}
+
+/**
+ * Send the file in chunks. A chunk that times out, drops or gets a 5xx/429 is
+ * retried after a pause, from wherever Drive says it got to, so a slow or
+ * patchy line still finishes; only a run of failures on one chunk gives up.
+ */
+async function sendChunks(sessionUrl: string, file: string, size: number): Promise<void> {
+  let offset = 0
+  let failures = 0
+  let lastError: CloudBackupError = new CloudBackupError(UPLOAD_FAILED)
+  while (offset < size) {
+    const end = Math.min(offset + tuning.chunkBytes, size)
+    let res: HttpResult | null = null
+    try {
+      res = await httpRequest(sessionUrl, {
+        method: 'PUT',
+        headers: { 'content-range': `bytes ${offset}-${end - 1}/${size}` },
+        body: readChunk(file, offset, end - offset),
+        timeoutMs: tuning.chunkTimeoutMs,
+      })
+    } catch (err) {
+      if (!(err instanceof CloudBackupError)) throw err
+      lastError = err
+    }
+    if (res && (res.status === 200 || res.status === 201)) return
+    if (res && res.status === 308) {
+      const got = receivedFromRange(res.headers['range'], size)
+      if (got === null) throw new CloudBackupError(UPLOAD_FAILED)
+      if (got > offset) failures = 0
+      offset = got
+      continue
+    }
+    if (res && res.status === 404) {
+      throw new CloudBackupError('Google Drive stopped this upload part-way. Pulse will start it again next time.')
+    }
+    if (res && res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+      throw new CloudBackupError(UPLOAD_FAILED)
+    }
+    if (res) lastError = new CloudBackupError(UPLOAD_FAILED)
+    failures++
+    if (failures > tuning.chunkRetries) throw lastError
+    await delay(tuning.retryDelayMs * Math.min(2 ** (failures - 1), 16))
+    let progress: 'done' | number | null
+    try { progress = await uploadProgress(sessionUrl, size) } catch { continue }
+    if (progress === 'done') return
+    if (progress === null) throw new CloudBackupError('Google Drive stopped this upload part-way. Pulse will start it again next time.')
+    offset = progress
+  }
+  // Every byte was sent but Drive never said it finished: ask once
+  if (await uploadProgress(sessionUrl, size).catch(() => null) !== 'done') throw lastError
+}
+
+async function uploadToGoogleDrive(file: string, size: number): Promise<void> {
+  const session = await storedSession()
+  const name = `${ownCopyPrefix()}${stamp()}.pulse-backup`
+  let folderId = await ensureGoogleDriveFolder(session)
+  let started = await startResumableUpload(session, folderId, name, size)
+  if (started.status === 404) {
+    // The folder was deleted in Drive since Pulse last used it
+    getStore().delete('googleFolderId')
+    folderId = await ensureGoogleDriveFolder(session)
+    started = await startResumableUpload(session, folderId, name, size)
+  }
+  if (!started.sessionUrl) throw new CloudBackupError(UPLOAD_FAILED)
+  await sendChunks(started.sessionUrl, file, size)
+
+  // Keep this computer's newest GOOGLE_DRIVE_KEEP; another computer's copies are never touched
+  try {
+    const prefix = ownCopyPrefix()
+    const own = (await listBackups(session, folderId)).filter(f => f.name.startsWith(prefix))
+    const { driveApiBase } = getGoogleApiBases()
+    for (const stale of own.slice(GOOGLE_DRIVE_KEEP)) {
+      await httpRequest(`${driveApiBase}/files/${encodeURIComponent(stale.id)}`, {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${session.accessToken}` },
+      }).catch(() => { /* non-fatal prune */ })
+    }
+  } catch (err) {
+    logger.warn('cloud-backup', 'Could not tidy older Google Drive copies', err)
+  }
+}
+
+/**
+ * Download the newest backup to `destFile`: this computer's own copies only
+ * (testing), or the newest from any computer (restoring on a new one).
+ */
+async function downloadLatestFromGoogleDrive(destFile: string, session: DriveSession, which: 'own' | 'any'): Promise<void> {
+  const folderId = await findGoogleDriveFolder(session)
+  if (!folderId) throw new CloudBackupError('No Pulse backup was found on Google Drive yet.')
+  const files = await listBackups(session, folderId)
+  const prefix = which === 'own' ? ownCopyPrefix() : null
+  const newest = files.find(f => !prefix || f.name.startsWith(prefix))
+  if (!newest) {
+    throw new CloudBackupError(which === 'own'
+      ? 'No backup from this computer was found on Google Drive yet. Use "Back up to cloud now" first.'
+      : 'No Pulse backup was found on Google Drive yet.')
+  }
+  const { driveApiBase } = getGoogleApiBases()
+  try {
+    const dlRes = await httpRequest(`${driveApiBase}/files/${encodeURIComponent(newest.id)}?alt=media`, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${session.accessToken}` },
+      maxBytes: MAX_BACKUP_DOWNLOAD_BYTES,
+      idleTimeoutMs: tuning.downloadIdleMs,
+      toFile: destFile,
+    })
+    if (dlRes.status < 200 || dlRes.status >= 300) {
+      throw new CloudBackupError('Pulse could not download the backup from Google Drive.')
+    }
+  } catch (err) {
+    safeUnlink(destFile)
+    throw err
+  }
+}
+
+interface GoogleTokens { accessToken: string; refreshToken: string | null; expiresIn: number }
+
+/** The browser sign-in (PKCE loopback) and the code exchange; stores nothing */
+async function signInToGoogle(clientId: string, clientSecret: string): Promise<GoogleTokens> {
   const verifier = randomBytes(32).toString('base64url')
   const challenge = createHash('sha256').update(verifier).digest('base64url')
   const state = randomBytes(16).toString('hex')
@@ -585,17 +820,32 @@ export async function connectGoogleDrive(input: ConnectGoogleInput = {}): Promis
   if (tokenRes.status < 200 || tokenRes.status >= 300) {
     throw new CloudBackupError('Google Drive did not finish signing in. Check your Google app key and try again.')
   }
-  const tokens = JSON.parse(tokenRes.body.toString('utf8')) as { access_token?: string; refresh_token?: string; expires_in?: number }
+  const tokens = readJson<{ access_token?: string; refresh_token?: string; expires_in?: number }>(tokenRes)
   if (!tokens.access_token) {
     throw new CloudBackupError('Google Drive did not return an access token.')
   }
+  return { accessToken: tokens.access_token, refreshToken: tokens.refresh_token ?? null, expiresIn: tokens.expires_in ?? 3500 }
+}
+
+/**
+ * Connect Google Drive from Settings: the only way automatic uploads get
+ * switched on. Stores the tokens and the app key, then (unless asked not to)
+ * uploads the first backup.
+ */
+export async function connectGoogleDrive(input: ConnectGoogleInput = {}): Promise<CloudBackupStatus> {
+  const clientId = defaultGoogleClientId(input.clientId)
+  const clientSecret = defaultGoogleClientSecret(input.clientSecret)
+  if (!clientId) {
+    throw new CloudBackupError('Direct Google Drive sign-in needs a Google desktop app key. Or pick your local Google Drive folder above for instant backup without signing in.')
+  }
+  const tokens = await signInToGoogle(clientId, clientSecret)
   const s = getStore()
   s.set('provider', 'google_drive')
   s.set('googleClientId', clientId)
   if (clientSecret) s.set('googleClientSecretEnc', encryptSecret(clientSecret))
-  s.set('googleAccessTokenEnc', encryptSecret(tokens.access_token))
-  s.set('googleAccessExpiryMs', Date.now() + ((tokens.expires_in ?? 3500) * 1000))
-  if (tokens.refresh_token) s.set('googleRefreshTokenEnc', encryptSecret(tokens.refresh_token))
+  s.set('googleAccessTokenEnc', encryptSecret(tokens.accessToken))
+  s.set('googleAccessExpiryMs', Date.now() + tokens.expiresIn * 1000)
+  if (tokens.refreshToken) s.set('googleRefreshTokenEnc', encryptSecret(tokens.refreshToken))
   s.set('googleAccountLabel', 'Google Drive (Pulse Encrypted Backups)')
   s.delete('googleFolderId')
   s.set('lastError', null)
@@ -627,29 +877,40 @@ export function uploadCloudBackupNow(): Promise<CloudBackupStatus> {
     if (provider !== 'google_drive') {
       throw new CloudBackupError('Connect Google Drive first.')
     }
+    let tmp: string | null = null
     try {
-      const { buf, sizeBytes } = await buildVerifiedBackupBuffer()
-      await uploadToGoogleDrive(buf)
+      const built = await buildVerifiedBackupFile()
+      tmp = built.file
+      await uploadToGoogleDrive(built.file, built.sizeBytes)
       const now = new Date().toISOString()
       s.set('lastUploadISO', now)
-      s.set('lastUploadBytes', sizeBytes)
+      s.set('lastUploadBytes', built.sizeBytes)
       s.set('lastError', null)
       recordOffsiteBackup('Google Drive')
       return getCloudBackupStatus()
     } catch (err) {
+      if (err instanceof CloudBackupLockedError) {
+        // Locking isn't a failure: the last real result stays, and the next tick tries again
+        logger.info('cloud-backup', err.message)
+        return getCloudBackupStatus()
+      }
       const msg = err instanceof CloudBackupError ? err.message : 'Cloud backup did not finish. Check your internet connection and try again.'
       s.set('lastError', msg)
       logger.warn('cloud-backup', msg, err)
       return getCloudBackupStatus()
+    } finally {
+      if (tmp) safeUnlink(tmp)
     }
   })().finally(() => { inFlight = null })
   return inFlight
 }
 
-/** Daily automatic cloud backup tick while Pulse is open (never throws). */
+/** Daily automatic cloud backup tick while Pulse is open and unlocked (never throws). */
 export async function checkCloudBackup(): Promise<void> {
   const s = getStore()
   if (activeProvider(s) === 'none' || s.get('autoDaily') === false) return
+  // On the lock screen there is nothing to back up yet, and nothing to report
+  if (!isUnlocked()) return
   // An upload dated ahead of now (the clock was ahead, since put right) counts as never
   const last = trustedPastMs(s.get('lastUploadISO'))
   if (last !== null && Date.now() - last < DAILY_MS) return
@@ -668,7 +929,7 @@ export async function testCloudBackup(secret: string): Promise<SecondPlaceTestRe
   }
   const tmpFile = join(tempDir(), `test-${Date.now()}-${randomBytes(4).toString('hex')}.pulse-backup`)
   try {
-    await downloadLatestFromGoogleDrive(tmpFile)
+    await downloadLatestFromGoogleDrive(tmpFile, await storedSession(), 'own')
     const contents = await openBackupWithSecret(tmpFile, secret)
     return {
       ok: true,
@@ -686,26 +947,67 @@ export async function testCloudBackup(secret: string): Promise<SecondPlaceTestRe
   }
 }
 
+/**
+ * Download the newest backup in Google Drive for a restore. Uses the connection
+ * made in Settings when there is one; otherwise signs in for this download only,
+ * keeping the tokens in memory and storing nothing, so a restore (or a sign-in
+ * followed by "Start blank") never switches on automatic uploads.
+ */
 export async function downloadCloudBackupForRestore(input: DownloadRestoreInput = {}): Promise<{ filePath: string }> {
+  // One downloaded copy at a time: a retry replaces the last one
+  discardCloudRestoreDownloads()
   const destFile = join(tempDir(), `restore-${Date.now()}-${randomBytes(4).toString('hex')}.pulse-backup`)
+  let oneOffToken: string | null = null
   try {
-    if (input.googleClientId && !decryptSecret(getStore().get('googleAccessTokenEnc'))) {
-      await connectGoogleDrive({
-        clientId: input.googleClientId,
-        ...(input.googleClientSecret ? { clientSecret: input.googleClientSecret } : {}),
-        uploadNow: false,
-      })
+    let session: DriveSession
+    if (activeProvider(getStore()) === 'google_drive') {
+      session = await storedSession()
+    } else {
+      const clientId = defaultGoogleClientId(input.googleClientId)
+      if (!clientId) {
+        throw new CloudBackupError('Downloading from Google Drive needs the Google desktop app key your backups were made with.')
+      }
+      const tokens = await signInToGoogle(clientId, defaultGoogleClientSecret(input.googleClientSecret))
+      oneOffToken = tokens.refreshToken ?? tokens.accessToken
+      session = { accessToken: tokens.accessToken, persist: false }
     }
-    await downloadLatestFromGoogleDrive(destFile)
+    await downloadLatestFromGoogleDrive(destFile, session, 'any')
     return { filePath: destFile }
   } catch (err) {
     safeUnlink(destFile)
     throw err
+  } finally {
+    // A sign-in made only for this download leaves nothing signed in at Google either
+    if (oneOffToken) await revokeGoogleToken(oneOffToken)
   }
 }
 
-export async function disconnectCloudBackup(): Promise<CloudBackupStatus> {
+/** Ask Google to cancel a token (best effort, short limit). True when Google confirmed it. */
+async function revokeGoogleToken(token: string, timeoutMs = tuning.revokeTimeoutMs): Promise<boolean> {
+  try {
+    const res = await httpRequest(getGoogleApiBases().revokeUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token }).toString(),
+      timeoutMs,
+    })
+    // 400 invalid_token: already cancelled or expired, which is what was wanted
+    return (res.status >= 200 && res.status < 300) || res.status === 400
+  } catch (err) {
+    logger.warn('cloud-backup', 'Could not reach Google to cancel its access', err)
+    return false
+  }
+}
+
+/** Cancel the stored sign-in at Google, if there is one. True when there was none or Google confirmed. */
+async function revokeStoredTokens(timeoutMs?: number): Promise<boolean> {
   const s = getStore()
+  const token = decryptSecret(s.get('googleRefreshTokenEnc')) ?? decryptSecret(s.get('googleAccessTokenEnc'))
+  if (!token) return true
+  return revokeGoogleToken(token, timeoutMs)
+}
+
+function forgetConnection(s: Store<StoredCloudConfig>): void {
   s.set('provider', 'none')
   s.delete('googleRefreshTokenEnc')
   s.delete('googleAccessTokenEnc')
@@ -715,5 +1017,37 @@ export async function disconnectCloudBackup(): Promise<CloudBackupStatus> {
   s.set('lastUploadISO', null)
   s.set('lastUploadBytes', null)
   s.set('lastError', null)
-  return getCloudBackupStatus()
+}
+
+/**
+ * Turn Google Drive backup off: cancel Pulse's access at Google (best effort),
+ * forget the sign-in, and the app key too when asked. Copies already in Drive
+ * stay there; Pulse says so.
+ */
+export async function disconnectCloudBackup(input: DisconnectInput = {}): Promise<CloudDisconnectResult> {
+  const s = getStore()
+  const accessRevoked = await revokeStoredTokens()
+  forgetConnection(s)
+  if (input.forgetAppKey) {
+    s.delete('googleClientId')
+    s.delete('googleClientSecretEnc')
+  }
+  return { status: getCloudBackupStatus(), accessRevoked }
+}
+
+/**
+ * "Erase everything": cancel Pulse's access at Google before the stores are
+ * cleared. Never throws and never waits longer than the revoke limit, so the
+ * erase goes ahead even offline.
+ */
+export async function forgetCloudBackupForErase(): Promise<void> {
+  try {
+    const s = getStore()
+    await revokeStoredTokens(Math.min(tuning.revokeTimeoutMs, ERASE_REVOKE_LIMIT_MS))
+    forgetConnection(s)
+    s.delete('googleClientId')
+    s.delete('googleClientSecretEnc')
+  } catch (err) {
+    logger.warn('cloud-backup', 'Could not sign out of Google Drive before erasing', err)
+  }
 }

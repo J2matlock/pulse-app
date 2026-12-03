@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { FolderOpen, Eye, EyeOff, CloudDownload } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { usePlatform, cloudFolderAdvice, dataFolderWarningTitle } from '../../utils/platformText'
@@ -53,6 +53,11 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
   const [googleClientSecret, setGoogleClientSecret] = useState('')
   const [cloudBusy, setCloudBusy] = useState(false)
   const platform = usePlatform()
+  // A copy downloaded from Google Drive is a full backup with its key envelope: it goes when the form closes
+  const downloadedFromCloud = useRef(false)
+  useEffect(() => () => {
+    if (downloadedFromCloud.current) void safeInvoke(IPC.CLOUD_BACKUP_DISCARD_DOWNLOAD)
+  }, [])
 
   async function downloadFromGoogleDrive() {
     if (cloudBusy) return
@@ -69,6 +74,7 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
         setError(friendlyError(res.error, "We couldn't download your Google Drive backup — check your internet connection and try again."))
         return
       }
+      downloadedFromCloud.current = true
       setBackupPath(res.data.filePath)
       setShowCloudPull(false)
       toast.success('Google Drive backup downloaded — enter your Pulse password or recovery key below to unlock it.')

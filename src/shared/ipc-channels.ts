@@ -527,6 +527,7 @@ export const IPC = {
   CLOUD_BACKUP_TEST: 'cloud-backup:test',
   CLOUD_BACKUP_DOWNLOAD_RESTORE: 'cloud-backup:download-restore',
   CLOUD_BACKUP_DISCONNECT: 'cloud-backup:disconnect',
+  CLOUD_BACKUP_DISCARD_DOWNLOAD: 'cloud-backup:discard-download',
 
   // Reports: columns one link away (app features 2026-11, feature 4)
   /** Each link on a list and whether a report can show its columns, or why not */

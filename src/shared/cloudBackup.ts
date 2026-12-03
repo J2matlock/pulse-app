@@ -19,6 +19,8 @@ export interface CloudBackupStatus {
   accountLabel: string | null
   /** Whether a Google OAuth desktop Client ID is configured */
   googleClientConfigured: boolean
+  /** An app key (client id/secret) typed into Pulse is still stored here, even with backup off */
+  appKeySaved: boolean
   /** Automatic daily upload while Pulse is open */
   autoDaily: boolean
   lastUploadISO: string | null
@@ -33,6 +35,17 @@ export interface ConnectGoogleInput {
   clientSecret?: string
   /** Whether to upload the first encrypted backup immediately (default true) */
   uploadNow?: boolean
+}
+
+export interface DisconnectInput {
+  /** Also remove the Google app key and secret typed into Pulse */
+  forgetAppKey?: boolean
+}
+
+export interface CloudDisconnectResult {
+  status: CloudBackupStatus
+  /** Google confirmed Pulse's access is cancelled (false: offline, so it lasts until the person removes it in their Google Account) */
+  accessRevoked: boolean
 }
 
 export interface DownloadRestoreInput {

@@ -13,7 +13,7 @@ import { initDatabase, closeDatabase, getDb, registerCloseHook } from './databas
 import { registerIpcHandlers } from './ipc-handlers'
 import { runAutoBackup, checkAndRunScheduled, recordAutoBackupFailure, runAutoBackupOnLock, describeBackupError, cleanCrashLeftovers, copyBeforeClosingIfSet, LOCK_COPY_MS, QUIT_COPY_MS, restoreDone } from './backup'
 import { checkSecondPlace, noteDatabaseClosed, startSecondPlaceCopies } from './backup-second-place'
-import { checkCloudBackup, noteCloudBackupDbClosed } from './cloud-backup'
+import { checkCloudBackup, noteCloudBackupDbClosed, wipeCloudBackupTemp } from './cloud-backup'
 import { FLUSH_WAIT_MS, makeLockers } from './lockers'
 import { startReminders, stopReminders } from './reminders'
 import { initTray, isTrayMode, closeToTray, refreshTray, afterTrayLock } from './tray'
@@ -470,6 +470,8 @@ app.whenReady().then(async () => {
   try { wipeOpenedFiles() } catch (err) { logNonFatal('app', 'wipe opened files', err) }
   // Extracted or half-copied databases from a backup or restore cut short (A24-12)
   try { cleanCrashLeftovers() } catch (err) { logNonFatal('app', 'clean backup leftovers', err) }
+  // Google Drive downloads and uploads cut short: full encrypted copies, none kept
+  try { wipeCloudBackupTemp() } catch (err) { logNonFatal('app', 'wipe cloud backup temp files', err) }
 
   // Scheduled backup timer (check every 15 minutes)
   startScheduledBackup()

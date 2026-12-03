@@ -67,4 +67,22 @@ describe('RestoreFromBackupForm', () => {
     expect(text).toContain("The backup was restored, but it couldn't be opened.")
     expect(text).toContain("the update didn't finish")
   })
+  it('removes a backup downloaded from Google Drive when the form closes, and nothing otherwise', async () => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'cloud-backup:download-restore') return { ok: true, data: { filePath: '/data/tmp-cloud-backup/restore-1-aa.pulse-backup' } }
+      if (channel === 'cloud-backup:discard-download') return { ok: true, data: 1 }
+      if (channel === 'app:get-info') return { ok: true, data: { platform: 'linux' } }
+      return { ok: false, error: 'not in this test' }
+    })
+    const plain = render(<RestoreFromBackupForm onCancel={vi.fn()} onRestored={vi.fn()} />)
+    plain.unmount()
+    expect(invoke).not.toHaveBeenCalledWith('cloud-backup:discard-download')
+
+    const { unmount } = render(<RestoreFromBackupForm onCancel={vi.fn()} onRestored={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Download from Google Drive…' }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Download from Google Drive' })) })
+    expect(screen.getByText('restore-1-aa.pulse-backup')).toBeTruthy()
+    unmount()
+    expect(invoke).toHaveBeenCalledWith('cloud-backup:discard-download')
+  })
 })
