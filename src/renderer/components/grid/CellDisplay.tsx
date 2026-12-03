@@ -5,6 +5,7 @@ import { computeAge, formatCalculatedDays, evaluateRuleForRow, deadlineChipText 
 import { daysUntilSource } from './gridSort'
 import { useAlertStore } from '../../stores/alertStore'
 import { useGridStore } from '../../stores/gridStore'
+import { useEverydayMode } from '../../stores/everydayModeStore'
 import { formatDue, isUsedUp, type DeadlineResult } from '../../../shared/deadlineEngine'
 import { cellText } from '../../../shared/cellText'
 import { isNotADate } from '../../../shared/ymd'
@@ -249,8 +250,11 @@ function DaysUntilCell({ sourceId, row, label }: { sourceId?: number; row?: Grid
 function DeadlineCell({ column, value, row, parsedConfig }: { column: Column; value: string | null; row?: GridRow; parsedConfig?: unknown }): React.ReactElement {
   const ruleId = (parsedConfig as { alert_rule_id?: number } | undefined)?.alert_rule_id
   const rule = useAlertStore(s => s.rules.find(r => r.id === ruleId))
+  const everydayMode = useEverydayMode()
   // Counts, readings, steps and done flags arrive after the rows; redraw when they do
   useGridStore(s => s.deadlineContext)
+  // Choosing a rule is setup, which Everyday mode hides
+  if (!rule && everydayMode) return <span className="text-slate-500 dark:text-slate-400">No deadline rule yet</span>
   // Not set up yet: the cell itself opens the column's rule picker (G-20)
   if (!rule) return (
     // Not a Tab stop, so the list stays one (G-32); Enter on the cell opens the picker

@@ -53,6 +53,7 @@ import type { GridContextMenuProps } from '../../../../src/renderer/components/g
 import type { Column, GridRow } from '../../../../src/shared/types'
 import { setWords } from '../../vocabFixture'
 import { pulseEvents } from '../../../../src/renderer/events'
+import { useEverydayModeStore } from '../../../../src/renderer/stores/everydayModeStore'
 
 function makeColumn(id: number, name: string, type = 'text'): Column {
   return {
@@ -137,6 +138,18 @@ describe('GridContextMenu', () => {
     expect(props.onClose).toHaveBeenCalled()
     expect(opened).toEqual([{ rowId: 1, columnId: 2, anchor: undefined }])
     off()
+  })
+
+  it('offers "How it\'s worked out…" on a worked-out cell, but not in Everyday mode', () => {
+    const total = makeColumn(2, 'Total', 'formula')
+    const props = makeProps({ columns: [makeColumn(1, 'Name'), total], contextMenu: { x: 100, y: 100, rowId: 1, colId: 2 } })
+    const { unmount } = render(<GridContextMenu {...props} />)
+    expect(screen.getByText("How it's worked out…")).toBeTruthy()
+    unmount()
+    useEverydayModeStore.setState({ everydayMode: true })
+    render(<GridContextMenu {...props} />)
+    expect(screen.queryByText("How it's worked out…")).toBeNull()
+    useEverydayModeStore.setState({ everydayMode: false })
   })
 
   it('has no "Mark done or extend…" on a cell without a deadline rule', () => {

@@ -27,6 +27,7 @@ import { GroupPicker } from '../shared/GroupPicker'
 import { ChecklistGroupHeader } from './ChecklistGroupHeader'
 import { ChecklistAddDialog } from './ChecklistAddDialog'
 import { useUndoStore } from '../../stores/undoStore'
+import { useEverydayMode } from '../../stores/everydayModeStore'
 import { safeInvoke, mustInvoke } from '../../utils/safeInvoke'
 import { rlog } from '../../utils/rendererLogger'
 import { friendlyError } from '../../utils/friendlyError'
@@ -932,6 +933,8 @@ export function TemplateManager({ onApply, onClose, title = 'Checklist templates
   footer?: string
 }) {
   const { t } = useVocab(null)
+  // Adding a template to a record is everyday work; making, changing and deleting them is setup
+  const everydayMode = useEverydayMode()
   const [templates, setTemplates] = useState<ChecklistTemplate[]>([])
   const [loading, setLoading] = useState(true)
   const [view, setView] = useState<'list' | 'create' | 'edit'>('list')
@@ -1091,9 +1094,11 @@ export function TemplateManager({ onApply, onClose, title = 'Checklist templates
                   <p className="text-base text-slate-500 dark:text-slate-400 mb-4">
                     No templates yet. A template is a ready-made set of checklist items (like "New {t('record')} intake") you can add to any {t('record')} in one click. The Templates page in the sidebar shows the same list.
                   </p>
-                  <PrimaryButton onClick={openCreate} className="mx-auto">
-                    Create your first template
-                  </PrimaryButton>
+                  {!everydayMode && (
+                    <PrimaryButton onClick={openCreate} className="mx-auto">
+                      Create your first template
+                    </PrimaryButton>
+                  )}
                 </div>
               ) : (
                 <ul className="divide-y divide-slate-100 dark:divide-slate-700">
@@ -1125,6 +1130,7 @@ export function TemplateManager({ onApply, onClose, title = 'Checklist templates
                         </div>
 
                         <div className="flex items-center gap-1 flex-shrink-0">
+                          {!everydayMode && (<>
                           <button
                             onClick={() => openEdit(tpl)}
                             className="hit-44 p-1.5 rounded-sm text-slate-500 hover:text-slate-700 dark:hover:text-slate-300
@@ -1145,6 +1151,7 @@ export function TemplateManager({ onApply, onClose, title = 'Checklist templates
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
+                          </>)}
                           <PrimaryButton size="compact" onClick={() => onApply(tpl.id)} className="ml-1">
                             Apply
                           </PrimaryButton>
@@ -1295,9 +1302,11 @@ export function TemplateManager({ onApply, onClose, title = 'Checklist templates
               <p className="text-sm text-slate-500 dark:text-slate-400">
                 {footer}
               </p>
-              <PrimaryButton size="compact" onClick={openCreate} icon={<Plus className="w-4 h-4" />}>
-                New template
-              </PrimaryButton>
+              {!everydayMode && (
+                <PrimaryButton size="compact" onClick={openCreate} icon={<Plus className="w-4 h-4" />}>
+                  New template
+                </PrimaryButton>
+              )}
             </>
           ) : (
             <>

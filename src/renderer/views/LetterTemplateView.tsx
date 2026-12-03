@@ -43,11 +43,14 @@ export default function LetterTemplateView(): React.ReactElement {
 
   useEffect(() => {
     if (searchParams.get('new') === '1') {
-      setEditTarget(null)
-      setShowEdit(true)
+      // Writing a letter template is setup, which Everyday mode hides
+      if (!everydayMode) {
+        setEditTarget(null)
+        setShowEdit(true)
+      }
       setSearchParams({}, { replace: true })
     }
-  }, [searchParams, setSearchParams])
+  }, [searchParams, setSearchParams, everydayMode])
   const [showGenerate, setShowGenerate] = useState(false)
   const [showBatch, setShowBatch] = useState(false)
   const activeGridId = useGridStore(s => s.activeGridId)

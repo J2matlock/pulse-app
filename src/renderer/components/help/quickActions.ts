@@ -11,11 +11,13 @@ import { takesDeadlineRule, type Column } from '../../../shared/types'
 import { fillVocab } from '../../../shared/vocab'
 import type { GuideNeed, GuideQuickAction, QuickActionKind } from '../../../shared/help/types'
 import { pulseEvents, queueGridAction } from '../../events'
+import { setupHidden } from '../../stores/everydayModeStore'
 import { useGridStore } from '../../stores/gridStore'
 import { useHelpStore } from '../../stores/helpStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { vocabNow, wordNow } from '../../utils/vocab'
+import { EVERYDAY_MODE_HELP_TEXT } from './everydayModeHelp'
 
 export interface QuickActionResult {
   ok: boolean
@@ -36,6 +38,35 @@ export const OPENS_BUILDER_ACTIONS: ReadonlySet<QuickActionKind> = new Set<Quick
   'open-new-report',
 ])
 
+/**
+ * Which quick actions change setup (lists, columns, rules, features, the library's editors).
+ * Everyday mode hides those; adding a record, opening its page, switching to a board that is
+ * already set up and starting a report are day-to-day work.
+ */
+const CHANGES_SETUP: Record<QuickActionKind, boolean> = {
+  'create-starter-list': true,
+  'add-dropdown-column': true,
+  'add-stage-column': true,
+  'switch-board-view': false,
+  'add-date-column': true,
+  'add-amount-column': true,
+  'add-starter-record': false,
+  'open-first-record': false,
+  'open-link-setup': true,
+  'open-deadline-rule': true,
+  'open-new-form': true,
+  'open-new-checklist': true,
+  'open-new-letter': true,
+  'open-new-report': false,
+  'enable-feature': true,
+}
+
+export function changesSetup(kind: QuickActionKind): boolean {
+  return CHANGES_SETUP[kind]
+}
+
+const EVERYDAY_REFUSAL: QuickActionResult = { ok: false, message: EVERYDAY_MODE_HELP_TEXT }
+
 const STARTER_STAGE_OPTIONS = [
   { value: 'New', color: '#3b82f6' },
   { value: 'Waiting', color: '#eab308' },
@@ -54,14 +85,18 @@ function pickFreeListName(preferred?: string): string {
       if (!existing.has(candidate.toLowerCase())) return candidate
     }
   }
-  for (const base of ['My list', 'Customers', 'Items']) {
-    if (!existing.has(base.toLowerCase())) return base
-  }
+  // The workspace's own word ("My caseload"), never another trade's ("Customers")
+  const base = `My ${wordNow('list')}`
+  if (!existing.has(base.toLowerCase())) return base
   for (let n = 2; n < 100; n++) {
-    const candidate = `My list ${n}`
+    const candidate = `${base} ${n}`
     if (!existing.has(candidate.toLowerCase())) return candidate
   }
-  return `My list ${Date.now()}`
+  return `${base} ${Date.now()}`
+}
+
+function noListMessage(): string {
+  return `Could not open or make ${wordNow('list', { article: true })} first.`
 }
 
 function pickFreeColumnName(bases: readonly string[]): string {
@@ -103,6 +138,8 @@ async function ensureActiveGrid(): Promise<number | null> {
     await gs.loadGrid(firstId)
     return firstId
   }
+  // Making a list is setup, which Everyday mode leaves alone
+  if (setupHidden()) return null
   const name = pickFreeListName()
   const newId = await gs.createGrid(name)
   if (newId == null) return null
@@ -113,7 +150,7 @@ async function ensureActiveGrid(): Promise<number | null> {
 async function ensureStarterRecord(): Promise<{ ok: true; rowId: number } | { ok: false; message: string }> {
   const gridId = await ensureActiveGrid()
   if (gridId == null) {
-    return { ok: false, message: `Could not open or create ${wordNow('list', { article: true })} first.` }
+    return { ok: false, message: noListMessage() }
   }
   const existing = useGridStore.getState().rows[0]
   if (existing) return { ok: true, rowId: existing.row_id }
@@ -131,7 +168,9 @@ async function ensureStarterRecord(): Promise<{ ok: true; rowId: number } | { ok
     rowId = created.data
     await useGridStore.getState().loadGrid(gridId)
   }
-  const nameCol = useGridStore.getState().columns.find(c => c.column_type === 'text')
+  // The name column, wherever it sits; a plain text column only when there is none
+  const cols = useGridStore.getState().columns
+  const nameCol = cols.find(c => c.is_name_column === 1 && c.column_type === 'text') ?? cols.find(c => c.column_type === 'text')
   if (nameCol) {
     const cur = useGridStore.getState().rows.find(r => r.row_id === rowId)?.[`col_${nameCol.id}`]
     if (cur == null || String(cur).trim() === '') {
@@ -149,7 +188,7 @@ async function ensureStarterRecord(): Promise<{ ok: true; rowId: number } | { ok
 async function addStarterStageColumn(): Promise<QuickActionResult> {
   await ensureFeature('stages')
   const gridId = await ensureActiveGrid()
-  if (gridId == null) return { ok: false, message: 'Could not open or create a list first.' }
+  if (gridId == null) return { ok: false, message: noListMessage() }
 
   const gs = useGridStore.getState()
   const existing = stageColumnOf(gs.columns.concat(gs.hiddenColumns))
@@ -179,11 +218,11 @@ async function addStarterStageColumn(): Promise<QuickActionResult> {
 export function quickActionForNeed(need: GuideNeed): GuideQuickAction | null {
   switch (need) {
     case 'list':
-      return { kind: 'create-starter-list', summary: 'Create a starter list for you right now.' }
+      return { kind: 'create-starter-list', summary: 'Create a starter {list} for you right now.' }
     case 'secondList':
-      return { kind: 'create-starter-list', summary: 'Create a second list so you have two lists to link.' }
+      return { kind: 'create-starter-list', summary: 'Create a second {list} so you have two {list:many} to link.' }
     case 'dateColumn':
-      return { kind: 'add-date-column', summary: 'Add a "Due date" date column to your open list.' }
+      return { kind: 'add-date-column', summary: 'Add a "Due date" date column to your open {list}.' }
     case 'board':
       return { kind: 'add-stage-column', summary: 'Turn on Stages and board and add a starter Status column.' }
     case 'link':
@@ -195,7 +234,7 @@ export function quickActionForNeed(need: GuideNeed): GuideQuickAction | null {
     case 'rule':
       return { kind: 'open-deadline-rule', summary: 'Open the deadline rule editor for a date column.' }
     case 'record':
-      return { kind: 'add-starter-record', summary: 'Add a starter entry to your open list.' }
+      return { kind: 'add-starter-record', summary: 'Add a starter entry to your open {list}.' }
     case 'recordPage':
       return { kind: 'open-first-record', summary: 'Add a starter entry if needed and open its page.' }
   }
@@ -208,13 +247,14 @@ export async function runQuickAction(
 ): Promise<QuickActionResult> {
   try {
     let result: QuickActionResult
+    if (setupHidden() && changesSetup(action.kind)) return EVERYDAY_REFUSAL
 
     switch (action.kind) {
       case 'create-starter-list': {
         const name = pickFreeListName(opts?.listName)
         const id = await useGridStore.getState().createGrid(name)
         if (id == null) {
-          result = { ok: false, message: 'Could not create the list right now.' }
+          result = { ok: false, message: `Could not make the ${wordNow('list')} right now.` }
           break
         }
         await useGridStore.getState().loadGrid(id)
@@ -226,7 +266,7 @@ export async function runQuickAction(
       case 'add-dropdown-column': {
         const gridId = await ensureActiveGrid()
         if (gridId == null) {
-          result = { ok: false, message: 'Could not open or create a list first.' }
+          result = { ok: false, message: noListMessage() }
           break
         }
         const name = pickFreeColumnName(['Category', 'Choice'])
@@ -249,14 +289,26 @@ export async function runQuickAction(
       }
 
       case 'switch-board-view': {
+        // Only an existing board in Everyday mode: turning Stages on or adding a stage column is setup
+        if (setupHidden()) {
+          const gs = useGridStore.getState()
+          if (!isOn(useWorkspaceStore.getState().features, 'stages') || gs.grids.length === 0) {
+            result = EVERYDAY_REFUSAL
+            break
+          }
+        }
         await ensureFeature('stages')
         const gridId = await ensureActiveGrid()
         if (gridId == null) {
-          result = { ok: false, message: 'Could not open or create a list first.' }
+          result = { ok: false, message: noListMessage() }
           break
         }
         const gs = useGridStore.getState()
         if (!stageColumnOf(gs.columns.concat(gs.hiddenColumns))) {
+          if (setupHidden()) {
+            result = EVERYDAY_REFUSAL
+            break
+          }
           const added = await addStarterStageColumn()
           if (!added.ok) {
             result = added
@@ -272,7 +324,7 @@ export async function runQuickAction(
       case 'add-date-column': {
         const gridId = await ensureActiveGrid()
         if (gridId == null) {
-          result = { ok: false, message: 'Could not open or create a list first.' }
+          result = { ok: false, message: noListMessage() }
           break
         }
         const name = pickFreeColumnName(['Due date'])
@@ -289,7 +341,7 @@ export async function runQuickAction(
       case 'add-amount-column': {
         const gridId = await ensureActiveGrid()
         if (gridId == null) {
-          result = { ok: false, message: 'Could not open or create a list first.' }
+          result = { ok: false, message: noListMessage() }
           break
         }
         const name = pickFreeColumnName(['Amount'])
@@ -329,20 +381,20 @@ export async function runQuickAction(
         await ensureFeature('links')
         const gridId = await ensureActiveGrid()
         if (gridId == null) {
-          result = { ok: false, message: 'Could not open or create a list first.' }
+          result = { ok: false, message: noListMessage() }
           break
         }
         queueGridAction({ kind: 'link-setup' })
         window.location.hash = '#/grid'
         pulseEvents.emit('grid:open-link-setup')
-        result = { ok: true, message: 'Opened link setup for your active list.' }
+        result = { ok: true, message: `Opened link setup for your open ${wordNow('list')}.` }
         break
       }
 
       case 'open-deadline-rule': {
         const gridId = await ensureActiveGrid()
         if (gridId == null) {
-          result = { ok: false, message: 'Could not open or create a list first.' }
+          result = { ok: false, message: noListMessage() }
           break
         }
         const gs = useGridStore.getState()
@@ -374,7 +426,7 @@ export async function runQuickAction(
         await ensureFeature('forms')
         const gridId = await ensureActiveGrid()
         if (gridId == null) {
-          result = { ok: false, message: 'Could not open or create a list first.' }
+          result = { ok: false, message: noListMessage() }
           break
         }
         window.location.hash = '#/grid'

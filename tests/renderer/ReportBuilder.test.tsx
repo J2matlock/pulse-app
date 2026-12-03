@@ -35,6 +35,7 @@ import { ReportBuilder, forgetReportDraft } from '../../src/renderer/components/
 import { SavedReportCard } from '../../src/renderer/views/dashboard/cards/SavedReportCard'
 import ReportsView from '../../src/renderer/views/ReportsView'
 import { useGridStore } from '../../src/renderer/stores/gridStore'
+import { useEverydayModeStore } from '../../src/renderer/stores/everydayModeStore'
 import { setWords } from './vocabFixture'
 import { useWorkspaceStore } from '../../src/renderer/stores/workspaceStore'
 
@@ -363,5 +364,18 @@ describe('builder defaults and safety', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(calls('reports:delete')).toHaveLength(1)
     expect(onDeleted).toHaveBeenCalledWith(5)
+  })
+
+  it('in Everyday mode runs, prints and exports a saved report, but offers no Delete or dashboard pin', async () => {
+    useEverydayModeStore.setState({ everydayMode: true })
+    try {
+      render(<ReportBuilder initial={saved as never} onSaved={vi.fn()} onDeleted={vi.fn()} />)
+      await wait()
+      expect(screen.getByRole('button', { name: /Save as PDF…/ })).toBeTruthy()
+      expect(screen.queryByRole('button', { name: /^Delete$/ })).toBeNull()
+      expect(screen.queryByRole('button', { name: /Show on dashboard/ })).toBeNull()
+    } finally {
+      useEverydayModeStore.setState({ everydayMode: false })
+    }
   })
 })

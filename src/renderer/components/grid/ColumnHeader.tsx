@@ -8,6 +8,7 @@ import { ChevronUp, ChevronDown, ChevronsUpDown, MoreHorizontal, Trash2, Edit2, 
 import { useShallow } from 'zustand/react/shallow'
 import { useGridStore } from '../../stores/gridStore'
 import { useEverydayMode } from '../../stores/everydayModeStore'
+import { refuseInEverydayMode } from '../help/everydayModeHelp'
 import { useFeature } from '../../hooks/useFeature'
 import { useAlertStore } from '../../stores/alertStore'
 import type { Column, ParsedAlertRule } from '../../../shared/types'
@@ -263,11 +264,12 @@ export function ColumnHeader({ column, dragHandleProps }: Props): React.ReactEle
   const rootRef = useRef<HTMLDivElement>(null)
   // On the layer stack while open (backdrop and menu both take its z-index); the name's box keeps its own Escape
   const { z: menuZ } = useLayer(menuRef, showMenu, () => setShowMenu(false), rootRef)
+  // From a cell or its menu: the same setup the header's menu hides in Everyday mode
   useEffect(() => pulseEvents.on('column:choose-rule', ({ columnId }) => {
-    if (columnId === column.id) setShowRuleDialog(true)
+    if (columnId === column.id && !refuseInEverydayMode()) setShowRuleDialog(true)
   }), [column.id])
   useEffect(() => pulseEvents.on('column:worked-out', ({ columnId }) => {
-    if (columnId === column.id) setShowWorkedOut(true)
+    if (columnId === column.id && !refuseInEverydayMode()) setShowWorkedOut(true)
   }), [column.id])
 
   // The menu is taller than the room below a header near the bottom of the window, so the

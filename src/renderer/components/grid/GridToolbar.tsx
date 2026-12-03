@@ -10,6 +10,7 @@ import { ContactRequirementsDialog } from '../contact-req/ContactRequirementsDia
 import { useShallow } from 'zustand/react/shallow'
 import { useGridStore } from '../../stores/gridStore'
 import { useEverydayMode } from '../../stores/everydayModeStore'
+import { refuseInEverydayMode } from '../help/everydayModeHelp'
 import { Tooltip } from '../shared/Tooltip'
 import { ImportWizard } from './ImportWizard'
 import { SupervisorReportDialog } from './SupervisorReportDialog'
@@ -170,23 +171,26 @@ export function GridToolbar(): React.ReactElement {
   // "Bring in a spreadsheet" from the empty list or NewListDialog
   useEffect(() => pulseEvents.on('grid:open-import', () => {
     consumePendingGridAction()
+    if (refuseInEverydayMode()) return
     setShowImportWizard(true)
   }), [])
   // "Add column" from a list with no columns, and the "+" after the last column header (UX-B-03)
-  useEffect(() => pulseEvents.on('grid:add-column', () => setShowAddColumn(true)), [])
+  useEffect(() => pulseEvents.on('grid:add-column', () => { if (!refuseInEverydayMode()) setShowAddColumn(true) }), [])
   // Help quick actions & NewListDialog spreadsheet start: open Link setup, rule editor, or ImportWizard
   useEffect(() => {
     const pending = consumePendingGridAction(activeGridId)
-    if (pending?.kind === 'link-setup') setLinkSetup(true)
+    // Everyday mode hides setup: whatever asked for it hears so, with the way to switch it off
+    if (pending && refuseInEverydayMode()) { /* nothing opens */ }
+    else if (pending?.kind === 'link-setup') setLinkSetup(true)
     else if (pending?.kind === 'rule-editor') openRuleEditor(pending.columnId)
     else if (pending?.kind === 'open-import') setShowImportWizard(true)
     const offLink = pulseEvents.on('grid:open-link-setup', () => {
       consumePendingGridAction()
-      setLinkSetup(true)
+      if (!refuseInEverydayMode()) setLinkSetup(true)
     })
     const offRule = pulseEvents.on('grid:open-rule-editor', ({ columnId }) => {
       consumePendingGridAction()
-      openRuleEditor(columnId)
+      if (!refuseInEverydayMode()) openRuleEditor(columnId)
     })
     return () => { offLink(); offRule() }
   }, [activeGridId, openRuleEditor])

@@ -26,9 +26,12 @@ import { PurposeLine } from '../components/shared/PurposeLine'
 import { useFeature } from '../hooks/useFeature'
 import { friendlyError } from '../utils/friendlyError'
 import { deleteWithUndo, onLibraryChanged } from '../utils/libraryUndo'
+import { useEverydayMode } from '../stores/everydayModeStore'
+import { EverydayModeBanner } from '../components/help/everydayModeHelp'
 
 export default function TemplateManagerView(): React.ReactElement {
   const checklistsOn = useFeature('checklists')
+  const everydayMode = useEverydayMode()
   const { t: w, f } = useVocab(null)
   const [setupTemplates, setSetupTemplates] = useState<SetupTemplate[]>([])
   const [clTemplates, setClTemplates] = useState<ChecklistTemplate[]>([])
@@ -47,11 +50,13 @@ export default function TemplateManagerView(): React.ReactElement {
 
   useEffect(() => {
     if (searchParams.get('new') === 'checklist') {
-      setEditorTemplate(null)
-      setEditorOpen(true)
+      if (!everydayMode) {
+        setEditorTemplate(null)
+        setEditorOpen(true)
+      }
       setSearchParams({}, { replace: true })
     }
-  }, [searchParams, setSearchParams])
+  }, [searchParams, setSearchParams, everydayMode])
 
   // Import flow
   const [importedFile, setImportedFile] = useState<ImportedFile | null>(null)
@@ -242,6 +247,18 @@ export default function TemplateManagerView(): React.ReactElement {
   function openEditor(template: ChecklistTemplate | null) {
     setEditorTemplate(template)
     setEditorOpen(true)
+  }
+
+  // Every template here is setup (a record's page still adds checklist templates in Everyday mode)
+  if (everydayMode) {
+    return (
+      <div className="flex flex-col h-full bg-white dark:bg-slate-900">
+        <div className="max-w-7xl w-full mx-auto px-6 pt-6 pb-4 space-y-4">
+          <h1 className="text-2xl font-semibold text-slate-800 dark:text-slate-100">Templates</h1>
+          <EverydayModeBanner />
+        </div>
+      </div>
+    )
   }
 
   return (

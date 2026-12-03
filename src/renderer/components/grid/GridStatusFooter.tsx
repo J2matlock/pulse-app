@@ -147,7 +147,7 @@ export function GridStatusFooter(): React.ReactElement {
             className="text-blue-700 dark:text-blue-300 underline hover:text-blue-900 dark:hover:text-blue-100 whitespace-nowrap"
             data-testid="footer-unlock-setup"
           >
-            Setup locked · Unlock
+            Setup tools hidden · Show them
           </button>
         </>
       )}

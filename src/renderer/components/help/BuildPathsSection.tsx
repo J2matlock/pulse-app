@@ -19,7 +19,7 @@ import type { SetupSummary } from '../../../shared/help/setup'
 import type { GuideQuickAction } from '../../../shared/help/types'
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
 import { EverydayModeBanner } from './everydayModeHelp'
-import { runQuickAction } from './quickActions'
+import { changesSetup, runQuickAction } from './quickActions'
 
 interface Props {
   compact?: boolean
@@ -76,7 +76,7 @@ function nextLaunchpadStep(setup: SetupSummary, listCount: number): LaunchpadNex
       label: 'Step 1 of 7: Make your first {list}',
       description: 'Start with one {list} for the main people, things, or jobs you track.',
       topicId: 'list-new',
-      quickAction: { kind: 'create-starter-list', summary: 'Create a starter list for you right now.' },
+      quickAction: { kind: 'create-starter-list', summary: 'Create a starter {list} for you right now.' },
     }
   }
   if (!hasKeyColumns) {
@@ -84,7 +84,7 @@ function nextLaunchpadStep(setup: SetupSummary, listCount: number): LaunchpadNex
       label: 'Step 2 of 7: Add your key columns',
       description: 'Add columns for dates, amounts, phone numbers, or other details you keep.',
       topicId: 'col-add',
-      quickAction: { kind: 'add-date-column', summary: 'Add a Due date column to your list.' },
+      quickAction: { kind: 'add-date-column', summary: 'Add a Due date column to your {list}.' },
     }
   }
   if (!hasStage) {
@@ -201,7 +201,7 @@ export function BuildPathsSection({ compact = false, startOpen = false }: Props)
         >
           Show me
         </PrimaryButton>
-        {nextStep.quickAction && (
+        {nextStep.quickAction && !(everydayMode && changesSetup(nextStep.quickAction.kind)) && (
           <SecondaryButton
             size="compact"
             disabled={quickBusy}
@@ -290,7 +290,7 @@ export function BuildPathsSection({ compact = false, startOpen = false }: Props)
             >
               Next step: Show me
             </SecondaryButton>
-            {offFeature && offFeatureDef && (
+            {offFeature && offFeatureDef && !everydayMode && (
               <SecondaryButton
                 size="compact"
                 icon={<Wand2 className="w-4 h-4" />}

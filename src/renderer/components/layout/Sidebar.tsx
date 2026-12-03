@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { IPC } from '../../../shared/ipc-channels'
 import { safeInvoke } from '../../utils/safeInvoke'
-import { Grid3X3, ChevronLeft, Lock, ShieldCheck, LayoutDashboard, Trash2, MoreHorizontal, ClipboardList, Zap, LayoutTemplate, FileText, Settings, Settings2, Pencil, GripVertical, ArrowUp, ArrowDown, Focus, BookUser, Plus, HelpCircle, CalendarCheck, CalendarDays, ClipboardPen, BarChart3 } from 'lucide-react'
+import { Grid3X3, ChevronLeft, Lock, EyeOff, LayoutDashboard, Trash2, MoreHorizontal, ClipboardList, Zap, LayoutTemplate, FileText, Settings, Settings2, Pencil, GripVertical, ArrowUp, ArrowDown, Focus, BookUser, Plus, HelpCircle, CalendarCheck, CalendarDays, ClipboardPen, BarChart3 } from 'lucide-react'
 import { ContactRequirementsDialog } from '../contact-req/ContactRequirementsDialog'
 import { ListSettingsDialog } from '../grid/ListSettingsDialog'
 import { NewListDialog } from '../grid/NewListDialog'
@@ -24,6 +24,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { useShallow } from 'zustand/react/shallow'
 import { useGridStore } from '../../stores/gridStore'
 import { useEverydayMode } from '../../stores/everydayModeStore'
+import { refuseInEverydayMode } from '../help/everydayModeHelp'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { useTaskStore } from '../../stores/taskStore'
 import { isMod, modHelp } from '../../utils/keys'
@@ -470,6 +471,7 @@ export function Sidebar({ collapsed, onToggle }: Props): React.ReactElement {
   const formsOn = useFeature('forms')
   const everydayMode = useEverydayMode()
   useEffect(() => pulseEvents.on('grid:open-forms', ({ newForm }) => {
+    if (refuseInEverydayMode()) return
     const gs = useGridStore.getState()
     const target = gs.grids.find(g => g.id === gs.activeGridId) ?? gs.grids[0]
     if (target) setFormsGrid({ gridId: target.id, gridName: target.name, initialNew: newForm })
@@ -748,16 +750,16 @@ export function Sidebar({ collapsed, onToggle }: Props): React.ReactElement {
       {/* Bottom actions */}
       <div className="border-t border-slate-200 dark:border-slate-700 py-1">
         {everydayMode && (
-          <Tooltip content="Everyday mode is on — setup tools are locked. Click to unlock in Settings." placement="right">
+          <Tooltip content="Everyday mode is on: setup tools are hidden. Click to switch it off in Settings." placement="right">
             <button
               type="button"
               onClick={() => navigate('/settings?tab=workspace')}
               data-testid="everyday-mode-badge"
-              aria-label="Setup locked — unlock in Settings"
+              aria-label="Everyday mode is on — switch it off in Settings"
               className={`flex items-center gap-2 w-full px-3 py-2 text-left text-sm font-medium text-blue-700 dark:text-blue-300 bg-blue-50/80 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors ${collapsed ? 'justify-center' : ''}`}
             >
-              <ShieldCheck className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
-              {!collapsed && <span className="truncate">Setup locked · Unlock</span>}
+              <EyeOff className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+              {!collapsed && <span className="truncate">Everyday mode is on</span>}
             </button>
           </Tooltip>
         )}

@@ -21,7 +21,7 @@ import { EverydayModeBanner, isSetupBuilderTopic } from './everydayModeHelp'
 import { bestGridForTopic, ensureFirstRecordOpen, gridNamed, placeHash, type GridFeatureNeed } from './findTarget'
 import { faqFor } from './helpSearch'
 import { TopicSections } from './TopicSections'
-import { quickActionForNeed, runQuickAction } from './quickActions'
+import { changesSetup, quickActionForNeed, runQuickAction } from './quickActions'
 
 /**
  * "Take me there": navigation only. A place naming a list opens that list
@@ -80,11 +80,16 @@ export function TopicView({ topicId, section, onBack }: Props): React.ReactEleme
 
   if (!topic) return null
   const off = topic.feature && !isOn(features, topic.feature) ? topic.feature : null
-  const showEverydayBanner = everydayMode && isSetupBuilderTopic(topic, f)
   // What it needs that isn't here yet (a list, a date column, a record …); a feature is said below
   const missing = unmetPrereqs(topic, needStateFrom(setup, features, rows, sidebarLists)).filter(p => 'need' in p)
   const firstMissingNeed = missing[0] && 'need' in missing[0] ? missing[0].need : null
-  const needQuickAction = firstMissingNeed ? quickActionForNeed(firstMissingNeed) : null
+  // Everyday mode hides every shortcut that changes setup; the banner offers the way to switch it off
+  const offered = (action: GuideQuickAction | null | undefined): GuideQuickAction | null =>
+    action && !(everydayMode && changesSetup(action.kind)) ? action : null
+  const needQuickAction = offered(firstMissingNeed ? quickActionForNeed(firstMissingNeed) : null)
+  // Once it has run, the shortcut goes: a second click would make a second list or column
+  const topicQuickAction = quickDone ? null : offered(topic.quickAction)
+  const showEverydayBanner = everydayMode && (isSetupBuilderTopic(topic, f) || !!off)
   const faq = faqFor(topic.id)
 
   async function turnOn(key: NonNullable<typeof off>) {
@@ -160,7 +165,9 @@ export function TopicView({ topicId, section, onBack }: Props): React.ReactEleme
       {off && (
         <div className="rounded-lg border border-slate-300 dark:border-slate-600 px-3 py-2 space-y-2">
           <p className="text-base text-slate-800 dark:text-slate-100">This is switched off right now.</p>
-          <PrimaryButton size="compact" onClick={() => void turnOn(off)}>Turn on {f(FEATURES.find(x => x.key === off)?.label ?? '')}</PrimaryButton>
+          {!everydayMode && (
+            <PrimaryButton size="compact" onClick={() => void turnOn(off)}>Turn on {f(FEATURES.find(x => x.key === off)?.label ?? '')}</PrimaryButton>
+          )}
         </div>
       )}
 
@@ -186,7 +193,7 @@ export function TopicView({ topicId, section, onBack }: Props): React.ReactEleme
         </ol>
       )}
 
-      {topic.quickAction?.kind === 'create-starter-list' && (
+      {topicQuickAction?.kind === 'create-starter-list' && (
         <div className="space-y-1">
           <label htmlFor={`help-quick-list-name-${topic.id}`} className="block text-base font-medium text-slate-700 dark:text-slate-200">
             Optional {t('list')} name
@@ -229,15 +236,15 @@ export function TopicView({ topicId, section, onBack }: Props): React.ReactEleme
           {!off && (
             <SecondaryButton icon={<MapPin className="w-4 h-4" />} onClick={() => void takeMeThere()}>Take me there</SecondaryButton>
           )}
-          {topic.quickAction && (
-            <SecondaryButton icon={<Wand2 className="w-4 h-4" />} disabled={quickBusy} onClick={() => void handleQuickAction(topic.quickAction!)}>
-              {topic.quickAction.label ? f(topic.quickAction.label) : 'Do this step for me'}
+          {topicQuickAction && (
+            <SecondaryButton icon={<Wand2 className="w-4 h-4" />} disabled={quickBusy} onClick={() => void handleQuickAction(topicQuickAction)}>
+              {topicQuickAction.label ? f(topicQuickAction.label) : 'Do this step for me'}
             </SecondaryButton>
           )}
         </div>
-        {topic.quickAction && (
+        {topicQuickAction && (
           <p className="text-base text-slate-600 dark:text-slate-300">
-            Optional shortcut: {topic.quickAction.summary}
+            Optional shortcut: {f(topicQuickAction.summary)}
           </p>
         )}
       </div>

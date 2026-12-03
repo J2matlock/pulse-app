@@ -12,6 +12,7 @@ import { formatCellForClipboard, checkPaste } from './gridHelpers'
 import { isNotTypedColumnType } from '../../../shared/types'
 import { contextMenuVariants } from '../../utils/animations'
 import { useVocab } from '../../hooks/useVocab'
+import { useEverydayMode } from '../../stores/everydayModeStore'
 import { useMenuKeys } from '../../hooks/useMenuKeys'
 import { columnHasDeadlineRule, openDeadlineCard } from '../deadlines/openDeadlineCard'
 import { getClientName } from '../../utils/clientName'
@@ -73,6 +74,7 @@ export function GridContextMenu({
   updateColumn,
 }: GridContextMenuProps): React.ReactElement | null {
   const { t } = useVocab()
+  const everydayMode = useEverydayMode()
   const menuRef = useRef<HTMLDivElement>(null)
   // Esc (or Tab) gives focus back to the cell at once, not after the closing animation: a key
   // pressed meanwhile reached the closing menu, and Space opened the record (persona study, Mark)
@@ -156,7 +158,7 @@ export function GridContextMenu({
               Copy cell
             </button>
             {/* A summary or calculation says how it's worked out, and can be changed there */}
-            {cmCol && isWorkedOutType(cmCol.column_type) && (
+            {cmCol && isWorkedOutType(cmCol.column_type) && !everydayMode && (
               <button
                 className="hit-44 flex items-center gap-2 w-full text-left px-3 py-2 text-base text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
                 onClick={() => { pulseEvents.emit('column:worked-out', { columnId: cmCol.id }); onClose() }}

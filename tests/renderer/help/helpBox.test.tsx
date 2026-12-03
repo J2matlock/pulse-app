@@ -109,6 +109,22 @@ describe('the help box', () => {
     expect(screen.getByRole('dialog', { name: /^Show me:/ }).textContent).toMatch(/I can't see "Find and replace…" on the screen yet/)
   })
 
+  it('in Everyday mode still says what to do first for a target that is not setup', async () => {
+    useEverydayModeStore.setState({ everydayMode: true })
+    try {
+      render(<App />)
+      act(() => useHelpStore.getState().startGuide('list-find-replace'))
+      await settle()
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(1600) })
+      const bubble = screen.getByRole('dialog', { name: /^Show me:/ })
+      expect(bubble.textContent).toMatch(/I can't see "Find and replace…" on the screen yet/)
+      expect(bubble.textContent).not.toContain('Everyday mode is on')
+    } finally {
+      useEverydayModeStore.setState({ everydayMode: false })
+    }
+  })
+
   it('"Keep going by itself" moves on after a while, with a Pause', async () => {
     render(<App />)
     const step = { target: { tour: 'add-client' }, do: 'Click it.', why: 'It adds one.', next: 'A line appears.' }
@@ -387,6 +403,17 @@ describe('blank-workspace switched-off features, Everyday mode, and multi-step q
       await vi.advanceTimersByTimeAsync(100)
     })
     expect(useEverydayModeStore.getState().everydayMode).toBe(false)
+  })
+
+  it('offers no "Do this step for me" in the bubble while Everyday mode is on', async () => {
+    useEverydayModeStore.setState({ everydayMode: true })
+    render(<App />)
+    act(() => useHelpStore.getState().startGuide('col-dropdown'))
+    await settle()
+    const bubble = screen.getByRole('dialog', { name: /^Show me:/ })
+    expect(within(bubble).queryByRole('button', { name: 'Do this step for me' })).toBeNull()
+    act(() => useHelpStore.getState().stop())
+    useEverydayModeStore.setState({ everydayMode: false })
   })
 
   it('resolves "Before each event" whether Appointments is off or on', () => {

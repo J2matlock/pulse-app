@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import toast from 'react-hot-toast'
-import { Share2, FolderOpen, Lock, Unlock } from 'lucide-react'
+import { Share2, FolderOpen, EyeOff, Eye } from 'lucide-react'
 import { Toggle } from '../ui/Toggle'
 import { IPC } from '../../../shared/ipc-channels'
 import { safeInvoke } from '../../utils/safeInvoke'
@@ -35,8 +35,8 @@ export function WorkspaceSection(): React.ReactElement {
       return
     }
     toast.success(next
-      ? 'Everyday mode is on — setup-building menus are hidden so nothing changes by accident.'
-      : 'Setup tools are unlocked — you can edit columns, rules, lists and forms again.')
+      ? "Everyday mode is on — setup tools are hidden so they aren't changed by accident."
+      : 'Everyday mode is off — setup tools are showing again.')
   }
 
   async function exportSetup() {
@@ -58,11 +58,14 @@ export function WorkspaceSection(): React.ReactElement {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1 flex-1 min-w-[16rem]">
             <h2 id="everyday-mode-heading" className="text-xl font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-              {everydayMode ? <Lock className="w-5 h-5 text-blue-600 dark:text-blue-400" aria-hidden="true" /> : <Unlock className="w-5 h-5 text-slate-500" aria-hidden="true" />}
-              Everyday mode (lock setup)
+              {everydayMode ? <EyeOff className="w-5 h-5 text-blue-600 dark:text-blue-400" aria-hidden="true" /> : <Eye className="w-5 h-5 text-slate-500" aria-hidden="true" />}
+              Everyday mode (hide setup tools)
             </h2>
             <p className="text-base text-slate-600 dark:text-slate-300">
-              Hides column, list, rule and form-building controls so staff or day-to-day users can enter {t('record', { many: true })}, run forms and print letters without changing your setup by accident.
+              Hides the tools that change your setup (columns, {t('list', { many: true })}, rules, forms, templates, words and features) so day-to-day work of entering {t('record', { many: true })}, filling in forms and printing letters doesn&apos;t change it by accident.
+            </p>
+            <p className="text-base text-slate-600 dark:text-slate-300">
+              It isn&apos;t a lock: anyone using Pulse can switch it off again.
             </p>
           </div>
           <Toggle
@@ -73,6 +76,13 @@ export function WorkspaceSection(): React.ReactElement {
           />
         </div>
       </section>
+      {everydayMode && (
+        <p className="text-base text-slate-700 dark:text-slate-200" data-testid="workspace-everyday-hidden">
+          Words, features and template files are hidden while Everyday mode is on.
+        </p>
+      )}
+      {/* Setup, hidden in Everyday mode; sharing a copy of it below changes nothing */}
+      {!everydayMode && (<>
       <WordsEditor />
       <div className="pt-6 border-t border-slate-200 dark:border-slate-700">
         <FeaturesSection />
@@ -92,6 +102,7 @@ export function WorkspaceSection(): React.ReactElement {
           Open a template file…
         </button>
       </section>
+      </>)}
       {/* Team leads share a setup; most people never do (Q1c) */}
       <div className="pt-6 border-t border-slate-200 dark:border-slate-700">
         <MoreSettings changed={false} data-testid="workspace-more">
@@ -111,7 +122,7 @@ export function WorkspaceSection(): React.ReactElement {
           </section>
         </MoreSettings>
       </div>
-      {templateFile.opened && <ApplyStarterDialog mode="add" initial={templateFile.opened} onClose={templateFile.close} />}
+      {templateFile.opened && !everydayMode && <ApplyStarterDialog mode="add" initial={templateFile.opened} onClose={templateFile.close} />}
     </div>
   )
 }

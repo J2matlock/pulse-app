@@ -80,6 +80,7 @@ if (!(window as Record<string, unknown>).api) {
 
 import { CommandPalette } from '../../../../src/renderer/components/shared/CommandPalette'
 import { setWords } from '../../vocabFixture'
+import { useEverydayModeStore } from '../../../../src/renderer/stores/everydayModeStore'
 import { HUMAN_SERVICES_VOCAB } from '../../../../src/shared/vocab'
 
 beforeEach(() => { setWords() })
@@ -147,6 +148,21 @@ describe('CommandPalette', () => {
     render(<CommandPalette open={true} onOpenChange={onOpenChange} />)
     expect(screen.getByText('Go to Resource list')).toBeDefined()
     expect(screen.queryByText('Go to Contacts')).toBeNull()
+  })
+
+  it('offers no Templates page in Everyday mode, empty or searched (the sidebar hides it too)', () => {
+    render(<CommandPalette open={true} onOpenChange={onOpenChange} />)
+    expect(screen.getByText('Go to Templates')).toBeDefined()
+    cleanup()
+    useEverydayModeStore.setState({ everydayMode: true })
+    try {
+      render(<CommandPalette open={true} onOpenChange={onOpenChange} />)
+      expect(screen.queryByText('Go to Templates')).toBeNull()
+      fireEvent.change(screen.getByPlaceholderText(/Search clients in every caseload/), { target: { value: 'templates' } })
+      expect(screen.queryByText('Go to Templates')).toBeNull()
+    } finally {
+      useEverydayModeStore.setState({ everydayMode: false })
+    }
   })
 
   it('does not show Navigation/Actions groups when input is empty', () => {

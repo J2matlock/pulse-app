@@ -2,12 +2,12 @@ import React from 'react'
 import { Unlock } from 'lucide-react'
 import toast from 'react-hot-toast'
 import type { GuideTarget, HelpTopic } from '../../../shared/help/types'
-import { useEverydayModeStore } from '../../stores/everydayModeStore'
+import { setupHidden, useEverydayModeStore } from '../../stores/everydayModeStore'
 import { SecondaryButton } from '../ui/Button'
 import { normLabel } from './findTarget'
 
 export const EVERYDAY_MODE_HELP_TEXT =
-  'Everyday mode is on (setup controls are hidden so nothing gets changed by accident).'
+  "Everyday mode is on: setup tools are hidden so they aren't changed by accident. Anyone can switch it off."
 
 const SETUP_LOCKED_TOURS = new Set(['new-caseload', 'add-column'])
 
@@ -29,12 +29,19 @@ const SETUP_LOCKED_LABELS = new Set([
   'import from csv or excel',
   'link settings',
   "how it's worked out",
+  'rename',
+  'change type',
+  'edit the choices',
+  'set up board lanes',
+  'manage forms',
+  'show or hide columns',
+  'move column to the trash',
 ])
 
 /** Whether a single guide target points at a setup control hidden when Everyday mode is on */
 export function isEverydayLockedTarget(target: GuideTarget, fill: (text: string) => string): boolean {
   if ('tour' in target) return SETUP_LOCKED_TOURS.has(target.tour)
-  if ('css' in target) return target.css.includes('#new-col-name')
+  if ('css' in target) return target.css.includes('#new-col-name') || target.css.includes('#feature-')
   if ('label' in target) {
     const raw = normLabel(target.label)
     const filled = normLabel(fill(target.label))
@@ -57,10 +64,32 @@ export function isSetupBuilderTopic(topic: HelpTopic, fill: (text: string) => st
   return topic.guide.some(s => isEverydayLockedTarget(s.target, fill))
 }
 
+/**
+ * For a path into setup that Everyday mode hides elsewhere (an event, a link, a cell):
+ * when it is on, say so with the way to switch it off, and tell the caller to stop.
+ */
+export function refuseInEverydayMode(): boolean {
+  if (!setupHidden()) return false
+  toast(tt => <EverydayModeToast id={tt.id} />, { id: 'everyday-mode-refused', duration: 8000 })
+  return true
+}
+
+function EverydayModeToast({ id }: { id: string }): React.ReactElement {
+  return (
+    <span className="flex flex-wrap items-center gap-3 text-base">
+      <span>{EVERYDAY_MODE_HELP_TEXT}</span>
+      <SecondaryButton size="compact" icon={<Unlock className="w-4 h-4" />}
+        onClick={() => { toast.dismiss(id); void turnOffEverydayModeFromHelp() }}>
+        Turn off Everyday mode
+      </SecondaryButton>
+    </span>
+  )
+}
+
 export async function turnOffEverydayModeFromHelp(): Promise<boolean> {
   const ok = await useEverydayModeStore.getState().setEverydayMode(false)
   if (ok) {
-    toast.success('Everyday mode is off — setup controls are visible again.')
+    toast.success('Everyday mode is off — setup tools are showing again.')
   } else {
     toast.error("Couldn't turn off Everyday mode. Try again.")
   }

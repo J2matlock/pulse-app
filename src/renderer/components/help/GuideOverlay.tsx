@@ -31,7 +31,7 @@ import { goToPlace } from './TopicView'
 import { FEATURE_TOPIC } from '../../../shared/help/needs'
 import { pointerSpot, placeBubble, type Box, type Side } from './guidePlacement'
 import { PipMascot, type PipMood } from './PipMascot'
-import { OPENS_BUILDER_ACTIONS, runQuickAction } from './quickActions'
+import { OPENS_BUILDER_ACTIONS, changesSetup, runQuickAction } from './quickActions'
 
 /** The bubble's width at its normal size */
 const BUBBLE_W = 380
@@ -665,7 +665,8 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
         }
       }
     }
-    if (everydayMode) {
+    // Only a setup control Everyday mode hides; anything else is missing for another reason
+    if (everydayMode && isEverydayLockedTarget(step.target, f)) {
       return {
         text: EVERYDAY_MODE_HELP_TEXT,
         action: {
@@ -783,7 +784,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
                 {quickErrMsg}
               </p>
             )}
-            {stepQuickAction && !quickDoneMsg && (
+            {stepQuickAction && !quickDoneMsg && !(everydayMode && changesSetup(stepQuickAction.kind)) && (
               <SecondaryButton
                 size="compact"
                 className="w-full"

@@ -6,7 +6,6 @@
 
 import { ListChecks } from 'lucide-react'
 import { RowMenu, type MenuItem } from '../ui/RowMenu'
-import { useEverydayMode } from '../../stores/everydayModeStore'
 
 interface Props {
   loading: boolean
@@ -18,10 +17,10 @@ interface Props {
 }
 
 export function ChecklistToolbar({ loading, total, doneCount, onOpenTemplates, onAddTask, onAddGroup }: Props) {
-  const everydayMode = useEverydayMode()
+  // "Templates…" stays in Everyday mode: it is how a template is added to a record (only its editing is hidden)
   const items: MenuItem[] = [
     ...(onAddGroup ? [{ label: 'Add a heading', onSelect: onAddGroup }] : []),
-    ...(!everydayMode ? [{ label: 'Templates…', onSelect: onOpenTemplates }] : []),
+    { label: 'Templates…', onSelect: onOpenTemplates },
   ]
 
   return (

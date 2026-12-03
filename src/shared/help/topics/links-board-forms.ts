@@ -48,7 +48,7 @@ export const LINK_TOPICS: HelpTopic[] = [
     feature: 'links',
     go: GRID,
     needs: ['secondList'],
-    quickAction: { kind: 'open-link-setup', summary: 'Turns on Linked lists if needed and opens Link setup for your open list.' },
+    quickAction: { kind: 'open-link-setup', summary: 'Turns on Linked lists if needed and opens Link setup for your open {list}.' },
     guide: [
       {
         ...step(label('Add column'), 'Click "Add column".', 'A link is made as a column.', 'A box opens.', GRID),
@@ -152,7 +152,7 @@ export const BOARD_TOPICS: HelpTopic[] = [
     go: GRID,
     needs: ['board'],
     quickAction: { kind: 'switch-board-view', summary: 'Turns on Stages and board, sets up a stage column if needed, and switches to Board view.' },
-    guide: [{ ...step(label('Board'), 'Click the "Board" tab in the toolbar.', 'The "Table" and "Board" tabs switch views in one click.', 'Your {record:many} appear as cards under their {stage}.', GRID), quickAction: { kind: 'switch-board-view', summary: 'Switches the open list to Board view.' } }],
+    guide: [{ ...step(label('Board'), 'Click the "Board" tab in the toolbar.', 'The "Table" and "Board" tabs switch views in one click.', 'Your {record:many} appear as cards under their {stage}.', GRID), quickAction: { kind: 'switch-board-view', summary: 'Switches the open {list} to Board view.' } }],
   },
   {
     id: 'stage-move',
@@ -278,7 +278,7 @@ export const FORM_TOPICS: HelpTopic[] = [
     feature: 'forms',
     go: GRID,
     needs: ['list'],
-    quickAction: { kind: 'open-new-form', summary: 'Turns on Forms if needed and opens the new form builder for your open list.' },
+    quickAction: { kind: 'open-new-form', summary: 'Turns on Forms if needed and opens the new form builder for your open {list}.' },
     guide: [
       { ...formsDialog[0]!, quickAction: { kind: 'open-new-form', summary: 'Opens the new form builder directly.' } },
       ...formsDialog.slice(1),

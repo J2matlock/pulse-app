@@ -94,6 +94,7 @@ import type { Column } from '../../../../src/shared/types'
 import { setWords } from '../../vocabFixture'
 import { safeInvoke } from '../../../../src/renderer/utils/safeInvoke'
 import { pulseEvents } from '../../../../src/renderer/events'
+import { useEverydayModeStore } from '../../../../src/renderer/stores/everydayModeStore'
 
 function makeColumn(id: number, name: string, type = 'text', config = '{}'): Column {
   return {
@@ -441,6 +442,21 @@ describe('ColumnHeader', () => {
       expect(screen.getByRole('button', { name: 'New rule…' })).toBeTruthy()
       fireEvent.keyDown(dialog, { key: 'Escape' })
       expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('in Everyday mode a cell asking for a rule or its working-out opens nothing, and says how to switch it off', async () => {
+      const toast = (await import('react-hot-toast')).default
+      setupStores({ columns: [makeColumn(3, 'Review', 'date')] })
+      useEverydayModeStore.setState({ everydayMode: true })
+      try {
+        render(<ColumnHeader column={makeColumn(3, 'Review', 'date', '{}')} />)
+        act(() => { pulseEvents.emit('column:choose-rule', { columnId: 3 }) })
+        act(() => { pulseEvents.emit('column:worked-out', { columnId: 3 }) })
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(toast).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ id: 'everyday-mode-refused' }))
+      } finally {
+        useEverydayModeStore.setState({ everydayMode: false })
+      }
     })
 
     it('says when there are no rules yet', () => {

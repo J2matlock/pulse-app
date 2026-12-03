@@ -95,11 +95,12 @@ describe('runQuickAction', () => {
     } as never)
   })
 
-  it('create-starter-list picks a free name, creates and loads the list, navigates, and refreshes runtime', async () => {
-    useGridStore.setState({ grids: [{ id: 1, name: 'My list' }] } as never)
+  it('create-starter-list picks a free name in the workspace\'s own words, creates and loads the list, navigates, and refreshes runtime', async () => {
+    useGridStore.setState({ grids: [{ id: 1, name: 'My caseload' }] } as never)
     const res = await runQuickAction({ kind: 'create-starter-list', summary: 'Create list' })
     expect(res.ok).toBe(true)
-    expect(createGrid).toHaveBeenCalledWith('Customers')
+    // Never another trade's word ("Customers", "Items")
+    expect(createGrid).toHaveBeenCalledWith('My caseload 2')
     expect(loadGrid).toHaveBeenCalledWith(42)
     expect(window.location.hash).toBe('#/grid')
     expect(loadRuntime).toHaveBeenCalled()
@@ -257,6 +258,48 @@ describe('runQuickAction', () => {
     off()
   })
 
+  it('changes no setup in Everyday mode: it says Everyday mode is on instead', async () => {
+    useEverydayModeStore.setState({ everydayMode: true })
+    useGridStore.setState({
+      grids: [{ id: 5, name: 'Members' }],
+      activeGridId: 5,
+      loadedGridId: 5,
+      columns: [{ id: 10, grid_id: 5, name: 'Name', column_type: 'text', config: null, position: 0, is_visible: 1 }],
+    } as never)
+    for (const kind of ['add-date-column', 'create-starter-list', 'open-deadline-rule', 'open-new-form', 'enable-feature'] as const) {
+      const res = await runQuickAction({ kind, featureKey: 'forms', summary: 'x' })
+      expect(res.ok).toBe(false)
+      expect(res.message).toContain('Everyday mode is on')
+    }
+    // Switching to a board isn't setup, but turning Stages on to get one is
+    const board = await runQuickAction({ kind: 'switch-board-view', summary: 'x' })
+    expect(board.ok).toBe(false)
+    expect(addColumn).not.toHaveBeenCalled()
+    expect(createGrid).not.toHaveBeenCalled()
+    expect(updateWorkspace).not.toHaveBeenCalled()
+    expect(window.location.hash).toBe('#/help')
+    useEverydayModeStore.setState({ everydayMode: false })
+  })
+
+  it('add-starter-record writes "Example" into the name column, not the first text column', async () => {
+    const updateCell = vi.fn(async () => {})
+    useGridStore.setState({
+      grids: [{ id: 5, name: 'Members' }],
+      activeGridId: 5,
+      loadedGridId: 5,
+      columns: [
+        { id: 10, grid_id: 5, name: 'Notes', column_type: 'text', config: null, position: 0, is_visible: 1, is_name_column: 0 },
+        { id: 11, grid_id: 5, name: 'Full name', column_type: 'text', config: null, position: 1, is_visible: 1, is_name_column: 1 },
+      ],
+      rows: [],
+      addRow: vi.fn(async () => { useGridStore.setState({ lastAddedRowId: 900, rows: [{ row_id: 900 }] } as never) }),
+      updateCell,
+    } as never)
+    const res = await runQuickAction({ kind: 'add-starter-record', summary: 'x' })
+    expect(res.ok).toBe(true)
+    expect(updateCell).toHaveBeenCalledWith(900, 11, 'Example')
+  })
+
   it('provides safe starter quick actions for record and recordPage prerequisites', () => {
     expect(quickActionForNeed('record')?.kind).toBe('add-starter-record')
     expect(quickActionForNeed('recordPage')?.kind).toBe('open-first-record')
@@ -305,6 +348,8 @@ describe('TopicView quick actions and prerequisites', () => {
     })
     expect(screen.getByRole('button', { name: 'Show me where it went' })).toBeTruthy()
     expect(useHelpStore.getState().pipFlash).toBe('thumbs-up')
+    // Gone once it has run: a second click would make a second list
+    expect(screen.queryByRole('button', { name: 'Do this step for me' })).toBeNull()
   })
 
   it('renders "Set up a starter one for me" inside unmet prerequisites box', () => {
@@ -356,6 +401,8 @@ describe('TopicView quick actions and prerequisites', () => {
     )
 
     expect(screen.getByTestId('help-everyday-mode-banner').textContent).toContain('Everyday mode is on')
+    // Nothing under the banner changes setup while it is on
+    expect(screen.queryByRole('button', { name: /Do this step for me/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Turn off Everyday mode' }))
 
     await waitFor(() => {
@@ -395,7 +442,19 @@ describe('BuildPathsSection launchpad & goal picker', () => {
     expect(useHelpStore.getState().topicId).toBe('start-blueprint-customers-payments')
   })
 
-  it('shows Everyday mode banner and switched-off feature quick action on DIY path cards', () => {
+  it('offers "Turn on" for a switched-off feature on DIY path cards', () => {
+    setFeatures({ timeTracking: false, forms: false })
+    render(
+      <MemoryRouter>
+        <BuildPathsSection />
+      </MemoryRouter>,
+    )
+    expect(screen.queryByTestId('help-everyday-mode-banner')).toBeNull()
+    expect(screen.getByRole('button', { name: /Turn on Forms/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Do this step for me' })).toBeTruthy()
+  })
+
+  it('in Everyday mode shows the banner and no shortcut that changes setup', () => {
     setFeatures({ timeTracking: false, forms: false })
     useEverydayModeStore.setState({ everydayMode: true })
 
@@ -406,6 +465,7 @@ describe('BuildPathsSection launchpad & goal picker', () => {
     )
 
     expect(screen.getByTestId('help-everyday-mode-banner')).toBeTruthy()
-    expect(screen.getByRole('button', { name: /Turn on Forms/i })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Turn on Forms/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Do this step for me' })).toBeNull()
   })
 })

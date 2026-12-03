@@ -14,6 +14,7 @@ import {
 } from '../../../shared/reports'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { useGridStore } from '../../stores/gridStore'
+import { useEverydayMode } from '../../stores/everydayModeStore'
 import { useFeature } from '../../hooks/useFeature'
 import { useVocab } from '../../hooks/useVocab'
 import { loadPinnedReports, setReportPinned } from '../../utils/pinnedReports'
@@ -197,6 +198,7 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
   onDirtyChange?: (dirty: boolean) => void
 }): React.ReactElement {
   const grids = useGridStore(s => s.grids)
+  const everydayMode = useEverydayMode()
   const activeGridId = useGridStore(s => s.activeGridId)
   const apptsOn = useFeature('appointments')
   const mileageOn = useFeature('mileage')
@@ -674,10 +676,13 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
             </SecondaryButton>
             <button type="button" className="btn-secondary" onClick={() => void exportAs('pdf')}><FileDown className="w-4 h-4" aria-hidden="true" />Save as PDF…</button>
             <button type="button" className="btn-secondary" onClick={() => void exportAs('csv')}><FileDown className="w-4 h-4" aria-hidden="true" />Save as spreadsheet (CSV)…</button>
-            <button type="button" className="btn-secondary" onClick={() => void togglePin()}>
-              {pinned ? <><PinOff className="w-4 h-4" aria-hidden="true" />Take off the dashboard</> : <><Pin className="w-4 h-4" aria-hidden="true" />Show on dashboard</>}
-            </button>
-            {initial && <button type="button" className="btn-danger" onClick={() => void remove()}><Trash2 className="w-4 h-4" />Delete</button>}
+            {/* Everyone's dashboard and the saved reports are setup, which Everyday mode hides */}
+            {!everydayMode && (
+              <button type="button" className="btn-secondary" onClick={() => void togglePin()}>
+                {pinned ? <><PinOff className="w-4 h-4" aria-hidden="true" />Take off the dashboard</> : <><Pin className="w-4 h-4" aria-hidden="true" />Show on dashboard</>}
+              </button>
+            )}
+            {initial && !everydayMode && <button type="button" className="btn-danger" onClick={() => void remove()}><Trash2 className="w-4 h-4" />Delete</button>}
           </div>
         </div>
         <h3 id="report-preview" className="text-base font-semibold text-slate-800 dark:text-slate-100">

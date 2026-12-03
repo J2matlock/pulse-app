@@ -71,6 +71,7 @@ vi.mock('../../../src/renderer/views/template-manager/ChecklistTemplateRow', () 
 // ── Import (after mocks) ─────────────────────────────────────────────────────
 
 import TemplateManagerView from '../../../src/renderer/views/TemplateManagerView'
+import { useEverydayModeStore } from '../../../src/renderer/stores/everydayModeStore'
 import { useGridStore } from '../../../src/renderer/stores/gridStore'
 import { fireEvent } from '@testing-library/react'
 import { setWords } from '../vocabFixture'
@@ -87,6 +88,19 @@ describe('TemplateManagerView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockInvoke.mockResolvedValue({ ok: true, data: [] })
+  })
+
+  it('in Everyday mode shows only the Everyday mode notice: nothing here can be made, changed or deleted', async () => {
+    useEverydayModeStore.setState({ everydayMode: true })
+    try {
+      render(<MemoryRouter initialEntries={['/templates?new=checklist']}><TemplateManagerView /></MemoryRouter>)
+      await flushEffects()
+      expect(screen.getByTestId('help-everyday-mode-banner')).toBeTruthy()
+      expect(screen.queryByText('New checklist template')).toBeNull()
+      expect(screen.queryByTitle(/as a layout file/)).toBeNull()
+    } finally {
+      useEverydayModeStore.setState({ everydayMode: false })
+    }
   })
 
   it('sees a list made while the page is open, and the picker starts on the open list', async () => {

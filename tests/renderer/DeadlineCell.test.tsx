@@ -12,6 +12,7 @@ import { LINK_FIELD_SEP, LINK_ITEM_SEP } from '../../src/shared/links'
 import { useAlertStore } from '../../src/renderer/stores/alertStore'
 import { useGridStore } from '../../src/renderer/stores/gridStore'
 import { pulseEvents } from '../../src/renderer/events'
+import { useEverydayModeStore } from '../../src/renderer/stores/everydayModeStore'
 import type { Column, GridRow, ParsedAlertRule } from '../../src/shared/types'
 
 const column = { id: 4, grid_id: 1, name: 'Estimated tax', column_type: 'deadline', width: 150, position: 0, is_visible: 1, is_required: 0, is_identifier: 0, is_name_column: 0, default_value: null, description: null, config: '{"alert_rule_id":7}', conditional_format: '[]', created_at: '' } as Column
@@ -38,6 +39,15 @@ describe('deadline cells', () => {
     fireEvent.click(button)
     expect(opened).toHaveBeenCalledWith({ columnId: 4 })
     off()
+  })
+
+  it('in Everyday mode say there is no rule yet instead of offering to choose one', () => {
+    useAlertStore.setState({ rules: [] } as never)
+    useEverydayModeStore.setState({ everydayMode: true })
+    render(<CellDisplay column={column} value={null} row={{ row_id: 1 } as GridRow} allColumns={[column]} parsedConfig={{}} />)
+    expect(screen.queryByRole('button', { name: 'Choose a deadline rule' })).toBeNull()
+    expect(screen.getByText('No deadline rule yet')).toBeTruthy()
+    useEverydayModeStore.setState({ everydayMode: false })
   })
 
   it('say when a calendar rule is next due before its lead time, not a bare dash (R4)', () => {

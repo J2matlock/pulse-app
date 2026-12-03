@@ -20,6 +20,7 @@ import { useSettingsStore } from '../../stores/settingsStore'
 import { getClientName } from '../../utils/clientName'
 import { useVocab } from '../../hooks/useVocab'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { useEverydayMode } from '../../stores/everydayModeStore'
 import { isOn, type FeatureKey } from '../../../shared/features'
 import { useFormStore } from '../../stores/formStore'
 import { pulseEvents } from '../../events'
@@ -62,6 +63,7 @@ export function CommandPalette({ open, onOpenChange, onFocusMode }: CommandPalet
 
 function PaletteBody({ onOpenChange, onFocusMode }: Omit<CommandPaletteProps, 'open'>): React.ReactElement {
   const features = useWorkspaceStore(s => s.features)
+  const everydayMode = useEverydayMode()
   // Results span lists, so headings use workspace words; the open list's group uses its own
   const { t, f } = useVocab(null)
   const { t: tActive } = useVocab()
@@ -157,11 +159,12 @@ function PaletteBody({ onOpenChange, onFocusMode }: Omit<CommandPaletteProps, 'o
     { label: 'Go to Help', icon: HelpCircle, action: () => navigate('/help'), shortcut: '' },
     { label: 'Go to Trash', icon: Trash2, action: () => navigate('/trash'), shortcut: '' },
     { label: 'Go to Snippets', icon: Zap, action: () => navigate('/snippets'), shortcut: '', feature: 'snippets' as FeatureKey },
-    { label: 'Go to Templates', icon: LayoutTemplate, action: () => navigate('/templates'), shortcut: '' },
+    // Setup, so not offered in Everyday mode (the sidebar hides it too)
+    ...(everydayMode ? [] : [{ label: 'Go to Templates', icon: LayoutTemplate, action: () => navigate('/templates'), shortcut: '' }]),
     { label: 'Go to Letters', icon: FileText, action: () => navigate('/letter-templates'), shortcut: '', feature: 'letters' as FeatureKey },
     { label: 'Open settings', icon: Settings, action: () => navigate('/settings'), shortcut: '' },
     ...(onFocusMode ? [{ label: 'Start focus mode', icon: Focus, action: () => { onFocusMode(); onOpenChange(false) }, shortcut: '', feature: 'focusMode' as FeatureKey }] : []),
-  ] as Array<{ label: string; icon: typeof Focus; action: () => void; shortcut: string; feature?: FeatureKey }>).filter(c => !c.feature || isOn(features, c.feature)), [navigate, onFocusMode, onOpenChange, features, grids, contactsLabel])
+  ] as Array<{ label: string; icon: typeof Focus; action: () => void; shortcut: string; feature?: FeatureKey }>).filter(c => !c.feature || isOn(features, c.feature)), [navigate, onFocusMode, onOpenChange, features, grids, contactsLabel, everydayMode])
 
   const activeGridName = activeGrid?.name ?? null
   const paletteForms = useFormStore(s => (activeGridId ? s.byGrid[activeGridId] : undefined)) ?? NO_FORMS

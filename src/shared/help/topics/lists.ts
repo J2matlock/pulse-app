@@ -19,11 +19,11 @@ export const LIST_TOPICS: HelpTopic[] = [
     screens: ['grid'],
     go: GRID,
     needs: [],
-    quickAction: { kind: 'create-starter-list', summary: 'Creates a new list right away so you can start adding columns and records.' },
+    quickAction: { kind: 'create-starter-list', summary: 'Creates a new {list} right away so you can start adding columns and {record:many}.' },
     guide: [
       {
         ...step(tour('new-caseload'), 'Click the + next to the {list:many} in the sidebar.', 'This makes a new, empty {list}.', 'A box opens asking for its name and what it holds.', GRID),
-        quickAction: { kind: 'create-starter-list', summary: 'Creates a new list right away.' },
+        quickAction: { kind: 'create-starter-list', summary: 'Creates a new {list} right away.' },
       },
       step(label('What does it hold?'), 'Say what the {list} holds: people, things, or jobs and tasks.', 'Pulse uses it to suggest columns and words that fit.', 'Then choose how to start and click to create it.'),
     ],

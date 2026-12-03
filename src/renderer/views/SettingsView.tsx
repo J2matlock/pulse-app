@@ -186,9 +186,9 @@ export default function SettingsView(): React.ReactElement {
           {everydayMode && (
             <div role="status" className="max-w-xl mx-auto px-8 pt-4">
               <div className="rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-base text-blue-900 dark:text-blue-200">
-                <span>Everyday mode is on — setup and erase tools are locked.</span>
+                <span>Everyday mode is on: setup tools are hidden so they aren&apos;t changed by accident.</span>
                 <SecondaryButton size="compact" onClick={() => void setEverydayMode(false)}>
-                  Unlock setup
+                  Turn off Everyday mode
                 </SecondaryButton>
               </div>
             </div>

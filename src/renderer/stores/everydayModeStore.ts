@@ -59,3 +59,11 @@ export const useEverydayModeStore = create<EverydayModeStore>((set) => ({
 export function useEverydayMode(): boolean {
   return useEverydayModeStore(s => s.everydayMode)
 }
+
+/**
+ * Whether setup tools are hidden right now (Everyday mode). It guards against changing
+ * setup by accident during day-to-day work; it is not a lock, anyone can switch it off.
+ */
+export function setupHidden(): boolean {
+  return useEverydayModeStore.getState().everydayMode
+}
