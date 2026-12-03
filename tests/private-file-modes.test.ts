@@ -104,3 +104,22 @@ describe.runIf(posix)('Files Pulse keeps outside the database are owner-only', (
     }
   })
 })
+
+describe('Windows: the data folder is granted to the signed-in person by SID', () => {
+  it('reads the SID from whoami and grants it with icacls\'s *SID form, never a bare user name', async () => {
+    const { parseWhoamiSid, privateDirAclArgs } = await import('../src/main/private-files')
+    const sid = parseWhoamiSid('"agency\\sam","S-1-5-21-1004336348-1177238915-682003330-512"\r\n')
+    expect(sid).toBe('S-1-5-21-1004336348-1177238915-682003330-512')
+    // Entra ID accounts have S-1-12-1-… SIDs
+    expect(parseWhoamiSid('"azuread\\sam","S-1-12-1-111-222-333-444"')).toBe('S-1-12-1-111-222-333-444')
+    expect(parseWhoamiSid('ERROR: Access is denied.')).toBeNull()
+    const args = privateDirAclArgs('C:\\Users\\sam\\AppData\\Roaming\\Pulse', sid)!
+    expect(args.slice(-3)).toEqual(['*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-21-1004336348-1177238915-682003330-512:(OI)(CI)F'])
+    expect(args.slice(1, 3)).toEqual(['/inheritance:r', '/grant:r'])
+  })
+
+  it('leaves the folder\'s inheritance alone when the SID can\'t be read', async () => {
+    const { privateDirAclArgs } = await import('../src/main/private-files')
+    expect(privateDirAclArgs('C:\\Pulse', null)).toBeNull()
+  })
+})
