@@ -8,7 +8,9 @@
 import { workedOutInputs } from './worked-out'
 import { getDb } from './database'
 import { word } from './vocab'
-import { NOT_TRASHED_ROW } from '../shared/liveRecords'
+import { NOT_TRASHED_ROW, liveGrid } from '../shared/liveRecords'
+import { FORM_CLEAR_PREFIX, FORM_MOVE_PREFIX } from '../shared/forms'
+import { placeholderKeys, placeholderRef, placeholderScope, type PlaceholderRef, type PlaceholderScope } from './placeholders'
 
 /** Keys that hold a column id but don't end in "columnId" */
 const EXTRA_REF_KEYS = new Set(['fromcolumnmonth'])
@@ -18,19 +20,25 @@ function isRefKey(key: string): boolean {
   return k.endsWith('columnid') || EXTRA_REF_KEYS.has(k)
 }
 
+/** A list of column ids: a form's emptying `columnIds` */
+function isRefListKey(key: string): boolean {
+  return key.toLowerCase().replace(/_/g, '').endsWith('columnids')
+}
+
 /** Whether a JSON value mentions this column id under a column-id key, at any depth. */
 export function jsonRefersToColumn(raw: string | null | undefined, columnId: number): boolean {
   if (!raw) return false
   let v: unknown
   try { v = JSON.parse(raw) } catch { return false }
-  // Reports name fields "col:12" (or "col:12:month")
-  const field = new RegExp(`^col:${columnId}(:|$)`)
+  // Reports name fields "col:12" (or "col:12:month"), or "lnk:7:12" (column 12 through link column 7)
+  const field = new RegExp(`^(col|lnk:\\d+):${columnId}(:|$)`)
   const walk = (x: unknown): boolean => {
     if (typeof x === 'string') return field.test(x)
     if (Array.isArray(x)) return x.some(walk)
     if (!x || typeof x !== 'object') return false
     for (const [k, val] of Object.entries(x as Record<string, unknown>)) {
       if (isRefKey(k) && (val === columnId || val === String(columnId))) return true
+      if (isRefListKey(k) && Array.isArray(val) && val.some(v => v === columnId || v === String(columnId))) return true
       if (walk(val)) return true
     }
     return false
@@ -97,7 +105,57 @@ export function columnDependents(columnId: number): string[] {
   }
   named('SELECT name, config FROM saved_views WHERE grid_id = ? ORDER BY name', 'Saved view')
   named('SELECT name, filter_config FROM saved_filters WHERE grid_id = ? ORDER BY name', 'Saved filter', 'filter_config')
-  named('SELECT name, config FROM report_definitions WHERE grid_id = ? ORDER BY name', 'Report')
-  named('SELECT name, fields FROM forms WHERE grid_id = ? ORDER BY name', 'Form', 'fields')
+
+  // Reports and forms on any list: another list's report reads it through a link, another
+  // list's form carries an answer into it ("also take it off Balance due") or empties it
+  const onList = (gridId: number | null) => gridId !== null && gridId !== col.grid_id ? ` on ${quote(listName(gridId))}` : ''
+  for (const r of db.prepare('SELECT name, grid_id, config FROM report_definitions ORDER BY name').all() as Array<{ name: string; grid_id: number | null; config: string | null }>) {
+    if (jsonRefersToColumn(r.config, columnId)) out.push(`Report ${quote(r.name)}${onList(r.grid_id)}`)
+  }
+  const forms = db.prepare('SELECT id, name, grid_id, fields FROM forms ORDER BY name').all() as Array<{ id: number; name: string; grid_id: number; fields: string | null }>
+  const formSettings = db.prepare('SELECT key, value FROM settings WHERE substr(key, 1, ?) = ? OR substr(key, 1, ?) = ?')
+    .all(FORM_CLEAR_PREFIX.length, FORM_CLEAR_PREFIX, FORM_MOVE_PREFIX.length, FORM_MOVE_PREFIX) as Array<{ key: string; value: string | null }>
+  const formsBySetting = new Set(formSettings.filter(st => jsonRefersToColumn(st.value, columnId))
+    .map(st => Number(st.key.slice(st.key.startsWith(FORM_CLEAR_PREFIX) ? FORM_CLEAR_PREFIX.length : FORM_MOVE_PREFIX.length))))
+  for (const f of forms) {
+    if (jsonRefersToColumn(f.fields, columnId) || formsBySetting.has(f.id)) out.push(`Form ${quote(f.name)}${onList(f.grid_id)}`)
+  }
+
+  for (const name of lettersUsingColumn(columnId, col.grid_id)) out.push(`Letter ${quote(name)}`)
+  return out
+}
+
+/** Whether a placeholder, filled in for some list, reads this column */
+function refReads(ref: PlaceholderRef | undefined, columnId: number): boolean {
+  if (!ref) return false
+  switch (ref.kind) {
+    case 'column': case 'linked': return ref.columnId === columnId
+    case 'if': return refReads(ref.inner, columnId)
+    default: return false
+  }
+}
+
+/**
+ * Letters with a placeholder that reads the column: {{field:…}} and the like on a letter
+ * for its own list, {{linked:Label.Column}} on a letter for a list linked to it.
+ */
+function lettersUsingColumn(columnId: number, gridId: number): string[] {
+  const db = getDb()
+  const letters = db.prepare('SELECT name, content FROM letter_templates ORDER BY name').all() as Array<{ name: string; content: string | null }>
+  if (letters.length === 0) return []
+  const lists = db.prepare(`SELECT id FROM grids g WHERE ${liveGrid('g')}`).all() as Array<{ id: number }>
+  const scopes = new Map<number, PlaceholderScope>()
+  const scope = (id: number) => { let sc = scopes.get(id); if (!sc) { sc = placeholderScope(id); scopes.set(id, sc) } return sc }
+  const out: string[] = []
+  for (const l of letters) {
+    const keys = placeholderKeys(l.content ?? '')
+    const reads = keys.some(key => lists.some(list => {
+      const ref = placeholderRef(key, scope(list.id))
+      // A column placeholder means this column only on a letter for its own list
+      if (ref?.kind === 'column' || (ref?.kind === 'if' && ref.inner.kind === 'column')) return list.id === gridId && refReads(ref, columnId)
+      return refReads(ref, columnId)
+    }))
+    if (reads) out.push(l.name)
+  }
   return out
 }

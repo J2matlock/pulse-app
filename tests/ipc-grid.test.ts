@@ -701,6 +701,33 @@ describe('COLUMN_DEPENDENTS', () => {
     const res = await invoke(IPC.COLUMN_DEPENDENTS, columnIds[1]) as { ok: true; data: string[] }
     expect(res.data).toEqual([])
   })
+
+  it('lists forms, reports and letters on other lists that use it, and form emptying and moves', async () => {
+    const db = testDb.db
+    const units = seedGrid(db, { name: 'Units', columnCount: 3, rowCount: 0, columnTypes: ['text', 'currency', 'date'] })
+    const renters = seedGrid(db, { name: 'Renters', columnCount: 2, rowCount: 0, columnTypes: ['text', 'link'] })
+    const [, balance, inspected] = units.columnIds as [number, number, number]
+    db.prepare("UPDATE columns SET name = 'Balance due' WHERE id = ?").run(balance)
+    db.prepare("UPDATE columns SET name = 'Inspected' WHERE id = ?").run(inspected)
+    const typeId = Number(db.prepare("INSERT INTO link_types (from_grid_id, to_grid_id, label_forward, label_backward, cardinality) VALUES (?, ?, 'Unit', 'Renter', 'many_to_one')").run(renters.gridId, units.gridId).lastInsertRowid)
+    const linkCol = renters.columnIds[1]!
+    db.prepare("UPDATE columns SET name = 'Unit', config = ? WHERE id = ?").run(JSON.stringify({ link_type_id: typeId, direction: 'forward' }), linkCol)
+    db.prepare("INSERT INTO forms (grid_id, name, fields) VALUES (?, 'Take a payment', ?)")
+      .run(renters.gridId, JSON.stringify([{ kind: 'column', columnId: renters.columnIds[0], also: [{ linkColumnId: linkCol, columnId: balance, how: 'subtract' }] }]))
+    const clearForm = Number(db.prepare("INSERT INTO forms (grid_id, name, fields) VALUES (?, 'Move out', '[]')").run(renters.gridId).lastInsertRowid)
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(`form_clear:${clearForm}`, JSON.stringify({ linkColumnId: linkCol, columnIds: [inspected] }))
+    db.prepare("INSERT INTO report_definitions (grid_id, name, config) VALUES (?, 'Balances', ?)").run(renters.gridId, JSON.stringify({ source: 'records', columns: [`lnk:${linkCol}:${balance}`] }))
+    db.prepare("INSERT INTO letter_templates (name, content, is_system) VALUES ('Late notice', 'You owe {{linked:Unit.Balance due}}.', 0)").run()
+    db.prepare("INSERT INTO letter_templates (name, content, is_system) VALUES ('Unit sheet', 'Owed: {{field:Balance due}}', 0)").run()
+    db.prepare("INSERT INTO letter_templates (name, content, is_system) VALUES ('Unrelated', 'Hello {{name}}', 0)").run()
+
+    const res = await invoke(IPC.COLUMN_DEPENDENTS, balance) as { ok: true; data: string[] }
+    expect(res.data).toEqual(expect.arrayContaining(['Form "Take a payment" on "Renters"', 'Report "Balances" on "Renters"', 'Letter "Late notice"', 'Letter "Unit sheet"']))
+    expect(res.data.join('|')).not.toContain('Unrelated')
+    expect(res.data.join('|')).not.toContain('Move out')
+    const other = await invoke(IPC.COLUMN_DEPENDENTS, inspected) as { ok: true; data: string[] }
+    expect(other.data).toEqual(['Form "Move out" on "Renters"'])
+  })
 })
 
 describe('COLUMN_SET_NAME', () => {
