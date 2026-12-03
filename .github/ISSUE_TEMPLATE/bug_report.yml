@@ -1,0 +1,30 @@
+name: Bug Report
+description: Report a reproducible issue in the Pulse desktop app
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Privacy Notice:** GitHub issues are public. **Never** attach `.db` or `.pulse-backup` files, and **never** include real customer, client, tenant, or staff names, addresses, or screenshots containing real records. Use sample data instead.
+  - type: checkboxes
+    id: privacy-check
+    attributes:
+      label: Privacy Check
+      options:
+        - label: I confirmed this report contains **no** real personal/business data, `.db` files, or `.pulse-backup` archives.
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: Pulse Version & Operating System
+      placeholder: "e.g., Pulse 4.0.0 on Windows 11 (or Ubuntu 24.04 AppImage)"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What happened & steps to reproduce
+      description: Tell us what you clicked, what you expected, and what happened instead.
+    validations:
+      required: true

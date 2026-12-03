@@ -1,0 +1,65 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "kite-club-ledger",
+  "name": "Kite club ledger",
+  "description": "An invented kite-flying club: members, and a ledger of what each is charged and pays. A statement letter lists each member's entries with a running balance, and the ledger is already matched for the treasurer's bookkeeping software. Made up, for tests.",
+  "icon": "receipt",
+  "version": 1,
+  "suggestedFeatures": { "links": true, "letters": true },
+  "lists": [
+    {
+      "key": "members",
+      "name": "Club members",
+      "kind": "person",
+      "columns": [
+        { "name": "Name", "column_type": "text", "position": 0, "is_name_column": 1, "width": 180 },
+        { "name": "Dues owed", "column_type": "currency", "position": 1 },
+        { "name": "Statement from", "column_type": "date", "position": 2 },
+        { "name": "Statement to", "column_type": "date", "position": 3 }
+      ]
+    },
+    {
+      "key": "ledger",
+      "name": "Ledger",
+      "kind": "thing",
+      "columns": [
+        { "name": "Entry", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Date", "column_type": "date", "position": 1 },
+        { "name": "Charge", "column_type": "currency", "position": 2 },
+        { "name": "Payment", "column_type": "currency", "position": 3 },
+        { "name": "Kind", "column_type": "dropdown", "position": 4, "config": "{\"options\":[\"Dues\",\"Spool rental\",\"Refund\"]}" },
+        { "name": "Receipt no.", "column_type": "text", "position": 5 }
+      ],
+      "links": [{ "to": "members", "label_forward": "Member", "label_backward": "Entries", "cardinality": "many_to_one" }],
+      "bookkeeperExports": [
+        { "name": "Payments for the treasurer", "destination": "qbo_bank_3",
+          "columns": { "date": "Date", "amount": "Payment", "payee": "Member", "description": "Entry", "reference": "Receipt no." },
+          "range": { "preset": "last_month" } }
+      ]
+    }
+  ],
+  "documentTemplates": [
+    { "name": "Club statement", "content": "Dear {{name}},\n\nHere is your account with the club.\n\n{{table: Entries | show Date, Entry, Charge, Payment | period Date from Statement from to Statement to | sort Date oldest first | total Charge, Payment | running total Charge minus Payment as Balance | then Dues owed as Amount due | if none Nothing new this period.}}\n\nThank you,\n{{my_name}}" }
+  ],
+  "sampleData": {
+    "records": {
+      "members": [
+        { "Name": "Juniper Ashdown", "Dues owed": "30", "Statement from": { "daysFromToday": -40 }, "Statement to": { "daysFromToday": 0 } },
+        { "Name": "Otto Fairweather", "Dues owed": "0", "Statement from": { "daysFromToday": -40 }, "Statement to": { "daysFromToday": 0 } }
+      ],
+      "ledger": [
+        { "Entry": "Spring dues", "Date": { "daysFromToday": -30 }, "Charge": "45", "Kind": "Dues" },
+        { "Entry": "Dues paid", "Date": { "daysFromToday": -20 }, "Payment": "15", "Kind": "Dues", "Receipt no.": "K-101" },
+        { "Entry": "Spool rental", "Date": { "daysFromToday": -10 }, "Charge": "8", "Kind": "Spool rental" },
+        { "Entry": "Spool refund", "Date": { "daysFromToday": -5 }, "Charge": "-8", "Kind": "Refund" }
+      ]
+    },
+    "links": [
+      { "from": "ledger#0", "to": "members#0", "link": "Member" },
+      { "from": "ledger#1", "to": "members#0", "link": "Member" },
+      { "from": "ledger#2", "to": "members#0", "link": "Member" },
+      { "from": "ledger#3", "to": "members#0", "link": "Member" }
+    ]
+  }
+}

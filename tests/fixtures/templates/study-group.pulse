@@ -1,0 +1,114 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "study-group",
+  "name": "Study group",
+  "description": "A made-up study group for tests, in two layouts.",
+  "icon": "users",
+  "variantQuestion": "How does your group meet?",
+  "vocab": {
+    "record": {
+      "one": "student",
+      "many": "students",
+      "article": "a"
+    }
+  },
+  "variants": [
+    {
+      "key": "in-person",
+      "name": "In a room",
+      "description": "Students and the sessions you hold for them.",
+      "lists": [
+        {
+          "key": "students",
+          "name": "Students",
+          "kind": "person",
+          "columns": [
+            {
+              "name": "Name",
+              "column_type": "text",
+              "position": 0,
+              "is_name_column": 1
+            },
+            {
+              "name": "Last session",
+              "column_type": "date",
+              "position": 1,
+              "config": "{\"alert_rule_name\":\"Every 2 weeks\",\"log_changes\":true}"
+            }
+          ],
+          "alertRules": [
+            {
+              "name": "Every 2 weeks",
+              "interval_days": 14,
+              "thresholds": "[{\"daysBefore\":14,\"bgClass\":\"#facc15\",\"label\":\"Due soon\"},{\"daysBefore\":3,\"bgClass\":\"#fb923c\",\"label\":\"Urgent\"},{\"daysBefore\":0,\"bgClass\":\"#dc2626\",\"label\":\"Due today\"},{\"daysBefore\":-1,\"bgClass\":\"alert-pulse-dark\",\"label\":\"Overdue\"}]"
+            }
+          ]
+        },
+        {
+          "key": "sessions",
+          "name": "Sessions",
+          "kind": "job",
+          "columns": [
+            {
+              "name": "Topic",
+              "column_type": "text",
+              "position": 0,
+              "is_name_column": 1
+            },
+            {
+              "name": "Held on",
+              "column_type": "date",
+              "position": 1
+            }
+          ]
+        }
+      ],
+      "sampleData": {
+        "records": {
+          "students": [
+            {
+              "Name": "Hazel Pine",
+              "Last session": {
+                "daysFromToday": -20
+              }
+            }
+          ],
+          "sessions": [
+            {
+              "Topic": "Fractions",
+              "Held on": {
+                "daysFromToday": -20
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "key": "online",
+      "name": "Online",
+      "description": "Students only; sessions happen in your video tool.",
+      "lists": [
+        {
+          "key": "students",
+          "name": "Online students",
+          "kind": "person",
+          "columns": [
+            {
+              "name": "Name",
+              "column_type": "text",
+              "position": 0,
+              "is_name_column": 1
+            },
+            {
+              "name": "Email",
+              "column_type": "email",
+              "position": 1
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

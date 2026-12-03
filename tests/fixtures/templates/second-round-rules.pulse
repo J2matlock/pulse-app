@@ -1,0 +1,428 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "second-round-rules",
+  "name": "Crews and their papers",
+  "description": "Made up, for tests: rules due while something is missing, usage read per record, summaries with two conditions, a period between the record's own dates, the most recent value and the record's own notes, calculations with a blank as 0 and today, reports and a letter that use them, and a stage stamp that replaces its date.",
+  "icon": "clipboard",
+  "activityTypes": [
+    {
+      "key": "lesson",
+      "label": "Lesson",
+      "color": "green"
+    }
+  ],
+  "lists": [
+    {
+      "key": "subs",
+      "name": "Crews",
+      "kind": "thing",
+      "columns": [
+        {
+          "name": "Name",
+          "column_type": "text",
+          "position": 0,
+          "is_name_column": 1
+        },
+        {
+          "name": "Stage",
+          "column_type": "status",
+          "position": 1,
+          "config": "{\"options\": [{\"label\": \"New\", \"color\": \"#3b82f6\"}, {\"label\": \"Active\", \"color\": \"#22c55e\"}, {\"label\": \"Left\", \"color\": \"#64748b\"}]}"
+        },
+        {
+          "name": "Started on",
+          "column_type": "date",
+          "position": 2
+        },
+        {
+          "name": "Hired",
+          "column_type": "date",
+          "position": 3
+        },
+        {
+          "name": "Comp policy",
+          "column_type": "date",
+          "position": 4,
+          "config": "{\"alert_rule_name\": \"Comp policy needed\"}"
+        },
+        {
+          "name": "Policies held",
+          "column_type": "summary",
+          "position": 5,
+          "config": "{\"alert_rule_name\": \"Has a policy\", \"summary\": {\"link\": \"Insurance\", \"show\": \"count\", \"where\": {\"column\": \"Kind\", \"op\": \"is\", \"values\": [\"Liability\"]}, \"and\": {\"column\": \"State\", \"op\": \"is_not\", \"values\": [\"Replaced\"]}}}"
+        },
+        {
+          "name": "Plan start",
+          "column_type": "date",
+          "position": 6
+        },
+        {
+          "name": "Plan end",
+          "column_type": "date",
+          "position": 7
+        },
+        {
+          "name": "Checks in plan",
+          "column_type": "summary",
+          "position": 8,
+          "config": "{\"summary\": {\"link\": \"Insurance\", \"show\": \"count\", \"within\": {\"column\": \"Checked on\", \"period\": \"between\", \"from\": \"Plan start\", \"to\": \"Plan end\"}}}"
+        },
+        {
+          "name": "Last amount",
+          "column_type": "summary",
+          "position": 9,
+          "config": "{\"summary\": {\"link\": \"Insurance\", \"show\": \"last_value\", \"column\": \"Amount\", \"by\": \"Checked on\"}}"
+        },
+        {
+          "name": "Lessons taken",
+          "column_type": "summary",
+          "position": 10,
+          "config": "{\"summary\": {\"notes\": {\"types\": [\"lesson\"]}, \"show\": \"count\", \"within\": {\"period\": \"between\", \"from\": \"Plan start\", \"to\": \"Plan end\"}}}"
+        },
+        {
+          "name": "Package",
+          "column_type": "date",
+          "position": 11,
+          "config": "{\"alert_rule_name\": \"Lesson package\"}"
+        },
+        {
+          "name": "Notice days",
+          "column_type": "number",
+          "position": 12
+        },
+        {
+          "name": "Lease end",
+          "column_type": "date",
+          "position": 13
+        },
+        {
+          "name": "Notice",
+          "column_type": "date",
+          "position": 14,
+          "config": "{\"alert_rule_name\": \"Notice to give\"}"
+        },
+        {
+          "name": "Owed",
+          "column_type": "currency",
+          "position": 15
+        },
+        {
+          "name": "Fee",
+          "column_type": "currency",
+          "position": 16
+        },
+        {
+          "name": "Total owed",
+          "column_type": "formula",
+          "position": 17,
+          "config": "{\"formula\": {\"text\": \"[Owed] + [Fee]\", \"result\": \"currency\", \"decimals\": 2, \"blank_zero\": true}}"
+        },
+        {
+          "name": "Days past lease",
+          "column_type": "formula",
+          "position": 18,
+          "config": "{\"formula\": {\"text\": \"today - [Lease end]\", \"result\": \"number\", \"decimals\": 0}}"
+        },
+        {
+          "name": "Odometer",
+          "column_type": "number",
+          "position": 19
+        },
+        {
+          "name": "At last service",
+          "column_type": "number",
+          "position": 20
+        },
+        {
+          "name": "Service every",
+          "column_type": "number",
+          "position": 21
+        },
+        {
+          "name": "Service",
+          "column_type": "date",
+          "position": 22,
+          "config": "{\"alert_rule_name\": \"Truck service\"}"
+        }
+      ],
+      "alertRules": [
+        {
+          "name": "Comp policy needed",
+          "thresholds": "[{\"daysBefore\": 30, \"bgClass\": \"#facc15\", \"label\": \"Due soon\"}, {\"daysBefore\": 7, \"bgClass\": \"#fb923c\", \"label\": \"Urgent\"}, {\"daysBefore\": 0, \"bgClass\": \"#dc2626\", \"label\": \"Due today\"}, {\"daysBefore\": -1, \"bgClass\": \"alert-pulse-dark\", \"label\": \"Overdue\"}]",
+          "kind": "missing",
+          "rule_config": "{\"kind\": \"missing\", \"allowDays\": 14, \"fromColumnId\": {\"column\": \"Hired\"}}",
+          "rule_condition": "{\"columnId\": {\"column\": \"Stage\"}, \"op\": \"is_not\", \"values\": [\"Left\"], \"whenFalse\": \"hide\"}"
+        },
+        {
+          "name": "Has a policy",
+          "thresholds": "[{\"daysBefore\": 30, \"bgClass\": \"#facc15\", \"label\": \"Due soon\"}, {\"daysBefore\": 7, \"bgClass\": \"#fb923c\", \"label\": \"Urgent\"}, {\"daysBefore\": 0, \"bgClass\": \"#dc2626\", \"label\": \"Due today\"}, {\"daysBefore\": -1, \"bgClass\": \"alert-pulse-dark\", \"label\": \"Overdue\"}]",
+          "kind": "missing",
+          "rule_config": "{\"kind\": \"missing\", \"fewerThan\": 1}"
+        },
+        {
+          "name": "Lesson package",
+          "thresholds": "[{\"daysBefore\": 30, \"bgClass\": \"#facc15\", \"label\": \"Due soon\"}, {\"daysBefore\": 7, \"bgClass\": \"#fb923c\", \"label\": \"Urgent\"}, {\"daysBefore\": 0, \"bgClass\": \"#dc2626\", \"label\": \"Due today\"}, {\"daysBefore\": -1, \"bgClass\": \"alert-pulse-dark\", \"label\": \"Overdue\"}]",
+          "kind": "quota",
+          "rule_config": "{\"kind\": \"quota\", \"activityTypes\": [\"lesson\"], \"limit\": 10, \"startColumnId\": {\"column\": \"Plan start\"}, \"endColumnId\": {\"column\": \"Plan end\"}, \"warnRemaining\": 2, \"warnDaysBeforeEnd\": 14}"
+        },
+        {
+          "name": "Notice to give",
+          "thresholds": "[{\"daysBefore\": 30, \"bgClass\": \"#facc15\", \"label\": \"Due soon\"}, {\"daysBefore\": 7, \"bgClass\": \"#fb923c\", \"label\": \"Urgent\"}, {\"daysBefore\": 0, \"bgClass\": \"#dc2626\", \"label\": \"Due today\"}, {\"daysBefore\": -1, \"bgClass\": \"alert-pulse-dark\", \"label\": \"Overdue\"}]",
+          "kind": "relative",
+          "rule_config": "{\"kind\": \"relative\", \"anchorColumnId\": {\"column\": \"Lease end\"}, \"offset\": {\"days\": 60, \"direction\": \"before\"}, \"offsetColumnId\": {\"column\": \"Notice days\"}}",
+          "rule_condition": "{\"columnId\": {\"column\": \"Stage\"}, \"op\": \"is\", \"values\": [\"Active\"], \"whenFalse\": \"hide\", \"and\": {\"columnId\": {\"column\": \"Owed\"}, \"op\": \"gt\", \"number\": 0}}"
+        },
+        {
+          "name": "Truck service",
+          "thresholds": "[{\"daysBefore\": 30, \"bgClass\": \"#facc15\", \"label\": \"Due soon\"}, {\"daysBefore\": 7, \"bgClass\": \"#fb923c\", \"label\": \"Urgent\"}, {\"daysBefore\": 0, \"bgClass\": \"#dc2626\", \"label\": \"Due today\"}, {\"daysBefore\": -1, \"bgClass\": \"alert-pulse-dark\", \"label\": \"Overdue\"}]",
+          "kind": "meter",
+          "rule_config": "{\"kind\": \"meter\", \"readingColumnId\": {\"column\": \"Odometer\"}, \"lastServiceReadingColumnId\": {\"column\": \"At last service\"}, \"every\": 5000, \"unit\": \"mi\", \"timeFallback\": {\"months\": 6}, \"everyColumnId\": {\"column\": \"Service every\"}}"
+        }
+      ],
+      "stage": {
+        "column": "Stage",
+        "options": [
+          {
+            "value": "New",
+            "color": "blue"
+          },
+          {
+            "value": "Active",
+            "color": "green",
+            "onEnter": {
+              "stampColumn": "Started on",
+              "restamp": true
+            }
+          },
+          {
+            "value": "Left",
+            "done": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "policies",
+      "name": "Policies",
+      "kind": "thing",
+      "columns": [
+        {
+          "name": "Policy",
+          "column_type": "text",
+          "position": 0,
+          "is_name_column": 1
+        },
+        {
+          "name": "Kind",
+          "column_type": "dropdown",
+          "position": 1,
+          "config": "{\"options\": [\"Liability\", \"Comp\"]}"
+        },
+        {
+          "name": "State",
+          "column_type": "dropdown",
+          "position": 2,
+          "config": "{\"options\": [\"Current\", \"Replaced\"]}"
+        },
+        {
+          "name": "Checked on",
+          "column_type": "date",
+          "position": 3
+        },
+        {
+          "name": "Amount",
+          "column_type": "currency",
+          "position": 4
+        }
+      ],
+      "links": [
+        {
+          "to": "subs",
+          "label_forward": "Crew",
+          "label_backward": "Insurance",
+          "cardinality": "many_to_one"
+        }
+      ]
+    }
+  ],
+  "documentTemplates": [
+    {
+      "name": "Package update",
+      "content": "{{name}}: {{used:Package}} lessons used, {{left:Package}} left. Owed {{field:Total owed}}; last amount {{field:Last amount}}; {{field:Days past lease}} days past the lease."
+    }
+  ],
+  "reports": [
+    {
+      "name": "Missing papers",
+      "list": "subs",
+      "description": "Crews not Left that are missing any of their papers.",
+      "config": {
+        "source": "records",
+        "filters": [
+          {
+            "field": "col:Stage",
+            "operator": "not_equals",
+            "value": "Left"
+          }
+        ],
+        "anyOf": [
+          {
+            "field": "col:Comp policy",
+            "operator": "is_empty",
+            "value": ""
+          },
+          {
+            "field": "col:Policies held",
+            "operator": "equals",
+            "value": "0"
+          }
+        ],
+        "groupBy": [],
+        "values": [
+          {
+            "fn": "count"
+          }
+        ],
+        "columns": [
+          "col:Name"
+        ]
+      }
+    },
+    {
+      "name": "Due soon or late",
+      "list": "subs",
+      "config": {
+        "source": "deadlines",
+        "filters": [],
+        "groupBy": [],
+        "values": [
+          {
+            "fn": "count"
+          }
+        ],
+        "dateRange": {
+          "field": "dl:due",
+          "preset": "due_n_days",
+          "days": 30
+        }
+      }
+    },
+    {
+      "name": "Days past the lease",
+      "list": "subs",
+      "config": {
+        "source": "records",
+        "filters": [],
+        "groupBy": [
+          {
+            "field": "col:Days past lease",
+            "ranges": [
+              30,
+              60
+            ]
+          }
+        ],
+        "values": [
+          {
+            "fn": "count"
+          }
+        ]
+      }
+    }
+  ],
+  "sampleData": {
+    "records": {
+      "subs": [
+        {
+          "Name": "Ace Roofing",
+          "Stage": "Active",
+          "Hired": {
+            "daysFromToday": -40
+          },
+          "Plan start": {
+            "daysFromToday": -60
+          },
+          "Plan end": {
+            "daysFromToday": 30
+          },
+          "Notice days": "30",
+          "Lease end": {
+            "daysFromToday": 20
+          },
+          "Owed": "120",
+          "Odometer": "52000",
+          "At last service": "50000",
+          "Service every": "3000",
+          "Service": {
+            "daysFromToday": -30
+          }
+        },
+        {
+          "Name": "Birch Plumbing",
+          "Stage": "New",
+          "Hired": {
+            "daysFromToday": -3
+          },
+          "Comp policy": {
+            "daysFromToday": -10
+          },
+          "Owed": "0",
+          "Fee": "25"
+        }
+      ],
+      "policies": [
+        {
+          "Policy": "Ace GL",
+          "Kind": "Liability",
+          "State": "Replaced",
+          "Checked on": {
+            "daysFromToday": -50
+          },
+          "Amount": "900"
+        },
+        {
+          "Policy": "Ace GL 2",
+          "Kind": "Liability",
+          "State": "Current",
+          "Checked on": {
+            "daysFromToday": -5
+          },
+          "Amount": "1100"
+        }
+      ]
+    },
+    "links": [
+      {
+        "from": "policies#0",
+        "to": "subs#0",
+        "link": "Crew"
+      },
+      {
+        "from": "policies#1",
+        "to": "subs#0",
+        "link": "Crew"
+      }
+    ],
+    "activities": [
+      {
+        "record": "subs#0",
+        "type": "lesson",
+        "daysAgo": 10,
+        "text": "Lesson one"
+      },
+      {
+        "record": "subs#0",
+        "type": "lesson",
+        "daysAgo": 5,
+        "text": "Lesson two"
+      },
+      {
+        "record": "subs#0",
+        "type": "lesson",
+        "daysAgo": 90,
+        "text": "Before the plan"
+      }
+    ]
+  }
+}

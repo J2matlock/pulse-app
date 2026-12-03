@@ -1,0 +1,91 @@
+# Dependencies
+node_modules/
+# Also a node_modules symlink: agent worktrees link to the main checkout's folder
+node_modules
+
+# Build output
+out/
+dist/
+.build-staging/
+.build-staging-mac/
+
+# TypeScript build info
+*.tsbuildinfo
+
+# Electron builder
+dist_electron/
+
+# Database files (never commit user data)
+*.db
+*.db-shm
+*.db-wal
+
+# electron-store data
+app-data/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs
+*.log
+npm-debug.log*
+
+# Inno Setup
+*.bmp
+
+# Environment
+.env
+.env.local
+
+# Website screenshots (scripts/website-copy/screenshots.sh)
+plans/website/screenshots/
+
+# Private: audit reports and security findings stay local (not in the public repo)
+SUPER_AUDIT_REPORT.md
+AUDIT.md
+POLISH-REPORT.md
+POLISH.md
+.moonshot/
+.SUPER_AUDIT_REPORT.md*
+audit-findings-*.md
+plans/AUDIT_*.md
+plans/REMEDIATION_*.md
+plans/PHI_SECURITY_REMEDIATION_PLAN.md
+plans/CODE_REVIEW_*.md
+plans/it-security-review-plan.md
+plans/security-review/gaps-and-roadmap.md
+plans/LicSpec.md
+plans/PLAN-licensing.md
+
+# Test output
+test-results/
+
+# Audit screenshots (large; regenerate with the UI tour)
+plans/audit-2026-10/screens/
+
+# Agent worktrees
+.agents/worktrees/
+.agents/skills/moonshot/
+plans/polish-2026-10/screens/
+
+# Sweep working files (security findings; kept local, see AGENTS.md Decision Log)
+sweep/
+pulse-sweep-plan.md
+
+# Scratch folders agents and test runs leave behind
+.tmp/
+
+# Local Antigravity continuation / workspace rule file (never shipped in public repo)
+GEMINI.md
+.r2tmp/
+.r4-e2e/
+
+# Code-signing JAR (downloaded on demand by scripts/sign-exe.js)
+scripts/jsign.jar

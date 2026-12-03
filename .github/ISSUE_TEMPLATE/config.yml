@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security Vulnerability (Private Report)
+    url: mailto:baringasoft@tuta.com
+    about: Email security vulnerabilities privately to baringasoft@tuta.com rather than opening a public issue.
+  - name: Ready-Made & Custom .pulse Setups
+    url: https://baringasoft.com
+    about: Visit baringasoft.com for ready-made and tailored .pulse setups or order support.

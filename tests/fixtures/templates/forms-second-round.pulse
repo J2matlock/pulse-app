@@ -1,0 +1,112 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "forms-second-round",
+  "name": "Bike share",
+  "description": "Bikes on a board, the riders who have them, and trips. Its forms move a bike, pass one answer to two places, add to a bike's own total, start from the bike's rate, fix or limit a dropdown, and empty the bike when it comes back. Made up, for tests.",
+  "icon": "bike",
+  "suggestedFeatures": { "links": true, "stages": true, "forms": true },
+  "lists": [
+    {
+      "key": "bikes",
+      "name": "Bikes",
+      "kind": "thing",
+      "columns": [
+        { "name": "Bike", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Status", "column_type": "status", "position": 1, "config": "{\"options\":[{\"label\":\"Docked\",\"color\":\"#3b82f6\"},{\"label\":\"Out\",\"color\":\"#f59e0b\"},{\"label\":\"Needs a check\",\"color\":\"#dc2626\"},{\"label\":\"Retired\",\"color\":\"#64748b\"}]}" },
+        { "name": "Odometer", "column_type": "number", "position": 2 },
+        { "name": "Odometer at last check", "column_type": "number", "position": 3 },
+        { "name": "Checked out on", "column_type": "date", "position": 4 },
+        { "name": "Deposit", "column_type": "currency", "position": 5 },
+        { "name": "Paid so far", "column_type": "currency", "position": 6 },
+        { "name": "Hourly rate", "column_type": "currency", "position": 7 },
+        { "name": "Rate with tax", "column_type": "formula", "position": 8, "config": "{\"formula\":{\"text\":\"[Hourly rate] × 1.1\",\"result\":\"currency\",\"decimals\":2}}" },
+        { "name": "Passed", "column_type": "checkbox", "position": 9 },
+        { "name": "Checked on", "column_type": "date", "position": 10 }
+      ],
+      "links": [{ "to": "riders", "label_forward": "Rider", "label_backward": "Bikes", "cardinality": "many_to_one" }],
+      "stage": {
+        "column": "Status",
+        "options": [
+          { "value": "Docked" },
+          { "value": "Out" },
+          { "value": "Needs a check" },
+          { "value": "Retired", "done": true }
+        ]
+      },
+      "forms": [
+        {
+          "name": "Check done",
+          "intro": "Fill this in when a bike has been checked over.",
+          "fields": [
+            { "kind": "column", "column": "Checked on", "required": true },
+            { "kind": "column", "column": "Passed" },
+            { "kind": "column", "column": "Deposit", "also": { "column": "Paid so far", "how": "add" } }
+          ],
+          "move": { "stage": "Docked", "onlyFrom": ["Needs a check"], "on": "first", "when": { "column": "Passed", "is": ["ticked"] } }
+        }
+      ]
+    },
+    {
+      "key": "riders",
+      "name": "Riders",
+      "kind": "person",
+      "columns": [
+        { "name": "Name", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Phone", "column_type": "phone", "position": 1 }
+      ]
+    },
+    {
+      "key": "trips",
+      "name": "Trips",
+      "kind": "thing",
+      "columns": [
+        { "name": "Trip", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Kind", "column_type": "dropdown", "position": 1, "config": "{\"options\":[\"Rental\",\"Deposit\",\"Repair fee\"]}" },
+        { "name": "Amount", "column_type": "currency", "position": 2 },
+        { "name": "Odometer at return", "column_type": "number", "position": 3 },
+        { "name": "Rate", "column_type": "currency", "position": 4 },
+        { "name": "Condition", "column_type": "dropdown", "position": 5, "config": "{\"options\":[\"Good\",\"Damaged\"]}" }
+      ],
+      "links": [{ "to": "bikes", "label_forward": "Bike", "label_backward": "Trips", "cardinality": "many_to_one" }],
+      "forms": [
+        {
+          "name": "Return a bike",
+          "fields": [
+            { "kind": "column", "column": "Trip", "required": true },
+            { "kind": "column", "column": "Bike", "required": true },
+            { "kind": "column", "column": "Kind", "fixed": "Rental" },
+            { "kind": "column", "column": "Rate", "start": { "link": "Bike", "column": "Rate with tax" } },
+            { "kind": "column", "column": "Condition" },
+            { "kind": "column", "column": "Odometer at return", "also": [
+              { "link": "Bike", "column": "Odometer", "how": "copy" },
+              { "link": "Bike", "column": "Odometer at last check", "how": "copy", "when": { "column": "Condition", "is": ["Good"] } }
+            ] }
+          ],
+          "move": { "link": "Bike", "stage": "Needs a check", "when": { "column": "Condition", "is": ["Damaged"] } },
+          "clear": { "link": "Bike", "columns": ["Rider", "Checked out on"] }
+        },
+        {
+          "name": "Take a payment",
+          "fields": [
+            { "kind": "column", "column": "Trip", "required": true },
+            { "kind": "column", "column": "Bike" },
+            { "kind": "column", "column": "Kind", "offer": ["Rental", "Repair fee"] },
+            { "kind": "column", "column": "Amount", "also": { "link": "Bike", "column": "Paid so far", "how": "add" } }
+          ]
+        }
+      ]
+    }
+  ],
+  "sampleData": {
+    "records": {
+      "bikes": [
+        { "Bike": "Blue 1", "Status": "Out", "Odometer": "120", "Checked out on": "2026-11-20", "Hourly rate": "10" },
+        { "Bike": "Red 2", "Status": "Needs a check", "Odometer": "300", "Odometer at last check": "250" }
+      ],
+      "riders": [{ "Name": "Ann Example", "Phone": "555-0100" }],
+      "trips": []
+    },
+    "links": [{ "from": "bikes#0", "to": "riders#0", "link": "Rider" }]
+  }
+}

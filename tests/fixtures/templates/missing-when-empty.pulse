@@ -1,0 +1,66 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "missing-when-empty",
+  "name": "Drivers and their licences",
+  "description": "Made up, for tests: an expiry rule that also counts an empty date as missing.",
+  "icon": "clipboard",
+  "lists": [
+    {
+      "key": "drivers",
+      "name": "Drivers",
+      "kind": "person",
+      "columns": [
+        {
+          "name": "Name",
+          "column_type": "text",
+          "position": 0,
+          "is_name_column": 1
+        },
+        {
+          "name": "Status",
+          "column_type": "status",
+          "position": 1,
+          "config": "{\"options\": [{\"label\": \"Active\", \"color\": \"#22c55e\"}, {\"label\": \"Left\", \"color\": \"#64748b\"}]}"
+        },
+        {
+          "name": "Licence expiry",
+          "column_type": "date",
+          "position": 2,
+          "config": "{\"alert_rule_name\": \"Licence expiry\", \"date_only\": false}"
+        }
+      ],
+      "alertRules": [
+        {
+          "name": "Licence expiry",
+          "thresholds": "[{\"daysBefore\": 30, \"bgClass\": \"#facc15\", \"label\": \"Due soon\"}, {\"daysBefore\": 0, \"bgClass\": \"#dc2626\", \"label\": \"Due today\"}, {\"daysBefore\": -1, \"bgClass\": \"alert-pulse-dark\", \"label\": \"Overdue\"}]",
+          "interval_days": 0,
+          "kind": "interval",
+          "rule_config": "{\"kind\": \"interval\", \"missingWhenEmpty\": true}",
+          "rule_condition": "{\"columnId\": {\"column\": \"Status\"}, \"op\": \"is_not\", \"values\": [\"Left\"], \"whenFalse\": \"hide\"}"
+        }
+      ]
+    }
+  ],
+  "sampleData": {
+    "records": {
+      "drivers": [
+        {
+          "Name": "Ann Ames",
+          "Status": "Active"
+        },
+        {
+          "Name": "Bo Burke",
+          "Status": "Active",
+          "Licence expiry": {
+            "daysFromToday": 200
+          }
+        },
+        {
+          "Name": "Cy Cole",
+          "Status": "Left"
+        }
+      ]
+    }
+  }
+}

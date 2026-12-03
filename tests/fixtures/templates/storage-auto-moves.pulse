@@ -1,0 +1,186 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "storage-auto-moves",
+  "name": "Lockers that move by themselves",
+  "description": "Lockers whose board moves a rented locker to Past due when its rent date passes or its second notice comes due, and back to Rented when nothing is owed; renters show the next rent due among their lockers. Made up, for tests.",
+  "icon": "box",
+  "suggestedFeatures": {
+    "links": true
+  },
+  "lists": [
+    {
+      "key": "lockers",
+      "name": "Lockers",
+      "kind": "thing",
+      "columns": [
+        {
+          "name": "Locker",
+          "column_type": "text",
+          "position": 0,
+          "is_name_column": 1,
+          "width": 160
+        },
+        {
+          "name": "Status",
+          "column_type": "dropdown",
+          "position": 1,
+          "config": "{\"options\": [\"Vacant\", \"Rented\", \"Past due\"]}"
+        },
+        {
+          "name": "Rent due date",
+          "column_type": "date",
+          "position": 2,
+          "config": "{\"alert_rule_name\": \"Rent is due\"}"
+        },
+        {
+          "name": "Notices",
+          "column_type": "date",
+          "position": 3,
+          "config": "{\"alert_rule_name\": \"Late notices\"}"
+        },
+        {
+          "name": "Late since",
+          "column_type": "date",
+          "position": 4
+        },
+        {
+          "name": "Rent owed",
+          "column_type": "currency",
+          "position": 5
+        }
+      ],
+      "alertRules": [
+        {
+          "name": "Rent is due",
+          "thresholds": "[{\"daysBefore\": 0, \"bgClass\": \"#dc2626\", \"label\": \"Due today\"}, {\"daysBefore\": -1, \"bgClass\": \"alert-pulse-dark\", \"label\": \"Overdue\"}]"
+        },
+        {
+          "name": "Late notices",
+          "kind": "sequence",
+          "rule_config": "{\"kind\": \"sequence\", \"anchorColumnId\": \"self\", \"steps\": [{\"label\": \"First notice\", \"offset\": {\"days\": 0}}, {\"label\": \"Second notice\", \"offset\": {\"days\": 10}}]}",
+          "thresholds": "[{\"daysBefore\": 0, \"bgClass\": \"#dc2626\", \"label\": \"Due today\"}]"
+        }
+      ],
+      "stage": {
+        "column": "Status",
+        "options": [
+          {
+            "value": "Vacant"
+          },
+          {
+            "value": "Rented"
+          },
+          {
+            "value": "Past due",
+            "onEnter": {
+              "stampColumn": "Late since"
+            }
+          }
+        ],
+        "autoMoves": [
+          {
+            "when": "overdue",
+            "column": "Rent due date",
+            "to": "Past due",
+            "from": [
+              "Rented"
+            ]
+          },
+          {
+            "when": "step",
+            "column": "Notices",
+            "step": "Second notice",
+            "to": "Past due",
+            "from": [
+              "Rented"
+            ]
+          },
+          {
+            "when": "number",
+            "column": "Rent owed",
+            "op": "lte",
+            "number": 0,
+            "to": "rented",
+            "from": [
+              "Past due"
+            ]
+          }
+        ]
+      },
+      "links": [
+        {
+          "to": "renters",
+          "label_forward": "Renter",
+          "label_backward": "Lockers",
+          "cardinality": "many_to_one"
+        }
+      ]
+    },
+    {
+      "key": "renters",
+      "name": "Renters",
+      "kind": "person",
+      "columns": [
+        {
+          "name": "Name",
+          "column_type": "text",
+          "position": 0,
+          "is_name_column": 1,
+          "width": 180
+        },
+        {
+          "name": "Next rent due",
+          "column_type": "summary",
+          "position": 1,
+          "config": "{\"summary\": {\"link\": \"Lockers\", \"show\": \"next_due\", \"column\": \"Rent due date\"}}"
+        }
+      ]
+    }
+  ],
+  "sampleData": {
+    "records": {
+      "lockers": [
+        {
+          "Locker": "A1",
+          "Status": "Rented",
+          "Rent due date": "2020-01-15",
+          "Rent owed": "40"
+        },
+        {
+          "Locker": "A2",
+          "Status": "Vacant",
+          "Rent due date": "2020-02-01"
+        },
+        {
+          "Locker": "A3",
+          "Status": "Past due",
+          "Rent owed": "25"
+        }
+      ],
+      "renters": [
+        {
+          "Name": "Ann Example"
+        }
+      ]
+    },
+    "links": [
+      {
+        "from": "lockers#0",
+        "to": "renters#0",
+        "link": "Renter"
+      },
+      {
+        "from": "lockers#1",
+        "to": "renters#0",
+        "link": "Renter"
+      }
+    ]
+  },
+  "documentTemplates": [
+    {
+      "name": "Rent reminder",
+      "content": "Dear {{name}}, your next rent is due {{field:Next rent due}}."
+    }
+  ]
+}

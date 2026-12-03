@@ -1,0 +1,4 @@
+﻿Date,Description,Category,Amount,Payee,Reference
+2026-03-02,"Dues, March",Dues,125.50,Zoë Château,R-001
+2026-03-05,"Refund ""guest pass""",Refunds,-20.00,Blake O'Neil,R-002
+2026-03-09,"'=HYPERLINK(""http://x"")",Extras,40.00,,R-003

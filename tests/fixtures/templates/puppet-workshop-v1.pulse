@@ -1,0 +1,227 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "puppet-workshop",
+  "version": 1,
+  "name": "Puppet workshop",
+  "description": "A made-up puppet workshop for tests: puppets, puppeteers and what happens to them.",
+  "icon": "drama",
+  "activityTypes": [
+    {
+      "key": "note",
+      "label": "Note"
+    },
+    {
+      "key": "repair",
+      "label": "Repair",
+      "color": "orange"
+    }
+  ],
+  "lists": [
+    {
+      "key": "puppets",
+      "name": "Puppets",
+      "kind": "thing",
+      "columns": [
+        {
+          "name": "Name",
+          "column_type": "text",
+          "position": 0,
+          "is_name_column": 1,
+          "is_required": 1
+        },
+        {
+          "name": "Played by",
+          "column_type": "link",
+          "position": 1
+        },
+        {
+          "name": "Kind",
+          "column_type": "dropdown",
+          "position": 2,
+          "config": "{\"options\": [\"Hand\", \"String\", \"Shadow\"]}"
+        },
+        {
+          "name": "Stage",
+          "column_type": "status",
+          "position": 3,
+          "config": "{\"options\": [{\"label\": \"Idea\", \"color\": \"#3b82f6\"}, {\"label\": \"Building\", \"color\": \"#eab308\"}, {\"label\": \"On stage\", \"color\": \"#22c55e\"}, {\"label\": \"Retired\", \"color\": \"#64748b\"}]}"
+        },
+        {
+          "name": "Last repaint",
+          "column_type": "date",
+          "position": 4,
+          "config": "{\"alert_rule_name\": \"Repaint yearly\", \"log_changes\": true}"
+        },
+        {
+          "name": "Built on",
+          "column_type": "date",
+          "position": 5
+        },
+        {
+          "name": "Workshop notes",
+          "column_type": "text",
+          "position": 6,
+          "description": "Anything the next builder should know"
+        }
+      ],
+      "alertRules": [
+        {
+          "name": "Repaint yearly",
+          "description": "Fresh paint once a year",
+          "interval_months": 12,
+          "thresholds": "[{\"daysBefore\": 30, \"bgClass\": \"#facc15\", \"label\": \"Due soon\"}, {\"daysBefore\": 0, \"bgClass\": \"#dc2626\", \"label\": \"Due today\"}, {\"daysBefore\": -1, \"bgClass\": \"alert-pulse-dark\", \"label\": \"Overdue\"}]"
+        }
+      ],
+      "checklists": [
+        {
+          "name": "Repair steps",
+          "items": "[\"Check the seams\", \"Glue what's loose\", \"Test the moving parts\"]"
+        }
+      ],
+      "stage": {
+        "column": "Stage",
+        "hideDoneAfterDays": 30,
+        "options": [
+          {
+            "value": "Idea",
+            "color": "blue"
+          },
+          {
+            "value": "Building",
+            "color": "amber"
+          },
+          {
+            "value": "On stage",
+            "color": "green"
+          },
+          {
+            "value": "Retired",
+            "done": true
+          }
+        ]
+      },
+      "links": [
+        {
+          "to": "puppeteers",
+          "label_forward": "Played by",
+          "label_backward": "Plays",
+          "cardinality": "many_to_one"
+        }
+      ],
+      "requirements": [
+        {
+          "label": "Monthly look-over",
+          "note_types": [
+            "repair"
+          ],
+          "per_month": 1
+        }
+      ],
+      "forms": [
+        {
+          "name": "Log a repair",
+          "intro": "Write down what was fixed.",
+          "log_activity_type": "repair",
+          "fields": [
+            {
+              "kind": "column",
+              "column": "Name",
+              "required": true
+            },
+            {
+              "kind": "column",
+              "column": "Last repaint"
+            },
+            {
+              "kind": "note",
+              "label": "What was fixed"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "puppeteers",
+      "name": "Puppeteers",
+      "kind": "person",
+      "columns": [
+        {
+          "name": "Name",
+          "column_type": "text",
+          "position": 0,
+          "is_name_column": 1,
+          "is_required": 1
+        },
+        {
+          "name": "Phone",
+          "column_type": "text",
+          "position": 1
+        },
+        {
+          "name": "Joined",
+          "column_type": "date",
+          "position": 2
+        },
+        {
+          "name": "Safety talk",
+          "column_type": "date",
+          "position": 3,
+          "config": "{\"alert_rule_name\": \"Safety talk every two years\", \"log_changes\": true}"
+        }
+      ],
+      "alertRules": [
+        {
+          "name": "Safety talk every two years",
+          "interval_months": 24,
+          "thresholds": "[{\"daysBefore\": 30, \"bgClass\": \"#facc15\", \"label\": \"Due soon\"}, {\"daysBefore\": 0, \"bgClass\": \"#dc2626\", \"label\": \"Due today\"}, {\"daysBefore\": -1, \"bgClass\": \"alert-pulse-dark\", \"label\": \"Overdue\"}]"
+        }
+      ]
+    }
+  ],
+  "documentTemplates": [
+    {
+      "name": "Thank-you letter",
+      "content": "Dear {{field:Name}},\n\nThank you for playing with us.\n\n{{my_name}}"
+    },
+    {
+      "name": "Late return notice",
+      "content": "Dear {{field:Name}},\n\nPlease bring the puppet back.\n\n{{my_name}}"
+    }
+  ],
+  "reports": [
+    {
+      "name": "Puppets by stage",
+      "list": "puppets",
+      "config": {
+        "source": "records",
+        "filters": [],
+        "groupBy": [
+          {
+            "field": "col:Stage"
+          }
+        ],
+        "values": [
+          {
+            "fn": "count"
+          }
+        ]
+      }
+    }
+  ],
+  "sampleData": {
+    "records": {
+      "puppets": [
+        {
+          "Name": "Sample Sock Dragon",
+          "Kind": "Hand"
+        }
+      ],
+      "puppeteers": [
+        {
+          "Name": "Sample Pat"
+        }
+      ]
+    }
+  }
+}

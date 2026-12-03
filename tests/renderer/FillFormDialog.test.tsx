@@ -1,0 +1,134 @@
+// @vitest-environment jsdom
+/** Filling in a form (W08 §4): right inputs, required answers checked, submit, undo. */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import React from 'react'
+import { render, screen, fireEvent, act } from '@testing-library/react'
+
+vi.mock('lucide-react', async () => (await import('./lucideMock')).lucideMock)
+vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }))
+const change = { rowId: 50, created: true, previous: {}, previousLinks: {}, noteId: 8 }
+const invoke = vi.fn(async (channel: string, ..._args: unknown[]) => {
+  if (channel === 'forms:submit') return { ok: true, data: change }
+  return { ok: true, data: null }
+})
+Object.defineProperty(window, 'api', { value: { invoke, on: () => () => {} }, writable: true, configurable: true })
+
+import { FillFormDialog } from '../../src/renderer/components/forms/FillFormDialog'
+import { useUndoStore } from '../../src/renderer/stores/undoStore'
+import type { Column, GridRow } from '../../src/shared/types'
+import type { Form } from '../../src/shared/forms'
+import { setWords } from './vocabFixture'
+
+const columns = [
+  { id: 1, grid_id: 3, name: 'Name', column_type: 'text', config: '{}' },
+  { id: 2, grid_id: 3, name: 'Birth date', column_type: 'date', config: '{}' },
+  { id: 3, grid_id: 3, name: 'Status', column_type: 'status', config: JSON.stringify({ options: [{ label: 'New' }, { label: 'Active' }] }) },
+  // A checkbox can't be "must be filled in" as a column; a form can still ask for it to be ticked
+  { id: 4, grid_id: 3, name: 'Agrees', column_type: 'checkbox', config: '{"required":true}' },
+] as Column[]
+const form: Form = {
+  id: 7, grid_id: 3, name: 'Intake', intro: 'Thanks for coming in.', log_activity_type: 'note', position: 0, created_at: '', updated_at: '',
+  fields: [
+    { kind: 'section', title: 'About you' },
+    { kind: 'column', columnId: 1, required: true },
+    { kind: 'column', columnId: 2, width: 'half' },
+    { kind: 'column', columnId: 3, width: 'half' },
+    { kind: 'column', columnId: 4, required: true },
+    { kind: 'note', label: 'What brings you in?' },
+  ],
+}
+
+beforeEach(() => { setWords(); invoke.mockClear(); useUndoStore.getState().clear() })
+
+describe('filling in a form', () => {
+  it('checks required answers, submits only what was given, and undo removes the record', async () => {
+    const onClose = vi.fn()
+    render(<FillFormDialog form={form} columns={columns} onClose={onClose} />)
+    expect(screen.getByText('Thanks for coming in.')).toBeTruthy()
+    expect((screen.getByLabelText(/Birth date/) as HTMLInputElement).type).toBe('date')
+    expect([...(screen.getByLabelText(/Status/) as HTMLSelectElement).options].map(o => o.text)).toEqual(['—', 'New', 'Active'])
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Add / })) })
+    expect(screen.getByRole('alert').textContent).toBe('Please fill in: Name, Agrees.')
+    await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+    expect(document.activeElement).toBe(screen.getByRole('alert'))
+    fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Ada' } })
+    fireEvent.click(screen.getByLabelText(/Agrees/))
+    fireEvent.change(screen.getByLabelText('What brings you in?'), { target: { value: 'Housing' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Add / })) })
+    expect(invoke).toHaveBeenCalledWith('forms:submit', 7, null, { 1: 'Ada', 4: 'true' }, { 5: 'Housing' }, null)
+    expect(onClose).toHaveBeenCalled()
+    await act(async () => { await useUndoStore.getState().undo() })
+    expect(invoke).toHaveBeenCalledWith('forms:undo', change)
+  })
+
+  it('starts a new record with a column\'s own default, and sends it when the person leaves it', async () => {
+    const withDefault = columns.map(c => c.id === 3 ? { ...c, default_value: 'Active' } : c.id === 2 ? { ...c, default_value: '2020-01-01' } : c) as Column[]
+    render(<FillFormDialog form={form} columns={withDefault} onClose={vi.fn()} />)
+    expect((screen.getByLabelText(/Status/) as HTMLSelectElement).value).toBe('Active')
+    // A date starts with its own ("Start new … with"), like any other column
+    expect((screen.getByLabelText(/Birth date/) as HTMLInputElement).value).toBe('2020-01-01')
+    fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Ada' } })
+    fireEvent.click(screen.getByLabelText(/Agrees/))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Add / })) })
+    expect(invoke).toHaveBeenCalledWith('forms:submit', 7, null, { 1: 'Ada', 2: '2020-01-01', 3: 'Active', 4: 'true' }, {}, null)
+  })
+
+  it('starts blank, and sends nothing, when a default is no longer a good answer for the column', async () => {
+    const amount = { id: 6, grid_id: 3, name: 'Amount', column_type: 'currency', config: '{}' }
+    const count = { id: 7, grid_id: 3, name: 'Visits', column_type: 'number', config: '{}' }
+    const kind = { id: 8, grid_id: 3, name: 'Kind', column_type: 'dropdown', config: JSON.stringify({ options: ['Dues', 'Fee'] }) }
+    const stale = [
+      ...columns.map(c => c.id === 3 ? { ...c, default_value: 'Closed' } : c),   // a status taken off the list since
+      { ...amount, default_value: 'about 90' },
+      { ...count, default_value: '3 or 4' },
+      { ...kind, default_value: 'Deposit' },
+    ] as Column[]
+    const fields: Form['fields'] = [...form.fields, { kind: 'column', columnId: 6 }, { kind: 'column', columnId: 7 }, { kind: 'column', columnId: 8 }]
+    render(<FillFormDialog form={{ ...form, fields }} columns={stale} onClose={vi.fn()} />)
+    expect((screen.getByLabelText(/Status/) as HTMLSelectElement).value).toBe('')
+    expect((screen.getByLabelText(/Amount/) as HTMLInputElement).value).toBe('')
+    expect((screen.getByLabelText(/Visits/) as HTMLInputElement).value).toBe('')
+    expect((screen.getByLabelText(/Kind/) as HTMLSelectElement).value).toBe('')
+    fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Ada' } })
+    fireEvent.click(screen.getByLabelText(/Agrees/))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Add / })) })
+    expect(invoke).toHaveBeenCalledWith('forms:submit', 7, null, { 1: 'Ada', 4: 'true' }, {}, null)
+  })
+
+  it('keeps a default that is still good: an option on the list, a number written with $ and commas', async () => {
+    const good = [
+      ...columns,
+      { id: 6, grid_id: 3, name: 'Amount', column_type: 'currency', config: '{}', default_value: '$1,200.50' },
+      { id: 8, grid_id: 3, name: 'Kind', column_type: 'dropdown', config: JSON.stringify({ options: ['Dues', 'Fee'] }), default_value: 'Fee' },
+    ] as Column[]
+    const fields: Form['fields'] = [{ kind: 'column', columnId: 6 }, { kind: 'column', columnId: 8 }]
+    render(<FillFormDialog form={{ ...form, fields }} columns={good} onClose={vi.fn()} />)
+    expect((screen.getByLabelText(/Amount/) as HTMLInputElement).value).toBe('$1,200.50')
+    expect((screen.getByLabelText(/Kind/) as HTMLSelectElement).value).toBe('Fee')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Add / })) })
+    expect(invoke).toHaveBeenCalledWith('forms:submit', 7, null, { 6: '$1,200.50', 8: 'Fee' }, {}, null)
+  })
+
+  it('does not put a default over a record\'s own value when updating', () => {
+    const withDefault = columns.map(c => c.id === 3 ? { ...c, default_value: 'Active' } : c) as Column[]
+    const row = { row_id: 9, col_1: 'Ada', col_3: 'New' } as unknown as GridRow
+    render(<FillFormDialog form={form} columns={withDefault} row={row} onClose={vi.fn()} />)
+    expect((screen.getByLabelText(/Status/) as HTMLSelectElement).value).toBe('New')
+  })
+
+  it('shows a Tags answer as "a, b", not the stored JSON', () => {
+    const tagCols = [...columns, { id: 5, grid_id: 3, name: 'Tags', column_type: 'tag', config: '{}' }] as Column[]
+    const tagForm: Form = { ...form, fields: [{ kind: 'column', columnId: 5 }] }
+    const row = { row_id: 9, col_5: '["urgent","spanish"]' } as unknown as GridRow
+    render(<FillFormDialog form={tagForm} columns={tagCols} row={row} onClose={vi.fn()} />)
+    expect((screen.getByLabelText(/Tags/) as HTMLInputElement).value).toBe('urgent, spanish')
+  })
+
+  it('prefills from the record when updating', () => {
+    const row = { row_id: 9, col_1: 'Bo', col_2: '1990-01-02', col_3: 'Active', col_4: 'true' } as unknown as GridRow
+    render(<FillFormDialog form={form} columns={columns} row={row} onClose={vi.fn()} />)
+    expect((screen.getByLabelText(/Name/) as HTMLInputElement).value).toBe('Bo')
+    expect((screen.getByLabelText(/Status/) as HTMLSelectElement).value).toBe('Active')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
+  })
+})

@@ -1,0 +1,63 @@
+/**
+ * The help box's search as the renderer uses it: the topics (with the old
+ * FAQ's questions folded in as extra words), this setup's own topics and its
+ * template's tips, the workspace's words and the screen the person is on.
+ */
+import { useMemo } from 'react'
+import { CATALOG_TOPICS, catalogTopic } from '../../../shared/help/catalog'
+import { HELP_TOPICS, helpTopic } from '../../../shared/help/topics'
+import { buildIndex, rankTopics, type HelpIndex } from '../../../shared/help/rank'
+import { topicDocs, workspaceWords } from '../../../shared/help/search'
+import type { HelpScreen, HelpTopic, SectionKind } from '../../../shared/help/types'
+import { fillVocab, GENERIC_VOCAB } from '../../../shared/vocab'
+import { FAQ_ITEMS } from '../../views/help/faqData'
+import { FAQ_TOPIC } from '../../views/help/faqFold'
+import { useHelpStore } from '../../stores/helpStore'
+import { useVocab } from '../../hooks/useVocab'
+import { useHereScreen } from './findTarget'
+
+/** A search answer; `section` when the question was found in one of its sections, which then opens */
+export interface HelpHit { topic: HelpTopic; score: number; section?: SectionKind }
+
+/** Each topic's FAQ entries, by topic id */
+export function faqFor(topicId: string): typeof FAQ_ITEMS {
+  return FAQ_ITEMS.filter(i => FAQ_TOPIC[i.id] === topicId)
+}
+
+let cache: { runtime: readonly HelpTopic[]; index: HelpIndex } | null = null
+
+/** The built-in topics (with the FAQ's questions as extra words) and this setup's own, in one index */
+export function helpIndex(runtime: readonly HelpTopic[]): HelpIndex {
+  if (cache && cache.runtime === runtime) return cache.index
+  const docs = topicDocs(HELP_TOPICS).map(d => {
+    const faq = faqFor(d.id)
+    if (faq.length === 0) return d
+    const extra = faq.flatMap(i => [i.question, ...(i.keywords ?? [])]).map(w => fillVocab(w, GENERIC_VOCAB))
+    return { ...d, words: [...(d.words ?? []), ...extra] }
+  })
+  const index = buildIndex([...topicDocs(runtime), ...docs, ...topicDocs(CATALOG_TOPICS)])
+  cache = { runtime, index }
+  return index
+}
+
+/** Ranked answers to a question, in the workspace's words, nudged by the screen the person is on */
+export function useHelpResults(query: string, limit = 8): HelpHit[] {
+  const runtime = useHelpStore(s => s.runtimeTopics)
+  const { v } = useVocab(null)
+  const screen = useHereScreen()
+  return useMemo(() => {
+    if (!query.trim()) return []
+    const byId = new Map(runtime.map(t => [t.id, t]))
+    return rankTopics(helpIndex(runtime), query, { screen, words: workspaceWords(v), limit })
+      .flatMap(h => {
+        const topic = byId.get(h.id) ?? catalogTopic(h.id) ?? helpTopic(h.id)
+        return topic ? [h.section ? { topic, score: h.score, section: h.section } : { topic, score: h.score }] : []
+      })
+  }, [query, runtime, screen, v, limit])
+}
+
+/** Topics most likely wanted on this screen, before anything is typed */
+export function topicsForScreen(screen: HelpScreen | null, limit = 6): HelpTopic[] {
+  if (!screen) return []
+  return HELP_TOPICS.filter(t => t.screens?.includes(screen)).slice(0, limit)
+}

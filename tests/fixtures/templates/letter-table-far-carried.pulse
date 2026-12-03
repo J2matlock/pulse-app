@@ -1,0 +1,142 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "letter-table-far-carried",
+  "name": "Tenants, charges and units",
+  "description": "Made up, for tests: a statement whose table shows each charge's unit address (one link away) and opens with the balance carried forward.",
+  "icon": "clipboard",
+  "suggestedFeatures": {
+    "links": true,
+    "forms": true,
+    "letters": true
+  },
+  "lists": [
+    {
+      "key": "tenants",
+      "name": "Tenants",
+      "kind": "person",
+      "columns": [
+        {
+          "name": "Name",
+          "column_type": "text",
+          "position": 0,
+          "is_name_column": 1
+        }
+      ]
+    },
+    {
+      "key": "units",
+      "name": "Units",
+      "kind": "thing",
+      "columns": [
+        {
+          "name": "Unit",
+          "column_type": "text",
+          "position": 0,
+          "is_name_column": 1
+        },
+        {
+          "name": "Address",
+          "column_type": "address",
+          "position": 1
+        }
+      ]
+    },
+    {
+      "key": "charges",
+      "name": "Charges",
+      "kind": "thing",
+      "columns": [
+        {
+          "name": "Item",
+          "column_type": "text",
+          "position": 0,
+          "is_name_column": 1
+        },
+        {
+          "name": "Date",
+          "column_type": "date",
+          "position": 1
+        },
+        {
+          "name": "Amount",
+          "column_type": "currency",
+          "position": 2
+        }
+      ],
+      "links": [
+        {
+          "to": "tenants",
+          "label_forward": "Tenant",
+          "label_backward": "Charges",
+          "cardinality": "many_to_one"
+        },
+        {
+          "to": "units",
+          "label_forward": "Unit",
+          "label_backward": "Charges for unit",
+          "cardinality": "many_to_one"
+        }
+      ]
+    }
+  ],
+  "documentTemplates": [
+    {
+      "name": "Monthly statement",
+      "content": "Statement for {{name}}\n\n{{table: Charges | show Date, Item, Unit.Address, Amount | period Date this month | sort Date oldest first | running total Amount as Balance | carried forward as Opening balance | if none Nothing this month.}}"
+    }
+  ],
+  "sampleData": {
+    "records": {
+      "tenants": [
+        {
+          "Name": "Ann Ames"
+        }
+      ],
+      "units": [
+        {
+          "Unit": "U-1",
+          "Address": "1 Hill Rd"
+        }
+      ],
+      "charges": [
+        {
+          "Item": "Rent",
+          "Date": {
+            "daysFromToday": -40
+          },
+          "Amount": "500"
+        },
+        {
+          "Item": "Rent",
+          "Date": {
+            "daysFromToday": -2
+          },
+          "Amount": "500"
+        }
+      ]
+    },
+    "links": [
+      {
+        "from": "charges#0",
+        "to": "tenants#0",
+        "link": "Tenant"
+      },
+      {
+        "from": "charges#1",
+        "to": "tenants#0",
+        "link": "Tenant"
+      },
+      {
+        "from": "charges#0",
+        "to": "units#0",
+        "link": "Unit"
+      },
+      {
+        "from": "charges#1",
+        "to": "units#0",
+        "link": "Unit"
+      }
+    ]
+  }
+}

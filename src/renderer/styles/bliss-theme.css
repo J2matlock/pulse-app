@@ -1,0 +1,550 @@
+/* ============================================================================
+   Pulse "Bliss" Theme — Futuristic Neo-Aero Sky & Living Emerald
+   ----------------------------------------------------------------------------
+   Activated when <html class="bliss"> is set via Settings -> Appearance.
+   A sleek, modern, luminous evolution inspired by classic cerulean sky &
+   emerald hills: atmospheric sky-to-meadow glass chrome, razor-sharp native
+   typography (never overridden away from --font-sans), deep midnight ink
+   (#091326), frosted porcelain surfaces, jewel-emerald primary actions,
+   sky-glass pill controls, and WCAG AA+ (>= 4.5:1) contrast everywhere.
+   ============================================================================ */
+
+html.bliss {
+  --bg-primary: #F2F7FF;
+  --bg-secondary: #E7F0FD;
+  --bg-surface: #FFFFFF;
+  --text-primary: #091326;
+  --text-secondary: #1E293B;
+  --text-muted: #334155;
+  --border: #B9CFE9;
+  --border-grid: #CEDDF2;
+  --accent: #0C4BB8;
+  --accent-hover: #08398F;
+  --ring-color: #0284C7;
+  --toast-bg: #F7FCFF;
+  --toast-fg: #091326;
+  --toast-border: #38BDF8;
+
+  --bliss-sky-glow: #38BDF8;
+  --bliss-emerald-glow: #34D399;
+  --bliss-ink: #091326;
+}
+
+/* Preserve Pulse's crisp native sans-serif font stack — never override font-family */
+html.bliss body {
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+/* ── 1. Futuristic Horizon Top Bar (Cerulean Sky -> Emerald Horizon Edge) ── */
+html.bliss header {
+  background: linear-gradient(
+    100deg,
+    #071E52 0%,
+    #0C3B9E 44%,
+    #0369A1 78%,
+    #047857 100%
+  ) !important;
+  border-bottom: 1px solid rgba(56, 189, 248, 0.72) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 2px 12px rgba(7, 30, 82, 0.22);
+  color: #FFFFFF;
+}
+
+/* White chrome scoped strictly to top-level bar labels & controls (zero bleed into popovers/inputs).
+   Note: <Tooltip> wraps buttons in a <span>, so use descendant selectors and explicitly exclude popovers. */
+html.bliss header > span,
+html.bliss header > h1,
+html.bliss header > nav,
+html.bliss header > nav button,
+html.bliss header > nav span,
+html.bliss header > nav svg,
+html.bliss header > div > h1,
+html.bliss header > div > span,
+html.bliss header [data-tour="undo-redo"] button,
+html.bliss header [data-tour="undo-redo"] button span,
+html.bliss header [data-tour="undo-redo"] button svg,
+html.bliss header [data-help-button],
+html.bliss header [data-help-button] svg,
+html.bliss header button:not([data-testid="topbar-global-search"]):not(.btn-primary):not(.btn-secondary):not([role="menuitem"]):not([role="option"]) {
+  color: #FFFFFF !important;
+  font-weight: 500;
+}
+
+html.bliss header > span {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+html.bliss header [data-tour="undo-redo"] button {
+  border-color: rgba(255, 255, 255, 0.48) !important;
+  background-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+/* Clearly legible frosted-white inactive state (never muddy dark slate on cerulean-emerald) */
+html.bliss header [data-tour="undo-redo"] button:disabled {
+  opacity: 0.72 !important;
+  background-color: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(255, 255, 255, 0.30) !important;
+  color: rgba(255, 255, 255, 0.85) !important;
+}
+
+html.bliss header [data-tour="undo-redo"] button:disabled svg,
+html.bliss header [data-tour="undo-redo"] button:disabled span {
+  color: rgba(255, 255, 255, 0.85) !important;
+}
+
+html.bliss header button:not([data-testid="topbar-global-search"]):not(.btn-primary):not(.btn-secondary):not([role="menuitem"]):not([role="option"]):not(:disabled):hover,
+html.bliss header [data-tour="undo-redo"] button:not(:disabled):hover,
+html.bliss header [data-help-button]:hover {
+  background-color: rgba(255, 255, 255, 0.24) !important;
+  color: #FFFFFF !important;
+}
+
+/* Frosted white glass search bar inside TopBar */
+html.bliss header input,
+html.bliss header button[data-testid="topbar-global-search"] {
+  background-color: rgba(255, 255, 255, 0.96) !important;
+  color: var(--bliss-ink) !important;
+  border: 1px solid rgba(186, 230, 253, 0.85) !important;
+  box-shadow: 0 2px 8px rgba(7, 30, 82, 0.18), inset 0 1px 0 #FFFFFF;
+  font-weight: 500;
+}
+
+html.bliss header button[data-testid="topbar-global-search"] span,
+html.bliss header button[data-testid="topbar-global-search"] svg,
+html.bliss header [role="search"] svg {
+  color: #1E3A5F !important;
+}
+
+html.bliss header input::placeholder {
+  color: #475569 !important;
+}
+
+/* Popovers, menus, and undo panels anchored inside <header> stay crisp dark-on-white.
+   High-specificity selectors ensure [data-tour="undo-redo"] [role="dialog"] beats top-bar button chrome. */
+html.bliss header [role="listbox"],
+html.bliss header [role="menu"],
+html.bliss header [role="dialog"],
+html.bliss header [data-tour="undo-redo"] [role="dialog"],
+html.bliss header .bg-white {
+  background-color: #FFFFFF !important;
+  color: var(--bliss-ink) !important;
+  border: 1px solid #93C5FD !important;
+  box-shadow: 0 12px 30px rgba(7, 30, 82, 0.18);
+}
+
+html.bliss header [role="listbox"] button,
+html.bliss header [role="menu"] button,
+html.bliss header [role="dialog"] button,
+html.bliss header [data-tour="undo-redo"] [role="dialog"] button:not(.btn-primary):not(.btn-secondary):not(.btn-danger),
+html.bliss header [data-tour="undo-redo"] [role="dialog"] button:disabled,
+html.bliss header .bg-white button,
+html.bliss header [role="listbox"] button svg,
+html.bliss header [role="menu"] button svg,
+html.bliss header [role="dialog"] button svg,
+html.bliss header [data-tour="undo-redo"] [role="dialog"] button svg,
+html.bliss header [data-tour="undo-redo"] [role="dialog"] button:disabled svg,
+html.bliss header .bg-white button svg,
+html.bliss header [role="listbox"] button span,
+html.bliss header [role="menu"] button span,
+html.bliss header [role="dialog"] button span,
+html.bliss header [data-tour="undo-redo"] [role="dialog"] button span,
+html.bliss header [data-tour="undo-redo"] [role="dialog"] button:disabled span,
+html.bliss header .bg-white button span {
+  color: var(--bliss-ink) !important;
+  background-color: transparent !important;
+  border-color: transparent !important;
+}
+
+html.bliss header [role="listbox"] button:hover,
+html.bliss header [role="menu"] button:hover,
+html.bliss header [role="dialog"] button:hover,
+html.bliss header [data-tour="undo-redo"] [role="dialog"] button:not(:disabled):hover,
+html.bliss header .bg-white button:hover {
+  background-color: #EDF5FF !important;
+  color: #07225C !important;
+}
+
+/* ── 2. Luminous Sky-to-Meadow Glass Sidebar ─────────────────────────────── */
+html.bliss aside[data-tour="sidebar"] {
+  background: linear-gradient(
+    180deg,
+    #EDF5FF 0%,
+    #E4F0FF 62%,
+    #E2F6EC 100%
+  ) !important;
+  border-right: 1px solid #BDD4F2 !important;
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.8);
+}
+
+html.bliss aside[data-tour="sidebar"] a,
+html.bliss aside[data-tour="sidebar"] button,
+html.bliss aside[data-tour="sidebar"] button span,
+html.bliss aside[data-tour="sidebar"] button svg {
+  transition: none !important;
+}
+
+html.bliss aside[data-tour="sidebar"] a,
+html.bliss aside[data-tour="sidebar"] button {
+  color: #0B214F;
+  font-weight: 500;
+}
+
+html.bliss aside[data-tour="sidebar"] button:not([aria-current="page"]) span,
+html.bliss aside[data-tour="sidebar"] button:not([aria-current="page"]) svg {
+  color: #0B214F;
+}
+
+html.bliss aside[data-tour="sidebar"] a:hover,
+html.bliss aside[data-tour="sidebar"] button:hover {
+  background-color: rgba(255, 255, 255, 0.78) !important;
+  color: #071942;
+}
+
+/* Electric sapphire-to-cerulean active capsule (>= 6.2:1 white text) with emerald light bar */
+html.bliss aside[data-tour="sidebar"] [aria-current="page"],
+html.bliss aside[data-tour="sidebar"] button[aria-current="page"]:hover,
+html.bliss aside[data-tour="sidebar"] a[aria-current="page"]:hover {
+  background: linear-gradient(135deg, #0D3B9E 0%, #026AA7 100%) !important;
+  color: #FFFFFF !important;
+  font-weight: 600;
+  box-shadow:
+    inset 3px 0 0 var(--bliss-emerald-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 2px 8px rgba(13, 59, 158, 0.24);
+}
+
+/* Keep NavButton's active motion.div transparent so the Bliss capsule shows through */
+html.bliss aside[data-tour="sidebar"] [aria-current="page"] > div.bg-blue-50 {
+  background: transparent !important;
+}
+
+html.bliss aside[data-tour="sidebar"] [aria-current="page"] svg,
+html.bliss aside[data-tour="sidebar"] [aria-current="page"] span {
+  color: #FFFFFF !important;
+}
+
+/* Collapsed sidebar active list initials pill stays translucent sky-glass with crisp white text */
+html.bliss aside[data-tour="sidebar"] [aria-current="page"] span.bg-slate-200 {
+  background-color: rgba(255, 255, 255, 0.22) !important;
+  color: #FFFFFF !important;
+}
+
+/* ── 3. Sleek Frosted Status Bar ─────────────────────────────────────────── */
+html.bliss footer {
+  background: linear-gradient(180deg, #F7FAFF 0%, #EBF3FE 100%) !important;
+  border-top: 1px solid #C2D6F0 !important;
+  color: #0F2547;
+  font-weight: 500;
+}
+
+/* ── 4. Jewel-Emerald Primary & Snow-Glass Secondary Buttons ─────────────── */
+/* Calibrated stops (#0B6E3B -> #065F46) guarantee >= 6.1:1 contrast with #FFFFFF */
+html.bliss .btn-primary,
+html.bliss .btn-compact-primary {
+  background: linear-gradient(135deg, #0B6E3B 0%, #057A44 50%, #065F46 100%) !important;
+  border: 1px solid #064E3B !important;
+  color: #FFFFFF !important;
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 2px 6px rgba(6, 95, 70, 0.22);
+}
+
+html.bliss .btn-primary:hover:not(:disabled),
+html.bliss .btn-compact-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #0D7D43 0%, #06894D 50%, #076B4F 100%) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    0 0 0 2px rgba(52, 211, 153, 0.36),
+    0 3px 10px rgba(6, 95, 70, 0.26);
+}
+
+html.bliss .btn-secondary,
+html.bliss .btn-compact-secondary {
+  background: linear-gradient(180deg, #FFFFFF 0%, #F3F8FF 100%) !important;
+  border: 1px solid #94B4DF !important;
+  color: var(--bliss-ink) !important;
+  font-weight: 500;
+  box-shadow: inset 0 1px 0 #FFFFFF, 0 1px 2px rgba(15, 43, 102, 0.06);
+}
+
+html.bliss .btn-secondary:hover:not(:disabled),
+html.bliss .btn-compact-secondary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #FFFFFF 0%, #EBF4FF 100%) !important;
+  border-color: #0284C7 !important;
+  color: #071942 !important;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.28), 0 2px 6px rgba(15, 43, 102, 0.08);
+}
+
+html.bliss .btn-danger,
+html.bliss .btn-compact-danger {
+  background: linear-gradient(135deg, #C82333 0%, #A91B29 100%) !important;
+  border: 1px solid #86131E !important;
+  color: #FFFFFF !important;
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+/* ── 5. Inputs, Selects & Textareas ──────────────────────────────────────── */
+html.bliss .input {
+  background-color: #FFFFFF;
+  border: 1px solid #8FB2DF;
+  color: var(--bliss-ink);
+  box-shadow: inset 0 1px 2px rgba(15, 43, 102, 0.06);
+}
+
+html.bliss .input:focus {
+  border-color: #0284C7;
+}
+
+/* ── 6. Toolbar, Table/Board Switch, Headers & Grid Polish ───────────────── */
+html.bliss [data-bliss-toolbar] {
+  background: linear-gradient(180deg, #FFFFFF 0%, #F0F6FF 100%) !important;
+  border-bottom: 1px solid #C2D6F0 !important;
+  box-shadow: inset 0 1px 0 #FFFFFF;
+}
+
+html.bliss [data-testid="toolbar-view-switch"] {
+  background-color: #E0ECFC !important;
+  border: 1px solid #B0C8E8 !important;
+}
+
+html.bliss [data-testid="toolbar-view-switch"] button {
+  color: #102A54;
+  font-weight: 500;
+}
+
+html.bliss [data-testid="toolbar-view-switch"] button[aria-pressed="true"],
+html.bliss [role="tablist"] [role="tab"][aria-selected="true"] {
+  background: #FFFFFF !important;
+  color: #08296B !important;
+  font-weight: 600;
+  box-shadow:
+    inset 0 -2px 0 #0EA5E9,
+    0 1px 4px rgba(12, 59, 158, 0.14);
+}
+
+/* Crisp frosted sky-glass column headers with dark ink directly on the button */
+html.bliss [role="columnheader"] {
+  background: linear-gradient(180deg, #FFFFFF 0%, #ECF4FF 100%) !important;
+  border-bottom: 2px solid #B5CCE9 !important;
+  border-right-color: #D2E1F5 !important;
+  color: #091326 !important;
+}
+
+html.bliss [role="columnheader"] button {
+  color: #091326 !important;
+  font-weight: 600;
+}
+
+html.bliss [role="columnheader"]:hover {
+  background: linear-gradient(180deg, #FFFFFF 0%, #E1EEFF 100%) !important;
+  border-bottom-color: #0EA5E9 !important;
+}
+
+/* Crisp grid cells, hover row tint, and frosted sky-glass link pills */
+html.bliss [role="row"] [role="gridcell"] {
+  color: #091326;
+}
+
+html.bliss [role="row"]:hover [role="gridcell"]:not([class*="alert-"]) {
+  background-color: #F4F9FF;
+}
+
+html.bliss [role="gridcell"] button.rounded-full {
+  background: linear-gradient(180deg, #F6FAFF 0%, #E8F2FF 100%);
+  border-color: #93C5FD;
+  color: #0A2E7A;
+  font-weight: 500;
+}
+
+html.bliss [data-status-pill] {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 1px 2px rgba(9, 19, 38, 0.08);
+}
+
+/* Board stage filter pills in Bliss */
+html.bliss [data-testid="board-lane-jump"] button[aria-pressed="false"] {
+  background-color: #FFFFFF !important;
+  border-color: #BDD4F2 !important;
+  color: #0B214F !important;
+}
+
+html.bliss [data-testid="board-lane-jump"] button[aria-pressed="true"] {
+  background: linear-gradient(180deg, #0D4BB8 0%, #09358A 100%) !important;
+  border-color: #072A6E !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 2px 6px rgba(9, 53, 138, 0.25);
+}
+
+html.bliss [data-testid="board-lane-jump"] button[aria-pressed="true"] span {
+  color: #FFFFFF !important;
+}
+
+/* ── 7. Dialogs & Floating Windows (Glass Rim + Horizon Title Bar) ───────── */
+html.bliss [role="dialog"],
+html.bliss [role="alertdialog"] {
+  background-color: #FFFFFF !important;
+  border: 1px solid #60A5FA !important;
+  box-shadow: 0 22px 50px rgba(7, 30, 82, 0.26), 0 0 0 1px rgba(56, 189, 248, 0.25);
+}
+
+html.bliss [role="dialog"] > div:first-child:has(h1, h2),
+html.bliss [role="alertdialog"] > div:first-child:has(h1, h2) {
+  background: linear-gradient(100deg, #08235C 0%, #0D42AD 55%, #0369A1 100%) !important;
+  border-bottom: 1px solid rgba(56, 189, 248, 0.65) !important;
+  color: #FFFFFF !important;
+}
+
+html.bliss [role="dialog"] > div:first-child:has(h1, h2) h1,
+html.bliss [role="dialog"] > div:first-child:has(h1, h2) h2,
+html.bliss [role="dialog"] > div:first-child:has(h1, h2) p,
+html.bliss [role="dialog"] > div:first-child:has(h1, h2) span,
+html.bliss [role="dialog"] > div:first-child:has(h1, h2) svg,
+html.bliss [role="alertdialog"] > div:first-child:has(h1, h2) h1,
+html.bliss [role="alertdialog"] > div:first-child:has(h1, h2) h2,
+html.bliss [role="alertdialog"] > div:first-child:has(h1, h2) p,
+html.bliss [role="alertdialog"] > div:first-child:has(h1, h2) svg {
+  color: #FFFFFF !important;
+}
+
+html.bliss [role="dialog"] > div:first-child:has(h1, h2) button[aria-label*="Close"],
+html.bliss [role="alertdialog"] > div:first-child:has(h1, h2) button[aria-label*="Close"] {
+  background: rgba(255, 255, 255, 0.14) !important;
+  border: 1px solid rgba(255, 255, 255, 0.38) !important;
+  color: #FFFFFF !important;
+}
+
+html.bliss [role="dialog"] > div:first-child:has(h1, h2) button[aria-label*="Close"]:hover,
+html.bliss [role="alertdialog"] > div:first-child:has(h1, h2) button[aria-label*="Close"]:hover {
+  background: linear-gradient(135deg, #D93829 0%, #B42318 100%) !important;
+  border-color: #FFFFFF !important;
+}
+
+/* Menus & popovers */
+html.bliss [role="menu"] {
+  background-color: #FFFFFF !important;
+  border: 1px solid #93C5FD !important;
+  box-shadow: 0 14px 32px rgba(7, 30, 82, 0.16);
+}
+
+/* ── 8. Futuristic "Bliss Horizon" Welcome & Lock Screen ─────────────────── */
+html.bliss [data-bliss-welcome] {
+  background:
+    radial-gradient(55% 42% at 78% 16%, rgba(125, 211, 252, 0.42) 0%, transparent 70%),
+    radial-gradient(75% 45% at 22% 96%, rgba(16, 185, 129, 0.62) 0%, transparent 68%),
+    radial-gradient(90% 52% at 78% 102%, rgba(5, 150, 105, 0.72) 0%, transparent 66%),
+    linear-gradient(165deg, #06183D 0%, #0C3B9E 42%, #0284C7 76%, #0D7A6F 100%) !important;
+}
+
+html.bliss [data-bliss-welcome] h1:not([data-bliss-card] h1) {
+  color: #FFFFFF !important;
+  text-shadow: 0 2px 10px rgba(6, 24, 61, 0.45);
+}
+
+html.bliss [data-bliss-welcome] p:not([data-bliss-card] p),
+html.bliss [data-bliss-welcome] > div > div:first-child,
+html.bliss [data-bliss-welcome] > div > div:first-child span,
+html.bliss [data-bliss-welcome] > div > div:first-child svg {
+  color: #E0F2FE !important;
+}
+
+html.bliss [data-bliss-card] {
+  background-color: rgba(255, 255, 255, 0.98) !important;
+  border: 1px solid rgba(125, 211, 252, 0.7) !important;
+  box-shadow:
+    0 24px 60px rgba(6, 24, 61, 0.4),
+    0 0 0 1px rgba(255, 255, 255, 0.5) inset;
+}
+
+/* ── 9. High Contrast & Forced Colors Safety ─────────────────────────────── */
+html.bliss.high-contrast {
+  --bg-primary: #FFFFFF;
+  --bg-secondary: #F1F5F9;
+  --border: #0F172A;
+  --border-grid: #0F172A;
+}
+
+html.bliss.high-contrast header,
+html.bliss.high-contrast aside[data-tour="sidebar"],
+html.bliss.high-contrast footer,
+html.bliss.high-contrast [data-bliss-toolbar],
+html.bliss.high-contrast [role="columnheader"],
+html.bliss.high-contrast [role="dialog"],
+html.bliss.high-contrast [role="alertdialog"],
+html.bliss.high-contrast [role="dialog"] > div:first-child:has(h1, h2),
+html.bliss.high-contrast [role="alertdialog"] > div:first-child:has(h1, h2),
+html.bliss.high-contrast [data-bliss-welcome],
+html.bliss.high-contrast [data-bliss-card] {
+  background: #FFFFFF !important;
+  color: #000000 !important;
+  border-color: #000000 !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+
+html.bliss.high-contrast header *,
+html.bliss.high-contrast aside[data-tour="sidebar"] *,
+html.bliss.high-contrast [role="dialog"] > div:first-child:has(h1, h2) *,
+html.bliss.high-contrast [data-bliss-welcome] h1,
+html.bliss.high-contrast [data-bliss-welcome] p,
+html.bliss.high-contrast [data-bliss-welcome] > div > div:first-child,
+html.bliss.high-contrast [data-bliss-welcome] > div > div:first-child * {
+  color: #000000 !important;
+  text-shadow: none !important;
+}
+
+html.bliss.high-contrast .btn-primary,
+html.bliss.high-contrast .btn-compact-primary,
+html.bliss.high-contrast aside[data-tour="sidebar"] [aria-current="page"] {
+  background: #000000 !important;
+  color: #FFFFFF !important;
+  border-color: #000000 !important;
+  box-shadow: none !important;
+}
+
+html.bliss.high-contrast aside[data-tour="sidebar"] [aria-current="page"] * {
+  color: #FFFFFF !important;
+}
+
+html.bliss.high-contrast .btn-secondary,
+html.bliss.high-contrast .btn-compact-secondary {
+  background: #FFFFFF !important;
+  color: #000000 !important;
+  border: 2px solid #000000 !important;
+  box-shadow: none !important;
+}
+
+@media (forced-colors: active) {
+  html.bliss header,
+  html.bliss header input,
+  html.bliss header button[data-testid="topbar-global-search"],
+  html.bliss aside[data-tour="sidebar"],
+  html.bliss aside[data-tour="sidebar"] [aria-current="page"],
+  html.bliss footer,
+  html.bliss [data-bliss-toolbar],
+  html.bliss [role="columnheader"],
+  html.bliss [role="dialog"],
+  html.bliss [role="alertdialog"],
+  html.bliss [role="dialog"] > div:first-child:has(h1, h2),
+  html.bliss [role="alertdialog"] > div:first-child:has(h1, h2),
+  html.bliss [role="menu"],
+  html.bliss [role="listbox"],
+  html.bliss [data-bliss-welcome],
+  html.bliss [data-bliss-card],
+  html.bliss .btn-primary,
+  html.bliss .btn-compact-primary,
+  html.bliss .btn-secondary,
+  html.bliss .btn-compact-secondary,
+  html.bliss .btn-danger,
+  html.bliss .btn-compact-danger {
+    background: Canvas !important;
+    color: CanvasText !important;
+    border-color: ButtonText !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "about": "Runtime help topics a template could bring for its own setup, in the same shape as the built-in topics, their guide steps naming things in the setup. Checked against the template file named here (tests/help/runtimeTopics.test.ts).",
+  "template": "puppet-workshop-v2.pulse",
+  "topics": [
+    {
+      "id": "tpl:send-on-tour",
+      "area": "setup",
+      "title": "Send a puppet on tour",
+      "intro": "When a puppet leaves for a tour, move it to Touring on the board, so the repaint check waits until it comes back.",
+      "steps": ["Open Puppets.", "Open \"Show\" and pick Board.", "Drag the puppet to Touring."],
+      "asks": ["send a puppet on tour", "a puppet is going on tour", "move a puppet to touring"],
+      "go": { "screen": "grid", "list": "Puppets" },
+      "guide": [
+        { "target": { "list": "Puppets" }, "do": "Click Puppets in the sidebar.", "why": "Every puppet is listed there.", "next": "The list opens." },
+        { "target": { "list": "Puppets", "stage": "Touring" }, "do": "Drag the puppet into Touring.", "why": "Touring holds the puppets that are away.", "next": "Its card moves to the Touring lane." }
+      ]
+    },
+    {
+      "id": "tpl:retire",
+      "area": "setup",
+      "title": "Retire a puppet for good",
+      "intro": "The Retire a puppet form moves a puppet to Retired and keeps why, in its notes.",
+      "steps": ["Open Puppets.", "Click \"Use a form\" and choose Retire a puppet.", "Say why, and save."],
+      "asks": ["retire a puppet", "a puppet is too worn to use", "stop using a puppet"],
+      "go": { "screen": "grid", "list": "Puppets" },
+      "guide": [
+        { "target": { "list": "Puppets", "form": "Retire a puppet" }, "do": "Click \"Use a form\", then Retire a puppet.", "why": "It moves the puppet to Retired with the reason.", "next": "The form opens." },
+        { "target": { "list": "Puppets", "column": "Insurance value" }, "do": "Look at Insurance value.", "why": "Retired puppets can come off the insurance.", "next": "Tell the insurer at the next renewal." },
+        { "target": { "report": "Puppets by stage" }, "do": "Open the Puppets by stage report.", "why": "It counts how many are in each stage, Retired included.", "next": "The report opens." }
+      ]
+    }
+  ]
+}

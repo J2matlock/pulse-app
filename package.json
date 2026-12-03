@@ -1,0 +1,225 @@
+{
+  "name": "baringasoft-pulse",
+  "version": "4.0.0",
+  "description": "A free, private, offline tracker for people and things with deadlines",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "author": {
+    "name": "BaringaSoft",
+    "email": "baringasoft@tuta.com"
+  },
+  "main": "out/main/index.js",
+  "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/J2matlock/pulse-app.git"
+  },
+  "bugs": "https://github.com/J2matlock/pulse-app/issues",
+  "private": true,
+  "homepage": ".",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "package": "npm run build && electron-builder",
+    "package:win": "node scripts/build-win.js",
+    "package:linux": "node scripts/build-linux.js",
+    "package:mac": "node scripts/build-mac.js",
+    "package:all": "npm run package:linux && npm run package:win && node scripts/write-latest-json.js",
+    "postinstall": "electron-rebuild -f -w better-sqlite3-multiple-ciphers",
+    "test": "bash scripts/run-tests.sh",
+    "test:unit": "bash scripts/run-tests.sh",
+    "test:tz": "bash scripts/test-tz.sh",
+    "gate": "bash scripts/gate.sh",
+    "perf": "bash scripts/run-tests.sh --config vitest.perf.config.ts",
+    "perf:e2e": "npm run build && PULSE_PERF=1 playwright test e2e/perf",
+    "test:coverage": "bash scripts/run-tests.sh --coverage",
+    "test:watch": "echo 'NOTE: DB-dependent tests may fail in watch mode (ABI mismatch). Use npm test for full suite.' && vitest --watch",
+    "test:e2e": "npm run build && npx playwright test",
+    "test:all": "npm run test:unit && npm run test:e2e",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json; A=$?; tsc --noEmit -p tsconfig.web.json; B=$?; tsc --noEmit -p tsconfig.config.json; C=$?; [ $A -eq 0 ] && [ $B -eq 0 ] && [ $C -eq 0 ]",
+    "lint": "eslint src",
+    "licenses": "node scripts/third-party-licenses.mjs"
+  },
+  "dependencies": {
+    "@dnd-kit/core": "6.3.1",
+    "@dnd-kit/sortable": "10.0.0",
+    "@dnd-kit/utilities": "3.2.2",
+    "@tanstack/react-table": "9.2.4",
+    "@tanstack/react-virtual": "3.14.13",
+    "@tiptap/pm": "3.31.4",
+    "@tiptap/react": "3.31.4",
+    "@tiptap/starter-kit": "3.31.4",
+    "bcryptjs": "3.0.3",
+    "better-sqlite3-multiple-ciphers": "13.0.3",
+    "cmdk": "1.1.1",
+    "dompurify": "3.4.17",
+    "electron-store": "8.2.0",
+    "exceljs": "4.4.0",
+    "jspdf": "4.2.1",
+    "jspdf-autotable": "5.0.8",
+    "lucide-react": "1.48.0",
+    "motion": "12.43.0",
+    "papaparse": "5.7.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-hot-toast": "2.6.1",
+    "react-router-dom": "7.18.4",
+    "yauzl": "3.4.0",
+    "yazl": "3.3.1",
+    "zod": "4.6.7",
+    "zustand": "5.0.15"
+  },
+  "devDependencies": {
+    "@electron/fuses": "2.1.3",
+    "@electron/rebuild": "4.2.0",
+    "@playwright/test": "1.63.0",
+    "@tailwindcss/postcss": "4.3.3",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "24.19.0",
+    "@types/papaparse": "5.5.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@types/yauzl": "3.4.0",
+    "@types/yazl": "^3.3.1",
+    "@typescript-eslint/eslint-plugin": "8.70.1",
+    "@typescript-eslint/parser": "8.70.1",
+    "@vitejs/plugin-react": "5.2.0",
+    "@vitest/coverage-v8": "5.0.2",
+    "axe-core": "4.13.0",
+    "electron": "44.4.5",
+    "electron-builder": "26.17.0",
+    "electron-vite": "5.0.0",
+    "eslint": "10.11.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "eslint-plugin-security": "4.1.0",
+    "jsdom": "29.1.1",
+    "postcss": "8.5.28",
+    "tailwindcss": "4.3.3",
+    "typescript": "5.9.3",
+    "vite": "7.3.6",
+    "vitest": "5.0.2"
+  },
+  "build": {
+    "appId": "com.baringasoft.pulse",
+    "productName": "Pulse by BaringaSoft",
+    "copyright": "Copyright © 2026 BaringaSoft",
+    "afterPack": "./scripts/afterPack.js",
+    "asar": true,
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "files": [
+      "out/**/*",
+      "!out/**/*.map",
+      "!**/node_modules/**/*.map",
+      "!**/node_modules/better-sqlite3-multiple-ciphers/{deps,src}${/*}"
+    ],
+    "fileAssociations": [
+      {
+        "ext": "pulse",
+        "name": "Pulse Template",
+        "description": "Pulse by BaringaSoft setup template",
+        "mimeType": "application/x-pulse-template"
+      }
+    ],
+    "extraResources": [
+      {
+        "from": "build/icon-256.png",
+        "to": "icon.png"
+      },
+      {
+        "from": "LICENSE",
+        "to": "LICENSE.txt"
+      },
+      {
+        "from": "THIRD_PARTY_LICENSES.txt",
+        "to": "THIRD_PARTY_LICENSES.txt"
+      },
+      {
+        "from": "TERMS.md",
+        "to": "TERMS.txt"
+      },
+      {
+        "from": "PRIVACY.md",
+        "to": "PRIVACY.txt"
+      },
+      {
+        "from": "build/fonts",
+        "to": "fonts"
+      }
+    ],
+    "linux": {
+      "executableName": "baringasoft-pulse",
+      "artifactName": "BaringaSoftPulse-${version}.${ext}",
+      "target": [
+        "AppImage"
+      ],
+      "category": "Office",
+      "icon": "build/icon.png",
+      "mimeTypes": [
+        "application/x-pulse-template"
+      ],
+      "files": [
+        "!**/node_modules/better-sqlite3-multiple-ciphers/prebuilds/{win32,darwin,linuxmusl}-*.node"
+      ]
+    },
+    "win": {
+      "signExecutable": false,
+      "icon": "build/icon.ico",
+      "artifactName": "BaringaSoftPulse-${version}.${ext}",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "files": [
+        "!**/node_modules/better-sqlite3-multiple-ciphers/prebuilds/{linux,linuxmusl,darwin}-*.node"
+      ]
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "BaringaSoftPulse-${version}-${arch}.${ext}",
+      "icon": "build/icon-512.png",
+      "category": "public.app-category.productivity",
+      "minimumSystemVersion": "13.0",
+      "darkModeSupport": true,
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "entitlements": "build/entitlements.mac.plist",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "files": [
+        "!**/node_modules/better-sqlite3-multiple-ciphers/prebuilds/{linux,linuxmusl,win32}-*.node"
+      ]
+    },
+    "dmg": {
+      "title": "Pulse ${version}"
+    }
+  },
+  "overrides": {
+    "@electron/rebuild": {
+      "node-abi": "4.35.0"
+    },
+    "@tanstack/react-store": "0.11.1",
+    "@tanstack/store": "0.11.1"
+  }
+}

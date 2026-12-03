@@ -1,0 +1,101 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "worked-out-columns",
+  "name": "Members and what they use",
+  "description": "Members with visits, charges and cards linked to them, and columns that sum those up or work a number out. Made up, for tests.",
+  "icon": "calculator",
+  "lists": [
+    {
+      "key": "members",
+      "name": "Members",
+      "kind": "person",
+      "columns": [
+        { "name": "Name", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Plan visits", "column_type": "number", "position": 1 },
+        { "name": "Plan starts", "column_type": "date", "position": 2 },
+        { "name": "Plan ends", "column_type": "date", "position": 3 },
+        { "name": "Visits this year", "column_type": "summary", "position": 4, "config": "{\"summary\":{\"link\":\"Visits\",\"show\":\"count\",\"within\":{\"column\":\"Visit date\",\"period\":\"this_year\"}}}" },
+        { "name": "Visits left", "column_type": "formula", "position": 5, "config": "{\"formula\":{\"text\":\"[Plan visits] - [Visits this year]\",\"result\":\"number\",\"decimals\":0}}" },
+        { "name": "Unpaid", "column_type": "summary", "position": 6, "config": "{\"summary\":{\"link\":\"Charges\",\"show\":\"total\",\"column\":\"Amount\",\"where\":{\"column\":\"Paid\",\"op\":\"is_not\",\"values\":[\"true\"]}}}" },
+        { "name": "Covered through", "column_type": "summary", "position": 7, "config": "{\"summary\":{\"link\":\"Cards\",\"show\":\"earliest\",\"column\":\"Expires\",\"where\":{\"column\":\"Status\",\"op\":\"is\",\"values\":[\"Active\"]}},\"alert_rule_name\":\"Cover ends\"}" },
+        { "name": "This reading", "column_type": "number", "position": 8 },
+        { "name": "Last reading", "column_type": "number", "position": 9 },
+        { "name": "Rate", "column_type": "currency", "position": 10 },
+        { "name": "Bill", "column_type": "formula", "position": 11, "config": "{\"formula\":{\"text\":\"(This reading - Last reading) × Rate\",\"result\":\"currency\",\"decimals\":2}}" },
+        { "name": "Days on plan", "column_type": "formula", "position": 12, "config": "{\"formula\":{\"text\":\"[Plan ends] - [Plan starts]\",\"result\":\"number\",\"decimals\":0}}" },
+        { "name": "Visit allowance", "column_type": "deadline", "position": 13, "config": "{\"alert_rule_name\":\"Visit allowance\"}" }
+      ],
+      "alertRules": [
+        { "name": "Cover ends", "description": "The earliest active card's expiry", "interval_days": 0, "thresholds": "[{\"daysBefore\":30,\"bgClass\":\"#facc15\",\"label\":\"Due soon\"},{\"daysBefore\":0,\"bgClass\":\"#dc2626\",\"label\":\"Due today\"},{\"daysBefore\":-1,\"bgClass\":\"alert-pulse-dark\",\"label\":\"Overdue\"}]" },
+        { "name": "Visit allowance", "description": "Visits used against the plan", "kind": "quota", "thresholds": "[{\"daysBefore\":14,\"bgClass\":\"#facc15\",\"label\":\"Due soon\"},{\"daysBefore\":-1,\"bgClass\":\"alert-pulse-dark\",\"label\":\"Overdue\"}]", "rule_config": "{\"kind\":\"quota\",\"activityTypes\":[],\"countColumnId\":{\"column\":\"Visits this year\"},\"limitColumnId\":{\"column\":\"Plan visits\"},\"startColumnId\":{\"column\":\"Plan starts\"},\"endColumnId\":{\"column\":\"Plan ends\"},\"warnRemaining\":2,\"warnDaysBeforeEnd\":14}" }
+      ]
+    },
+    {
+      "key": "visits",
+      "name": "Visits",
+      "kind": "job",
+      "columns": [
+        { "name": "Visit", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Visit date", "column_type": "date", "position": 1 }
+      ],
+      "links": [{ "to": "members", "label_forward": "Member", "label_backward": "Visits", "cardinality": "many_to_one" }]
+    },
+    {
+      "key": "charges",
+      "name": "Charges",
+      "kind": "thing",
+      "columns": [
+        { "name": "Charge", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Amount", "column_type": "currency", "position": 1 },
+        { "name": "Paid", "column_type": "checkbox", "position": 2 }
+      ],
+      "links": [{ "to": "members", "label_forward": "Member", "label_backward": "Charges", "cardinality": "many_to_one" }]
+    },
+    {
+      "key": "cards",
+      "name": "Cards",
+      "kind": "thing",
+      "columns": [
+        { "name": "Card", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Expires", "column_type": "date", "position": 1 },
+        { "name": "Status", "column_type": "dropdown", "position": 2, "config": "{\"options\":[\"Active\",\"Cancelled\"]}" }
+      ],
+      "links": [{ "to": "members", "label_forward": "Member", "label_backward": "Cards", "cardinality": "many_to_one" }]
+    }
+  ],
+  "documentTemplates": [
+    { "name": "Statement", "content": "{{name}}: unpaid {{field:Unpaid}}, {{field:Visits left}} visits left, covered through {{field:Covered through}}, bill {{field:Bill}}." }
+  ],
+  "reports": [
+    { "name": "What members owe", "list": "members", "description": "Unpaid charges by member.", "config": { "source": "records", "filters": [{ "field": "col:Unpaid", "operator": "gt", "value": "0" }], "groupBy": [], "values": [{ "fn": "sum", "field": "col:Unpaid" }] } }
+  ],
+  "sampleData": {
+    "records": {
+      "members": [
+        { "Name": "Ann", "Plan visits": "24", "Plan starts": { "daysFromToday": -100 }, "Plan ends": { "daysFromToday": 265 }, "This reading": "1250", "Last reading": "1000", "Rate": "0.15" },
+        { "Name": "Ben", "Plan visits": "12" }
+      ],
+      "visits": [
+        { "Visit": "First", "Visit date": { "daysFromToday": 0 } },
+        { "Visit": "Second", "Visit date": { "daysFromToday": 0 } }
+      ],
+      "charges": [
+        { "Charge": "Locker", "Amount": "40", "Paid": "false" },
+        { "Charge": "Towels", "Amount": "12.50", "Paid": "true" }
+      ],
+      "cards": [
+        { "Card": "Gold", "Expires": { "daysFromToday": 20 }, "Status": "Active" },
+        { "Card": "Old", "Expires": { "daysFromToday": -400 }, "Status": "Cancelled" }
+      ]
+    },
+    "links": [
+      { "from": "visits#0", "to": "members#0", "link": "Member" },
+      { "from": "visits#1", "to": "members#0", "link": "Member" },
+      { "from": "charges#0", "to": "members#0", "link": "Member" },
+      { "from": "charges#1", "to": "members#0", "link": "Member" },
+      { "from": "cards#0", "to": "members#0", "link": "Member" },
+      { "from": "cards#1", "to": "members#0", "link": "Member" }
+    ]
+  }
+}

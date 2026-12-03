@@ -1,0 +1,125 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "kiln-studio",
+  "version": 1,
+  "name": "Kiln studio",
+  "description": "An invented pottery studio kiln: firings move through a board, glaze tests come due, and the setup carries its own guide.",
+  "icon": "flame",
+  "suggestedFeatures": { "stages": true, "forms": true, "letters": true, "checklists": true },
+  "activityTypes": [
+    { "key": "note", "label": "Note" },
+    { "key": "firing", "label": "Firing", "color": "orange" }
+  ],
+  "lists": [
+    {
+      "key": "firings",
+      "name": "Firings",
+      "kind": "job",
+      "columns": [
+        { "name": "Firing", "column_type": "text", "position": 0, "is_name_column": 1, "is_required": 1 },
+        { "name": "Kiln", "column_type": "dropdown", "position": 1, "config": "{\"options\": [\"Big kiln\", \"Test kiln\"]}" },
+        { "name": "Status", "column_type": "status", "position": 2, "config": "{\"options\": [{\"label\": \"Loading\", \"color\": \"#3b82f6\"}, {\"label\": \"Firing\", \"color\": \"#f97316\"}, {\"label\": \"Cooling\", \"color\": \"#eab308\"}, {\"label\": \"Unloaded\", \"color\": \"#64748b\"}]}" },
+        { "name": "Glaze check", "column_type": "date", "position": 3, "config": "{\"alert_rule_name\": \"Glaze test every 3 months\"}" },
+        { "name": "Cone", "column_type": "number", "position": 4 }
+      ],
+      "alertRules": [
+        {
+          "name": "Glaze test every 3 months",
+          "description": "Test the glazes every three months",
+          "interval_months": 3,
+          "thresholds": "[{\"daysBefore\": 21, \"bgClass\": \"#facc15\", \"label\": \"Due soon\"}, {\"daysBefore\": 0, \"bgClass\": \"#dc2626\", \"label\": \"Due today\"}, {\"daysBefore\": -1, \"bgClass\": \"alert-pulse-dark\", \"label\": \"Overdue\"}]"
+        }
+      ],
+      "checklists": [
+        { "name": "Unloading", "items": "[\"Let it cool below 100 degrees\", \"Check each shelf for drips\", \"Photograph anything cracked\"]" }
+      ],
+      "stage": {
+        "column": "Status",
+        "options": [
+          { "value": "Loading", "color": "blue" },
+          { "value": "Firing", "color": "amber" },
+          { "value": "Cooling", "color": "purple" },
+          { "value": "Unloaded", "done": true }
+        ]
+      },
+      "forms": [
+        {
+          "name": "Book a firing",
+          "intro": "Put a firing on the board with its kiln and cone.",
+          "log_activity_type": "firing",
+          "fields": [
+            { "kind": "column", "column": "Firing", "required": true },
+            { "kind": "column", "column": "Kiln" },
+            { "kind": "column", "column": "Cone" }
+          ]
+        }
+      ]
+    }
+  ],
+  "documentTemplates": [
+    { "name": "Firing done notice", "content": "Hello,\n\nYour firing {{field:Firing}} is out of the kiln and ready to collect.\n\n{{my_name}}" }
+  ],
+  "reports": [
+    {
+      "name": "Firings by month",
+      "list": "firings",
+      "description": "How many firings each month",
+      "config": { "source": "records", "filters": [], "groupBy": [{ "field": "col:Glaze check", "bucket": "month" }], "values": [{ "fn": "count" }] }
+    }
+  ],
+  "helpTips": [
+    {
+      "title": "Start here: your first hour with the kiln studio",
+      "body": "Before the first firing: look at the board, book one firing of your own, and set up a backup.",
+      "asks": ["where do I start", "first day with the kiln studio", "what do I do first in the kiln setup"],
+      "when": "first-day",
+      "steps": [
+        { "do": "Click Firings in the sidebar.", "why": "Every firing is kept there.", "next": "The Firings list opens.", "target": { "list": "Firings" } },
+        { "do": "Click \"Use a form\", then Book a firing.", "why": "It puts a firing on the board with its kiln and cone.", "next": "The form opens to fill in.", "target": { "list": "Firings", "form": "Book a firing" } }
+      ],
+      "covers": ["Book a firing"]
+    },
+    {
+      "title": "Every day: move firings along the board",
+      "body": "Each morning, move each firing to the stage it is at, so the board shows what is in the kiln.",
+      "asks": ["move a firing to cooling", "what is in the kiln today", "update the kiln board"],
+      "when": "every-day",
+      "steps": [
+        { "do": "Open Firings and show it as a board.", "why": "Each lane is one stage.", "next": "The board shows Loading, Firing, Cooling and Unloaded.", "target": { "list": "Firings" } },
+        { "do": "Drag a cooled firing to Unloaded.", "why": "Unloaded counts as done.", "next": "Its card moves to the Unloaded lane.", "target": { "list": "Firings", "stage": "Unloaded" } }
+      ],
+      "covers": ["Loading", "Firing", "Cooling", "Unloaded", "Unloading"],
+      "sections": {
+        "why": ["Anyone walking in can see what is in the kiln without opening its lid."],
+        "mistakes": ["Moved one too far: drag it back, or press Undo."]
+      }
+    },
+    {
+      "title": "Each month: test the glazes and count the firings",
+      "body": "Once a month, look at the glaze checks that are due, and the count of firings for the month.",
+      "asks": ["glaze test is due", "how many firings this month", "monthly kiln jobs"],
+      "when": "each-month",
+      "steps": [
+        { "do": "Look at the Glaze check column.", "why": "It turns yellow three weeks before a test is due.", "next": "Red means it is overdue.", "target": { "list": "Firings", "column": "Glaze check" } },
+        { "do": "Open the Firings by month report.", "why": "It counts the firings in each month.", "next": "The whole report opens.", "target": { "report": "Firings by month" } }
+      ],
+      "covers": ["Glaze test every 3 months", "Firings by month", "Firing done notice"]
+    },
+    {
+      "title": "What this kiln setup does not do",
+      "body": "It keeps the firings and when the glazes are due. It does not control the kiln or read its temperature.",
+      "asks": ["can it control the kiln", "does it read the kiln temperature", "what the kiln setup cannot do"],
+      "sections": { "not": ["It does not take payments for firings.", "It does not control or watch the kiln."] }
+    },
+    {
+      "title": "Firing a bisque load before glazing",
+      "body": "A bisque load is fired at the low cone first, so the clay takes the glaze; book it with the test kiln when the big one is busy.",
+      "asks": ["bisque firing", "fire the pots before glazing", "low fire first", "which cone for bisque"],
+      "when": "every-day",
+      "steps": [
+        { "do": "Click \"Use a form\", then Book a firing.", "why": "The bisque load goes on the board like any firing.", "next": "Type cone 04 in Cone.", "target": { "list": "Firings", "form": "Book a firing" } }
+      ]
+    }
+  ]
+}

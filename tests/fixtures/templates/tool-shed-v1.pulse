@@ -1,0 +1,40 @@
+{
+  "pulse_template": "1.0",
+  "type": "setup",
+  "name": "Tool shed",
+  "description": "A made-up one-list layout for tests.",
+  "created": "2026-01-05",
+  "columns": [
+    {
+      "name": "Tool",
+      "column_type": "text",
+      "position": 0,
+      "is_name_column": 1,
+      "is_identifier": 1
+    },
+    {
+      "name": "Last sharpened",
+      "column_type": "date",
+      "position": 1,
+      "config": "{\"alert_rule_name\":\"Every 6 months\"}"
+    },
+    {
+      "name": "Lent to",
+      "column_type": "text",
+      "position": 2
+    }
+  ],
+  "alert_rules": [
+    {
+      "name": "Every 6 months",
+      "interval_months": 6,
+      "thresholds": "[{\"daysBefore\":60,\"bgClass\":\"#bbf7d0\",\"label\":\"Coming up\"},{\"daysBefore\":30,\"bgClass\":\"#facc15\",\"label\":\"Due soon\"},{\"daysBefore\":0,\"bgClass\":\"#dc2626\",\"label\":\"Due today\"},{\"daysBefore\":-1,\"bgClass\":\"alert-pulse-dark\",\"label\":\"Overdue\"}]"
+    }
+  ],
+  "checklists": [
+    {
+      "name": "Sharpening",
+      "items": "[\"Clean\",\"Sharpen\",\"Oil\"]"
+    }
+  ]
+}

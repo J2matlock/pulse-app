@@ -1,0 +1,265 @@
+// @vitest-environment jsdom
+/**
+ * Unit tests for Help quick actions ("Do this step for me"), zero-dead-end
+ * prerequisites ("Set up a starter one for me"), and the DIY starter launchpad
+ * & goal picker in BuildPathsSection.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import React from 'react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+
+vi.mock('lucide-react', async () => (await import('../lucideMock')).lucideMock)
+vi.mock('react-hot-toast', () => ({
+  default: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn(), dismiss: vi.fn() }),
+}))
+
+const mockInvoke = vi.fn(async () => ({ ok: true, data: [] }))
+Object.defineProperty(window, 'api', {
+  value: { invoke: mockInvoke, on: () => () => {} },
+  writable: true,
+  configurable: true,
+})
+
+import { IPC } from '../../../src/shared/ipc-channels'
+import { EMPTY_SETUP } from '../../../src/shared/help/setup'
+import { runQuickAction } from '../../../src/renderer/components/help/quickActions'
+import { TopicView } from '../../../src/renderer/components/help/TopicView'
+import { BuildPathsSection } from '../../../src/renderer/components/help/BuildPathsSection'
+import { useGridStore } from '../../../src/renderer/stores/gridStore'
+import { useHelpStore } from '../../../src/renderer/stores/helpStore'
+import { useWorkspaceStore } from '../../../src/renderer/stores/workspaceStore'
+import { setWords, setFeatures } from '../vocabFixture'
+
+describe('runQuickAction', () => {
+  const createGrid = vi.fn()
+  const loadGrid = vi.fn()
+  const addColumn = vi.fn()
+  const setViewMode = vi.fn()
+  const loadRuntime = vi.fn(async () => {})
+  const updateWorkspace = vi.fn(async (patch: { features?: Record<string, boolean> }) => {
+    useWorkspaceStore.setState(s => ({
+      features: { ...s.features, ...(patch.features ?? {}) },
+    }))
+  })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setWords()
+    setFeatures({ stages: false, links: false, forms: false, checklists: false, letters: false })
+    window.location.hash = '#/help'
+    mockInvoke.mockResolvedValue({ ok: true, data: [] })
+
+    useWorkspaceStore.setState({ update: updateWorkspace } as never)
+    useHelpStore.setState({
+      setup: EMPTY_SETUP,
+      runtimeTopics: [],
+      topicId: null,
+      pipFlash: null,
+      loadRuntime,
+    } as never)
+
+    createGrid.mockResolvedValue(42)
+    loadGrid.mockImplementation(async (id: number) => {
+      useGridStore.setState({ activeGridId: id, loadedGridId: id } as never)
+    })
+    addColumn.mockImplementation(async (name: string, type: string, config?: string) => {
+      const nextId = 100 + useGridStore.getState().columns.length
+      useGridStore.setState(s => ({
+        columns: [
+          ...s.columns,
+          { id: nextId, grid_id: s.activeGridId ?? 1, name, column_type: type, config: config ?? null, position: s.columns.length, is_visible: 1 },
+        ],
+      }) as never)
+      return nextId
+    })
+    setViewMode.mockImplementation((mode: 'table' | 'board') => {
+      useGridStore.setState({ viewMode: mode } as never)
+    })
+
+    useGridStore.setState({
+      grids: [],
+      activeGridId: null,
+      loadedGridId: null,
+      columns: [],
+      hiddenColumns: [],
+      rows: [],
+      viewMode: 'table',
+      createGrid,
+      loadGrid,
+      addColumn,
+      setViewMode,
+    } as never)
+  })
+
+  it('create-starter-list picks a free name, creates and loads the list, navigates, and refreshes runtime', async () => {
+    useGridStore.setState({ grids: [{ id: 1, name: 'My list' }] } as never)
+    const res = await runQuickAction({ kind: 'create-starter-list', summary: 'Create list' })
+    expect(res.ok).toBe(true)
+    expect(createGrid).toHaveBeenCalledWith('Customers')
+    expect(loadGrid).toHaveBeenCalledWith(42)
+    expect(window.location.hash).toBe('#/grid')
+    expect(loadRuntime).toHaveBeenCalled()
+  })
+
+  it('create-starter-list uses an explicit listName when provided', async () => {
+    const res = await runQuickAction({ kind: 'create-starter-list', summary: 'Create list' }, { listName: 'Fleet' })
+    expect(res.ok).toBe(true)
+    expect(createGrid).toHaveBeenCalledWith('Fleet')
+  })
+
+  it('add-date-column adds a unique Due date column on the active list', async () => {
+    useGridStore.setState({
+      grids: [{ id: 5, name: 'Members' }],
+      activeGridId: 5,
+      loadedGridId: 5,
+      columns: [{ id: 10, grid_id: 5, name: 'Due date', column_type: 'date', config: null, position: 0, is_visible: 1 }],
+    } as never)
+
+    const res = await runQuickAction({ kind: 'add-date-column', summary: 'Add date' })
+    expect(res.ok).toBe(true)
+    expect(addColumn).toHaveBeenCalledWith('Due date 2', 'date')
+    expect(loadRuntime).toHaveBeenCalled()
+  })
+
+  it('add-stage-column turns on stages, creates a Status column, saves stage config, and reloads the grid', async () => {
+    useGridStore.setState({
+      grids: [{ id: 7, name: 'Jobs' }],
+      activeGridId: 7,
+      loadedGridId: 7,
+      columns: [{ id: 1, grid_id: 7, name: 'Title', column_type: 'text', config: null, position: 0, is_visible: 1 }],
+    } as never)
+
+    const res = await runQuickAction({ kind: 'add-stage-column', summary: 'Add stage' })
+    expect(res.ok).toBe(true)
+    expect(updateWorkspace).toHaveBeenCalledWith({ features: { stages: true } })
+    expect(addColumn).toHaveBeenCalledWith(
+      'Status',
+      'status',
+      expect.stringContaining('"New"'),
+    )
+    expect(mockInvoke).toHaveBeenCalledWith(
+      IPC.STAGE_CONFIG_SAVE,
+      expect.any(Number),
+      {
+        options: [
+          { value: 'New', color: '#3b82f6' },
+          { value: 'Waiting', color: '#eab308' },
+          { value: 'Done', color: '#22c55e', done: true },
+        ],
+      },
+    )
+    expect(loadGrid).toHaveBeenCalledWith(7)
+    expect(loadRuntime).toHaveBeenCalled()
+  })
+
+  it('switch-board-view creates a stage column if missing and switches to board view', async () => {
+    useGridStore.setState({
+      grids: [{ id: 9, name: 'Work Orders' }],
+      activeGridId: 9,
+      loadedGridId: 9,
+      columns: [{ id: 1, grid_id: 9, name: 'Job', column_type: 'text', config: null, position: 0, is_visible: 1 }],
+    } as never)
+
+    const res = await runQuickAction({ kind: 'switch-board-view', summary: 'Switch to board' })
+    expect(res.ok).toBe(true)
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.STAGE_CONFIG_SAVE, expect.any(Number), expect.any(Object))
+    expect(setViewMode).toHaveBeenCalledWith('board')
+    expect(window.location.hash).toBe('#/grid')
+    expect(loadRuntime).toHaveBeenCalled()
+  })
+
+  it('open-new-report navigates to #/reports?new=1 and refreshes runtime', async () => {
+    const res = await runQuickAction({ kind: 'open-new-report', summary: 'New report' })
+    expect(res.ok).toBe(true)
+    expect(window.location.hash).toBe('#/reports?new=1')
+    expect(loadRuntime).toHaveBeenCalled()
+  })
+})
+
+describe('TopicView quick actions and prerequisites', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setWords()
+    setFeatures()
+    window.location.hash = '#/help'
+    useGridStore.setState({
+      grids: [],
+      activeGridId: null,
+      loadedGridId: null,
+      columns: [],
+      hiddenColumns: [],
+      rows: [],
+      createGrid: vi.fn(async () => 11),
+      loadGrid: vi.fn(async () => {}),
+      addColumn: vi.fn(async () => 22),
+    } as never)
+    useHelpStore.setState({
+      setup: EMPTY_SETUP,
+      runtimeTopics: [],
+      pipFlash: null,
+      loadRuntime: vi.fn(async () => {}),
+    } as never)
+  })
+
+  it('renders "Do this step for me" on list-new and shows confirmation when run', async () => {
+    render(
+      <MemoryRouter>
+        <TopicView topicId="list-new" section={null} />
+      </MemoryRouter>,
+    )
+
+    const btn = screen.getByRole('button', { name: 'Do this step for me' })
+    expect(btn).toBeTruthy()
+    fireEvent.change(screen.getByLabelText(/Optional .* name/i), { target: { value: 'Vehicles' } })
+    fireEvent.click(btn)
+
+    await waitFor(() => {
+      expect(screen.getByText('Done — want to see where it went?')).toBeTruthy()
+    })
+    expect(screen.getByRole('button', { name: 'Show me where it went' })).toBeTruthy()
+    expect(useHelpStore.getState().pipFlash).toBe('thumbs-up')
+  })
+
+  it('renders "Set up a starter one for me" inside unmet prerequisites box', () => {
+    render(
+      <MemoryRouter>
+        <TopicView topicId="dl-add-rule" section={null} />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByRole('button', { name: 'Show me how to do that first' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Set up a starter one for me' })).toBeTruthy()
+  })
+})
+
+describe('BuildPathsSection launchpad & goal picker', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setWords()
+    setFeatures()
+    useGridStore.setState({ grids: [], rows: [] } as never)
+    useHelpStore.setState({ setup: EMPTY_SETUP, topicId: null } as never)
+  })
+
+  it('renders the starter launchpad and goal picker cards', () => {
+    render(
+      <MemoryRouter>
+        <BuildPathsSection />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText('Build your own setup, step by step')).toBeTruthy()
+    expect(screen.getByText(/Step 1 of 7/)).toBeTruthy()
+    expect(screen.getByText('Build by picking a goal')).toBeTruthy()
+
+    const payGoal = screen.getByRole('button', { name: /Track customers & payments/i })
+    expect(payGoal).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Track renewals & expirations/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Schedule jobs on a board/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Keep staff or equipment papers/i })).toBeTruthy()
+
+    fireEvent.click(payGoal)
+    expect(useHelpStore.getState().topicId).toBe('start-blueprint-customers-payments')
+  })
+})

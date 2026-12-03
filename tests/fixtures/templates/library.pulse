@@ -1,0 +1,826 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "library",
+  "name": "Neighborhood library",
+  "description": "A made-up library for tests: books, members and the front desk log.",
+  "icon": "book-open",
+  "vocab": {
+    "record": {
+      "one": "item",
+      "many": "items",
+      "article": "an"
+    },
+    "activity": {
+      "one": "desk note",
+      "many": "desk notes",
+      "article": "a"
+    }
+  },
+  "suggestedFeatures": {
+    "links": true,
+    "stages": true,
+    "forms": true,
+    "letters": true,
+    "appointments": true,
+    "timeTracking": true,
+    "mileage": true,
+    "requirements": true
+  },
+  "activityTypes": [
+    {
+      "key": "note",
+      "label": "Note"
+    },
+    {
+      "key": "call",
+      "label": "Call",
+      "color": "blue"
+    },
+    {
+      "key": "visit",
+      "label": "Visit",
+      "color": "green"
+    },
+    {
+      "key": "email",
+      "label": "Email"
+    }
+  ],
+  "measures": [
+    {
+      "key": "pages",
+      "label": "Pages",
+      "kind": "number",
+      "decimals": 0
+    }
+  ],
+  "noteFormats": [
+    {
+      "id": "desk-visit",
+      "name": "Desk visit",
+      "fields": [
+        "Asked about",
+        "What we did"
+      ]
+    }
+  ],
+  "helpTips": [
+    {
+      "title": "Renewing a book",
+      "body": "Use the Renew and pay form on the desk log: it moves the book's Due back date and takes the payment off its fines."
+    }
+  ],
+  "dashboardCards": [
+    "today",
+    "summary",
+    "missingInfo"
+  ],
+  "lists": [
+    {
+      "key": "books",
+      "name": "Books",
+      "kind": "thing",
+      "description": "Every book on the shelves or out on loan",
+      "vocab": {
+        "record": {
+          "one": "book",
+          "many": "books",
+          "article": "a"
+        }
+      },
+      "displayFormat": "{Title}",
+      "columns": [
+        {
+          "name": "Title",
+          "column_type": "text",
+          "position": 0,
+          "width": 220,
+          "is_name_column": 1,
+          "is_identifier": 1,
+          "is_required": 1
+        },
+        {
+          "name": "Borrower",
+          "column_type": "link",
+          "position": 1,
+          "width": 200
+        },
+        {
+          "name": "Due back",
+          "column_type": "date",
+          "position": 2,
+          "width": 130,
+          "config": "{\"alert_rule_name\":\"Loan due\",\"log_changes\":true}"
+        },
+        {
+          "name": "Fines owed",
+          "column_type": "currency",
+          "position": 3,
+          "width": 180
+        },
+        {
+          "name": "Shelf",
+          "column_type": "dropdown",
+          "position": 4,
+          "width": 140,
+          "config": "{\"options\":[\"Fiction\",\"History\",\"Children\",\"Repair cart\"]}"
+        },
+        {
+          "name": "Last checked",
+          "column_type": "date",
+          "position": 5,
+          "width": 130,
+          "config": "{\"alert_rule_name\":\"Yearly check\",\"log_changes\":true}"
+        },
+        {
+          "name": "Copy number",
+          "column_type": "auto_number",
+          "position": 6,
+          "width": 180
+        },
+        {
+          "name": "Times lent",
+          "column_type": "number",
+          "position": 7,
+          "width": 110
+        },
+        {
+          "name": "Lent at last rebind",
+          "column_type": "number",
+          "position": 8,
+          "width": 110
+        },
+        {
+          "name": "Last rebind",
+          "column_type": "date",
+          "position": 9,
+          "width": 130,
+          "config": "{\"alert_rule_name\":\"Rebind\",\"log_changes\":true}"
+        },
+        {
+          "name": "Bought on",
+          "column_type": "date",
+          "position": 10,
+          "width": 170
+        }
+      ],
+      "alertRules": [
+        {
+          "name": "Loan due",
+          "description": "The date entered is when it's due back",
+          "interval_days": 0,
+          "thresholds": "[{\"daysBefore\":14,\"bgClass\":\"#facc15\",\"label\":\"Due soon\"},{\"daysBefore\":3,\"bgClass\":\"#fb923c\",\"label\":\"Urgent\"},{\"daysBefore\":0,\"bgClass\":\"#dc2626\",\"label\":\"Due today\"},{\"daysBefore\":-1,\"bgClass\":\"alert-pulse-dark\",\"label\":\"Overdue\"}]"
+        },
+        {
+          "name": "Yearly check",
+          "description": "Check the copy once a year",
+          "interval_months": 12,
+          "thresholds": "[{\"daysBefore\":60,\"bgClass\":\"#bbf7d0\",\"label\":\"Coming up\"},{\"daysBefore\":30,\"bgClass\":\"#facc15\",\"label\":\"Due soon\"},{\"daysBefore\":0,\"bgClass\":\"#dc2626\",\"label\":\"Due today\"},{\"daysBefore\":-1,\"bgClass\":\"alert-pulse-dark\",\"label\":\"Overdue\"}]"
+        },
+        {
+          "name": "Rebind",
+          "description": "Rebind after 40 loans or 3 years",
+          "kind": "meter",
+          "thresholds": "[{\"daysBefore\":60,\"bgClass\":\"#bbf7d0\",\"label\":\"Coming up\"},{\"daysBefore\":30,\"bgClass\":\"#facc15\",\"label\":\"Due soon\"},{\"daysBefore\":0,\"bgClass\":\"#dc2626\",\"label\":\"Due today\"},{\"daysBefore\":-1,\"bgClass\":\"alert-pulse-dark\",\"label\":\"Overdue\"}]",
+          "rule_config": "{\"kind\":\"meter\",\"readingColumnId\":{\"column\":\"Times lent\"},\"lastServiceReadingColumnId\":{\"column\":\"Lent at last rebind\"},\"every\":40,\"unit\":\"loans\",\"timeFallback\":{\"months\":36}}"
+        }
+      ],
+      "checklists": [
+        {
+          "name": "Shelve a returned book",
+          "items": "[\"Check for damage\",\"Clear the due date\",\"Put it back on its shelf\"]"
+        }
+      ],
+      "links": [
+        {
+          "to": "members",
+          "label_forward": "Borrower",
+          "label_backward": "Books on loan",
+          "cardinality": "many_to_one"
+        }
+      ]
+    },
+    {
+      "key": "members",
+      "name": "Members",
+      "kind": "person",
+      "vocab": {
+        "record": {
+          "one": "member",
+          "many": "members",
+          "article": "a"
+        }
+      },
+      "columns": [
+        {
+          "name": "Name",
+          "column_type": "text",
+          "position": 0,
+          "width": 180,
+          "is_name_column": 1,
+          "is_identifier": 1,
+          "is_required": 1
+        },
+        {
+          "name": "Phone",
+          "column_type": "phone",
+          "position": 1,
+          "width": 140,
+          "is_required": 1
+        },
+        {
+          "name": "Email",
+          "column_type": "email",
+          "position": 2,
+          "width": 200
+        },
+        {
+          "name": "Joined",
+          "column_type": "date",
+          "position": 3,
+          "width": 130
+        },
+        {
+          "name": "Last visit",
+          "column_type": "date",
+          "position": 4,
+          "width": 130,
+          "description": "Logging a Visit desk note fills it in",
+          "config": "{\"note_updates\":[\"visit\"],\"alert_rule_name\":\"Every 30 days\",\"log_changes\":true}"
+        },
+        {
+          "name": "Welcome call",
+          "column_type": "deadline",
+          "position": 5,
+          "config": "{\"alert_rule_name\":\"Welcome call\",\"log_changes\":true}"
+        },
+        {
+          "name": "Card check",
+          "column_type": "deadline",
+          "position": 6,
+          "config": "{\"alert_rule_name\":\"Card check\",\"log_changes\":true}"
+        },
+        {
+          "name": "Orientation",
+          "column_type": "deadline",
+          "position": 7,
+          "config": "{\"alert_rule_name\":\"Orientation\",\"log_changes\":true}"
+        },
+        {
+          "name": "Membership",
+          "column_type": "dropdown",
+          "position": 8,
+          "width": 180,
+          "config": "{\"options\":[\"Adult\",\"Child\",\"Senior\",\"Lapsed\"]}"
+        },
+        {
+          "name": "Pass starts",
+          "column_type": "date",
+          "position": 9,
+          "width": 130
+        },
+        {
+          "name": "Pass ends",
+          "column_type": "date",
+          "position": 10,
+          "width": 130
+        },
+        {
+          "name": "Visits allowed",
+          "column_type": "number",
+          "position": 11,
+          "width": 110
+        },
+        {
+          "name": "Visit pass",
+          "column_type": "deadline",
+          "position": 12,
+          "config": "{\"alert_rule_name\":\"Visit pass\",\"log_changes\":true}"
+        }
+      ],
+      "alertRules": [
+        {
+          "name": "Welcome call",
+          "description": "Call 14 days after joining",
+          "kind": "relative",
+          "thresholds": "[{\"daysBefore\":14,\"bgClass\":\"#facc15\",\"label\":\"Due soon\"},{\"daysBefore\":3,\"bgClass\":\"#fb923c\",\"label\":\"Urgent\"},{\"daysBefore\":0,\"bgClass\":\"#dc2626\",\"label\":\"Due today\"},{\"daysBefore\":-1,\"bgClass\":\"alert-pulse-dark\",\"label\":\"Overdue\"}]",
+          "rule_config": "{\"kind\":\"relative\",\"anchorColumnId\":{\"column\":\"Joined\"},\"offset\":{\"days\":14,\"direction\":\"after\"}}",
+          "rule_condition": "{\"columnId\":{\"column\":\"Membership\"},\"op\":\"is_not\",\"values\":[\"Lapsed\"],\"whenFalse\":\"hide\"}"
+        },
+        {
+          "name": "Card check",
+          "description": "Cards are checked every January and July",
+          "kind": "calendar",
+          "thresholds": "[{\"daysBefore\":14,\"bgClass\":\"#facc15\",\"label\":\"Due soon\"},{\"daysBefore\":3,\"bgClass\":\"#fb923c\",\"label\":\"Urgent\"},{\"daysBefore\":0,\"bgClass\":\"#dc2626\",\"label\":\"Due today\"},{\"daysBefore\":-1,\"bgClass\":\"alert-pulse-dark\",\"label\":\"Overdue\"}]",
+          "rule_config": "{\"kind\":\"calendar\",\"months\":[1,7],\"day\":1}"
+        },
+        {
+          "name": "Orientation",
+          "description": "A week after joining, then a month, then every year",
+          "kind": "sequence",
+          "thresholds": "[{\"daysBefore\":14,\"bgClass\":\"#facc15\",\"label\":\"Due soon\"},{\"daysBefore\":3,\"bgClass\":\"#fb923c\",\"label\":\"Urgent\"},{\"daysBefore\":0,\"bgClass\":\"#dc2626\",\"label\":\"Due today\"},{\"daysBefore\":-1,\"bgClass\":\"alert-pulse-dark\",\"label\":\"Overdue\"}]",
+          "rule_config": "{\"kind\":\"sequence\",\"anchorColumnId\":{\"column\":\"Joined\"},\"steps\":[{\"label\":\"First week\",\"offset\":{\"days\":7}},{\"label\":\"First month\",\"offset\":{\"months\":1}}],\"repeatLast\":{\"months\":12}}"
+        },
+        {
+          "name": "Visit pass",
+          "description": "Visits left on the pass",
+          "kind": "quota",
+          "thresholds": "[{\"daysBefore\":14,\"bgClass\":\"#facc15\",\"label\":\"Due soon\"},{\"daysBefore\":3,\"bgClass\":\"#fb923c\",\"label\":\"Urgent\"},{\"daysBefore\":0,\"bgClass\":\"#dc2626\",\"label\":\"Due today\"},{\"daysBefore\":-1,\"bgClass\":\"alert-pulse-dark\",\"label\":\"Overdue\"}]",
+          "rule_config": "{\"kind\":\"quota\",\"activityTypes\":[\"visit\"],\"limitColumnId\":{\"column\":\"Visits allowed\"},\"startColumnId\":{\"column\":\"Pass starts\"},\"endColumnId\":{\"column\":\"Pass ends\"},\"warnRemaining\":2,\"warnDaysBeforeEnd\":14}"
+        },
+        {
+          "name": "Every 30 days",
+          "description": "A visit every 30 days",
+          "interval_days": 30,
+          "thresholds": "[{\"daysBefore\":14,\"bgClass\":\"#facc15\",\"label\":\"Due soon\"},{\"daysBefore\":3,\"bgClass\":\"#fb923c\",\"label\":\"Urgent\"},{\"daysBefore\":0,\"bgClass\":\"#dc2626\",\"label\":\"Due today\"},{\"daysBefore\":-1,\"bgClass\":\"alert-pulse-dark\",\"label\":\"Overdue\"}]"
+        }
+      ],
+      "checklists": [
+        {
+          "name": "New member",
+          "items": "[\"Make a card\",\"Show the reading room\",\"Add to the newsletter\"]"
+        }
+      ],
+      "requirements": [
+        {
+          "label": "Check-in call",
+          "note_types": [
+            "call"
+          ],
+          "per_month": 1
+        }
+      ]
+    },
+    {
+      "key": "desk-log",
+      "name": "Desk log",
+      "kind": "job",
+      "vocab": {
+        "record": {
+          "one": "entry",
+          "many": "entries",
+          "article": "an"
+        }
+      },
+      "columns": [
+        {
+          "name": "Entry",
+          "column_type": "text",
+          "position": 0,
+          "width": 200,
+          "is_name_column": 1
+        },
+        {
+          "name": "Status",
+          "column_type": "status",
+          "position": 1,
+          "width": 170,
+          "config": "{\"options\":[{\"label\":\"Open\",\"color\":\"#3b82f6\"},{\"label\":\"Done\",\"color\":\"#22c55e\"}]}"
+        },
+        {
+          "name": "Renewed until",
+          "column_type": "date",
+          "position": 2,
+          "width": 130
+        },
+        {
+          "name": "Paid",
+          "column_type": "currency",
+          "position": 3,
+          "width": 110
+        },
+        {
+          "name": "Move to shelf",
+          "column_type": "dropdown",
+          "position": 4,
+          "width": 140,
+          "config": "{\"options\":[\"Fiction\",\"History\",\"Children\",\"Repair cart\"]}"
+        },
+        {
+          "name": "Closed on",
+          "column_type": "date",
+          "position": 5,
+          "width": 130
+        }
+      ],
+      "checklists": [
+        {
+          "name": "Close the entry",
+          "items": "[\"Receipt given\",\"Book stamped\"]"
+        }
+      ],
+      "links": [
+        {
+          "to": "books",
+          "label_forward": "Book",
+          "label_backward": "Desk log",
+          "cardinality": "many_to_one"
+        },
+        {
+          "to": "members",
+          "label_forward": "Member",
+          "label_backward": "Desk log",
+          "cardinality": "many_to_one"
+        }
+      ],
+      "stage": {
+        "column": "Status",
+        "hideDoneAfterDays": 14,
+        "options": [
+          {
+            "value": "Open",
+            "color": "blue"
+          },
+          {
+            "value": "Done",
+            "done": true,
+            "onEnter": {
+              "checklist": "Close the entry",
+              "stampColumn": "Closed on",
+              "activityType": "note"
+            }
+          }
+        ]
+      },
+      "forms": [
+        {
+          "name": "Renew and pay",
+          "intro": "Renew a book and take a payment toward its fines.",
+          "log_activity_type": "note",
+          "fields": [
+            {
+              "kind": "column",
+              "column": "Entry",
+              "required": true
+            },
+            {
+              "kind": "column",
+              "column": "Book",
+              "required": true
+            },
+            {
+              "kind": "column",
+              "column": "Member"
+            },
+            {
+              "kind": "section",
+              "title": "Renewal"
+            },
+            {
+              "kind": "column",
+              "column": "Renewed until",
+              "also": {
+                "link": "Book",
+                "column": "Due back",
+                "how": "later"
+              }
+            },
+            {
+              "kind": "column",
+              "column": "Paid",
+              "width": "half",
+              "also": {
+                "link": "Book",
+                "column": "Fines owed",
+                "how": "subtract"
+              }
+            },
+            {
+              "kind": "column",
+              "column": "Move to shelf",
+              "width": "half",
+              "also": {
+                "link": "Book",
+                "column": "Shelf",
+                "how": "copy"
+              }
+            },
+            {
+              "kind": "note",
+              "label": "Anything else?"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "documentTemplates": [
+    {
+      "name": "Overdue notice",
+      "content": "{{today}}\n\nDear {{linked:Borrower.Name}},\n\nThe book {{field:Title}} was due back on {{field:Due back}}. Fines owed so far: {{field:Fines owed}}.\n\n{{my_name}}"
+    },
+    {
+      "name": "Welcome to the library",
+      "content": "Dear {{field:Name}},\n\nWelcome! Your card is ready at the front desk."
+    }
+  ],
+  "reports": [
+    {
+      "name": "Books by shelf",
+      "list": "books",
+      "description": "How many books sit on each shelf.",
+      "pinned": true,
+      "config": {
+        "source": "records",
+        "filters": [],
+        "groupBy": [
+          {
+            "field": "col:Shelf"
+          }
+        ],
+        "values": [
+          {
+            "fn": "count"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Fines by shelf",
+      "list": "books",
+      "description": "What is owed, shelf by shelf.",
+      "config": {
+        "source": "records",
+        "filters": [],
+        "groupBy": [
+          {
+            "field": "col:Shelf"
+          }
+        ],
+        "values": [
+          {
+            "fn": "sum",
+            "field": "col:Fines owed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Desk time this month",
+      "list": "members",
+      "description": "Minutes and miles from this month's desk notes.",
+      "pinned": true,
+      "config": {
+        "source": "activities",
+        "filters": [],
+        "groupBy": [
+          {
+            "field": "act:date",
+            "bucket": "month"
+          }
+        ],
+        "values": [
+          {
+            "fn": "count",
+            "label": "Desk notes"
+          },
+          {
+            "fn": "sum",
+            "field": "act:minutes",
+            "label": "Minutes"
+          },
+          {
+            "fn": "sum",
+            "field": "act:miles",
+            "label": "Miles"
+          }
+        ],
+        "dateRange": {
+          "field": "act:date",
+          "preset": "this_month"
+        }
+      }
+    }
+  ],
+  "sampleData": {
+    "records": {
+      "books": [
+        {
+          "Title": "The Lighthouse Keeper",
+          "Due back": {
+            "daysFromToday": -6
+          },
+          "Fines owed": "4.50",
+          "Shelf": "Fiction",
+          "Last checked": {
+            "daysFromToday": -400
+          },
+          "Times lent": 38,
+          "Lent at last rebind": 2,
+          "Last rebind": {
+            "daysFromToday": -900
+          },
+          "Bought on": {
+            "daysFromToday": -2000
+          }
+        },
+        {
+          "Title": "Rivers of the North",
+          "Due back": {
+            "daysFromToday": 9
+          },
+          "Fines owed": "0",
+          "Shelf": "History",
+          "Last checked": {
+            "daysFromToday": -100
+          },
+          "Times lent": 12,
+          "Lent at last rebind": 0,
+          "Last rebind": {
+            "daysFromToday": -300
+          }
+        },
+        {
+          "Title": "Counting Clouds",
+          "Shelf": "Children",
+          "Last checked": {
+            "daysFromToday": -30
+          },
+          "Times lent": 5,
+          "Lent at last rebind": 0,
+          "Last rebind": {
+            "daysFromToday": -60
+          }
+        },
+        {
+          "Title": "A Short Atlas",
+          "Shelf": "Repair cart",
+          "Fines owed": "1.25"
+        }
+      ],
+      "members": [
+        {
+          "Name": "Ada Fernwood",
+          "Phone": "555-0141",
+          "Email": "ada@example.org",
+          "Joined": {
+            "daysFromToday": -10
+          },
+          "Membership": "Adult",
+          "Pass starts": {
+            "daysFromToday": -30
+          },
+          "Pass ends": {
+            "daysFromToday": 60
+          },
+          "Visits allowed": 10
+        },
+        {
+          "Name": "Basil Quill",
+          "Phone": "555-0142",
+          "Joined": {
+            "daysFromToday": -200
+          },
+          "Membership": "Senior"
+        },
+        {
+          "Name": "Clover Marsh",
+          "Joined": {
+            "daysFromToday": -3
+          },
+          "Membership": "Lapsed"
+        }
+      ],
+      "desk-log": [
+        {
+          "Entry": "Renewed The Lighthouse Keeper",
+          "Status": "Done",
+          "Renewed until": {
+            "daysFromToday": -6
+          },
+          "Paid": "2.00",
+          "Closed on": {
+            "daysFromToday": -20
+          }
+        },
+        {
+          "Entry": "Atlas spine is loose",
+          "Status": "Open",
+          "Move to shelf": "Repair cart"
+        },
+        {
+          "Entry": "Lost card",
+          "Status": "Done",
+          "Closed on": {
+            "daysFromToday": -45
+          }
+        }
+      ]
+    },
+    "links": [
+      {
+        "from": "books#0",
+        "to": "members#0",
+        "link": "Borrower"
+      },
+      {
+        "from": "books#1",
+        "to": "members#1",
+        "link": "Borrower"
+      },
+      {
+        "from": "books#2",
+        "to": "members#0",
+        "link": "Borrower"
+      },
+      {
+        "from": "desk-log#0",
+        "to": "books#0",
+        "link": "Book"
+      },
+      {
+        "from": "desk-log#1",
+        "to": "books#3",
+        "link": "Book"
+      },
+      {
+        "from": "desk-log#0",
+        "to": "members#0",
+        "link": "Member"
+      }
+    ],
+    "activities": [
+      {
+        "record": "members#0",
+        "type": "visit",
+        "daysAgo": 2,
+        "text": "Came in for the reading club.",
+        "minutes": 45,
+        "miles": 3
+      },
+      {
+        "record": "members#0",
+        "type": "call",
+        "daysAgo": 5,
+        "text": "Called about a hold.",
+        "minutes": 10
+      },
+      {
+        "record": "members#1",
+        "type": "visit",
+        "daysAgo": 8,
+        "text": "Dropped off two books.",
+        "minutes": 15,
+        "miles": 1.5
+      },
+      {
+        "record": "books#3",
+        "type": "note",
+        "daysAgo": 1,
+        "text": "Spine glued; drying."
+      }
+    ],
+    "history": [
+      {
+        "record": "books#0",
+        "column": "Times lent",
+        "values": [
+          {
+            "value": "20",
+            "daysAgo": 300
+          },
+          {
+            "value": "30",
+            "daysAgo": 120
+          },
+          {
+            "value": "38",
+            "daysAgo": 6
+          }
+        ]
+      }
+    ],
+    "stepsDone": [
+      {
+        "record": "members#1",
+        "column": "Orientation",
+        "steps": 2
+      }
+    ],
+    "appointments": [
+      {
+        "record": "members#0",
+        "title": "Reading club",
+        "dayOffset": -14,
+        "time": "16:00",
+        "minutes": 60,
+        "type": "visit",
+        "repeatWeekly": 4
+      },
+      {
+        "record": "members#1",
+        "title": "Book delivery",
+        "dayOffset": 3,
+        "time": "10:30",
+        "minutes": 30,
+        "location": "Front desk"
+      },
+      {
+        "record": "members#2",
+        "title": "Card pickup",
+        "dayOffset": 1
+      }
+    ]
+  }
+}

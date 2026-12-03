@@ -1,0 +1,53 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "paid-through-kept",
+  "name": "Spaces and payments",
+  "description": "Made up, for tests: a payment form that moves a space's paid-through date on with keep the later date.",
+  "icon": "clipboard",
+  "suggestedFeatures": {
+    "links": true,
+    "forms": true
+  },
+  "lists": [
+    {
+      "key": "spaces",
+      "name": "Spaces",
+      "kind": "thing",
+      "columns": [
+        { "name": "Space", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Paid through", "column_type": "date", "position": 1 }
+      ]
+    },
+    {
+      "key": "payments",
+      "name": "Payments",
+      "kind": "thing",
+      "columns": [
+        { "name": "Receipt", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Covers to", "column_type": "date", "position": 1 }
+      ],
+      "links": [
+        { "to": "spaces", "label_forward": "Space", "label_backward": "Payments", "cardinality": "many_to_one" }
+      ],
+      "forms": [
+        {
+          "name": "Take a payment",
+          "fields": [
+            { "kind": "column", "column": "Receipt" },
+            { "kind": "column", "column": "Space" },
+            { "kind": "column", "column": "Covers to", "also": { "link": "Space", "column": "Paid through", "how": "later" } }
+          ]
+        }
+      ]
+    }
+  ],
+  "sampleData": {
+    "records": {
+      "spaces": [
+        { "Space": "A-1", "Paid through": "2026-01-31" },
+        { "Space": "A-2" }
+      ]
+    }
+  }
+}

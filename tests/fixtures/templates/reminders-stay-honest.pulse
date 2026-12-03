@@ -1,0 +1,75 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "reminders-stay-honest",
+  "name": "Lots, permits and jobs",
+  "description": "Made up, for tests: a missing date only some records need, a total that counts archived charges, and a form whose move fills in the stage's date from its own answer.",
+  "icon": "clipboard",
+  "version": 1,
+  "suggestedFeatures": {
+    "links": true,
+    "forms": true
+  },
+  "lists": [
+    {
+      "key": "lots",
+      "name": "Lots",
+      "kind": "thing",
+      "columns": [
+        { "name": "Lot", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Kind", "column_type": "dropdown", "position": 1, "config": "{\"options\":[\"Permit\",\"Insurance\"]}" },
+        { "name": "Expires", "column_type": "date", "position": 2, "config": "{\"alert_rule_name\":\"Expires\"}" },
+        { "name": "Yearly report", "column_type": "date", "position": 3, "config": "{\"alert_rule_name\":\"Yearly report\"}" },
+        { "name": "Stage", "column_type": "status", "position": 4, "config": "{\"options\":[{\"label\":\"Open\",\"color\":\"#64748b\"},{\"label\":\"Worked\",\"color\":\"#64748b\"}]}" },
+        { "name": "Worked on", "column_type": "date", "position": 5 },
+        { "name": "Charged", "column_type": "summary", "position": 6, "config": "{\"summary\":{\"link\":\"Charges\",\"show\":\"total\",\"column\":\"Amount\",\"archived\":true}}" }
+      ],
+      "alertRules": [
+        {
+          "name": "Expires",
+          "thresholds": "[{\"days\":30,\"color\":\"yellow\"},{\"days\":0,\"color\":\"red\"}]",
+          "kind": "interval",
+          "rule_config": "{\"kind\":\"interval\",\"missingWhenEmpty\":true,\"missingWhen\":{\"columnId\":{\"column\":\"Kind\"},\"op\":\"is\",\"values\":[\"Permit\"]}}"
+        },
+        {
+          "name": "Yearly report",
+          "thresholds": "[{\"days\":30,\"color\":\"yellow\"},{\"days\":0,\"color\":\"red\"}]",
+          "kind": "calendar",
+          "rule_config": "{\"kind\":\"calendar\",\"months\":[3],\"day\":1,\"lead\":60}"
+        }
+      ],
+      "stage": {
+        "column": "Stage",
+        "options": [
+          { "value": "Open" },
+          { "value": "Worked", "onEnter": { "stampColumn": "Worked on", "restamp": true } }
+        ]
+      }
+    },
+    {
+      "key": "charges",
+      "name": "Charges",
+      "kind": "thing",
+      "columns": [
+        { "name": "Charge", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Amount", "column_type": "currency", "position": 1 },
+        { "name": "Done on", "column_type": "date", "position": 2 }
+      ],
+      "links": [
+        { "to": "lots", "label_forward": "Lot", "label_backward": "Charges", "cardinality": "many_to_one" }
+      ],
+      "forms": [
+        {
+          "name": "Work done",
+          "fields": [
+            { "kind": "column", "column": "Charge" },
+            { "kind": "column", "column": "Lot" },
+            { "kind": "column", "column": "Amount" },
+            { "kind": "column", "column": "Done on" }
+          ],
+          "move": { "link": "Lot", "stage": "Worked", "on": "every", "dateFrom": "Done on" }
+        }
+      ]
+    }
+  ]
+}

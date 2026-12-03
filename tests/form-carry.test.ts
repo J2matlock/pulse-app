@@ -1,0 +1,212 @@
+/**
+ * Amounts a form added on or took off stay true (src/main/form-carry.ts):
+ * a balance kept by a charge form that adds on and a payment form that takes
+ * off (tests/fixtures/templates/balance-kept-in-step.pulse). After any
+ * sequence of adding, editing (in the list or by filling the form in again),
+ * trashing, restoring and re-linking charges and payments, each with Undo and
+ * Redo the way the window does them, every unit's balance equals its opening
+ * balance plus the live charges minus the live payments linked to it.
+ */
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
+import { createTestDb, cleanupTestDb, type TestDb } from './helpers'
+import { join } from 'path'
+import { tmpdir } from 'os'
+import { IPC } from '../src/shared/ipc-channels'
+
+const handlers = new Map<string, (...args: unknown[]) => unknown>()
+vi.mock('electron', () => ({
+  app: { isPackaged: false, getPath: () => join(tmpdir(), 'pulse-test-form-carry'), getName: () => 'Pulse Test', getVersion: () => '0.0.0-test', commandLine: { appendSwitch: () => {} }, on: () => {} },
+  ipcMain: { handle: (channel: string, handler: (...args: unknown[]) => unknown) => { handlers.set(channel, handler) }, on: () => {} },
+  BrowserWindow: class { static getAllWindows() { return [] } },
+  dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }), showSaveDialog: async () => ({ canceled: true }), showMessageBoxSync: () => 0 },
+  shell: { openPath: async () => '', openExternal: async () => {} },
+}))
+vi.mock('../src/main/index', () => ({ startScheduledBackup: () => {}, stopScheduledBackup: () => {} }))
+let t: TestDb
+vi.mock('../src/main/database', async () => {
+  const actual = await vi.importActual<typeof import('../src/main/database')>('../src/main/database')
+  return { ...actual, getDb: () => t.db, cachedStmt: (_k: string, sql: string) => t.db.prepare(sql), registerCloseHook: () => {},
+    upsertCell: (rowId: number, columnId: number, value: string | null) => t.db.prepare(`INSERT INTO cells (row_id, column_id, value, updated_at) VALUES (?, ?, ?, datetime('now'))
+      ON CONFLICT(row_id, column_id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).run(rowId, columnId, value) }
+})
+vi.mock('../src/main/logger', () => ({ logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } }))
+
+import { applyStarter } from '../src/main/starters'
+import { listForms, submitForm, undoFormSubmit, redoFormSubmit } from '../src/main/forms'
+import { addLink } from '../src/main/links'
+import { readCarryMemo } from '../src/main/form-carry'
+import type { FormChange } from '../src/shared/forms'
+
+const FIXTURE = join(__dirname, 'fixtures', 'templates', 'balance-kept-in-step.pulse')
+const fakeEvent = { senderFrame: { parent: null } }
+async function invoke(channel: string, ...args: unknown[]): Promise<{ ok: boolean; data?: unknown; error?: string }> {
+  const h = handlers.get(channel)
+  if (!h) throw new Error(`No handler for ${channel}`)
+  return await h(fakeEvent, ...args) as { ok: boolean; data?: unknown; error?: string }
+}
+
+beforeAll(async () => {
+  const { registerCellHandlers } = await import('../src/main/ipc/ipc-cell')
+  const { registerRowHandlers } = await import('../src/main/ipc/ipc-row')
+  registerCellHandlers(); registerRowHandlers()
+})
+
+let units: number[], charges: number, payments: number
+const C: Record<string, number> = {}
+function setUp(): void {
+  t = createTestDb()
+  const res = applyStarter({ filePath: FIXTURE }, { lists: ['units', 'charges', 'payments'], applyWords: false, applyFeatures: false, sampleData: true })
+  expect(res.warnings).toEqual([])
+  units = (t.db.prepare('SELECT id FROM rows WHERE grid_id = ? ORDER BY id').all(res.gridIds.units!) as Array<{ id: number }>).map(r => r.id)
+  charges = res.gridIds.charges!; payments = res.gridIds.payments!
+  const col = (grid: number, name: string) => (t.db.prepare('SELECT id FROM columns WHERE grid_id = ? AND name = ?').get(grid, name) as { id: number }).id
+  C.balance = col(res.gridIds.units!, 'Balance owed')
+  C.chargeAmount = col(charges, 'Amount'); C.chargeUnit = col(charges, 'Unit'); C.chargeName = col(charges, 'Charge')
+  C.payAmount = col(payments, 'Amount'); C.payUnit = col(payments, 'Unit'); C.payName = col(payments, 'Receipt')
+}
+beforeEach(setUp)
+afterEach(() => cleanupTestDb(t))
+
+const chargeForm = () => listForms(charges).find(f => f.name === 'Add a charge')!
+const payForm = () => listForms(payments).find(f => f.name === 'Take a payment')!
+const cell = (rowId: number, colId: number) => (t.db.prepare('SELECT value FROM cells WHERE row_id = ? AND column_id = ?').get(rowId, colId) as { value: string | null } | undefined)?.value ?? null
+const balance = (unit: number) => Number(cell(unit, C.balance!) ?? 0)
+const unitOf = (rowId: number) => (t.db.prepare('SELECT to_row_id AS u FROM record_links WHERE from_row_id = ?').get(rowId) as { u: number } | undefined)?.u ?? null
+const linkTypeOf = (grid: number) => (t.db.prepare('SELECT id FROM link_types WHERE from_grid_id = ?').get(grid) as { id: number }).id
+
+/** What every unit's balance should be: 2000 plus live charges minus live payments linked to it */
+function expected(unit: number): number {
+  const sum = (grid: number, amountCol: number) => (t.db.prepare(`SELECT COALESCE(SUM(CAST(c.value AS REAL)), 0) AS s FROM rows r
+    JOIN record_links l ON l.from_row_id = r.id AND l.to_row_id = ?
+    JOIN cells c ON c.row_id = r.id AND c.column_id = ?
+    WHERE r.grid_id = ? AND r.deleted_at IS NULL AND CAST(c.value AS REAL) > 0`).get(unit, amountCol, grid) as { s: number }).s
+  return 2000 + sum(charges, C.chargeAmount!) - sum(payments, C.payAmount!)
+}
+
+describe('the target follows the record that carried it', () => {
+  it('a payment trashed puts the balance back with a note; restored takes it off again; deleted for good leaves it', async () => {
+    const [u] = units as [number]
+    const change = submitForm(payForm().id, null, { [C.payName!]: 'R-1042', [C.payUnit!]: [u], [C.payAmount!]: '105' })
+    expect(balance(u)).toBe(1895)
+    expect(readCarryMemo(change.rowId)!.entries[0]).toMatchObject({ how: 'subtract', to: C.balance, applied: { [u]: -105 } })
+    expect((await invoke(IPC.ROW_DELETE, change.rowId)).ok).toBe(true)
+    expect(balance(u)).toBe(2000)
+    const note = t.db.prepare("SELECT content FROM case_log WHERE row_id = ? AND log_type = 'system' ORDER BY id DESC LIMIT 1").get(u) as { content: string }
+    expect(note.content).toMatch(/^Balance owed went back up by \$105\.00: .*R-1042 was moved to the Trash$/)
+    expect((await invoke(IPC.ROW_RESTORE_DELETED, change.rowId)).ok).toBe(true)
+    expect(balance(u)).toBe(1895)
+    await invoke(IPC.ROW_DELETE, change.rowId)
+    expect((await invoke(IPC.ROW_PURGE, change.rowId)).ok).toBe(true)
+    expect(balance(u)).toBe(2000)
+    expect(t.db.prepare("SELECT 1 FROM settings WHERE key = ?").get(`form_carry:${change.rowId}`)).toBeUndefined()
+  })
+
+  it('an edit in the list moves the balance by the difference, and the edit\'s undo puts it back', async () => {
+    const [u] = units as [number]
+    const p = submitForm(payForm().id, null, { [C.payName!]: 'R-1', [C.payUnit!]: [u], [C.payAmount!]: '100' }).rowId
+    await invoke(IPC.CELL_UPDATE, p, C.payAmount, '60')
+    expect(balance(u)).toBe(1940)
+    await invoke(IPC.CELL_UPDATE, p, C.payAmount, '100', { silent: true })
+    expect(balance(u)).toBe(1900)
+    await invoke(IPC.CELL_UPDATE, p, C.payAmount, '')
+    expect(balance(u)).toBe(2000)
+  })
+
+  it('a re-link moves the amount to the other unit', () => {
+    const [u1, u2] = units as [number, number]
+    const c = submitForm(chargeForm().id, null, { [C.chargeName!]: 'Rent', [C.chargeUnit!]: [u1], [C.chargeAmount!]: '300' }).rowId
+    expect([balance(u1), balance(u2)]).toEqual([2300, 2000])
+    addLink(linkTypeOf(charges), c, u2)
+    expect([balance(u1), balance(u2)]).toEqual([2000, 2300])
+  })
+
+  it('take off stops at zero and only what was taken is put back; the target or its column gone is no error', async () => {
+    const [u, u2] = units as [number, number]
+    t.db.prepare('UPDATE cells SET value = ? WHERE row_id = ? AND column_id = ?').run('50', u, C.balance)
+    const p = submitForm(payForm().id, null, { [C.payName!]: 'R-2', [C.payUnit!]: [u], [C.payAmount!]: '80' }).rowId
+    expect(balance(u)).toBe(0)
+    await invoke(IPC.ROW_DELETE, p)
+    expect(balance(u)).toBe(50)
+    await invoke(IPC.ROW_RESTORE_DELETED, p)
+    const q = submitForm(payForm().id, null, { [C.payName!]: 'R-3', [C.payUnit!]: [u2], [C.payAmount!]: '10' }).rowId
+    // Unit 2 deleted for good, then the payment edited: nothing happens, nothing errors
+    await invoke(IPC.ROW_DELETE, u2); await invoke(IPC.ROW_PURGE, u2)
+    expect((await invoke(IPC.CELL_UPDATE, q, C.payAmount, '20')).ok).toBe(true)
+    t.db.prepare('DELETE FROM columns WHERE id = ?').run(C.balance)
+    expect((await invoke(IPC.ROW_DELETE, p)).ok).toBe(true)
+  })
+
+  it('a record from before this was kept has no memory and is left alone', async () => {
+    const [u] = units as [number]
+    const p = submitForm(payForm().id, null, { [C.payName!]: 'R-4', [C.payUnit!]: [u], [C.payAmount!]: '100' }).rowId
+    t.db.prepare('DELETE FROM settings WHERE key = ?').run(`form_carry:${p}`)
+    await invoke(IPC.ROW_DELETE, p)
+    expect(balance(u)).toBe(1900)
+  })
+})
+
+describe('the invariant', () => {
+  it('after any sequence of add, edit, trash, restore, re-link, undo and redo, each balance is opening + charges - payments of the live records', async () => {
+    let seed = 20261127
+    const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n }
+    type Step = { undo: () => Promise<void>; redo: () => Promise<void> }
+    // Every kind of step happens at least once
+    const seen = new Set<string>()
+    for (let run = 0; run < 6; run++) {
+      cleanupTestDb(t)
+      setUp()
+      const undo: Step[] = [], redo: Step[] = []
+      const made: Array<{ id: number; grid: number }> = []
+      const push = (s: Step) => { undo.push(s); redo.length = 0 }
+      for (let i = 0; i < 40; i++) {
+        const op = rnd(9)
+        const unit = units[rnd(units.length)]!
+        const amount = String(5 + rnd(95))
+        const pick = made.length ? made[rnd(made.length)]! : null
+        const isCharge = pick?.grid === charges
+        const live = !!pick && !(t.db.prepare('SELECT deleted_at FROM rows WHERE id = ?').get(pick.id) as { deleted_at: string | null }).deleted_at
+        const amountCol = isCharge ? C.chargeAmount! : C.payAmount!
+        if (op <= 1 || !pick) {
+          const charge = op === 0
+          const form = charge ? chargeForm() : payForm()
+          const change: FormChange = submitForm(form.id, null, charge
+            ? { [C.chargeName!]: `C${i}`, [C.chargeUnit!]: [unit], [C.chargeAmount!]: amount }
+            : { [C.payName!]: `P${i}`, [C.payUnit!]: [unit], [C.payAmount!]: amount })
+          made.push({ id: change.rowId, grid: charge ? charges : payments })
+          seen.add(charge ? 'charge' : 'payment')
+          push({ undo: async () => { undoFormSubmit(change) }, redo: async () => { if (!redoFormSubmit(change)) throw new Error('redo failed') } })
+        } else if (op === 2 && live) {
+          const before = cell(pick.id, amountCol)
+          await invoke(IPC.CELL_UPDATE, pick.id, amountCol, amount)
+          seen.add('edit')
+          push({ undo: async () => { await invoke(IPC.CELL_UPDATE, pick.id, amountCol, before, { silent: true }) }, redo: async () => { await invoke(IPC.CELL_UPDATE, pick.id, amountCol, amount, { silent: true }) } })
+        } else if (op === 3 && live) {
+          // Filled in again with another amount
+          const form = isCharge ? chargeForm() : payForm()
+          let change = submitForm(form.id, pick.id, { [amountCol]: amount })
+          seen.add('refill')
+          // Redo submits again, as the window does, and the next undo takes that back
+          push({ undo: async () => { undoFormSubmit(change) }, redo: async () => { change = submitForm(form.id, pick.id, { [amountCol]: amount }) } })
+        } else if (op === 4 || op === 5) {
+          const trashed = !!(t.db.prepare('SELECT deleted_at FROM rows WHERE id = ?').get(pick.id) as { deleted_at: string | null }).deleted_at
+          const [a, b] = trashed ? [IPC.ROW_RESTORE_DELETED, IPC.ROW_DELETE] : [IPC.ROW_DELETE, IPC.ROW_RESTORE_DELETED]
+          await invoke(a, pick.id)
+          seen.add(trashed ? 'restore' : 'trash')
+          push({ undo: async () => { await invoke(b, pick.id) }, redo: async () => { await invoke(a, pick.id) } })
+        } else if (op === 6 && live) {
+          const was = unitOf(pick.id)
+          const type = linkTypeOf(pick.grid)
+          addLink(type, pick.id, unit)
+          seen.add('relink')
+          push({ undo: async () => { if (was !== null) addLink(type, pick.id, was) }, redo: async () => { addLink(type, pick.id, unit) } })
+        } else if (op === 7 && undo.length) {
+          const s = undo.pop()!; await s.undo(); redo.push(s); seen.add('undo')
+        } else if (op === 8 && redo.length) {
+          const s = redo.pop()!; await s.redo(); undo.push(s); seen.add('redo')
+        }
+        for (const u of units) expect([run, i, op, u, balance(u)]).toEqual([run, i, op, u, expected(u)])
+      }
+    }
+    expect([...seen].sort()).toEqual(['charge', 'edit', 'payment', 'redo', 'refill', 'relink', 'restore', 'trash', 'undo'])
+  })
+})

@@ -1,0 +1,3 @@
+plans/** export-ignore
+.agents/** export-ignore
+AGENTS.md export-ignore

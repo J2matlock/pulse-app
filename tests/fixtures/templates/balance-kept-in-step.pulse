@@ -1,0 +1,151 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "balance-kept-in-step",
+  "name": "Units, charges and payments",
+  "description": "Made up, for tests: a balance kept by a charge form that adds on and a payment form that takes off.",
+  "icon": "clipboard",
+  "suggestedFeatures": {
+    "links": true,
+    "forms": true,
+    "letters": true
+  },
+  "lists": [
+    {
+      "key": "units",
+      "name": "Units",
+      "kind": "thing",
+      "columns": [
+        {
+          "name": "Unit",
+          "column_type": "text",
+          "position": 0,
+          "is_name_column": 1
+        },
+        {
+          "name": "Balance owed",
+          "column_type": "currency",
+          "position": 1
+        }
+      ]
+    },
+    {
+      "key": "charges",
+      "name": "Charges",
+      "kind": "thing",
+      "columns": [
+        {
+          "name": "Charge",
+          "column_type": "text",
+          "position": 0,
+          "is_name_column": 1
+        },
+        {
+          "name": "Amount",
+          "column_type": "currency",
+          "position": 1
+        }
+      ],
+      "links": [
+        {
+          "to": "units",
+          "label_forward": "Unit",
+          "label_backward": "Charges",
+          "cardinality": "many_to_one"
+        }
+      ],
+      "forms": [
+        {
+          "name": "Add a charge",
+          "fields": [
+            {
+              "kind": "column",
+              "column": "Charge"
+            },
+            {
+              "kind": "column",
+              "column": "Unit"
+            },
+            {
+              "kind": "column",
+              "column": "Amount",
+              "also": {
+                "link": "Unit",
+                "column": "Balance owed",
+                "how": "add"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "payments",
+      "name": "Payments",
+      "kind": "thing",
+      "columns": [
+        {
+          "name": "Receipt",
+          "column_type": "text",
+          "position": 0,
+          "is_name_column": 1
+        },
+        {
+          "name": "Amount",
+          "column_type": "currency",
+          "position": 1
+        }
+      ],
+      "links": [
+        {
+          "to": "units",
+          "label_forward": "Unit",
+          "label_backward": "Payments",
+          "cardinality": "many_to_one"
+        }
+      ],
+      "forms": [
+        {
+          "name": "Take a payment",
+          "fields": [
+            {
+              "kind": "column",
+              "column": "Receipt"
+            },
+            {
+              "kind": "column",
+              "column": "Unit"
+            },
+            {
+              "kind": "column",
+              "column": "Amount",
+              "also": {
+                "link": "Unit",
+                "column": "Balance owed",
+                "how": "subtract"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "sampleData": {
+    "records": {
+      "units": [
+        {
+          "Unit": "Unit 1",
+          "Balance owed": "2000"
+        },
+        {
+          "Unit": "Unit 2",
+          "Balance owed": "2000"
+        },
+        {
+          "Unit": "Unit 3",
+          "Balance owed": "2000"
+        }
+      ]
+    }
+  }
+}

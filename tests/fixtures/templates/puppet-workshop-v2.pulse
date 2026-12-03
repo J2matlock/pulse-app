@@ -1,0 +1,330 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "puppet-workshop",
+  "version": 2,
+  "name": "Puppet workshop",
+  "description": "A made-up puppet workshop for tests: puppets, puppeteers and what happens to them.",
+  "icon": "drama",
+  "activityTypes": [
+    {
+      "key": "note",
+      "label": "Note"
+    },
+    {
+      "key": "repair",
+      "label": "Repair",
+      "color": "orange"
+    },
+    {
+      "key": "rehearsal",
+      "label": "Rehearsal",
+      "color": "purple"
+    }
+  ],
+  "lists": [
+    {
+      "key": "puppets",
+      "name": "Puppets",
+      "kind": "thing",
+      "columns": [
+        {
+          "name": "Name",
+          "column_type": "text",
+          "position": 0,
+          "is_name_column": 1,
+          "is_required": 1
+        },
+        {
+          "name": "Played by",
+          "column_type": "link",
+          "position": 1
+        },
+        {
+          "name": "Kind",
+          "column_type": "dropdown",
+          "position": 2,
+          "config": "{\"options\": [\"Hand\", \"String\", \"Shadow\", \"Rod\"]}"
+        },
+        {
+          "name": "Stage",
+          "column_type": "status",
+          "position": 3,
+          "config": "{\"options\": [{\"label\": \"Idea\", \"color\": \"#3b82f6\"}, {\"label\": \"Building\", \"color\": \"#eab308\"}, {\"label\": \"On stage\", \"color\": \"#22c55e\"}, {\"label\": \"Touring\", \"color\": \"#8b5cf6\"}, {\"label\": \"Retired\", \"color\": \"#64748b\"}]}"
+        },
+        {
+          "name": "Last repaint",
+          "column_type": "date",
+          "position": 4,
+          "config": "{\"alert_rule_name\": \"Repaint yearly\", \"log_changes\": true}"
+        },
+        {
+          "name": "Built on",
+          "column_type": "date",
+          "position": 5,
+          "description": "The day it was first finished"
+        },
+        {
+          "name": "Insurance value",
+          "column_type": "currency",
+          "position": 6
+        },
+        {
+          "name": "Next check",
+          "column_type": "date",
+          "position": 7,
+          "config": "{\"alert_rule_name\": \"Check before each season\", \"log_changes\": true}"
+        }
+      ],
+      "alertRules": [
+        {
+          "name": "Repaint yearly",
+          "description": "Fresh paint once a year",
+          "interval_months": 12,
+          "thresholds": "[{\"daysBefore\": 45, \"bgClass\": \"#bbf7d0\", \"label\": \"Coming up\"}, {\"daysBefore\": 14, \"bgClass\": \"#facc15\", \"label\": \"Due soon\"}, {\"daysBefore\": 0, \"bgClass\": \"#dc2626\", \"label\": \"Due today\"}, {\"daysBefore\": -1, \"bgClass\": \"alert-pulse-dark\", \"label\": \"Overdue\"}]"
+        },
+        {
+          "name": "Check before each season",
+          "interval_months": 3,
+          "thresholds": "[{\"daysBefore\": 30, \"bgClass\": \"#facc15\", \"label\": \"Due soon\"}, {\"daysBefore\": 0, \"bgClass\": \"#dc2626\", \"label\": \"Due today\"}, {\"daysBefore\": -1, \"bgClass\": \"alert-pulse-dark\", \"label\": \"Overdue\"}]"
+        }
+      ],
+      "checklists": [
+        {
+          "name": "Repair steps",
+          "items": "[\"Check the seams\", \"Glue what's loose\", \"Test the moving parts\", \"Photograph the repair\"]"
+        }
+      ],
+      "stage": {
+        "column": "Stage",
+        "hideDoneAfterDays": 30,
+        "options": [
+          {
+            "value": "Idea",
+            "color": "blue"
+          },
+          {
+            "value": "Building",
+            "color": "amber"
+          },
+          {
+            "value": "On stage",
+            "color": "green"
+          },
+          {
+            "value": "Touring",
+            "color": "purple"
+          },
+          {
+            "value": "Retired",
+            "done": true
+          }
+        ]
+      },
+      "links": [
+        {
+          "to": "puppeteers",
+          "label_forward": "Played by",
+          "label_backward": "Plays",
+          "cardinality": "many_to_one"
+        },
+        {
+          "to": "shows",
+          "label_forward": "Shows",
+          "label_backward": "Puppets in it",
+          "cardinality": "many_to_many"
+        }
+      ],
+      "requirements": [
+        {
+          "label": "Monthly look-over",
+          "note_types": [
+            "repair"
+          ],
+          "per_month": 1
+        }
+      ],
+      "forms": [
+        {
+          "name": "Log a repair",
+          "intro": "Write down what was fixed and when it was repainted.",
+          "log_activity_type": "repair",
+          "fields": [
+            {
+              "kind": "column",
+              "column": "Name",
+              "required": true
+            },
+            {
+              "kind": "column",
+              "column": "Last repaint"
+            },
+            {
+              "kind": "note",
+              "label": "What was fixed"
+            }
+          ]
+        },
+        {
+          "name": "Retire a puppet",
+          "fields": [
+            {
+              "kind": "column",
+              "column": "Name",
+              "required": true
+            },
+            {
+              "kind": "column",
+              "column": "Stage"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "puppeteers",
+      "name": "Puppeteers",
+      "kind": "person",
+      "columns": [
+        {
+          "name": "Name",
+          "column_type": "text",
+          "position": 0,
+          "is_name_column": 1,
+          "is_required": 1
+        },
+        {
+          "name": "Phone",
+          "column_type": "phone",
+          "position": 1
+        },
+        {
+          "name": "Joined",
+          "column_type": "date",
+          "position": 2,
+          "description": "First day in the workshop"
+        },
+        {
+          "name": "Safety talk",
+          "column_type": "date",
+          "position": 3,
+          "config": "{\"alert_rule_name\": \"Safety talk every two years\", \"log_changes\": true}"
+        }
+      ],
+      "alertRules": [
+        {
+          "name": "Safety talk every two years",
+          "interval_months": 12,
+          "thresholds": "[{\"daysBefore\": 30, \"bgClass\": \"#facc15\", \"label\": \"Due soon\"}, {\"daysBefore\": 0, \"bgClass\": \"#dc2626\", \"label\": \"Due today\"}, {\"daysBefore\": -1, \"bgClass\": \"alert-pulse-dark\", \"label\": \"Overdue\"}]"
+        }
+      ]
+    },
+    {
+      "key": "shows",
+      "name": "Shows",
+      "kind": "job",
+      "columns": [
+        {
+          "name": "Title",
+          "column_type": "text",
+          "position": 0,
+          "is_name_column": 1,
+          "is_required": 1
+        },
+        {
+          "name": "Opening night",
+          "column_type": "date",
+          "position": 1
+        },
+        {
+          "name": "Venue",
+          "column_type": "text",
+          "position": 2
+        }
+      ]
+    }
+  ],
+  "documentTemplates": [
+    {
+      "name": "Thank-you letter",
+      "content": "Dear {{field:Name}},\n\nThank you for playing with us.\n\n{{my_name}}"
+    },
+    {
+      "name": "Late return notice",
+      "content": "Dear {{field:Name}},\n\nThe puppet you borrowed is overdue. Please bring it back this week.\n\n{{my_name}}"
+    },
+    {
+      "name": "Show invitation",
+      "content": "Dear {{field:Name}},\n\nYou're invited to our next show.\n\n{{my_name}}"
+    }
+  ],
+  "reports": [
+    {
+      "name": "Puppets by stage",
+      "list": "puppets",
+      "config": {
+        "source": "records",
+        "filters": [],
+        "groupBy": [
+          {
+            "field": "col:Stage"
+          }
+        ],
+        "values": [
+          {
+            "fn": "count"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Puppets by kind",
+      "list": "puppets",
+      "config": {
+        "source": "records",
+        "filters": [],
+        "groupBy": [
+          {
+            "field": "col:Kind"
+          }
+        ],
+        "values": [
+          {
+            "fn": "count"
+          }
+        ]
+      }
+    }
+  ],
+  "sampleData": {
+    "records": {
+      "puppets": [
+        {
+          "Name": "Sample Sock Dragon",
+          "Kind": "Hand"
+        }
+      ],
+      "puppeteers": [
+        {
+          "Name": "Sample Pat"
+        }
+      ],
+      "shows": [
+        {
+          "Title": "Sample Spring Show"
+        }
+      ]
+    }
+  },
+  "madeFor": "Hilltop Puppet Guild",
+  "changes": [
+    {
+      "version": 2,
+      "notes": [
+        "Shows: a new list for each performance, linked to its puppets.",
+        "Puppets get an insurance value and a Rod kind.",
+        "The repaint rule warns earlier."
+      ]
+    }
+  ]
+}

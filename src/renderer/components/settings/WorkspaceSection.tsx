@@ -1,0 +1,117 @@
+import React, { useState } from 'react'
+import toast from 'react-hot-toast'
+import { Share2, FolderOpen, Lock, Unlock } from 'lucide-react'
+import { Toggle } from '../ui/Toggle'
+import { IPC } from '../../../shared/ipc-channels'
+import { safeInvoke } from '../../utils/safeInvoke'
+import { useEverydayModeStore } from '../../stores/everydayModeStore'
+import { FeaturesSection } from './FeaturesSection'
+import { ApplyStarterDialog } from '../starters/ApplyStarterDialog'
+import { useTemplateFile } from '../starters/openTemplateFile'
+import { useVocab } from '../../hooks/useVocab'
+import { WordsEditor } from './WordsEditor'
+import { MoreSettings } from './MoreSettings'
+import { friendlyError } from '../../utils/friendlyError'
+import { useMadeFor, useTemplateSources, describeSource } from '../starters/useMadeFor'
+
+/**
+ * Settings → Workspace (W01 §6): words, feature switches, adding lists from
+ * a template file, and saving your own setup as one.
+ */
+export function WorkspaceSection(): React.ReactElement {
+  const { t } = useVocab(null)
+  const templateFile = useTemplateFile()
+  const madeFor = useMadeFor()
+  const sources = useTemplateSources()
+  const [busy, setBusy] = useState(false)
+  const everydayMode = useEverydayModeStore(s => s.everydayMode)
+  const setEverydayMode = useEverydayModeStore(s => s.setEverydayMode)
+
+  async function toggleEverydayMode() {
+    const next = !everydayMode
+    const ok = await setEverydayMode(next)
+    if (!ok) {
+      toast.error("Couldn't save Everyday mode. Try again.")
+      return
+    }
+    toast.success(next
+      ? 'Everyday mode is on — setup-building menus are hidden so nothing changes by accident.'
+      : 'Setup tools are unlocked — you can edit columns, rules, lists and forms again.')
+  }
+
+  async function exportSetup() {
+    setBusy(true)
+    try {
+      const r = await safeInvoke(IPC.WORKSPACE_EXPORT_TEMPLATE)
+      if (!r.ok) toast.error(friendlyError(r.error))
+      else if (r.data) toast.success(`Saved your setup as a template file. Only ${t('list', { many: true })}, columns and rules are in it, no ${t('record', { many: true })} or ${t('activity', { many: true })}.`)
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="space-y-8">
+      <section
+        className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 p-4 space-y-2"
+        aria-labelledby="everyday-mode-heading"
+        data-testid="everyday-mode-section"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1 flex-1 min-w-[16rem]">
+            <h2 id="everyday-mode-heading" className="text-xl font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+              {everydayMode ? <Lock className="w-5 h-5 text-blue-600 dark:text-blue-400" aria-hidden="true" /> : <Unlock className="w-5 h-5 text-slate-500" aria-hidden="true" />}
+              Everyday mode (lock setup)
+            </h2>
+            <p className="text-base text-slate-600 dark:text-slate-300">
+              Hides column, list, rule and form-building controls so staff or day-to-day users can enter {t('record', { many: true })}, run forms and print letters without changing your setup by accident.
+            </p>
+          </div>
+          <Toggle
+            checked={everydayMode}
+            onChange={() => void toggleEverydayMode()}
+            labelId="everyday-mode-heading"
+            data-testid="everyday-mode-toggle"
+          />
+        </div>
+      </section>
+      <WordsEditor />
+      <div className="pt-6 border-t border-slate-200 dark:border-slate-700">
+        <FeaturesSection />
+      </div>
+      <section className="space-y-2 pt-6 border-t border-slate-200 dark:border-slate-700" aria-labelledby="add-from-file">
+        <h2 id="add-from-file" className="text-xl font-semibold text-slate-800 dark:text-slate-100">Add {t('list', { many: true })} from a template file</h2>
+        <p className="text-base text-slate-600 dark:text-slate-300">
+          A setup someone made for you, with its {t('list', { many: true })}, columns and deadline rules. The file ends in .pulse. Nothing you already have is changed.
+        </p>
+        {madeFor && <p className="text-base text-slate-700 dark:text-slate-200" data-testid="workspace-made-for">This setup was made for {madeFor}</p>}
+        {sources.map(src => <p key={src.id} className="text-base text-slate-700 dark:text-slate-200" data-testid="workspace-template-version">{describeSource(src)}</p>)}
+        <p className="text-base text-slate-600 dark:text-slate-300">
+          Got a newer version of the template your setup came from? Open it here and choose "Update this setup": it adds what's new and keeps everything you entered.
+        </p>
+        <button type="button" className="btn-secondary inline-flex items-center gap-2" disabled={templateFile.busy} onClick={() => void templateFile.open()}>
+          <FolderOpen className="w-4 h-4" aria-hidden="true" />
+          Open a template file…
+        </button>
+      </section>
+      {/* Team leads share a setup; most people never do (Q1c) */}
+      <div className="pt-6 border-t border-slate-200 dark:border-slate-700">
+        <MoreSettings changed={false} data-testid="workspace-more">
+          <section className="space-y-2" aria-labelledby="share-setup">
+            <h2 id="share-setup" className="text-xl font-semibold text-slate-800 dark:text-slate-100">Share my whole setup</h2>
+            <p className="text-base text-slate-600 dark:text-slate-300">
+              Save your {t('list', { many: true })}, columns, choices, deadline rules, checklists, forms, letters, saved reports, help notes and words as a template file a coworker can open.
+              It never includes {t('record', { many: true })}, {t('activity', { many: true })} or anything about you, but anything typed into the setup itself goes with it, such as a name in a letter, a help note or a dropdown choice.
+              {madeFor && ` It still says it was made for ${madeFor}.`}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn-secondary inline-flex items-center gap-2" disabled={busy} onClick={() => void exportSetup()}>
+                <Share2 className="w-4 h-4" aria-hidden="true" />
+                Save my setup as a template file…
+              </button>
+            </div>
+          </section>
+        </MoreSettings>
+      </div>
+      {templateFile.opened && <ApplyStarterDialog mode="add" initial={templateFile.opened} onClose={templateFile.close} />}
+    </div>
+  )
+}

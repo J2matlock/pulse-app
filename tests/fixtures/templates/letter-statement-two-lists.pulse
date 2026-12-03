@@ -1,0 +1,81 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "letter-statement-two-lists",
+  "name": "Members, charges and payments",
+  "description": "Made up, for tests: one statement from two linked lists (charges add, payments take off) with headings of its own, an opening balance from a column, a filter with \"or\", and a line left out when it is blank.",
+  "icon": "clipboard",
+  "suggestedFeatures": {
+    "links": true,
+    "letters": true
+  },
+  "lists": [
+    {
+      "key": "members",
+      "name": "Members",
+      "kind": "person",
+      "columns": [
+        { "name": "Name", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Opening balance", "column_type": "currency", "position": 1 },
+        { "name": "Discount", "column_type": "currency", "position": 2 }
+      ]
+    },
+    {
+      "key": "charges",
+      "name": "Charges",
+      "kind": "thing",
+      "columns": [
+        { "name": "Item", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Date", "column_type": "date", "position": 1 },
+        { "name": "Amount", "column_type": "currency", "position": 2 },
+        { "name": "Status", "column_type": "dropdown", "position": 3, "config": "{\"options\":[\"Open\",\"Part paid\",\"Paid\",\"Void\"]}" }
+      ],
+      "links": [
+        { "to": "members", "label_forward": "Member", "label_backward": "Charges", "cardinality": "many_to_one" }
+      ]
+    },
+    {
+      "key": "payments",
+      "name": "Payments",
+      "kind": "thing",
+      "columns": [
+        { "name": "Receipt", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Paid on", "column_type": "date", "position": 1 },
+        { "name": "Method", "column_type": "text", "position": 2 },
+        { "name": "Amount", "column_type": "currency", "position": 3 }
+      ],
+      "links": [
+        { "to": "members", "label_forward": "Member", "label_backward": "Payments", "cardinality": "many_to_one" }
+      ]
+    }
+  ],
+  "documentTemplates": [
+    {
+      "name": "Statement",
+      "content": "Statement for {{name}}\n{{if field:Discount}}Your discount: {{field:Discount}}\n\n{{table: from Charges, date Date, about Item, adds Amount, only Status is not Void | from Payments, date Paid on, about Method, takes off Amount | headings Date, For, Charged, Paid | sort oldest first | total | running total as Balance | carried forward from Opening balance as Brought forward | if none Nothing yet.}}"
+    },
+    {
+      "name": "Open charges",
+      "content": "{{table: Charges | show Date as Day, Item, Amount as Owed | only Status is one of Open, Part paid or Amount is more than 500 | sort Date oldest first | total Amount}}"
+    }
+  ],
+  "sampleData": {
+    "records": {
+      "members": [
+        { "Name": "Ann Ames", "Opening balance": "25" }
+      ],
+      "charges": [
+        { "Item": "Dues", "Date": { "daysFromToday": -40 }, "Amount": "100", "Status": "Part paid" },
+        { "Item": "Locker", "Date": { "daysFromToday": -10 }, "Amount": "20", "Status": "Void" }
+      ],
+      "payments": [
+        { "Receipt": "R-1", "Paid on": { "daysFromToday": -30 }, "Method": "Check", "Amount": "60" }
+      ]
+    },
+    "links": [
+      { "from": "charges#0", "to": "members#0", "link": "Member" },
+      { "from": "charges#1", "to": "members#0", "link": "Member" },
+      { "from": "payments#0", "to": "members#0", "link": "Member" }
+    ]
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "members-and-charges",
+  "name": "Members and charges",
+  "description": "Members with meter readings and the charges linked to them, ready for summary and calculated columns to be added by hand. Made up, for tests.",
+  "icon": "receipt",
+  "suggestedFeatures": { "links": true, "letters": true },
+  "lists": [
+    {
+      "key": "members",
+      "name": "Members",
+      "kind": "person",
+      "columns": [
+        { "name": "Name", "column_type": "text", "position": 0, "is_name_column": 1, "width": 180 },
+        { "name": "This reading", "column_type": "number", "position": 1, "width": 140 },
+        { "name": "Last reading", "column_type": "number", "position": 2, "width": 140 },
+        { "name": "Rate", "column_type": "currency", "position": 3, "width": 110 }
+      ]
+    },
+    {
+      "key": "charges",
+      "name": "Charges",
+      "kind": "thing",
+      "columns": [
+        { "name": "Charge", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Amount", "column_type": "currency", "position": 1 },
+        { "name": "Paid", "column_type": "checkbox", "position": 2 }
+      ],
+      "links": [{ "to": "members", "label_forward": "Member", "label_backward": "Charges", "cardinality": "many_to_one" }]
+    }
+  ],
+  "documentTemplates": [
+    { "name": "Statement", "content": "{{name}} owes {{field:Unpaid}}. Electric: {{field:Bill}}." }
+  ],
+  "sampleData": {
+    "records": {
+      "members": [
+        { "Name": "Ann Example", "This reading": "1250", "Last reading": "1000", "Rate": "0.15" },
+        { "Name": "Ben Sample", "This reading": "", "Last reading": "500", "Rate": "0.15" }
+      ],
+      "charges": [
+        { "Charge": "Locker", "Amount": "40", "Paid": "false" },
+        { "Charge": "Towels", "Amount": "12.50", "Paid": "true" },
+        { "Charge": "Guest pass", "Amount": "15", "Paid": "false" }
+      ]
+    },
+    "links": [
+      { "from": "charges#0", "to": "members#0", "link": "Member" },
+      { "from": "charges#1", "to": "members#0", "link": "Member" },
+      { "from": "charges#2", "to": "members#1", "link": "Member" }
+    ]
+  }
+}

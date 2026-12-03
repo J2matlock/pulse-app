@@ -1,0 +1,60 @@
+/**
+ * Locking on sleep, screen lock or user switch (security sweep L1): the key
+ * and the window's contents go at once, never after a copy to the second place.
+ */
+import { describe, it, expect } from 'vitest'
+import { makeLockers, SHORT_FLUSH_WAIT_MS, type LockerDeps } from '../src/main/lockers'
+
+function setUp(over: Partial<LockerDeps> = {}) {
+  const calls: string[] = []
+  let unlocked = true
+  const deps: LockerDeps = {
+    isUnlocked: () => unlocked,
+    flushRenderer: async (ms) => { calls.push(`flush ${ms}`) },
+    // A copy to a slow folder that never finishes
+    copyBeforeClosing: () => { calls.push('copy'); return new Promise<void>(() => {}) },
+    autoBackupOnLock: () => { calls.push('backup') },
+    lockAndClose: () => { calls.push('lock'); unlocked = false },
+    log: () => {},
+    ...over,
+  }
+  return { calls, lockers: makeLockers(deps), isUnlocked: () => unlocked }
+}
+
+describe('lockNow (sleep, screen lock, user switch)', () => {
+  it('locks after only a short flush, with no copy and no backup first', async () => {
+    const { calls, lockers, isUnlocked } = setUp()
+    await lockers.lockNow('system is going to sleep')
+    expect(calls).toEqual([`flush ${SHORT_FLUSH_WAIT_MS}`, 'lock'])
+    expect(isUnlocked()).toBe(false)
+  })
+
+  it('does not wait behind a slower lock that is waiting on a copy', async () => {
+    const { calls, lockers, isUnlocked } = setUp()
+    void lockers.forceLock('inactivity')
+    await new Promise(r => setTimeout(r, 0))
+    expect(calls).toContain('copy')
+    expect(isUnlocked()).toBe(true)
+    const started = Date.now()
+    await lockers.lockNow('screen locked')
+    expect(Date.now() - started).toBeLessThan(200)
+    expect(isUnlocked()).toBe(false)
+    // The slower lock, when its copy is given up on, doesn't back up or lock twice
+    expect(calls.filter(c => c === 'lock')).toHaveLength(1)
+    expect(calls).not.toContain('backup')
+  })
+
+  it('does nothing when already locked', async () => {
+    const { calls, lockers } = setUp({ isUnlocked: () => false })
+    await lockers.lockNow('screen locked')
+    expect(calls).toEqual([])
+  })
+})
+
+describe('forceLock (inactivity, closing to the tray)', () => {
+  it('still copies and backs up before locking', async () => {
+    const { calls, lockers } = setUp({ copyBeforeClosing: async () => { calls.push('copy') } })
+    await lockers.forceLock('inactivity')
+    expect(calls).toEqual(['flush 1000', 'copy', 'backup', 'lock'])
+  })
+})

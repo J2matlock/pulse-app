@@ -1,0 +1,173 @@
+{
+ "pulse_template": "2.0",
+ "type": "workspace",
+ "id": "hillside-lockers",
+ "name": "Hillside lockers",
+ "version": 2,
+ "description": "Invented lockers for tests: a unit's rent is paid through a date, with a rule, a form, a report and a letter that name it.",
+ "icon": "box",
+ "lists": [
+  {
+   "key": "units",
+   "name": "Units",
+   "kind": "thing",
+   "columns": [
+    {
+     "name": "Unit",
+     "column_type": "text",
+     "position": 0,
+     "is_name_column": 1,
+     "width": 140
+    },
+    {
+     "name": "Status",
+     "column_type": "dropdown",
+     "position": 1,
+     "config": "{\"options\": [\"Vacant\", \"Rented\", \"Past due\"]}"
+    },
+    {
+     "name": "Paid through",
+     "column_type": "date",
+     "position": 2,
+     "config": "{\"alert_rule_name\": \"Rent due\"}",
+     "description": "The last day the rent covers"
+    },
+    {
+     "name": "Notice sent",
+     "column_type": "date",
+     "position": 3,
+     "config": "{\"alert_rule_name\": \"Notice follow-up\"}"
+    },
+    {
+     "name": "Rent",
+     "column_type": "currency",
+     "position": 4
+    },
+    {
+     "name": "Late fee",
+     "column_type": "currency",
+     "position": 5
+    }
+   ],
+   "alertRules": [
+    {
+     "name": "Rent due",
+     "thresholds": "[{\"daysBefore\":21,\"bgClass\":\"#bbf7d0\",\"label\":\"Coming up\"},{\"daysBefore\":7,\"bgClass\":\"#facc15\",\"label\":\"Due soon\"},{\"daysBefore\":0,\"bgClass\":\"#dc2626\",\"label\":\"Due today\"},{\"daysBefore\":-1,\"bgClass\":\"alert-pulse-dark\",\"label\":\"Overdue\"}]",
+     "rule_condition": "{\"columnId\": {\"column\": \"Status\"}, \"op\": \"is\", \"values\": [\"Rented\", \"Past due\"], \"whenFalse\": \"hide\"}"
+    },
+    {
+     "name": "Notice follow-up",
+     "kind": "relative",
+     "thresholds": "[{\"daysBefore\":14,\"bgClass\":\"#facc15\",\"label\":\"Due soon\"},{\"daysBefore\":0,\"bgClass\":\"#dc2626\",\"label\":\"Due today\"},{\"daysBefore\":-1,\"bgClass\":\"alert-pulse-dark\",\"label\":\"Overdue\"}]",
+     "rule_config": "{\"kind\": \"relative\", \"anchorColumnId\": {\"column\": \"Paid through\"}, \"offset\": {\"days\": 14, \"direction\": \"after\"}}"
+    }
+   ],
+   "stage": {
+    "column": "Status",
+    "options": [
+     {
+      "value": "Vacant"
+     },
+     {
+      "value": "Rented"
+     },
+     {
+      "value": "Past due"
+     }
+    ],
+    "autoMoves": [
+     {
+      "when": "overdue",
+      "column": "Paid through",
+      "to": "Past due",
+      "from": [
+       "Rented"
+      ]
+     }
+    ]
+   },
+   "forms": [
+    {
+     "name": "Take a payment",
+     "intro": "Write down the payment and the new paid-through day.",
+     "fields": [
+      {
+       "kind": "column",
+       "column": "Unit",
+       "required": true
+      },
+      {
+       "kind": "column",
+       "column": "Paid through"
+      },
+      {
+       "kind": "column",
+       "column": "Rent"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "reports": [
+  {
+   "name": "Rent due this month",
+   "list": "units",
+   "config": {
+    "source": "records",
+    "filters": [],
+    "groupBy": [],
+    "values": [],
+    "columns": [
+     "col:Unit",
+     "col:Paid through",
+     "col:Rent"
+    ]
+   }
+  }
+ ],
+ "documentTemplates": [
+  {
+   "name": "Late notice",
+   "content": "Dear renter of {{field:Unit}},\n\nYour rent was paid through {{field:Paid through}}. Please pay this week."
+  },
+  {
+   "name": "Paid in full",
+   "content": "Unit {{field:Unit}} is paid through {{field:Paid through}}. Thank you."
+  }
+ ],
+ "helpTips": [
+  {
+   "title": "Taking rent",
+   "body": "Use the form, and the paid-through day moves on. It also clears the late fee.",
+   "asks": [
+    "take rent",
+    "renter paid",
+    "record a payment"
+   ],
+   "steps": [
+    {
+     "do": "Open the unit.",
+     "why": "The payment goes on it.",
+     "next": "Its page opens.",
+     "target": {
+      "list": "Units",
+      "column": "Paid through"
+     }
+    }
+   ],
+   "covers": [
+    "Take a payment",
+    "Rent due"
+   ]
+  }
+ ],
+ "changes": [
+  {
+   "version": 2,
+   "notes": [
+    "Paid through says what it is for; earlier warnings; a late fee column."
+   ]
+  }
+ ]
+}

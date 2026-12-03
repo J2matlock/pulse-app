@@ -1,0 +1,337 @@
+/**
+ * "Build it yourself" interactive checklist: reads workspace progress from
+ * SetupSummary so each path shows what is already built, offers a step-by-step
+ * starter launchpad and goal picker, and lets the user jump straight into
+ * the next "Show me" guide or optional "Do this step for me" action.
+ */
+import React, { useEffect, useState } from 'react'
+import { CheckCircle2, ChevronDown, ChevronRight, Circle, Compass, MousePointer2, Route, Wand2 } from 'lucide-react'
+import toast from 'react-hot-toast'
+import { useVocab } from '../../hooks/useVocab'
+import { useHelpStore } from '../../stores/helpStore'
+import { useGridStore } from '../../stores/gridStore'
+import { HELP_PATHS, helpTopic } from '../../../shared/help/topics'
+import { summarizePath } from '../../../shared/help/pathProgress'
+import type { SetupSummary } from '../../../shared/help/setup'
+import type { GuideQuickAction } from '../../../shared/help/types'
+import { PrimaryButton, SecondaryButton } from '../ui/Button'
+import { runQuickAction } from './quickActions'
+
+interface Props {
+  compact?: boolean
+  startOpen?: boolean
+}
+
+interface LaunchpadNextStep {
+  label: string
+  description: string
+  topicId: string
+  quickAction: GuideQuickAction | null
+}
+
+const GOAL_CARDS = [
+  {
+    id: 'customers-payments',
+    title: 'Track customers & payments',
+    description: 'Keep people in one {list} and payments in a linked {list} with automatic totals.',
+    topicId: 'start-blueprint-customers-payments',
+  },
+  {
+    id: 'renewals',
+    title: 'Track renewals & expirations',
+    description: 'Put one Date column per deadline with color warnings before it comes due.',
+    topicId: 'start-blueprint-renewals',
+  },
+  {
+    id: 'board',
+    title: 'Schedule jobs on a board',
+    description: 'Move jobs step by step across {stage:many} on a visual Board.',
+    topicId: 'start-blueprint-pipeline',
+  },
+  {
+    id: 'papers',
+    title: 'Keep staff or equipment papers',
+    description: 'Bring in an existing spreadsheet and turn dates into renewal reminders.',
+    topicId: 'start-blueprint-spreadsheet',
+  },
+] as const
+
+const LINK = 'hit-44 text-left text-base text-blue-700 dark:text-blue-300 underline hover:no-underline rounded-lg focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500'
+
+function nextLaunchpadStep(setup: SetupSummary, listCount: number): LaunchpadNextStep {
+  const totalLists = Math.max(listCount, setup.lists.length)
+  const hasKeyColumns = setup.lists.some(l => l.columns.length >= 2)
+  const hasStage = setup.lists.some(l => !!l.stage)
+  const hasRules = setup.lists.some(l => l.rules.length > 0)
+  const hasLinks = setup.lists.some(l => (l.links?.length ?? 0) > 0)
+  const hasForms = setup.lists.some(l => l.forms.length > 0)
+  const hasOutputs = setup.letters.length > 0 || setup.reports.length > 0
+
+  if (totalLists === 0) {
+    return {
+      label: 'Step 1 of 7: Make your first {list}',
+      description: 'Start with one {list} for the main people, things, or jobs you track.',
+      topicId: 'list-new',
+      quickAction: { kind: 'create-starter-list', summary: 'Create a starter list for you right now.' },
+    }
+  }
+  if (!hasKeyColumns) {
+    return {
+      label: 'Step 2 of 7: Add your key columns',
+      description: 'Add columns for dates, amounts, phone numbers, or other details you keep.',
+      topicId: 'col-add',
+      quickAction: { kind: 'add-date-column', summary: 'Add a Due date column to your list.' },
+    }
+  }
+  if (!hasStage) {
+    return {
+      label: 'Step 3 of 7: Add status {stage:many} & a board',
+      description: 'Track where each {record} stands (New, Waiting, Done) and view it as a board.',
+      topicId: 'stage-setup',
+      quickAction: { kind: 'add-stage-column', summary: 'Turn on Stages and board and add a starter Status column.' },
+    }
+  }
+  if (!hasRules) {
+    return {
+      label: 'Step 4 of 7: Add your first deadline rule',
+      description: 'Make due dates change color ahead of time and show up on your Dashboard.',
+      topicId: 'dl-add-rule',
+      quickAction: { kind: 'open-deadline-rule', summary: 'Open the deadline rule editor for a date column.' },
+    }
+  }
+  if (!hasLinks) {
+    return {
+      label: 'Step 5 of 7: Link a sub-{list}',
+      description: 'Connect a second {list} (like payments, jobs, or inspections) to each {record}.',
+      topicId: 'link-setup',
+      quickAction: { kind: 'open-link-setup', summary: 'Turn on Linked lists and open Link setup.' },
+    }
+  }
+  if (!hasForms) {
+    return {
+      label: 'Step 6 of 7: Make a one-step form',
+      description: 'Create a clean form to add or update {a record} in one step.',
+      topicId: 'form-make',
+      quickAction: { kind: 'open-new-form', summary: 'Turn on Forms and open the new form builder.' },
+    }
+  }
+  if (!hasOutputs) {
+    return {
+      label: 'Step 7 of 7: Add a letter or report',
+      description: 'Turn your setup into printable letters or summary reports.',
+      topicId: 'report-new',
+      quickAction: { kind: 'open-new-report', summary: 'Open the report builder to create a new report.' },
+    }
+  }
+  return {
+    label: 'All 7 starter building blocks are in place',
+    description: 'You have lists, columns, stages, rules, links, forms, and outputs ready to refine.',
+    topicId: 'report-new',
+    quickAction: null,
+  }
+}
+
+export function BuildPathsSection({ compact = false, startOpen = false }: Props): React.ReactElement {
+  const { f } = useVocab(null)
+  const setup = useHelpStore(s => s.setup)
+  const rowsCount = useGridStore(s => s.rows.length)
+  const listCount = useGridStore(s => s.grids?.length ?? 0)
+  const { openTopic, startGuide, flashPip } = useHelpStore.getState()
+  const [open, setOpen] = useState(startOpen)
+  const [quickBusy, setQuickBusy] = useState(false)
+  const [quickDone, setQuickDone] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (startOpen) setOpen(true)
+  }, [startOpen])
+
+  const totalLists = Math.max(listCount, setup.lists.length)
+  const hasRules = setup.lists.some(l => l.rules.length > 0)
+  const hasForms = setup.lists.some(l => l.forms.length > 0)
+  const showLaunchpad = totalLists <= 1 || (!hasRules && !hasForms)
+  const nextStep = nextLaunchpadStep(setup, listCount)
+
+  async function runLaunchpadQuick(action: GuideQuickAction) {
+    setQuickBusy(true)
+    setQuickDone(null)
+    try {
+      const res = await runQuickAction(action)
+      if (res.ok) {
+        flashPip('thumbs-up', 1800)
+        setQuickDone(res.message)
+        toast.success(res.message)
+      } else {
+        toast.error(res.message)
+      }
+    } finally {
+      setQuickBusy(false)
+    }
+  }
+
+  const launchpadCard = showLaunchpad && (
+    <div
+      data-testid="diy-launchpad"
+      className="rounded-lg border-2 border-blue-200 dark:border-blue-700 bg-blue-50/70 dark:bg-slate-800 p-4 space-y-3"
+    >
+      <div className="space-y-1">
+        <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50 flex items-center gap-2">
+          <Wand2 className="w-4 h-4 text-blue-700 dark:text-blue-300 shrink-0" aria-hidden="true" />
+          <span>Build your own setup, step by step</span>
+        </h3>
+        <p className="text-base font-medium text-blue-800 dark:text-blue-200">{f(nextStep.label)}</p>
+        <p className="text-base text-slate-700 dark:text-slate-200">{f(nextStep.description)}</p>
+      </div>
+      {quickDone && (
+        <p role="status" className="text-base rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-100 px-3 py-2">
+          Done — {quickDone}
+        </p>
+      )}
+      <div className="flex items-center gap-2 flex-wrap">
+        <PrimaryButton
+          size="compact"
+          icon={<MousePointer2 className="w-4 h-4" />}
+          onClick={() => startGuide(nextStep.topicId)}
+        >
+          Show me
+        </PrimaryButton>
+        {nextStep.quickAction && (
+          <SecondaryButton
+            size="compact"
+            disabled={quickBusy}
+            onClick={() => void runLaunchpadQuick(nextStep.quickAction!)}
+          >
+            Do this step for me
+          </SecondaryButton>
+        )}
+      </div>
+    </div>
+  )
+
+  const goalsBlock = showLaunchpad && (
+    <div className="space-y-2" data-testid="diy-goal-picker">
+      <h3 className="text-base font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+        <Compass className="w-4 h-4 text-blue-700 dark:text-blue-300 shrink-0" aria-hidden="true" />
+        <span>Build by picking a goal</span>
+      </h3>
+      <div className={compact ? 'grid gap-2 grid-cols-1' : 'grid gap-3 sm:grid-cols-2'}>
+        {GOAL_CARDS.map(goal => (
+          <button
+            key={goal.id}
+            type="button"
+            onClick={() => openTopic(goal.topicId)}
+            className="hit-44 w-full text-left rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-blue-500 dark:hover:border-blue-400 hover:bg-blue-50/50 dark:hover:bg-slate-700/70 p-3 space-y-1 transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500"
+          >
+            <span className="block text-base font-semibold text-slate-900 dark:text-slate-50">{goal.title}</span>
+            <span className="block text-base text-slate-600 dark:text-slate-300">{f(goal.description)}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+
+  const renderCard = (p: (typeof HELP_PATHS)[number]) => {
+    const prog = summarizePath(p, setup, rowsCount, listCount)
+    const nextTopic = prog.nextTopicId ? helpTopic(prog.nextTopicId) : undefined
+    const badge = prog.trackableCount === 0
+      ? 'Design guide'
+      : prog.doneCount === 0
+        ? 'Ready to start'
+        : prog.doneCount === prog.trackableCount
+          ? `${prog.doneCount} of ${prog.trackableCount} in place`
+          : `${prog.doneCount} of ${prog.trackableCount} done`
+
+    return (
+      <div key={p.id} data-build-path={p.id}
+        className="bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 p-3 space-y-2">
+        <h3 className="flex items-start justify-between gap-2 flex-wrap text-base font-semibold text-slate-900 dark:text-slate-50">
+          <span className="flex items-center gap-2">
+            <Route className="w-4 h-4 text-blue-600 dark:text-blue-300 shrink-0" aria-hidden="true" />
+            <span>{f(p.title)}</span>
+          </span>
+          <span className="text-base font-medium px-2 py-1 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+            {badge}
+          </span>
+        </h3>
+        <p className="text-base text-slate-600 dark:text-slate-300">{f(p.intro)}</p>
+        <ul className="space-y-1">
+          {prog.steps.map(step => {
+            const topic = helpTopic(step.topicId)
+            if (!topic) return null
+            return (
+              <li key={step.topicId} className="flex items-center gap-2">
+                {step.done ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-label="In place" />
+                ) : (
+                  <Circle className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" aria-hidden="true" />
+                )}
+                <button type="button" onClick={() => openTopic(step.topicId)} className={LINK}>
+                  {f(topic.title)}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+        {nextTopic && (
+          <div className="pt-1">
+            <SecondaryButton
+              size="compact"
+              icon={<MousePointer2 className="w-4 h-4" />}
+              aria-label={`Next step: Show me ${f(nextTopic.title)}`}
+              onClick={() => startGuide(nextTopic.id)}
+            >
+              Next step: Show me
+            </SecondaryButton>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  if (compact) {
+    return (
+      <section aria-labelledby="help-build-paths" className="rounded-lg border border-slate-300 dark:border-slate-600">
+        <h3 id="help-build-paths" className="text-base font-semibold">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen(o => !o)}
+            className="min-h-11 w-full flex items-center gap-2 px-3 text-left text-slate-900 dark:text-slate-50 rounded-lg focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500"
+          >
+            {open ? <ChevronDown className="w-4 h-4" aria-hidden="true" /> : <ChevronRight className="w-4 h-4" aria-hidden="true" />}
+            Build it yourself (step by step)
+          </button>
+        </h3>
+        {open && (
+          <div className="px-3 pb-3 space-y-3">
+            <p className="text-base text-slate-700 dark:text-slate-200">
+              {showLaunchpad
+                ? 'Follow these in order to build a setup of your own. Steps light up green as you add each piece.'
+                : 'Want to customize this setup or add something new? Green checks show what is already in place.'}
+            </p>
+            {launchpadCard}
+            {goalsBlock}
+            <div className="space-y-2">
+              {HELP_PATHS.map(renderCard)}
+            </div>
+          </div>
+        )}
+      </section>
+    )
+  }
+
+  return (
+    <section aria-labelledby="help-paths" className="space-y-3">
+      <h2 id="help-paths" className="text-xl font-semibold text-slate-800 dark:text-slate-100">Build it yourself</h2>
+      <p className="text-base text-slate-600 dark:text-slate-300">
+        {showLaunchpad
+          ? 'Follow these in order and you end up with a working setup of your own, the same pieces a template file brings.'
+          : 'Want to customize this setup or add something new? Green checks show what is already in place.'}
+      </p>
+      {launchpadCard}
+      {goalsBlock}
+      <div className="grid gap-3 sm:grid-cols-2">
+        {HELP_PATHS.map(renderCard)}
+      </div>
+    </section>
+  )
+}

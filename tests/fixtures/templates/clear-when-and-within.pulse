@@ -1,0 +1,208 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "clear-when-and-within",
+  "name": "Owners and policies",
+  "description": "Made up, for tests: a form that empties a column on its own record only for some answers, one that empties columns here and on the linked record, and a summary with a second date limit.",
+  "icon": "clipboard",
+  "suggestedFeatures": {
+    "links": true,
+    "forms": true,
+    "letters": true
+  },
+  "lists": [
+    {
+      "key": "owners",
+      "name": "Owners",
+      "kind": "person",
+      "columns": [
+        {
+          "name": "Name",
+          "column_type": "text",
+          "position": 0,
+          "is_name_column": 1
+        },
+        {
+          "name": "Result",
+          "column_type": "dropdown",
+          "position": 1,
+          "config": "{\"options\": [\"Passed\", \"Failed\"]}"
+        },
+        {
+          "name": "Certified on",
+          "column_type": "date",
+          "position": 2
+        },
+        {
+          "name": "Sale date",
+          "column_type": "date",
+          "position": 3
+        },
+        {
+          "name": "Policies in force",
+          "column_type": "summary",
+          "position": 4,
+          "config": "{\"summary\": {\"link\": \"Policies\", \"show\": \"count\", \"within\": {\"column\": \"Ends on\", \"period\": \"next_days\", \"days\": 3650}, \"andWithin\": {\"column\": \"Starts on\", \"period\": \"to_today\"}}}"
+        }
+      ],
+      "forms": [
+        {
+          "name": "Exam result",
+          "fields": [
+            {
+              "kind": "column",
+              "column": "Result"
+            }
+          ],
+          "clear": {
+            "columns": [
+              "Certified on"
+            ],
+            "on": "every",
+            "when": {
+              "column": "Result",
+              "is": [
+                "Failed"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "key": "policies",
+      "name": "Policies",
+      "kind": "thing",
+      "columns": [
+        {
+          "name": "Policy",
+          "column_type": "text",
+          "position": 0,
+          "is_name_column": 1
+        },
+        {
+          "name": "Starts on",
+          "column_type": "date",
+          "position": 1
+        },
+        {
+          "name": "Ends on",
+          "column_type": "date",
+          "position": 2
+        },
+        {
+          "name": "Paid in full",
+          "column_type": "checkbox",
+          "position": 3
+        },
+        {
+          "name": "Note",
+          "column_type": "text",
+          "position": 4
+        }
+      ],
+      "links": [
+        {
+          "to": "owners",
+          "label_forward": "Owner",
+          "label_backward": "Policies",
+          "cardinality": "many_to_one"
+        }
+      ],
+      "forms": [
+        {
+          "name": "Take a payment",
+          "fields": [
+            {
+              "kind": "column",
+              "column": "Policy"
+            },
+            {
+              "kind": "column",
+              "column": "Owner"
+            },
+            {
+              "kind": "column",
+              "column": "Paid in full"
+            }
+          ],
+          "clear": [
+            {
+              "link": "Owner",
+              "columns": [
+                "Sale date"
+              ],
+              "on": "every",
+              "when": {
+                "column": "Paid in full",
+                "is": [
+                  "ticked"
+                ]
+              }
+            },
+            {
+              "columns": [
+                "Note"
+              ],
+              "on": "every",
+              "when": {
+                "column": "Paid in full",
+                "is": [
+                  "ticked"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "sampleData": {
+    "records": {
+      "owners": [
+        {
+          "Name": "Ann Ames",
+          "Result": "Passed",
+          "Certified on": {
+            "daysFromToday": -20
+          },
+          "Sale date": {
+            "daysFromToday": 10
+          }
+        }
+      ],
+      "policies": [
+        {
+          "Policy": "P-1",
+          "Starts on": {
+            "daysFromToday": -30
+          },
+          "Ends on": {
+            "daysFromToday": 300
+          }
+        },
+        {
+          "Policy": "P-2",
+          "Starts on": {
+            "daysFromToday": 30
+          },
+          "Ends on": {
+            "daysFromToday": 400
+          }
+        }
+      ]
+    },
+    "links": [
+      {
+        "from": "policies#0",
+        "to": "owners#0",
+        "link": "Owner"
+      },
+      {
+        "from": "policies#1",
+        "to": "owners#0",
+        "link": "Owner"
+      }
+    ]
+  }
+}
