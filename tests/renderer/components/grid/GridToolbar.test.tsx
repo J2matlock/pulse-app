@@ -170,6 +170,21 @@ describe('GridToolbar', () => {
     vi.mocked(safeInvoke).mockResolvedValue({ ok: false, error: 'test-mock' } as never)
   })
 
+  it('board setup offers only columns a board can hold, and says why one with more than 30 choices is left out', () => {
+    setFeatures({ ...EXISTING_FEATURES, stages: true })
+    const many = makeColumn(3, 'State', 'dropdown')
+    many.config = JSON.stringify({ options: Array.from({ length: 31 }, (_, i) => `State ${i + 1}`) })
+    const few = makeColumn(4, 'Phase', 'dropdown')
+    few.config = JSON.stringify({ options: ['New', 'Done'] })
+    setupStores({ columns: [makeColumn(1, 'Name'), many, few], updateColumn: vi.fn().mockResolvedValue(true) })
+    render(<GridToolbar />)
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }))
+    expect(screen.getByRole('button', { name: /Use “Phase”/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Use “State”/ })).toBeNull()
+    expect(screen.getByText(/“State” has 31 choices, more than the 30 lanes a board can have/)).toBeTruthy()
+    setFeatures()
+  })
+
   it('keeps every button\'s name at every width: nothing hides a label (UX-B-09)', () => {
     const { container } = render(<GridToolbar />)
     expect((container.firstElementChild as HTMLElement).className).toContain('@container')

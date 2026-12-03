@@ -79,4 +79,14 @@ describe('saving choices', () => {
     // And the stage settings still save
     expect(() => saveStageConfig(status, stageConfigOf(col(status)))).not.toThrow()
   })
+
+  it('refuses more than 30 choices on the stage column, so the Board never breaks', () => {
+    saveStageConfig(status, { options: [{ value: 'Scheduled' }, { value: 'Done', done: true }] })
+    const before = col(status).config
+    const many = Array.from({ length: 31 }, (_, i) => `Step ${i + 1}`)
+    expect(() => saveColumnOptions(status, { options: many })).toThrow(/30/)
+    expect(col(status).config).toBe(before)
+    expect(() => saveColumnOptions(status, { options: many.slice(0, 30) })).not.toThrow()
+    expect(stageConfigOf(col(status))?.options).toHaveLength(30)
+  })
 })

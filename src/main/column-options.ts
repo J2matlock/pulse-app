@@ -12,6 +12,7 @@ import { keepSamplesUntouched } from './sample-marks'
 import { columnAffectsDisplayName, refreshDisplayNames } from './display-names'
 import { NOT_TRASHED_ROW } from '../shared/liveRecords'
 import { autoMoveSchema, followStageChoices, type AutoMove } from '../shared/autoMoves'
+import { MAX_STAGES, stageConfigOf } from '../shared/stages'
 
 export class OptionsError extends Error {}
 
@@ -48,6 +49,10 @@ export function saveColumnOptions(columnId: number, change: OptionsChange): { up
 
   let cfg: Record<string, unknown> = {}
   try { cfg = JSON.parse(col.config || '{}') as Record<string, unknown> } catch { cfg = {} }
+  // On the stage column each choice is a Board lane, and more than the Board can hold would switch it off
+  if (options.length > MAX_STAGES && stageConfigOf(col)) {
+    throw new OptionsError(`This column is your board's stages, and a board can have up to ${MAX_STAGES}. Remove ${options.length - MAX_STAGES} ${options.length - MAX_STAGES === 1 ? 'choice' : 'choices'}, or stop using it for the board first.`)
+  }
 
   // Renaming a choice "everywhere" isn't an edit to the list's sample entries
   return db.transaction(() => keepSamplesUntouched(db, col.grid_id, () => {

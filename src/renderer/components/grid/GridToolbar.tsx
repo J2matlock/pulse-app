@@ -34,7 +34,7 @@ import { tableKindOf } from '../../../shared/letterTable'
 import { useFormStore } from '../../stores/formStore'
 import { pulseEvents, consumePendingGridAction } from '../../events'
 import type { Form } from '../../../shared/forms'
-import { stageConfigOf } from '../../../shared/stages'
+import { stageConfigOf, stageConfigSchema, columnOptionLabels, MAX_STAGES } from '../../../shared/stages'
 import { AddColumnForm, useAddColumnDraft } from './AddColumnPanel'
 import { useGridExport } from '../../hooks/useGridExport'
 import { AlertRuleEditor } from '../alerts/AlertRuleEditor'
@@ -231,8 +231,10 @@ export function GridToolbar(): React.ReactElement {
   const closeAllMenus = () => { setShowMoreMenu(false); setShowViewMenu(false); setShowReportsMenu(false); setShowAddColumn(false); setShowManageColumns(false) }
   const showChanged = showArchived
 
+  // Each choice becomes a lane, so a column with more choices than a board can hold isn't offered as a button
   const stageCandidates = useMemo(
-    () => allColumns.filter(c => c.column_type === 'status' || c.column_type === 'dropdown'),
+    () => allColumns.filter(c => c.column_type === 'status' || c.column_type === 'dropdown')
+      .map(c => ({ col: c, tooMany: columnOptionLabels(c).length > MAX_STAGES })),
     [allColumns],
   )
 
@@ -251,6 +253,11 @@ export function GridToolbar(): React.ReactElement {
         value,
         ...(i === arr.length - 1 && /done|closed|complete|resolved|paid|archive/i.test(value) ? { done: true } : {}),
       }))
+      // Saved only when the Board can read it; otherwise the column would hold a stage nothing shows
+      if (!stageConfigSchema.safeParse({ options: stageOptions }).success) {
+        toast.error(`“${col.name}” can't be your board's lanes: a board can have up to ${MAX_STAGES} lanes, each name up to 200 characters.`)
+        return
+      }
       const nextCfg = {
         ...cfg,
         ...(labels.length === 0 ? { options: col.column_type === 'status' ? stageLabels.map((label, i) => ({ label, color: ['#3b82f6', '#f59e0b', '#22c55e'][i % 3] })) : stageLabels } : {}),
@@ -838,7 +845,7 @@ export function GridToolbar(): React.ReactElement {
                 Or use an existing column for your lanes:
               </p>
               <div className="flex flex-wrap gap-2">
-                {stageCandidates.map(col => (
+                {stageCandidates.filter(c => !c.tooMany).map(({ col }) => (
                   <SecondaryButton
                     key={col.id}
                     busy={boardBusy}
@@ -848,6 +855,11 @@ export function GridToolbar(): React.ReactElement {
                   </SecondaryButton>
                 ))}
               </div>
+              {stageCandidates.filter(c => c.tooMany).map(({ col }) => (
+                <p key={col.id} className="text-sm text-slate-600 dark:text-slate-300">
+                  “{col.name}” has {columnOptionLabels(col).length} choices, more than the {MAX_STAGES} lanes a board can have.
+                </p>
+              ))}
             </div>
           )}
           <p className="text-sm text-slate-600 dark:text-slate-300">
