@@ -12,7 +12,7 @@ import { resolveWorkedOutColumns, sweepWorkedOutCycles } from './worked-out-port
 import { startingWidth } from '../shared/columnTypes'
 import { readFileSync, statSync } from 'fs'
 import { getDb, invalidateGridStmtCache } from './database'
-import { invalidateColumnCache } from './ipc/ipc-cell'
+import { invalidateColumnCache } from './column-cache'
 import { logger } from './logger'
 import { word, workspaceFeatures, workspaceVocab } from './vocab'
 import { localDateString, yearStartMonth, YEAR_START_KEY } from '../shared/dates'

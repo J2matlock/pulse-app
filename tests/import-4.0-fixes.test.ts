@@ -134,7 +134,8 @@ function insertSeedRow(gridId: number, cells: Array<{ colId: number; value: stri
 function invokeIpc(channel: string, ...args: unknown[]) {
   const fn = handlers.get(channel)
   if (!fn) throw new Error(`No handler for ${channel}`)
-  const fakeEvent = { senderFrame: { url: 'file:///index.html' }, sender: { getURL: () => 'file:///index.html' } }
+  const topFrame = { url: 'app://bundle/index.html', parent: null }
+  const fakeEvent = { senderFrame: { ...topFrame, top: topFrame }, sender: { getURL: () => 'app://bundle/index.html' } }
   return fn(fakeEvent, ...args)
 }
 

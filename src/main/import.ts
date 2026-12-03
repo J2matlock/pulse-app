@@ -18,8 +18,8 @@ import ExcelJS from 'exceljs'
 import { unguardCsvFormula } from '../shared/csvGuard'
 import { zipUncompressedSize } from './zip-size'
 
-import { getDb, invalidateGridStmtCache } from './database'
-import { invalidateColumnCache } from './ipc/ipc-cell'
+import { getDb } from './database'
+import { invalidateColumnCache } from './column-cache'
 import { logger } from './logger'
 import type { Column } from '../shared/types'
 import { startingWidth } from '../shared/columnTypes'
@@ -1252,7 +1252,6 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
   // Create new columns as needed
   const colMap = new Map<number, { columnId: number; type: string; name: string; created: boolean }>()
   const createdColumnIds: number[] = []
-  let columnsStructureChanged = false
 
   // Get max existing column position
   const maxPosRow = db.prepare('SELECT MAX(position) as p FROM columns WHERE grid_id = ?').get(gridId) as { p: number | null }
@@ -1301,7 +1300,6 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
         `).run(gridId, colName, colType, nextPos++, width, startConfig)
         const newColId = result.lastInsertRowid as number
         createdColumnIds.push(newColId)
-        columnsStructureChanged = true
         colMap.set(mapping.sourceIndex, { columnId: newColId, type: colType, name: colName, created: true })
       } else {
         // Existing column. One Pulse works out itself can't take imported values.
@@ -1323,7 +1321,6 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
         const gridRowCount = (db.prepare('SELECT COUNT(*) as c FROM rows WHERE grid_id = ?').get(gridId) as { c: number }).c
         if (nameColCellCount === 0 && gridRowCount === 0) {
           db.prepare('DELETE FROM columns WHERE id = ?').run(nameColIdInner)
-          columnsStructureChanged = true
           // A notes column or a checkbox can't name a record: the first one that can
           const firstEntry = [...colMap.entries()].find(([, info]) => columnTraits(info.type).canName) ?? [...colMap.entries()][0]
           if (firstEntry) {
@@ -1753,9 +1750,6 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
 
   for (const colId of new Set([...createdColumnIds, ...updatedConfigColIds])) {
     invalidateColumnCache(colId)
-  }
-  if ((columnsStructureChanged || updatedConfigColIds.length > 0) && typeof invalidateGridStmtCache === 'function') {
-    invalidateGridStmtCache()
   }
 
   warnings.push(...dateOrderWarnings)

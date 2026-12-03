@@ -16,41 +16,25 @@ import { word } from '../vocab'
 import { writeCellEdit } from '../cell-write'
 import { numberSeries } from '../number-history'
 import { rematerializeForRecord } from '../appointments'
+import { invalidateColumnCache, getCachedColMeta, setCachedColMeta, type ColMeta } from '../column-cache'
 
-// Column metadata cache for CELL_UPDATE log_changes checks.
-// Keyed by column_id → { name, column_type, config (parsed) }.
-// Invalidated via invalidateColumnCache() when columns are modified.
-interface ColMeta { name: string; column_type: string; config: Record<string, unknown> }
-const _colMetaCache = new Map<number, ColMeta>()
-// The connection the cache was filled from. A restore closes the database through the
-// backup bridge, which doesn't run the close hooks, and can hand an old column id to a
-// new column; a new connection means a fresh cache (bug sweep S4).
-let _colMetaDb: unknown = null
-
-export function invalidateColumnCache(columnId?: number): void {
-  if (columnId !== undefined) {
-    _colMetaCache.delete(columnId)
-  } else {
-    _colMetaCache.clear()
-  }
-}
+export { invalidateColumnCache }
 
 function getColMeta(columnId: number): ColMeta | undefined {
   const db = getDb()
-  if (db !== _colMetaDb) { _colMetaCache.clear(); _colMetaDb = db }
-  let cached = _colMetaCache.get(columnId)
+  let cached = getCachedColMeta(db, columnId)
   if (cached) return cached
   const row = cachedStmt('col_meta', 'SELECT name, column_type, config FROM columns WHERE id = ?').get(columnId) as { name: string; column_type: string; config: string } | undefined
   if (!row) return undefined
   let config: Record<string, unknown> = {}
   try { config = JSON.parse(row.config || '{}') } catch (err) { logNonFatal('ipc-cell', `parse column config ${columnId}`, err) }
   cached = { name: row.name, column_type: row.column_type, config }
-  _colMetaCache.set(columnId, cached)
+  setCachedColMeta(columnId, cached)
   return cached
 }
 
 // Clear the column metadata cache when the database closes (lock/quit/restore)
-if (typeof registerCloseHook === 'function') registerCloseHook(() => _colMetaCache.clear())
+if (typeof registerCloseHook === 'function') registerCloseHook(() => invalidateColumnCache())
 
 const define = handlersFor('ipc-cell')
 
