@@ -82,6 +82,28 @@ describe('planImport', () => {
     const noDob = detected.map(m => m.sourceIndex === 2 ? { sourceIndex: 2, action: 'skip' as const } : m)
     expect(planImport(preview(), noDob, [nameCol], 12).duplicateStrategy).toBe('by_name')
   })
+
+  it('prefers the first plain text column over a leading date or currency column when falling back to Name', () => {
+    const p = preview({
+      headers: ['Order Date', 'Amount', 'Subcontractor'],
+      detectedColumns: [
+        { index: 0, originalName: 'Order Date', detectedType: 'date', samples: ['2026-01-15'] },
+        { index: 1, originalName: 'Amount', detectedType: 'currency', samples: ['$1,200.00'] },
+        { index: 2, originalName: 'Subcontractor', detectedType: 'text', samples: ['Acme Plumbing'] },
+      ],
+    })
+    const fallback: ColumnMapping[] = [
+      { sourceIndex: 0, action: 7 },
+      { sourceIndex: 1, action: 'create', newName: 'Amount' },
+      { sourceIndex: 2, action: 'create', newName: 'Subcontractor' },
+    ]
+    const plan = planImport(p, fallback, [nameCol], 0)
+    expect(plan.mappings).toEqual([
+      { sourceIndex: 0, action: 'create', newName: 'Order Date', newType: 'date' },
+      { sourceIndex: 1, action: 'create', newName: 'Amount', newType: 'currency' },
+      { sourceIndex: 2, action: 7 },
+    ])
+  })
 })
 
 describe('when the quick path stops at a step', () => {

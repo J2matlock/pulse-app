@@ -205,7 +205,9 @@ export default function SetupView({ start = 'welcome', onCancel, onComplete }: P
     if (rows.choice === null) { setError('Pick what each row of your spreadsheet is, or choose "Something else".'); return }
     const chosen = rows.choice === 'other'
       ? { one: rows.one.trim(), many: rows.many.trim(), kind: rows.kind }
-      : ROW_CHOICES[rows.choice]!
+      : rows.choice === 'suggested'
+        ? { one: (rows.suggested?.one ?? rows.one).trim(), many: (rows.suggested?.many ?? rows.many).trim(), kind: rows.kind }
+        : ROW_CHOICES[rows.choice]!
     const problem = ownWordsProblem(chosen.one, chosen.many)
     if (problem) { setError(problem); return }
     setBusy(true)

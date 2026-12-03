@@ -246,7 +246,6 @@ export function CellEditor({ column, value, onSave, onCancel, onDiscard, placeho
             ref={inputRef as React.RefObject<HTMLInputElement>}
             type="number"
             step="0.01"
-            min="0"
             className={EDITOR_CLASS}
             style={BASE_STYLE}
             value={localValue}

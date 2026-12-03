@@ -11,7 +11,8 @@ import { dropUnportableWorkedOut } from '../shared/workedOutPortable'
 import { resolveWorkedOutColumns, sweepWorkedOutCycles } from './worked-out-portable'
 import { startingWidth } from '../shared/columnTypes'
 import { readFileSync, statSync } from 'fs'
-import { getDb } from './database'
+import { getDb, invalidateGridStmtCache } from './database'
+import { invalidateColumnCache } from './ipc/ipc-cell'
 import { logger } from './logger'
 import { word, workspaceFeatures, workspaceVocab } from './vocab'
 import { localDateString, yearStartMonth, YEAR_START_KEY } from '../shared/dates'
@@ -775,23 +776,30 @@ export type { DateRuleAnswer } from '../shared/ipc-contract'
  */
 export function applyDateRules(gridId: number, answers: import('../shared/ipc-contract').DateRuleAnswer[]): number {
   const db = getDb()
-  const col = db.prepare("SELECT id, config FROM columns WHERE id = ? AND grid_id = ? AND column_type = 'date'")
-  const save = db.prepare('UPDATE columns SET config = ? WHERE id = ?')
+  const col = db.prepare("SELECT id, name, width, is_name_column, config FROM columns WHERE id = ? AND grid_id = ? AND column_type = 'date'")
+  const save = db.prepare('UPDATE columns SET config = ?, width = ? WHERE id = ?')
   const noteTypes = userTypeKeys(true)
-  return db.transaction(() => {
-    let linked = 0
+  const touchedIds: number[] = []
+  const linked = db.transaction(() => {
+    let count = 0
     for (const a of answers) {
-      const row = col.get(a.columnId, gridId) as { id: number; config: string | null } | undefined
+      const row = col.get(a.columnId, gridId) as { id: number; name: string; width: number | null; is_name_column: number; config: string | null } | undefined
       if (!row) throw new StarterError(`One of those dates isn't in this ${word('list', {}, gridId)}.`)
       const rule = ensureRule(db, a.repeat === 'due' ? STANDARD_RULES.due : ruleForInterval(a.n, a.unit), {})
       let cfg: Record<string, unknown> = {}
       try { cfg = JSON.parse(row.config || '{}') as Record<string, unknown> } catch { cfg = {} }
       // "Last Contact" follows Visit, Phone… notes, so logging one moves it (R4); only people's own note types
       const follows = [...new Set(a.followsNotes ?? [])].filter(t => noteTypes.has(t))
-      save.run(JSON.stringify({ ...cfg, alert_rule_id: rule.id, alert_rule_name: rule.name, log_changes: true, ...(follows.length ? { note_updates: follows } : {}) }), row.id)
-      linked++
+      const nextConfig = JSON.stringify({ ...cfg, alert_rule_id: rule.id, alert_rule_name: rule.name, log_changes: true, ...(follows.length ? { note_updates: follows } : {}) })
+      const nextWidth = startingWidth('date', nextConfig, row.width ?? undefined, { name: row.name, isName: row.is_name_column === 1 })
+      save.run(nextConfig, nextWidth, row.id)
+      touchedIds.push(row.id)
+      count++
     }
-    return linked
+    return count
   })()
+  for (const id of touchedIds) invalidateColumnCache(id)
+  if (touchedIds.length > 0 && typeof invalidateGridStmtCache === 'function') invalidateGridStmtCache()
+  return linked
 }
 

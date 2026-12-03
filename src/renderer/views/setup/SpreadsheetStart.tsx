@@ -37,6 +37,10 @@ interface Props {
 /** The words a choice stands for, or a reason they can't be used yet */
 function chosenWords(rows: RowsAnswer): { one: string; many: string; kind: RecordKind } | { problem: string } {
   if (rows.choice === null) return { problem: 'Pick what each line of your spreadsheet is, or choose "Something else".' }
+  if (rows.choice === 'suggested') {
+    if (!rows.suggested) return { problem: 'Pick what each line of your spreadsheet is, or choose "Something else".' }
+    return { one: rows.suggested.one.trim(), many: rows.suggested.many.trim(), kind: rows.kind }
+  }
   if (rows.choice === 'other') {
     const problem = ownWordsProblem(rows.one, rows.many)
     return problem ? { problem } : { one: rows.one.trim(), many: rows.many.trim(), kind: rows.kind }
@@ -169,13 +173,22 @@ export function SpreadsheetStart({ resume, onCancel, onFinished, onProgress }: P
         <select id="setup-sheet-rows" className={field} value={value}
           onChange={e => {
             const v = e.target.value
-            if (v === 'other') void changeRows({ ...rows, choice: 'other' })
-            else if (v === 'suggested' && rows.suggested) void changeRows({ ...rows, choice: 'other', one: rows.suggested.one, many: rows.suggested.many })
-            else if (v !== '') void changeRows({ ...rows, choice: Number(v), kind: ROW_CHOICES[Number(v)]!.kind })
+            if (v === 'other') {
+              void changeRows({
+                ...rows,
+                choice: 'other',
+                one: rows.one || rows.suggested?.one || '',
+                many: rows.many || rows.suggested?.many || '',
+              })
+            } else if (v === 'suggested' && rows.suggested) {
+              void changeRows({ ...rows, choice: 'suggested', one: rows.suggested.one, many: rows.suggested.many })
+            } else if (v !== '') {
+              void changeRows({ ...rows, choice: Number(v), kind: ROW_CHOICES[Number(v)]!.kind })
+            }
           }}>
           <option value="" disabled>Choose…</option>
           {ROW_CHOICES.map((c, i) => <option key={c.one} value={String(i)}>{cap(c.one)}</option>)}
-          {rows.suggested && rows.choice === null && <option value="suggested">{cap(rows.suggested.one)} (from the list&apos;s name)</option>}
+          {rows.suggested && <option value="suggested">{cap(rows.suggested.one)} (from the list&apos;s name)</option>}
           <option value="other">Something else…</option>
         </select>
       </div>

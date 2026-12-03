@@ -57,3 +57,32 @@ export function wordsFromListName(name: string): { one: string; many: string } {
   if (one === base) return { ...NEUTRAL_WORDS }
   return { one, many: base }
 }
+
+const NAME_HEADER_BASES = [
+  'client', 'student', 'participant', 'member', 'resident', 'patient',
+  'customer', 'company', 'business', 'organization', 'organisation',
+  'tenant', 'renter', 'vendor', 'contact', 'item', 'site', 'property',
+  'driver', 'horse', 'vessel', 'boat', 'grant', 'project', 'employee', 'staff',
+]
+
+const NAME_HEADERS: ReadonlySet<string> = new Set([
+  'name', 'full name', 'fullname', 'title',
+  'unit', 'unit #', 'unit no', 'unit no.', 'unit num', 'unit number',
+  ...NAME_HEADER_BASES,
+  ...NAME_HEADER_BASES.map(b => `${b} name`),
+])
+
+/** Headers that name each record in a spreadsheet (human services, SMBs and trades). */
+export function isNameHeader(header: string): boolean {
+  const norm = header.trim().toLowerCase().replace(/\s+/g, ' ')
+  return NAME_HEADERS.has(norm)
+}
+
+const NON_NAME_HEADER_RE = /\b(?:date|dob|birth|due|expir|created|updated|scheduled|timestamp|amount|price|cost|total|fee|balance|rent|salary|rate|qty|quantity|count|hours|miles|score|age|id|ssn|mrn|medicaid|zip|postal|phone|tel|mobile|cell|fax|email|e-mail|notes?|comments?|remarks?|history|narrative)\b|#|^[$€£]/i
+
+/** Headers that look like dates, amounts, numeric IDs, contact details or notes rather than a record's name. */
+export function looksNonNameHeader(header: string): boolean {
+  const trimmed = header.trim()
+  if (!trimmed || isNameHeader(trimmed)) return false
+  return NON_NAME_HEADER_RE.test(trimmed)
+}

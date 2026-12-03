@@ -70,17 +70,25 @@ type PulseEvents = {
 type PendingGridAction =
   | { kind: 'link-setup'; at: number }
   | { kind: 'rule-editor'; columnId: number; at: number }
+  | { kind: 'open-import'; gridId: number; at: number }
 
 let pendingGridAction: PendingGridAction | null = null
 
-export function queueGridAction(action: { kind: 'link-setup' } | { kind: 'rule-editor'; columnId: number }): void {
+export function queueGridAction(action: { kind: 'link-setup' } | { kind: 'rule-editor'; columnId: number } | { kind: 'open-import'; gridId: number }): void {
   pendingGridAction = { ...action, at: Date.now() }
 }
 
-export function consumePendingGridAction(): PendingGridAction | null {
+export function consumePendingGridAction(activeGridId?: number | null): PendingGridAction | null {
   const act = pendingGridAction
+  if (!act) return null
+  if (Date.now() - act.at > 5000) {
+    pendingGridAction = null
+    return null
+  }
+  if (act.kind === 'open-import' && activeGridId !== undefined && activeGridId !== act.gridId) {
+    return null
+  }
   pendingGridAction = null
-  if (!act || Date.now() - act.at > 5000) return null
   return act
 }
 

@@ -6,6 +6,7 @@
  */
 import type { Column } from '../../../shared/types'
 import { looksLikeBirthColumn } from '../../../shared/parseDate'
+import { isNameHeader, looksNonNameHeader } from '../../../shared/listWords'
 import { guessRepeats, type DateAnswer } from '../../utils/repeatGuess'
 import { findNameParts, isNotesColumn, type ColumnMapping, type ImportOptions, type ImportPreview } from './importWizardShared'
 
@@ -49,10 +50,55 @@ export function guessMappings(preview: ImportPreview, detected: ColumnMapping[],
       newType: d.action === 'create' ? (d.newType ?? col.detectedType) : undefined,
     }
   })
+  const nameCol = existingColumns.find(c => c.is_name_column === 1)
+  if (nameCol) {
+    const holderIdx = filled.findIndex(m => m.action === nameCol.id)
+    if (holderIdx >= 0) {
+      const holderSrc = filled[holderIdx]!.sourceIndex
+      const holderHeader = (preview.headers[holderSrc] ?? '').trim()
+      const holderLow = holderHeader.toLowerCase()
+      const nameLow = nameCol.name.trim().toLowerCase()
+      const explicitlyMatched = isNameHeader(holderHeader)
+        || holderLow === nameLow
+        || (nameLow.length > 1 && holderLow.length > 1 && (holderLow.includes(nameLow) || nameLow.includes(holderLow)))
+      if (!explicitlyMatched) {
+        const holderCol = preview.detectedColumns.find(c => c.index === holderSrc)
+        const holderType = holderCol?.detectedType ?? 'text'
+        if (holderType !== 'text' || looksNonNameHeader(holderHeader)) {
+          const plainTextIdx = filled.findIndex(m => {
+            if (m.action !== 'create') return false
+            const dc = preview.detectedColumns.find(c => c.index === m.sourceIndex)
+            return (dc?.detectedType ?? 'text') === 'text' && !looksNonNameHeader(preview.headers[m.sourceIndex] ?? '')
+          })
+          const anyTextIdx = plainTextIdx >= 0 ? plainTextIdx : filled.findIndex(m => {
+            if (m.action !== 'create') return false
+            const dc = preview.detectedColumns.find(c => c.index === m.sourceIndex)
+            return (dc?.detectedType ?? 'text') === 'text'
+          })
+          if (anyTextIdx >= 0) {
+            filled[holderIdx] = {
+              sourceIndex: holderSrc,
+              action: 'create',
+              newName: holderCol?.originalName ?? holderHeader,
+              newType: isNotesColumn(holderHeader) ? 'notes' : holderType,
+            }
+            filled[anyTextIdx] = { sourceIndex: filled[anyTextIdx]!.sourceIndex, action: nameCol.id }
+          } else if (holderType !== 'text') {
+            filled[holderIdx] = {
+              sourceIndex: holderSrc,
+              action: 'create',
+              newName: holderCol?.originalName ?? holderHeader,
+              newType: holderType,
+            }
+          }
+        }
+      }
+    }
+  }
+
   const parts = findNameParts(preview)
   let combineNames = !!parts
   if (parts) {
-    const nameCol = existingColumns.find(c => c.is_name_column === 1)
     const fi = filled.findIndex(m => m.sourceIndex === parts.firstIndex)
     const li = filled.findIndex(m => m.sourceIndex === parts.lastIndex)
     if (fi >= 0 && li >= 0) {
@@ -62,7 +108,7 @@ export function guessMappings(preview: ImportPreview, detected: ColumnMapping[],
         // A real name column in the file ("Client name") keeps it, and the parts stay apart
         const holder = filled.findIndex((m, i) => m.action === nameCol.id && i !== fi && i !== li)
         const header = holder >= 0 ? (preview.headers[filled[holder]!.sourceIndex] ?? '').trim().toLowerCase() : ''
-        const holderIsName = holder >= 0 && (/\bnames?\b/.test(header) || header === nameCol.name.trim().toLowerCase())
+        const holderIsName = holder >= 0 && (isNameHeader(header) || /\bnames?\b/.test(header) || header === nameCol.name.trim().toLowerCase())
         if (holderIsName) {
           combineNames = false
         } else {

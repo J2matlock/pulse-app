@@ -119,6 +119,8 @@ export interface GridGetResult {
   hiddenColumns: Column[]
   rows: GridRow[]
   acuityLevels: AcuityLevel[]
+  /** Sample entries in the list → 0 not asked yet, 1 "just a sample", 2 asked and dismissed */
+  sampleRows?: Record<number, number>
 }
 
 /** Return shape for grid:get-full */
@@ -209,6 +211,11 @@ export interface ImportFilePreview {
   headerDetectionConfidence: 'high' | 'medium' | 'low'
   rawRowCount: number
   rawPreviewRows?: string[][]
+  warnings?: string[]
+  hiddenRowCount?: number
+  hiddenColumns?: string[]
+  dataRowCount?: number
+  sheetRowCounts?: Record<string, number>
 }
 
 /** Manual contact entry */
@@ -504,7 +511,7 @@ export interface IPCContract {
   'setup-template:export':  { args: [gridId: number, destPath: string];                                                  return: true }
   'setup-template:export-saved': { args: [templateId: number, destPath: string];                                       return: true }
   'documents:batch-preview': { args: [templateId: number | null, target: Record<string, unknown>]; return: { count: number; unknown: string[]; error?: string; problems?: Array<{ placeholder: string; message: string }> } }
-  'import:undo':             { args: [gridId: number, rowIds: number[]]; return: { moved: number } }
+  'import:undo':             { args: [gridId: number, rowIds: number[], extra?: { createdColumnIds?: number[]; createdLinkedRowIds?: number[] }]; return: { moved: number; deletedColumns?: number; deletedLinkedRows?: number } }
   'setup-template:apply':   { args: [pulseJson: string, mode: 'new' | 'existing', gridId?: number, saveToLibrary?: boolean]; return: number }
   'setup-template:delete':  { args: [id: number];                                                                        return: LibraryDeleteResult }
   'letter-template:get-all':    { args: [];                                                                              return: unknown[] }

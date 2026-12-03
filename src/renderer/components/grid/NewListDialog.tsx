@@ -18,13 +18,14 @@ import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { RECORD_KINDS, SUGGESTIONS } from '../../views/setup/GuidedBlankStart'
 import { friendlyError } from '../../utils/friendlyError'
 import { ExplainOptions } from '../help/ExplainOptions'
+import { queueGridAction } from '../../events'
 
-type StartWith = 'empty' | 'suggested' | 'file'
+type StartWith = 'empty' | 'suggested' | 'spreadsheet' | 'file'
 
 interface Props {
   onClose: () => void
-  /** The new list was made; the caller opens it */
-  onCreated: (gridId: number) => void
+  /** The new list was made; the caller opens it (and opens ImportWizard when openImport is true) */
+  onCreated: (gridId: number, opts?: { openImport?: boolean }) => void
   /** "From a template file": the caller opens the file chooser */
   onOpenTemplateFile: () => void
 }
@@ -84,7 +85,12 @@ export function NewListDialog({ onClose, onCreated, onOpenTemplateFile }: Props)
 
       await useGridStore.getState().loadGridList()
       await useWorkspaceStore.getState().load()
-      onCreated(gridId)
+      if (startWith === 'spreadsheet') {
+        queueGridAction({ kind: 'open-import', gridId })
+        onCreated(gridId, { openImport: true })
+      } else {
+        onCreated(gridId)
+      }
     } finally {
       setBusy(false)
     }
@@ -149,6 +155,7 @@ export function NewListDialog({ onClose, onCreated, onOpenTemplateFile }: Props)
           {([
             ['suggested', 'Suggested columns', 'A few columns that suit what it holds. You can change them any time.'],
             ['empty', 'Just a name column', 'Add your own columns afterwards.'],
+            ['spreadsheet', 'A spreadsheet (Excel or CSV)', 'Bring in an existing spreadsheet and match its columns.'],
             ['file', 'A template file', `A setup someone made for you, with its ${t('list', { many: true })}, columns and deadline rules. The file ends in .pulse.`],
           ] as const).map(([value, title, desc]) => (
             <label key={value} className="flex items-start gap-2 cursor-pointer" style={{ minHeight: 44 }}>

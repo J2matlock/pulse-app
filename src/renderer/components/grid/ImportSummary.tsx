@@ -26,6 +26,7 @@ export interface ImportSummaryProps {
   combineNames: boolean
   flipNames: boolean
   duplicateStrategy: ImportOptions['duplicateStrategy']
+  duplicateColumnId?: number
   existingColumns: Column[]
   result: ImportResult | null
   loading: boolean
@@ -183,7 +184,7 @@ function chipsAfter(result: ImportResult): ColumnChip[] {
 }
 
 export function ImportSummary({
-  gridId, phase, preview, mappings, combineNames, flipNames, duplicateStrategy, existingColumns, result, loading, importProgress, undo,
+  gridId, phase, preview, mappings, combineNames, flipNames, duplicateStrategy, duplicateColumnId, existingColumns, result, loading, importProgress, undo,
   dateColumns, dateAnswers, onDateAnswers, askDates, slot, onUseOtherSheet, onPickHeaderRow,
 }: ImportSummaryProps): React.ReactElement {
   const { t } = useVocab(gridId)
@@ -218,7 +219,15 @@ export function ImportSummary({
   if (before ? (combineNames && parts && firstGoesIn) : result?.combinedNames) {
     did.push(<>First and last names {before ? 'go' : 'were put'} together{parts?.example ? <>, like “{parts.example}”</> : null}.</>)
   }
-  const flipColumn = preview.detectedColumns.find(c => c.lastFirstNames && mappings.find(m => m.sourceIndex === c.index)?.action !== 'skip')
+  const flipColumn = preview.detectedColumns.find(c => {
+    if (!c.lastFirstNames) return false
+    const m = mappings.find(x => x.sourceIndex === c.index)
+    if (!m || m.action === 'skip') return false
+    const targetType = m.action === 'create'
+      ? (m.newType ?? c.detectedType)
+      : existingColumns.find(ec => ec.id === m.action)?.column_type
+    return targetType !== 'link' && targetType !== 'tag'
+  })
   if (before ? (flipNames && flipColumn) : (result?.flippedColumns?.length ?? 0) > 0) {
     const sample = flipColumn?.samples.find(v => /^[^,]+,\s*[^,]+$/.test(v))
     const turned = sample ? sample.split(',').map(x => x.trim()) : null
@@ -277,7 +286,9 @@ export function ImportSummary({
           </h3>
           {before && duplicateStrategy !== 'none' && (
             <p className="text-base text-slate-700 dark:text-slate-200">
-              Anyone already in this {t('list')} with the same name{duplicateStrategy === 'name_and_dob' ? ' and date of birth' : ''} isn&apos;t added again.
+              Anyone already in this {t('list')} with the same {duplicateStrategy === 'by_column' && duplicateColumnId
+                ? (existingColumns.find(c => c.id === duplicateColumnId)?.name ?? 'name')
+                : 'name'}{duplicateStrategy === 'name_and_dob' ? ' and date of birth' : ''} isn&apos;t added again.
             </p>
           )}
           {!before && result && result.skipped > 0 && (
@@ -305,7 +316,7 @@ export function ImportSummary({
           {onUseOtherSheet && <SecondaryButton size="compact" onClick={onUseOtherSheet}>Use a different sheet</SecondaryButton>}
         </div>
       )}
-      {preview.detectedHeaderRow > 0 && (
+      {(preview.detectedHeaderRow > 0 || (onPickHeaderRow && (preview.rawRowCount > 1 || preview.rows.length > 0))) && (
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-base text-slate-700 dark:text-slate-200 flex-1 min-w-[16rem]">Column names were on row {preview.detectedHeaderRow + 1}.</p>
           {onPickHeaderRow && <SecondaryButton size="compact" onClick={onPickHeaderRow}>Pick another row</SecondaryButton>}

@@ -9,7 +9,10 @@ import { applyCipherSettings } from '../cipher-settings'
 import { logger } from '../logger'
 import { secureWrap, ok, fail, assertSafePath, validId, enforceWritable, logNonFatal, withCorrelation, pickSavePath } from './ipc-utils'
 import { handlersFor, idArg, idListArg, schemaArg, textArg } from './ipc-define'
-import { openDatabase, getDb, resolveDatabasePath, closeDatabase, setEncryptionKey, latestSchemaVersion, DatabaseOpenError } from '../database'
+import { openDatabase, getDb, resolveDatabasePath, closeDatabase, setEncryptionKey, latestSchemaVersion, DatabaseOpenError, invalidateGridStmtCache } from '../database'
+import { invalidateColumnCache } from './ipc-cell'
+import { purgeRecordLeftovers, pruneAfterPurge } from '../purge-hooks'
+import { canNameRecords } from '../../shared/types'
 import { dbOpenFailedCode } from '../../shared/dbOpen'
 import { getProvider } from '../contacts'
 import {
@@ -694,15 +697,51 @@ export function registerExportHandlers(): void {
     return ok(result)
   }, { write: true })
 
-  // "Undo this import": the records it added go to Trash, where they can still be restored
+  const importUndoExtraSchema = z.object({
+    createdColumnIds: z.array(z.number().int().positive()).max(200).optional(),
+    createdLinkedRowIds: z.array(z.number().int().positive()).max(50_000).optional(),
+  }).optional()
+
+  // "Undo this import": imported records go to Trash; newly created columns and missing-link records are removed
   define(IPC.IMPORT_UNDO, [
-    idArg('Invalid list'), idListArg('Nothing to undo', 'Nothing to undo', { min: 1, max: 50_000 }),
-  ], (gridId, rowIds) => {
+    idArg('Invalid list'),
+    idListArg('Nothing to undo', 'Nothing to undo', { min: 0, max: 50_000 }),
+    schemaArg(importUndoExtraSchema, 'Invalid import options'),
+  ], (gridId, rowIds, extra) => {
+    const colIds = extra?.createdColumnIds ?? []
+    const linkedRowIds = extra?.createdLinkedRowIds ?? []
+    if (rowIds.length === 0 && colIds.length === 0 && linkedRowIds.length === 0) {
+      return fail('Nothing to undo')
+    }
     const db = getDb()
-    const stmt = db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND grid_id = ? AND deleted_at IS NULL")
+    const trashRow = db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND grid_id = ? AND deleted_at IS NULL")
+    const delCol = db.prepare('DELETE FROM columns WHERE id = ? AND grid_id = ?')
+    const delLinkedRow = db.prepare('DELETE FROM rows WHERE id = ? AND grid_id != ?')
     let moved = 0
-    db.transaction(() => { for (const id of rowIds) moved += stmt.run(id, gridId).changes })()
-    return ok({ moved })
+    let deletedColumns = 0
+    let deletedLinkedRows = 0
+    db.transaction(() => {
+      for (const id of rowIds) moved += trashRow.run(id, gridId).changes
+      if (linkedRowIds.length > 0) {
+        purgeRecordLeftovers(db, linkedRowIds)
+        for (const id of linkedRowIds) deletedLinkedRows += delLinkedRow.run(id, gridId).changes
+        if (deletedLinkedRows > 0) pruneAfterPurge(db, linkedRowIds)
+      }
+      for (const colId of colIds) deletedColumns += delCol.run(colId, gridId).changes
+      if (deletedColumns > 0) {
+        const remainingCols = db.prepare('SELECT id, column_type, is_name_column FROM columns WHERE grid_id = ? ORDER BY position, id')
+          .all(gridId) as Array<{ id: number; column_type: string; is_name_column: number }>
+        if (remainingCols.length === 0) {
+          db.prepare("INSERT INTO columns (grid_id, name, column_type, position, is_name_column, is_identifier, width) VALUES (?, 'Name', 'text', 0, 1, 1, 200)").run(gridId)
+        } else if (!remainingCols.some(c => c.is_name_column === 1)) {
+          const candidate = remainingCols.find(c => canNameRecords(c.column_type)) ?? remainingCols[0]!
+          db.prepare('UPDATE columns SET is_name_column = 1 WHERE id = ?').run(candidate.id)
+        }
+      }
+    })()
+    for (const colId of colIds) invalidateColumnCache(colId)
+    if (deletedColumns > 0 && typeof invalidateGridStmtCache === 'function') invalidateGridStmtCache()
+    return ok({ moved, ...(deletedColumns > 0 ? { deletedColumns } : {}), ...(deletedLinkedRows > 0 ? { deletedLinkedRows } : {}) })
   }, { write: true })
 
   // ── Setup Templates (.pulse) ────────────────────────────────────────────────

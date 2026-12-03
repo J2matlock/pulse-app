@@ -40,6 +40,7 @@ vi.mock('../../../../src/renderer/hooks/useFocusTrap', () => ({
 import { ImportWizard } from '../../../../src/renderer/components/grid/ImportWizard'
 import { splitWarning } from '../../../../src/renderer/components/grid/importWizardShared'
 import { useAlertStore } from '../../../../src/renderer/stores/alertStore'
+import { useWorkspaceStore } from '../../../../src/renderer/stores/workspaceStore'
 import { setWords } from '../../vocabFixture'
 
 beforeEach(() => { setWords() })
@@ -176,6 +177,12 @@ describe('ImportWizard', () => {
     it('names column types in plain words, not "currency" or "checkbox" (polish R5)', async () => {
       await goToMapping()
       expect(screen.getAllByRole('option', { name: 'Money ($)' }).length).toBeGreaterThan(0)
+      expect(screen.getAllByRole('option', { name: 'Dropdown' }).length).toBeGreaterThan(0)
+      expect(screen.getAllByRole('option', { name: 'Status (colored)' }).length).toBeGreaterThan(0)
+      expect(screen.getAllByRole('option', { name: 'Tags' }).length).toBeGreaterThan(0)
+      expect(screen.getAllByRole('option', { name: 'Web link' }).length).toBeGreaterThan(0)
+      expect(screen.getAllByRole('option', { name: 'Address' }).length).toBeGreaterThan(0)
+      expect(screen.getAllByRole('option', { name: 'Auto number (0001, 0002…)' }).length).toBeGreaterThan(0)
       expect(screen.queryByRole('option', { name: 'currency' })).toBeNull()
     })
 
@@ -626,6 +633,102 @@ describe('ImportWizard', () => {
       await vi.waitFor(() => expect(onClose).toHaveBeenCalled())
       expect(onImported).not.toHaveBeenCalled()
       expect(importCalls()).toHaveLength(0)
+    })
+
+    it('a list containing only sample rows keeps duplicateStrategy as none instead of skipping against sample data', async () => {
+      const base = mockInvoke.getMockImplementation()!
+      mockInvoke.mockImplementation((channel: string, ...args: unknown[]) => channel === 'grid:get'
+        ? Promise.resolve({
+            ok: true,
+            data: {
+              columns: [{ id: 7, name: 'Name', column_type: 'text', is_name_column: 1 }],
+              rows: [{ row_id: 101 }, { row_id: 102 }],
+              sampleRows: { 101: 0, 102: 0 },
+            },
+          })
+        : base(channel, ...args))
+      render(<ImportWizard open={true} gridId={1} onClose={onClose} onImported={onImported} />)
+      choose()
+      await screen.findByText('Ready to bring in 80 clients')
+      expect(screen.queryByText(/already in this caseload/)).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+      await screen.findByText('We brought in 80 clients')
+      expect((importCalls()[0]![1] as { duplicateStrategy: string }).duplicateStrategy).toBe('none')
+    })
+
+    it('offers "Pick another row" on the summary even when headers were detected on row 1', async () => {
+      render(<ImportWizard open={true} gridId={1} onClose={onClose} onImported={onImported} />)
+      choose()
+      await screen.findByText('Ready to bring in 80 clients')
+      fireEvent.click(screen.getByRole('button', { name: 'Pick another row' }))
+      expect(await screen.findByText(/Column names are on row 1/)).toBeTruthy()
+    })
+
+    it('passes createdColumnIds and createdLinkedRowIds to import:undo when undoing an import that created columns', async () => {
+      const base = mockInvoke.getMockImplementation()!
+      mockInvoke.mockImplementation((channel: string, ...args: unknown[]) => channel === 'import:file'
+        ? Promise.resolve({
+            ok: true,
+            data: {
+              imported: 80, skipped: 0, warnings: [], newRowIds: [1, 2],
+              createdColumnIds: [55, 56], createdLinkedRowIds: [99],
+              columns: [{ sourceIndex: 2, id: 55, name: 'Phone', type: 'phone', created: true }],
+            },
+          })
+        : base(channel, ...args))
+      render(<ImportWizard open={true} gridId={1} onClose={onClose} onImported={onImported} />)
+      choose()
+      fireEvent.click(await screen.findByRole('button', { name: 'Import' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Undo and match the columns myself…' }))
+      expect(await screen.findByText(/Choose where each column in your file goes/)).toBeTruthy()
+      expect(mockInvoke).toHaveBeenCalledWith('import:undo', 1, [1, 2], { createdColumnIds: [55, 56], createdLinkedRowIds: [99] })
+    })
+
+    it('hides DOB duplicate option when personFields is off and exposes deduplicating by another mapped column', async () => {
+      const prevFeatures = useWorkspaceStore.getState().features
+      useWorkspaceStore.setState({ features: { ...prevFeatures, personFields: false } })
+      try {
+        const tradePreview = {
+          sheets: ['Sheet1'], activeSheet: 0, headers: ['Tenant', 'Unit #'],
+          rows: [['Alice', '101']],
+          detectedColumns: [
+            { index: 0, originalName: 'Tenant', detectedType: 'text', samples: ['Alice'] },
+            { index: 1, originalName: 'Unit #', detectedType: 'text', samples: ['101'] },
+          ],
+          detectedHeaderRow: 0, headerDetectionConfidence: 'high', rawRowCount: 2, dataRowCount: 1,
+        }
+        const base = mockInvoke.getMockImplementation()!
+        mockInvoke.mockImplementation((channel: string, ...args: unknown[]) => {
+          if (channel === 'import:file-preview') return Promise.resolve({ ok: true, data: tradePreview })
+          if (channel === 'import:detect-columns') return Promise.resolve({ ok: true, data: [{ sourceIndex: 0, action: 7 }, { sourceIndex: 1, action: 18 }] })
+          if (channel === 'grid:get') return Promise.resolve({
+            ok: true,
+            data: {
+              columns: [
+                { id: 7, name: 'Tenant', column_type: 'text', is_name_column: 1 },
+                { id: 18, name: 'Unit #', column_type: 'text', is_name_column: 0 },
+              ],
+              rows: [{ row_id: 1 }],
+            },
+          })
+          return base(channel, ...args)
+        })
+        render(<ImportWizard open={true} gridId={1} onClose={onClose} onImported={onImported} />)
+        fireEvent.click(screen.getByRole('button', { name: 'Match the columns myself instead' }))
+        choose()
+        fireEvent.click(await screen.findByRole('button', { name: /Next/ }))
+        await screen.findByText(/Choose where each column in your file goes/)
+        fireEvent.click(screen.getByRole('button', { name: /Next/ }))
+        await screen.findByText(/If a name is already in this/)
+        expect(screen.queryByText(/date of birth/)).toBeNull()
+        fireEvent.click(screen.getByRole('radio', { name: 'Match by another column instead' }))
+        expect((screen.getByLabelText('Column to check for duplicates') as HTMLSelectElement).value).toBe('18')
+        fireEvent.click(screen.getByRole('button', { name: /^Import/ }))
+        await screen.findByText('We brought in 80 clients')
+        expect(importCalls()[0]![1]).toMatchObject({ duplicateStrategy: 'by_column', duplicateColumnId: 18 })
+      } finally {
+        useWorkspaceStore.setState({ features: prevFeatures })
+      }
     })
   })
 

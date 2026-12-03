@@ -152,15 +152,19 @@ export function GridToolbar(): React.ReactElement {
   const manageColumnsMenu = useToolbarPopup(showManageColumns, useCallback(() => setShowManageColumns(false), []))
   const listForms = useFormStore(s => (activeGridId != null ? s.byGrid[activeGridId] : undefined)) ?? EMPTY_FORMS
   useEffect(() => { if (formsOn && activeGridId != null) void useFormStore.getState().load(activeGridId) }, [formsOn, activeGridId])
-  // "Bring in a spreadsheet" from the empty list
-  useEffect(() => pulseEvents.on('grid:open-import', () => setShowImportWizard(true)), [])
+  // "Bring in a spreadsheet" from the empty list or NewListDialog
+  useEffect(() => pulseEvents.on('grid:open-import', () => {
+    consumePendingGridAction()
+    setShowImportWizard(true)
+  }), [])
   // "Add column" from a list with no columns, and the "+" after the last column header (UX-B-03)
   useEffect(() => pulseEvents.on('grid:add-column', () => setShowAddColumn(true)), [])
-  // Help quick actions: open Link setup or deadline rule editor (live or queued across route transition)
+  // Help quick actions & NewListDialog spreadsheet start: open Link setup, rule editor, or ImportWizard
   useEffect(() => {
-    const pending = consumePendingGridAction()
+    const pending = consumePendingGridAction(activeGridId)
     if (pending?.kind === 'link-setup') setLinkSetup(true)
     else if (pending?.kind === 'rule-editor') setRuleEditorFor(pending.columnId)
+    else if (pending?.kind === 'open-import') setShowImportWizard(true)
     const offLink = pulseEvents.on('grid:open-link-setup', () => {
       consumePendingGridAction()
       setLinkSetup(true)
@@ -170,7 +174,7 @@ export function GridToolbar(): React.ReactElement {
       setRuleEditorFor(columnId)
     })
     return () => { offLink(); offRule() }
-  }, [])
+  }, [activeGridId])
   const [batchDocs, setBatchDocs] = useState(false)
   // A list with a date and a number or money column can make a file for the bookkeeper
   const [bookkeeper, setBookkeeper] = useState(false)

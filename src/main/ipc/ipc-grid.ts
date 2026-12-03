@@ -102,8 +102,11 @@ export function registerGridHandlers(): void {
     if (!grid) return fail(`That ${word('list')} no longer exists. It may have been deleted.`)
 
     const { columns, hiddenColumns, rows, acuityLevels } = resolveGridColumns(gridId, showArchived)
+    const sampleRows: Record<number, number> = {}
+    for (const s of cachedStmt('grid_sample_rows', 'SELECT s.row_id, s.asked FROM sample_rows s JOIN rows r ON r.id = s.row_id WHERE r.grid_id = ?')
+      .all(gridId) as Array<{ row_id: number; asked: number }>) sampleRows[s.row_id] = s.asked
 
-    return ok({ grid, columns, hiddenColumns, rows, acuityLevels })
+    return ok({ grid, columns, hiddenColumns, rows, acuityLevels, sampleRows })
   })
 
   define(IPC.GRID_GET_FULL, [idArg(), z.custom<boolean | undefined>()], (gridId, showArchived = false) => {

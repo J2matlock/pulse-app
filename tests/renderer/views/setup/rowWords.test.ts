@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { ROW_CHOICES, guessRows, guessRowsFromHeaders, guessRowsFor, listNameFromFile } from '../../../../src/renderer/views/setup/rowWords'
+import { ROW_CHOICES, guessRows, guessRowsFromHeaders, guessRowsFor, inferRecordKind, listNameFromFile } from '../../../../src/renderer/views/setup/rowWords'
 
 const pick = (i: number | null) => (i === null ? null : ROW_CHOICES[i]!.many)
 
@@ -42,5 +42,11 @@ describe('what each line is, from the column names', () => {
   it('guessRows still reads only the list name', () => {
     expect(pick(guessRows('Customers').choice as number)).toBe('customers')
     expect(guessRows('My caseload').choice).toBeNull()
+    expect(guessRows('Tenants')).toMatchObject({ choice: 'suggested', one: 'tenant', many: 'tenants', kind: 'person' })
+    expect(guessRows('Boats')).toMatchObject({ choice: 'suggested', one: 'boat', many: 'boats', kind: 'thing' })
+    expect(inferRecordKind('driver')).toBe('person')
+    expect(inferRecordKind('vendor')).toBe('person')
+    expect(inferRecordKind('vessel')).toBe('thing')
+    expect(inferRecordKind('grant')).toBe('job')
   })
 })

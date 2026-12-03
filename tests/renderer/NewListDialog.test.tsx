@@ -114,4 +114,14 @@ describe('New list', () => {
     expect(onOpenTemplateFile).toHaveBeenCalled()
     expect(invoke).not.toHaveBeenCalled()
   })
+
+  it('creates a clean minimal list and opens ImportWizard when "A spreadsheet (Excel or CSV)" is chosen', async () => {
+    open()
+    fireEvent.change(screen.getByLabelText('List name'), { target: { value: 'Tenants' } })
+    fireEvent.click(screen.getByRole('radio', { name: /A spreadsheet \(Excel or CSV\)/ }))
+    await create()
+    expect(calls(IPC.GRID_CREATE)[0]![1]).toBe('Tenants')
+    expect(calls(IPC.ONBOARDING_SETUP_GRID)).toHaveLength(0)
+    expect(onCreated).toHaveBeenCalledWith(12, { openImport: true })
+  })
 })

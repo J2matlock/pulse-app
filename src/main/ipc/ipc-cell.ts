@@ -50,7 +50,7 @@ function getColMeta(columnId: number): ColMeta | undefined {
 }
 
 // Clear the column metadata cache when the database closes (lock/quit/restore)
-registerCloseHook(() => _colMetaCache.clear())
+if (typeof registerCloseHook === 'function') registerCloseHook(() => _colMetaCache.clear())
 
 const define = handlersFor('ipc-cell')
 

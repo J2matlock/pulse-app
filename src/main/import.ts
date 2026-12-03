@@ -18,15 +18,21 @@ import ExcelJS from 'exceljs'
 import { unguardCsvFormula } from '../shared/csvGuard'
 import { zipUncompressedSize } from './zip-size'
 
-import { getDb } from './database'
+import { getDb, invalidateGridStmtCache } from './database'
+import { invalidateColumnCache } from './ipc/ipc-cell'
 import { logger } from './logger'
 import type { Column } from '../shared/types'
+import { startingWidth } from '../shared/columnTypes'
+import { DEFAULT_AUTO_NUMBER } from '../shared/autoNumber'
+import { isNameHeader, looksNonNameHeader } from '../shared/listWords'
 import { hasDisplayFormat, isLastNameColumnName, refreshDisplayNames } from './display-names'
 import { assignAutoNumbers, bumpAutoNumbersPastValues } from './auto-number'
 import { addLink, createLinkedRecord, getLinkType, otherGridOf } from './links'
 import { holdsOne, linkColumnSpecs, type LinkDirection } from '../shared/links'
 import { LIVE_ROW, notTrashedRow } from '../shared/liveRecords'
 import { columnTraits } from '../shared/columnTraits'
+
+const STATUS_COLORS = ['#22c55e', '#3b82f6', '#eab308', '#f97316', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899']
 
 /** Type guard: checks if a string is a valid ColumnType. */
 function isValidColumnType(s: string): s is ColumnType {
@@ -76,6 +82,8 @@ export interface ImportPreview {
   hiddenColumns?: string[]
   /** Data rows below the header row (blank lines and a "Total" line left out) */
   dataRowCount?: number
+  /** Approximate row counts per sheet (Excel only) */
+  sheetRowCounts?: Record<string, number>
 }
 
 export interface ColumnMapping {
@@ -126,6 +134,10 @@ export interface ImportResult {
   skippedNames: string[]
   /** The records this import added, so it can be undone (moved to Trash) */
   newRowIds: number[]
+  /** Columns this import created on the list, so Undo can remove them */
+  createdColumnIds: number[]
+  /** Linked records this import created in other lists (createMissingLinks), so Undo can remove them */
+  createdLinkedRowIds: number[]
   /** Where each imported file column went, so the summary can describe it and set up its dates */
   columns: Array<{ sourceIndex: number; id: number; name: string; type: string; created: boolean }>
   /** First and last names were put together into one name */
@@ -208,6 +220,27 @@ function mostlyDates(values: string[], allowSerial = false): boolean {
   return dates === real.length || (dates >= 2 && dates / real.length >= DATE_SHARE)
 }
 
+function isCurrencyNumberPart(part: string): boolean {
+  const [intPart = '', ...decParts] = part.split('.')
+  if (!/^\d[\d,]*$/.test(intPart)) return false
+  return decParts.length === 0 || (decParts.length === 1 && /^\d{1,2}$/.test(decParts[0]!))
+}
+
+function isCurrencyText(raw: string): boolean {
+  let v = raw.trim()
+  if (!v) return false
+  if (v.startsWith('(') || v.endsWith(')')) {
+    if (!v.startsWith('(') || !v.endsWith(')')) return false
+    v = v.slice(1, -1).trim()
+    if (/^[$€£]/.test(v)) v = v.slice(1).trim()
+    return isCurrencyNumberPart(v)
+  }
+  if (v.startsWith('-')) v = v.slice(1).trim()
+  if (/^[$€£]/.test(v)) v = v.slice(1).trim()
+  if (v.startsWith('-')) v = v.slice(1).trim()
+  return isCurrencyNumberPart(v)
+}
+
 function detectColumnType(samples: string[]): DetectedColumn['detectedType'] {
   if (samples.length === 0) return 'text'
 
@@ -237,11 +270,14 @@ function detectColumnType(samples: string[]): DetectedColumn['detectedType'] {
   // A leading zero (zip 02134, ID 0042) would be lost as a number
   if (nonEmpty.some(s => /^0\d+$/.test(s.trim()))) return 'text'
 
-  // Money needs a currency sign somewhere, or every value written with exactly two decimals.
-  // Plain whole numbers (household size, zip codes, IDs) are not money.
-  const amountRe = /^-?\$?-?[\d,]+(\.\d{2})?$/
-  if (nonEmpty.every(s => amountRe.test(s.trim()))
-    && (nonEmpty.some(s => s.includes('$')) || nonEmpty.every(s => /\.\d{2}$/.test(s.trim())))) return 'currency'
+  // Money needs a currency sign ($/€/£), accounting negative parens with cents, or every value
+  // written with two decimals. Plain whole numbers (household size, zip codes, IDs) stay numbers.
+  if (nonEmpty.every(isCurrencyText)
+    && (nonEmpty.some(s => /[$€£]/.test(s))
+      || nonEmpty.every(s => /\.\d{2}\s*\)?$/.test(s.trim()))
+      || nonEmpty.some(s => /^\(\s*\d[\d,]*\.\d{2}\s*\)$/.test(s.trim())))) {
+    return 'currency'
+  }
 
   // Number
   if (nonEmpty.every(s => !isNaN(Number(s.trim().replace(/,/g, ''))) && s.trim() !== '')) return 'number'
@@ -363,7 +399,8 @@ export function detectHeaderRow(rawRows: string[][], mergedRanges?: MergedCellIn
       }
     }
 
-    const score = textRatio * 0.4 + distinctRatio * 0.3 + nextRowDataScore * 0.3
+    const coverageRatio = totalCols > 0 ? Math.min(1, nonEmptyCount / totalCols) : 1
+    const score = textRatio * 0.35 + distinctRatio * 0.25 + nextRowDataScore * 0.25 + coverageRatio * 0.15
 
     if (score > bestScore) {
       bestScore = score
@@ -566,9 +603,41 @@ function normalizeCurrency(value: string): string {
   return v
 }
 
+/** Strip thousands-separator commas from valid formatted numbers so <input type="number"> never renders blank */
+function normalizeNumber(value: string): string {
+  const trimmed = value.trim()
+  const unsigned = trimmed.startsWith('-') || trimmed.startsWith('+') ? trimmed.slice(1) : trimmed
+  const [intPart = '', ...decParts] = unsigned.split('.')
+  if (decParts.length > 1 || (decParts.length === 1 && !/^\d+$/.test(decParts[0]!))) return value
+  const validInt = intPart.includes(',')
+    ? intPart.split(',').every((seg, idx) => idx === 0 ? /^\d{1,3}$/.test(seg) : /^\d{3}$/.test(seg))
+    : /^\d+$/.test(intPart)
+  if (!validInt) return value
+  const sign = trimmed.startsWith('-') ? '-' : ''
+  const dec = decParts.length === 1 ? `.${decParts[0]}` : ''
+  return `${sign}${intPart.replace(/,/g, '')}${dec}`
+}
+
+/** Format comma- or semicolon-separated tags into a JSON string array if not already one */
+function normalizeTag(value: string): string {
+  const trimmed = value.trim()
+  if (!trimmed) return ''
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown
+      if (Array.isArray(parsed)) {
+        const tags = [...new Set(parsed.map(t => String(t).trim()).filter(Boolean))]
+        return tags.length > 0 ? JSON.stringify(tags) : ''
+      }
+    } catch { /* treat as delimited text */ }
+  }
+  const tags = [...new Set(trimmed.split(/[,;]/).map(s => s.trim()).filter(Boolean))]
+  return tags.length > 0 ? JSON.stringify(tags) : ''
+}
+
 /** Normalize a cell value based on detected type */
 function normalizeValue(value: string, type: string, cleanData: boolean, dateOrder: 'mdy' | 'dmy' = 'mdy'): string {
-  let v = cleanData ? value.trim() : value
+  const v = cleanData ? value.trim() : value
   if (!v) return ''
   switch (type) {
     case 'phone': return cleanData ? normalizePhone(v) : v
@@ -577,6 +646,8 @@ function normalizeValue(value: string, type: string, cleanData: boolean, dateOrd
     case 'deadline': return normalizeDate(v, dateOrder)
     case 'checkbox': return normalizeCheckbox(v)
     case 'currency': return normalizeCurrency(v)
+    case 'number': return normalizeNumber(v)
+    case 'tag': return normalizeTag(v)
     default: return v
   }
 }
@@ -695,7 +766,7 @@ function parseCsvText(text: string, delimiter?: string): { rows: string[][]; tru
 
 // Cache parsed file data between preview and execute to avoid re-parsing
 /** `sheet` is the sheet the rows came from, so going back and choosing another sheet re-reads it */
-let _parsedCache: { filePath: string; mtime: number; sheet: string; rawRows: string[][]; sheets: string[]; mergedRanges?: MergedCellInfo[]; warnings: string[]; hiddenRawRows: Set<number>; hiddenCols: number[] } | null = null
+let _parsedCache: { filePath: string; mtime: number; sheet: string; rawRows: string[][]; sheets: string[]; sheetRowCounts?: Record<string, number>; mergedRanges?: MergedCellInfo[]; warnings: string[]; hiddenRawRows: Set<number>; hiddenCols: number[] } | null = null
 let _parsedCacheTimer: ReturnType<typeof setTimeout> | null = null
 let _importInProgress = false // prevents concurrent executeImport calls
 const IMPORT_CACHE_TTL_MS = 5 * 60 * 1000 // 5 minutes
@@ -774,6 +845,7 @@ interface ParseResult {
   headers: string[]
   allRows: string[][]
   sheets: string[]
+  sheetRowCounts?: Record<string, number>
   rawRows: string[][]
   detectedHeaderRow: number
   headerDetectionConfidence: HeaderDetectionResult['confidence']
@@ -803,7 +875,7 @@ async function getCachedOrParse(filePath: string, sheetName?: string, headerRowI
     const { table: { headers, allRows, hiddenRows, rowNumbers }, warning: totals } = withoutTotalsRow(buildTable(rawRows, detection.headerRowIndex, mergedRanges, _parsedCache.hiddenRawRows))
     return {
       headers, allRows, hiddenRows, rowNumbers, hiddenCols: _parsedCache.hiddenCols.filter(c => c < headers.length),
-      sheets: _parsedCache.sheets, rawRows, mergedRanges, warnings: totals ? [..._parsedCache.warnings, totals] : _parsedCache.warnings,
+      sheets: _parsedCache.sheets, sheetRowCounts: _parsedCache.sheetRowCounts, rawRows, mergedRanges, warnings: totals ? [..._parsedCache.warnings, totals] : _parsedCache.warnings,
       detectedHeaderRow: detection.headerRowIndex, headerDetectionConfidence: detection.confidence,
     }
   }
@@ -811,6 +883,7 @@ async function getCachedOrParse(filePath: string, sheetName?: string, headerRowI
   const ext = filePath.split('.').pop()?.toLowerCase() ?? ''
   let rawRows: string[][] = []
   let sheets: string[] = []
+  let sheetRowCounts: Record<string, number> | undefined
   let parsedSheet = ''
   let mergedRanges: MergedCellInfo[] | undefined
   const parseWarnings: string[] = []
@@ -848,9 +921,13 @@ async function getCachedOrParse(filePath: string, sheetName?: string, headerRowI
     }
     const wb = new ExcelJS.Workbook()
     await wb.xlsx.readFile(filePath)
-    sheets = wb.worksheets.map(ws => ws.name)
+    // Skip hidden/veryHidden lookup sheets unless every sheet in the workbook is hidden
+    const visibleWorksheets = wb.worksheets.filter(s => (s.state ?? 'visible') === 'visible')
+    const candidateWorksheets = visibleWorksheets.length > 0 ? visibleWorksheets : wb.worksheets
+    sheets = candidateWorksheets.map(s => s.name)
+    sheetRowCounts = Object.fromEntries(candidateWorksheets.map(s => [s.name, Math.max(0, s.actualRowCount || s.rowCount)]))
     const targetSheetName = sheetName || sheets[0]
-    const ws = wb.worksheets.find(s => s.name === targetSheetName) || wb.worksheets[0]
+    const ws = candidateWorksheets.find(s => s.name === targetSheetName) || wb.worksheets.find(s => s.name === targetSheetName) || candidateWorksheets[0]
     parsedSheet = ws?.name ?? ''
 
     if (ws && ws.rowCount > 0) {
@@ -885,7 +962,7 @@ async function getCachedOrParse(filePath: string, sheetName?: string, headerRowI
 
   // Only cache if row count is within the size limit to avoid unbounded memory use
   if (rawRows.length <= MAX_CACHE_ROWS) {
-    _parsedCache = { filePath, mtime, sheet: parsedSheet, rawRows, sheets, mergedRanges, warnings: parseWarnings, hiddenRawRows, hiddenCols }
+    _parsedCache = { filePath, mtime, sheet: parsedSheet, rawRows, sheets, sheetRowCounts, mergedRanges, warnings: parseWarnings, hiddenRawRows, hiddenCols }
     resetImportCacheTTL()
   } else {
     clearImportCache()
@@ -893,7 +970,7 @@ async function getCachedOrParse(filePath: string, sheetName?: string, headerRowI
 
   return {
     headers, allRows, hiddenRows, rowNumbers, hiddenCols: hiddenCols.filter(c => c < headers.length),
-    sheets, rawRows, mergedRanges, warnings: totals ? [...parseWarnings, totals] : parseWarnings,
+    sheets, sheetRowCounts, rawRows, mergedRanges, warnings: totals ? [...parseWarnings, totals] : parseWarnings,
     detectedHeaderRow: detection.headerRowIndex, headerDetectionConfidence: detection.confidence,
   }
 }
@@ -962,6 +1039,7 @@ export async function parseImportFile(filePath: string, sheetIndex = 0, headerRo
     warnings: cached.warnings,
     ...hiddenInfo,
     dataRowCount: 0,
+    ...(cached.sheetRowCounts ? { sheetRowCounts: cached.sheetRowCounts } : {}),
   }
 
   const previewRows = dataRows.slice(0, 20)
@@ -1036,6 +1114,7 @@ export async function parseImportFile(filePath: string, sheetIndex = 0, headerRo
     warnings: cached.warnings,
     ...hiddenInfo,
     dataRowCount: dataRows.length,
+    ...(cached.sheetRowCounts ? { sheetRowCounts: cached.sheetRowCounts } : {}),
   }
 }
 
@@ -1043,7 +1122,11 @@ export async function parseImportFile(filePath: string, sheetIndex = 0, headerRo
 // Auto-match source columns to existing grid columns by name
 // ──────────────────────────────────────────────────────────────────────────────
 
-export function autoMatchColumns(gridId: number, headers: string[]): ColumnMapping[] {
+export function autoMatchColumns(
+  gridId: number,
+  headers: string[],
+  detectedColumns?: ReadonlyArray<{ index: number; detectedType: string }>,
+): ColumnMapping[] {
   const db = getDb()
   const existingCols = (db.prepare('SELECT * FROM columns WHERE grid_id = ? ORDER BY position').all(gridId) as Column[])
     .filter(c => canImportInto(c.column_type))
@@ -1072,11 +1155,8 @@ export function autoMatchColumns(gridId: number, headers: string[]): ColumnMappi
     let match = existingCols.find(c => !usedColIds.has(c.id) && c.name.toLowerCase().trim() === h)
 
     // 2. Fuzzy: match if the existing column's name column flag aligns with a name-like header
-    if (!match) {
-      const isNameHeader = /^(client\s+name|full\s*name|name|student\s+name|participant\s+name|member\s+name|resident\s+name)$/i.test(header.trim())
-      if (isNameHeader) {
-        match = existingCols.find(c => !usedColIds.has(c.id) && c.is_name_column === 1)
-      }
+    if (!match && isNameHeader(header)) {
+      match = existingCols.find(c => !usedColIds.has(c.id) && c.is_name_column === 1)
     }
 
     // 3. Fuzzy: header contains or is contained by an existing column name
@@ -1102,14 +1182,28 @@ export function autoMatchColumns(gridId: number, headers: string[]): ColumnMappi
     return { sourceIndex: i, action: 'create' as const, newName: header }
   })
 
-  // Fallback: if the grid's name column was never matched by any import header, auto-assign
-  // it to the first unmapped column. This prevents an empty "Name" column from appearing to
-  // the left of all imported data when none of the file's headers look like a name column.
+  // Fallback: if the grid's name column was never matched by any import header, prefer the
+  // first plain text column (not a date, money amount, pure number or numeric ID) rather than
+  // blindly hijacking Column 0 when Column 0 is a date/currency/number.
   const nameCol = existingCols.find(c => c.is_name_column === 1)
   if (nameCol && !usedColIds.has(nameCol.id)) {
-    const firstCreate = result.findIndex(m => m.action === 'create')
-    if (firstCreate !== -1) {
-      result[firstCreate] = { sourceIndex: firstCreate, action: nameCol.id }
+    const typeAt = (idx: number): string | undefined => detectedColumns?.find(c => c.index === idx)?.detectedType
+    const plainText = result.findIndex(m => {
+      if (m.action !== 'create') return false
+      const dt = typeAt(m.sourceIndex)
+      if (dt !== undefined && dt !== 'text') return false
+      return !looksNonNameHeader(headers[m.sourceIndex] ?? '')
+    })
+    const anyText = plainText !== -1 ? plainText : result.findIndex(m => {
+      if (m.action !== 'create') return false
+      const dt = typeAt(m.sourceIndex)
+      return dt === 'text'
+    })
+    const fallbackIdx = anyText !== -1
+      ? anyText
+      : (detectedColumns === undefined ? result.findIndex(m => m.action === 'create') : -1)
+    if (fallbackIdx !== -1) {
+      result[fallbackIdx] = { sourceIndex: fallbackIdx, action: nameCol.id }
     }
   }
 
@@ -1157,6 +1251,8 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
   // Build column map: sourceIndex → {columnId, type}
   // Create new columns as needed
   const colMap = new Map<number, { columnId: number; type: string; name: string; created: boolean }>()
+  const createdColumnIds: number[] = []
+  let columnsStructureChanged = false
 
   // Get max existing column position
   const maxPosRow = db.prepare('SELECT MAX(position) as p FROM columns WHERE grid_id = ?').get(gridId) as { p: number | null }
@@ -1164,20 +1260,49 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
 
   // --- Column creation + name column reassignment (small, fast — single transaction) ---
   const setupColumns = () => {
+    const existingGridCols = db.prepare('SELECT id, name, is_name_column FROM columns WHERE grid_id = ?').all(gridId) as Array<{ id: number; name: string; is_name_column: number }>
+    const existingNameCol = existingGridCols.find(c => c.is_name_column === 1)
+    const willMapExistingName = existingNameCol
+      ? columnMappings.some(m => m.action === existingNameCol.id)
+      : false
+    const willDeleteOrphanedName = !!existingNameCol && !willMapExistingName
+      && columnMappings.some(m => m.action !== 'skip')
+      && (db.prepare('SELECT COUNT(*) as c FROM cells WHERE column_id = ?').get(existingNameCol.id) as { c: number }).c === 0
+      && (db.prepare('SELECT COUNT(*) as c FROM rows WHERE grid_id = ?').get(gridId) as { c: number }).c === 0
+
+    const usedColNames = new Set<string>(
+      existingGridCols
+        .filter(c => !(willDeleteOrphanedName && c.id === existingNameCol?.id))
+        .map(c => c.name.trim().toLowerCase()),
+    )
+
     for (const mapping of columnMappings) {
       if (mapping.action === 'skip') continue
       if (mapping.action === 'create') {
         const detected = preview.detectedColumns[mapping.sourceIndex]
         const colType = mapping.newType || detected?.detectedType || 'text'
-        if (!isValidColumnType(colType) || colType === 'link') {
+        if (!isValidColumnType(colType) || colType === 'link' || !canImportInto(colType)) {
           throw new Error(`Invalid column type: ${colType}`)
         }
-        const colName = mapping.newName || headers[mapping.sourceIndex] || `Column ${mapping.sourceIndex + 1}`
+        const baseName = (mapping.newName || headers[mapping.sourceIndex] || `Column ${mapping.sourceIndex + 1}`).trim() || `Column ${mapping.sourceIndex + 1}`
+        let colName = baseName
+        for (let n = 2; usedColNames.has(colName.toLowerCase()); n++) {
+          colName = `${baseName} ${n}`
+        }
+        usedColNames.add(colName.toLowerCase())
+
+        const startConfig = colType === 'auto_number' ? JSON.stringify(DEFAULT_AUTO_NUMBER)
+          : (colType === 'dropdown' || colType === 'status') ? JSON.stringify({ options: [] })
+          : '{}'
+        const width = startingWidth(colType, startConfig, undefined, { name: colName })
         const result = db.prepare(`
-          INSERT INTO columns (grid_id, name, column_type, position, created_at)
-          VALUES (?, ?, ?, ?, datetime('now'))
-        `).run(gridId, colName, colType, nextPos++)
-        colMap.set(mapping.sourceIndex, { columnId: result.lastInsertRowid as number, type: colType, name: colName, created: true })
+          INSERT INTO columns (grid_id, name, column_type, position, width, config, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+        `).run(gridId, colName, colType, nextPos++, width, startConfig)
+        const newColId = result.lastInsertRowid as number
+        createdColumnIds.push(newColId)
+        columnsStructureChanged = true
+        colMap.set(mapping.sourceIndex, { columnId: newColId, type: colType, name: colName, created: true })
       } else {
         // Existing column. One Pulse works out itself can't take imported values.
         const col = db.prepare('SELECT column_type, name FROM columns WHERE id = ? AND grid_id = ?').get(mapping.action as number, gridId) as { column_type: string; name: string } | undefined
@@ -1198,10 +1323,12 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
         const gridRowCount = (db.prepare('SELECT COUNT(*) as c FROM rows WHERE grid_id = ?').get(gridId) as { c: number }).c
         if (nameColCellCount === 0 && gridRowCount === 0) {
           db.prepare('DELETE FROM columns WHERE id = ?').run(nameColIdInner)
+          columnsStructureChanged = true
           // A notes column or a checkbox can't name a record: the first one that can
           const firstEntry = [...colMap.entries()].find(([, info]) => columnTraits(info.type).canName) ?? [...colMap.entries()][0]
           if (firstEntry) {
-            db.prepare('UPDATE columns SET is_name_column = 1 WHERE id = ?').run(firstEntry[1].columnId)
+            const promotedWidth = startingWidth(firstEntry[1].type, undefined, undefined, { name: firstEntry[1].name, isName: true })
+            db.prepare('UPDATE columns SET is_name_column = 1, width = MAX(COALESCE(width, 0), ?) WHERE id = ?').run(promotedWidth, firstEntry[1].columnId)
             nameColIdInner = firstEntry[1].columnId
           } else {
             nameColIdInner = undefined
@@ -1213,6 +1340,44 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
   }
 
   const nameColId = setupColumns()
+
+    // Choice columns (dropdown & status, including Board stage columns): case-match incoming
+    // values to existing option labels and register any new distinct values in columns.config
+    interface ChoiceColState {
+      columnId: number
+      type: 'dropdown' | 'status'
+      cfg: Record<string, unknown>
+      labels: string[]
+      byLower: Map<string, string>
+      colors: Map<string, string>
+      dirty: boolean
+    }
+    const choiceCols = new Map<number, ChoiceColState>()
+    for (const [srcIdx, info] of colMap.entries()) {
+      if (info.type !== 'dropdown' && info.type !== 'status') continue
+      const rawCfg = (db.prepare('SELECT config FROM columns WHERE id = ?').get(info.columnId) as { config: string | null } | undefined)?.config ?? null
+      let cfg: Record<string, unknown> = {}
+      try {
+        const parsed = JSON.parse(rawCfg || '{}') as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) cfg = parsed as Record<string, unknown>
+      } catch { cfg = {} }
+      const labels: string[] = []
+      const byLower = new Map<string, string>()
+      const colors = new Map<string, string>()
+      const rawOpts = Array.isArray(cfg.options) ? cfg.options as Array<string | { label?: string; color?: string }> : []
+      for (const opt of rawOpts) {
+        const label = (typeof opt === 'string' ? opt : opt?.label ?? '').trim()
+        if (!label) continue
+        const key = label.toLowerCase()
+        if (byLower.has(key)) continue
+        byLower.set(key, label)
+        labels.push(label)
+        if (typeof opt === 'object' && opt !== null && typeof opt.color === 'string' && opt.color) {
+          colors.set(label, opt.color)
+        }
+      }
+      choiceCols.set(srcIdx, { columnId: info.columnId, type: info.type, cfg, labels, byLower, colors, dirty: info.created })
+    }
 
     // First + last name into one (UX-A-07). A list's default name already adds a shown
     // "Last name" column to the name, which would read "Alice Johnson Johnson"
@@ -1259,8 +1424,8 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
     }
 
     // Duplicate detection. Keys are compared lower-cased and trimmed; rows in
-    // Trash don't count, and each imported row joins the lookup so the same
-    // person twice in one file is caught too.
+    // Trash and sample rows don't count, and each imported row joins the lookup
+    // so the same record twice in one file is caught too.
     let dupKeys: Set<string> | null = null
     let dupKeyOf: ((row: string[]) => string | null) | null = null
     let dupLabelSrc: number | null = null
@@ -1268,7 +1433,7 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
       const existingCells = (columnId: number) => db.prepare(`
         SELECT r.id, c.value FROM rows r
         JOIN cells c ON c.row_id = r.id AND c.column_id = ?
-        WHERE r.grid_id = ? AND ${LIVE_ROW}
+        WHERE r.grid_id = ? AND ${LIVE_ROW} AND r.id NOT IN (SELECT row_id FROM sample_rows)
       `).all(columnId, gridId) as Array<{ id: number; value: string }>
       const norm = (v: string) => v.toLowerCase().trim()
 
@@ -1331,7 +1496,10 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
       if (w) dateOrderWarnings.push(w)
     }
     const flipCols = new Set(options.flipLastFirst
-      ? preview.detectedColumns.filter(c => c.lastFirstNames).map(c => c.index)
+      ? preview.detectedColumns.filter(c => {
+          const mappedType = colMap.get(c.index)?.type
+          return c.lastFirstNames && mappedType !== 'link' && mappedType !== 'tag'
+        }).map(c => c.index)
       : [])
     const unreadableDates = new Map<number, number>()
     /** "TBD", "n/a"… in a date column, per column: how many and the first one (kept as typed) */
@@ -1365,6 +1533,7 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
 
     // Link columns (W04): names are matched to the other list's records, exactly but ignoring case
     const linkCols = new Map<number, { typeId: number; direction: LinkDirection; single: boolean; otherGridId: number; label: string; byName: Map<string, number>; unmatched: Set<string> }>()
+    const createdLinkedRowIds: number[] = []
     for (const [srcIdx, info] of colMap.entries()) {
       if (info.type !== 'link') continue
       const cfg = linkColumnSpecs([{ id: info.columnId, column_type: 'link', config: (db.prepare('SELECT config FROM columns WHERE id = ?').get(info.columnId) as { config: string | null } | undefined)?.config ?? null }])[0]
@@ -1372,7 +1541,7 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
       if (!cfg || !type) continue
       const otherGridId = otherGridOf(type, cfg.direction)
       const byName = new Map<string, number>()
-      for (const r of db.prepare(`SELECT id, display_name FROM rows WHERE grid_id = ? AND ${notTrashedRow('')} AND COALESCE(display_name, '') != '' ORDER BY is_active DESC, id`).all(otherGridId) as Array<{ id: number; display_name: string }>) {
+      for (const r of db.prepare(`SELECT id, display_name FROM rows WHERE grid_id = ? AND ${notTrashedRow('')} AND COALESCE(display_name, '') != '' ORDER BY (id IN (SELECT row_id FROM sample_rows)) ASC, is_active DESC, id`).all(otherGridId) as Array<{ id: number; display_name: string }>) {
         const k = r.display_name.trim().toLowerCase()
         if (!byName.has(k)) byName.set(k, r.id)
       }
@@ -1382,13 +1551,25 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
     const importLinks = (rowId: number, srcIdx: number, raw: string) => {
       const lc = linkCols.get(srcIdx)
       if (!lc) return
-      // A side that holds many takes "Jane Smith; Bob Lee"
-      const names = (lc.single ? [raw] : raw.split(';')).map(n => n.trim()).filter(Boolean)
+      // A side that holds many takes "Jane Smith; Bob Lee", or CSV export's "Jane Smith, Bob Lee"
+      // when the whole string isn't itself an existing target record name (like "Smith, Jane")
+      let rawNames: string[]
+      if (lc.single) {
+        rawNames = [raw]
+      } else if (raw.includes(';')) {
+        rawNames = raw.split(';')
+      } else if (raw.includes(',') && !lc.byName.has(raw.trim().toLowerCase())) {
+        rawNames = raw.split(',')
+      } else {
+        rawNames = [raw]
+      }
+      const names = rawNames.map(n => n.trim()).filter(Boolean)
       for (const name of names) {
         const key = name.toLowerCase()
         let target = lc.byName.get(key)
         if (target === undefined && options.createMissingLinks) {
           target = createLinkedRecord(lc.typeId, lc.direction, rowId, name, { quiet: true }).rowId
+          createdLinkedRowIds.push(target)
           lc.byName.set(key, target)
           continue
         }
@@ -1449,9 +1630,32 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
 
         // The destination column's type decides the format (an existing date
         // column gets YYYY-MM-DD even if the samples looked like text)
-        const normalized = holdsDate(info.type)
+        let normalized = holdsDate(info.type)
           ? importedDate(importRow, srcIdx, true)
           : normalizeValue(rawVal, info.type, cleanData, dateOrders.get(srcIdx))
+
+        // Match case against existing dropdown/status options and register any new distinct options
+        const choiceCol = choiceCols.get(srcIdx)
+        if (choiceCol) {
+          const trimmedChoice = normalized.trim()
+          if (trimmedChoice) {
+            const lowerChoice = trimmedChoice.toLowerCase()
+            const existingLabel = choiceCol.byLower.get(lowerChoice)
+            if (existingLabel !== undefined) {
+              normalized = existingLabel
+            } else {
+              normalized = trimmedChoice
+              choiceCol.byLower.set(lowerChoice, trimmedChoice)
+              if (choiceCol.labels.length < 200 && trimmedChoice.length <= 200) {
+                choiceCol.labels.push(trimmedChoice)
+                choiceCol.dirty = true
+              }
+            }
+          } else {
+            normalized = ''
+          }
+        }
+
         if (holdsDate(info.type) && !/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
           if (isDatePlaceholder(normalized)) {
             const p = placeholderDates.get(srcIdx)
@@ -1481,6 +1685,33 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
     }
     currentRow = null
     if (onProgress) onProgress(imported, allRows.length)
+
+  // Persist updated options (and Board stage options) for dropdown & status columns
+  const updatedConfigColIds: number[] = []
+  const saveColConfig = db.prepare('UPDATE columns SET config = ? WHERE id = ?')
+  for (const choiceCol of choiceCols.values()) {
+    if (!choiceCol.dirty) continue
+    const cfg = { ...choiceCol.cfg }
+    cfg.options = choiceCol.type === 'status'
+      ? choiceCol.labels.map((label, idx) => ({ label, color: choiceCol.colors.get(label) ?? STATUS_COLORS[idx % STATUS_COLORS.length]! }))
+      : choiceCol.labels
+    const stage = cfg.stage as { options?: Array<{ value: string }> } | undefined
+    if (stage && typeof stage === 'object' && Array.isArray(stage.options)) {
+      const stageOpts = [...stage.options]
+      const seenStageLower = new Set(stageOpts.map(o => (typeof o?.value === 'string' ? o.value.trim().toLowerCase() : '')).filter(Boolean))
+      for (const label of choiceCol.labels) {
+        if (stageOpts.length >= 30) break
+        const lower = label.toLowerCase()
+        if (!seenStageLower.has(lower) && label.length <= 200) {
+          seenStageLower.add(lower)
+          stageOpts.push({ value: label })
+        }
+      }
+      cfg.stage = { ...stage, options: stageOpts }
+    }
+    saveColConfig.run(JSON.stringify(cfg), choiceCol.columnId)
+    updatedConfigColIds.push(choiceCol.columnId)
+  }
 
   // Backfill display_name for all rows in this grid — the SQLite trigger fires on cell
   // INSERT/UPDATE, but if is_name_column was reassigned during import setup, rows inserted
@@ -1520,6 +1751,13 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
   db.exec('COMMIT')
   began = false
 
+  for (const colId of new Set([...createdColumnIds, ...updatedConfigColIds])) {
+    invalidateColumnCache(colId)
+  }
+  if ((columnsStructureChanged || updatedConfigColIds.length > 0) && typeof invalidateGridStmtCache === 'function') {
+    invalidateGridStmtCache()
+  }
+
   warnings.push(...dateOrderWarnings)
   for (const [srcIdx, n] of birthAs1900s) {
     warnings.push(`${n} date${n === 1 ? '' : 's'} in "${headers[srcIdx] ?? `Column ${srcIdx + 1}`}" read as 19xx. ${n === 1 ? 'It' : 'They'} had a two-digit year; check ${n === 1 ? 'it' : 'them'} in the list.`)
@@ -1547,6 +1785,8 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
   const columnName = (srcIdx: number): string => headers[srcIdx] ?? `Column ${srcIdx + 1}`
   return {
     imported, skipped, warnings, skippedNames, newRowIds,
+    createdColumnIds,
+    createdLinkedRowIds,
     columns: [...colMap.entries()].map(([sourceIndex, info]) => ({ sourceIndex, id: info.columnId, name: info.name, type: info.type, created: info.created })),
     combinedNames: !!combine,
     flippedColumns: [...flippedCols].map(columnName),

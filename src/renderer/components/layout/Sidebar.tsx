@@ -27,7 +27,7 @@ import { useEverydayMode } from '../../stores/everydayModeStore'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { useTaskStore } from '../../stores/taskStore'
 import { isMod, modHelp } from '../../utils/keys'
-import { pulseEvents } from '../../events'
+import { pulseEvents, queueGridAction } from '../../events'
 import { useVocab } from '../../hooks/useVocab'
 import { useToday } from '../../hooks/useToday'
 import { useFeature } from '../../hooks/useFeature'
@@ -813,7 +813,14 @@ export function Sidebar({ collapsed, onToggle }: Props): React.ReactElement {
       {creatingGrid && (
         <NewListDialog
           onClose={() => setCreatingGrid(false)}
-          onCreated={id => { setCreatingGrid(false); void loadGrid(id); navigate('/grid') }}
+          onCreated={(id, opts) => {
+            setCreatingGrid(false)
+            if (opts?.openImport) queueGridAction({ kind: 'open-import', gridId: id })
+            navigate('/grid')
+            void loadGrid(id).then(() => {
+              if (opts?.openImport) pulseEvents.emit('grid:open-import')
+            })
+          }}
           onOpenTemplateFile={() => { setCreatingGrid(false); void templateFile.open() }}
         />
       )}

@@ -30,6 +30,7 @@ export interface ImportPreview {
   hiddenColumns?: string[]
   /** Data rows below the column names (blank lines and a "Total" line left out) */
   dataRowCount?: number
+  sheetRowCounts?: Record<string, number>
 }
 
 export interface ColumnMapping {
@@ -61,6 +62,8 @@ export interface ImportResult {
   warnings: string[]
   skippedNames?: string[]
   newRowIds?: number[]
+  createdColumnIds?: number[]
+  createdLinkedRowIds?: number[]
   /** The user pressed "Undo this import" before closing: the imported records are in the Trash */
   undone?: boolean
   /** Where each file column went (main's ImportResult) */
@@ -85,7 +88,8 @@ export const STEP_LABELS: Record<Step, string> = {
 }
 
 export const COLUMN_TYPES = [
-  'text', 'notes', 'date', 'number', 'phone', 'email', 'currency', 'checkbox',
+  'text', 'notes', 'date', 'number', 'currency', 'checkbox',
+  'dropdown', 'status', 'tag', 'phone', 'email', 'url', 'address', 'auto_number',
 ] as const
 
 const TYPE_BADGE_CLASSES: Record<typeof COLUMN_TYPES[number], string> = {
@@ -95,6 +99,12 @@ const TYPE_BADGE_CLASSES: Record<typeof COLUMN_TYPES[number], string> = {
   email: 'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300',
   currency: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300',
   checkbox: 'bg-pink-100 text-pink-700 dark:bg-pink-900/40 dark:text-pink-300',
+  dropdown: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-900/40 dark:text-cyan-300',
+  status: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300',
+  tag: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300',
+  url: 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300',
+  address: 'bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300',
+  auto_number: 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300',
   text: 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300',
   notes: 'bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-200',
 }

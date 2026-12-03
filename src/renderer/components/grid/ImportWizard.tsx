@@ -68,6 +68,7 @@ interface RunInput {
   mappings: ColumnMapping[]
   combineNames: boolean
   duplicateStrategy: ImportOptions['duplicateStrategy']
+  duplicateColumnId?: number
   cleanData: boolean
   flipNames: boolean
   createMissingLinks: boolean
@@ -102,6 +103,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
   const [existingColumns, setExistingColumns] = useState<Column[]>([])
   const [gridRowCount, setGridRowCount] = useState(0)
   const [duplicateStrategy, setDuplicateStrategy] = useState<ImportOptions['duplicateStrategy']>('none')
+  const [duplicateColumnId, setDuplicateColumnId] = useState<number | undefined>(undefined)
   const [cleanData, setCleanData] = useState(true)
   const [flipNames, setFlipNames] = useState(true)
   const [createMissingLinks, setCreateMissingLinks] = useState(false)
@@ -138,6 +140,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
       setExistingColumns([])
       setGridRowCount(0)
       setDuplicateStrategy('none')
+      setDuplicateColumnId(undefined)
       setCleanData(true)
       setFlipNames(true)
       setCreateMissingLinks(false)
@@ -228,12 +231,18 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
     }))
   }
 
-  /** The list's columns and how many records it has (duplicates are only looked for in a list with records) */
+  /** The list's columns and how many real records it has (sample entries don't count as duplicates) */
   async function loadExistingColumns(): Promise<{ columns: Column[]; rowCount: number }> {
     try {
-      const res = await safeInvoke<{ columns: Column[]; rows?: unknown[] }>(IPC.GRID_GET, gridId)
+      const res = await safeInvoke<{ columns: Column[]; rows?: Array<{ row_id?: number; id?: number }>; sampleRows?: Record<number, number> }>(IPC.GRID_GET, gridId)
       if (res.ok) {
-        const ctx = { columns: res.data.columns, rowCount: res.data.rows?.length ?? 0 }
+        const sampleMap = res.data.sampleRows ?? {}
+        const rows = res.data.rows ?? []
+        const realRowCount = rows.filter(r => {
+          const rid = r.row_id ?? r.id
+          return rid === undefined || sampleMap[rid] === undefined
+        }).length
+        const ctx = { columns: res.data.columns, rowCount: realRowCount }
         setExistingColumns(ctx.columns)
         setGridRowCount(ctx.rowCount)
         return ctx
@@ -420,7 +429,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
   /** The choices on screen now */
   function currentInput(): RunInput | null {
     if (!preview || !filePath) return null
-    return { filePath, preview, mappings, combineNames, duplicateStrategy, cleanData, flipNames, createMissingLinks, skipHiddenRows, headerRowIndex }
+    return { filePath, preview, mappings, combineNames, duplicateStrategy, duplicateColumnId, cleanData, flipNames, createMissingLinks, skipHiddenRows, headerRowIndex }
   }
 
   /** Import from the Options step (step by step): the dates are asked on the summary after it */
@@ -456,6 +465,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
         sheetName: p.sheets[p.activeSheet] ?? undefined,
         columnMappings: input.mappings,
         duplicateStrategy: input.duplicateStrategy,
+        ...(input.duplicateStrategy === 'by_column' && input.duplicateColumnId ? { duplicateColumnId: input.duplicateColumnId } : {}),
         cleanData: input.cleanData,
         headerRowIndex: input.headerRowIndex,
         flipLastFirst: input.flipNames,
@@ -504,12 +514,19 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
   }
 
   async function undoImport(): Promise<boolean> {
-    const ids = importResult?.newRowIds
-    if (!ids?.length) return true
+    const ids = importResult?.newRowIds ?? []
+    const extraCols = importResult?.createdColumnIds?.length
+      ? importResult.createdColumnIds
+      : (importResult?.columns?.filter(c => c.created).map(c => c.id) ?? [])
+    const extraLinked = importResult?.createdLinkedRowIds ?? []
+    if (!ids.length && !extraCols.length && !extraLinked.length) return true
     if (undo === 'done') return true
     if (undo !== 'idle') return false
     setUndo('busy')
-    const res = await safeInvoke(IPC.IMPORT_UNDO, gridId, ids)
+    const hasExtra = extraCols.length > 0 || extraLinked.length > 0
+    const res = hasExtra
+      ? await safeInvoke(IPC.IMPORT_UNDO, gridId, ids, { createdColumnIds: extraCols, createdLinkedRowIds: extraLinked })
+      : await safeInvoke(IPC.IMPORT_UNDO, gridId, ids)
     if (res.ok) { setUndo('done'); return true }
     setUndo('idle')
     toast.error(friendlyError(res.error, 'We couldn\'t undo the import. Try again.'))
@@ -558,7 +575,15 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
 
   // "Smith, Jane" names in an imported column: offer to flip them
   const lastFirstExample = (() => {
-    const col = preview?.detectedColumns.find(c => c.lastFirstNames && mappings.find(m => m.sourceIndex === c.index)?.action !== 'skip')
+    const col = preview?.detectedColumns.find(c => {
+      if (!c.lastFirstNames) return false
+      const m = mappings.find(x => x.sourceIndex === c.index)
+      if (!m || m.action === 'skip') return false
+      const targetType = m.action === 'create'
+        ? (m.newType ?? c.detectedType)
+        : existingColumns.find(ec => ec.id === m.action)?.column_type
+      return targetType !== 'link' && targetType !== 'tag'
+    })
     const sample = col?.samples.find(v => /^[^,]+,\s*[^,]+$/.test(v))
     if (!col || !sample) return null
     const [last, first] = sample.split(',').map(x => x.trim())
@@ -567,6 +592,12 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
 
   const onSummary = step === 6
   const before = onSummary && !importResult
+  const canUndo = !!importResult && (
+    (importResult.newRowIds?.length ?? 0) > 0
+    || (importResult.createdColumnIds?.length ?? 0) > 0
+    || (importResult.columns?.some(c => c.created) ?? false)
+    || (importResult.createdLinkedRowIds?.length ?? 0) > 0
+  )
   const rowsToImport = preview ? (preview.dataRowCount ?? preview.rows.length) : 0
   // "Next due or last done?" for partly-future dates is answered before going on (R4)
   const dateColumns = preview ? newDateColumns(mappings, preview) : []
@@ -760,6 +791,8 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
               gridId={gridId}
               duplicateStrategy={duplicateStrategy}
               setDuplicateStrategy={setDuplicateStrategy}
+              duplicateColumnId={duplicateColumnId}
+              setDuplicateColumnId={setDuplicateColumnId}
               cleanData={cleanData}
               setCleanData={setCleanData}
               createMissingLinks={createMissingLinks}
@@ -768,6 +801,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
               setFlipNames={setFlipNames}
               mappings={mappings}
               existingColumns={existingColumns}
+              preview={preview}
               lastFirstExample={lastFirstExample}
             />
           )}
@@ -782,6 +816,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
               combineNames={combineNames}
               flipNames={flipNames}
               duplicateStrategy={duplicateStrategy}
+              duplicateColumnId={duplicateColumnId}
               existingColumns={existingColumns}
               result={importResult}
               loading={loading}
@@ -824,7 +859,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
             {before && !loading && mode === 'quick' && (
               <button type="button" className={linkButton} onClick={matchMyself}>Match the columns myself…</button>
             )}
-            {onSummary && importResult && undo !== 'done' && (importResult.newRowIds?.length ?? 0) > 0 && (
+            {onSummary && importResult && undo !== 'done' && canUndo && (
               <button type="button" className={linkButton} disabled={undo === 'busy' || closing} onClick={() => void undoThen('match')}>
                 Undo and match the columns myself…
               </button>
@@ -861,7 +896,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
 
             {onSummary && importResult && !loading && (
               <>
-                {undo !== 'done' && (importResult.newRowIds?.length ?? 0) > 0 && (
+                {undo !== 'done' && canUndo && (
                   <SecondaryButton busy={undo === 'busy'} disabled={closing} onClick={() => void undoImport()}>
                     {undo === 'busy' ? 'Undoing…' : 'Undo this import'}
                   </SecondaryButton>

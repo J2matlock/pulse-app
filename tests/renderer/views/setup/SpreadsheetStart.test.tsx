@@ -95,13 +95,34 @@ describe('SpreadsheetStart', () => {
     expect(mockInvoke).not.toHaveBeenCalledWith(IPC.WORKSPACE_UPDATE, expect.anything())
   })
 
-  it('an unknown word in the list\'s name is offered, not ticked (audit F-23, UX-A-01)', async () => {
+  it('pre-selects a custom noun from the filename with inferred kind so Done is not blocked', async () => {
     await start()
     await chooseFile('/home/me/Beekeepers.xlsx', ['Name', 'Hives'])
-    expect(rowsSelect().value).toBe('')
-    fireEvent.change(rowsSelect(), { target: { value: 'suggested' } })
+    expect(rowsSelect().value).toBe('suggested')
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.GRID_SETTINGS_UPDATE, 7, {
+      record_kind: 'person',
+      vocab: { record: { one: 'beekeeper', many: 'beekeepers', article: 'a' } },
+    })
+    expect(await wizard.props!.beforeDone!()).toBeNull()
+    fireEvent.change(rowsSelect(), { target: { value: 'other' } })
     expect((screen.getByLabelText('One of them') as HTMLInputElement).value).toBe('beekeeper')
     expect((screen.getByLabelText('More than one') as HTMLInputElement).value).toBe('beekeepers')
+  })
+
+  it('infers person for tenants.xlsx and thing for boats.xlsx', async () => {
+    await start()
+    await chooseFile('/home/me/tenants.xlsx', ['Unit #', 'Rent'])
+    expect(rowsSelect().value).toBe('suggested')
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.GRID_SETTINGS_UPDATE, 7, {
+      record_kind: 'person',
+      vocab: { record: { one: 'tenant', many: 'tenants', article: 'a' } },
+    })
+    await chooseFile('/home/me/boats.xlsx', ['Boat', 'Slip'])
+    expect(rowsSelect().value).toBe('suggested')
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.GRID_SETTINGS_UPDATE, 7, {
+      record_kind: 'thing',
+      vocab: { record: { one: 'boat', many: 'boats', article: 'a' } },
+    })
   })
 
   it('"Something else" asks for both words and what kind of thing, saved on Done', async () => {

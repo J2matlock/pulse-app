@@ -26,26 +26,62 @@ export const KINDS: Array<{ kind: RecordKind; label: string; example: string }> 
 ]
 
 export type RowsAnswer = {
-  choice: number | 'other' | null
+  choice: number | 'suggested' | 'other' | null
   one: string
   many: string
   kind: RecordKind
-  /** A guess from the list's name, offered as a suggestion — never filled in silently (UX-A-01) */
+  /** A guess from the list's name, offered and pre-selected so Done isn't blocked */
   suggested?: { one: string; many: string }
 }
 
 export const NO_ANSWER: RowsAnswer = { choice: null, one: '', many: '', kind: 'person' }
 
+const PERSON_WORDS: ReadonlySet<string> = new Set([
+  'client', 'customer', 'student', 'patient', 'staff member', 'staff',
+  'employee', 'worker', 'member', 'tenant', 'renter', 'resident', 'participant',
+  'driver', 'vendor', 'contact', 'volunteer', 'donor', 'applicant', 'candidate',
+  'contractor', 'subcontractor', 'caregiver', 'parent', 'child', 'person',
+  'owner', 'user', 'guest', 'attendee', 'trainee', 'mentee', 'borrower', 'patron',
+  'lead', 'prospect', 'agent', 'broker', 'realtor', 'buyer', 'seller', 'lessee',
+  'landlord', 'speaker', 'author', 'artist', 'player', 'athlete', 'coach', 'referee',
+  'teacher', 'instructor', 'tutor', 'nurse', 'doctor', 'therapist', 'counselor',
+  'provider', 'supplier', 'partner', 'board member', 'retiree', 'veteran',
+  'senior', 'youth', 'camper', 'rider', 'passenger', 'pilot', 'captain',
+  'keeper', 'beekeeper',
+])
+
+const JOB_WORDS: ReadonlySet<string> = new Set([
+  'job', 'task', 'work order', 'order', 'project', 'grant', 'ticket', 'case',
+  'claim', 'referral', 'request', 'inspection', 'audit', 'booking', 'reservation',
+  'shipment', 'delivery', 'invoice', 'contract', 'lease', 'permit', 'application',
+  'bid', 'quote', 'estimate', 'proposal', 'matter', 'engagement', 'incident',
+  'issue', 'repair', 'service', 'assignment',
+])
+
+/** Infer whether a custom singular record noun names people, jobs/tasks, or things. */
+export function inferRecordKind(one: string): RecordKind {
+  const norm = one.trim().toLowerCase().replace(/\s+/g, ' ')
+  if (!norm) return 'person'
+  if (PERSON_WORDS.has(norm) || norm.endsWith('keeper')) return 'person'
+  if (JOB_WORDS.has(norm)) return 'job'
+  return 'thing'
+}
+
 /**
  * "What are these rows?" starts from the list's name: a known word ("Customers") is ticked,
- * an unknown one ("Tenants") is only suggested, and a generic name ("My caseload") asks.
+ * a custom plural noun ("Tenants", "Boats") pre-selects its suggestion with an inferred kind,
+ * and a generic container name ("My caseload") asks.
  */
 export function guessRows(listName: string): RowsAnswer {
-  const g = wordsFromListName(listName)
+  let g = wordsFromListName(listName)
+  if (g.one === NEUTRAL_WORDS.one) {
+    const stripped = listName.trim().replace(/\s+(?:\d{2,4}|export|import|final|backup|v\d+)$/i, '')
+    if (stripped && stripped !== listName.trim()) g = wordsFromListName(stripped)
+  }
   if (g.one === NEUTRAL_WORDS.one) return NO_ANSWER
   const i = ROW_CHOICES.findIndex(c => c.one === g.one || c.many === g.many)
   if (i >= 0) return { ...NO_ANSWER, choice: i, kind: ROW_CHOICES[i]!.kind }
-  return { ...NO_ANSWER, suggested: g }
+  return { choice: 'suggested', one: g.one, many: g.many, kind: inferRecordKind(g.one), suggested: g }
 }
 
 /** Column names that give away what each line is, checked in this order */

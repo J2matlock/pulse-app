@@ -326,4 +326,14 @@ describe('CellEditor', () => {
     fireEvent.change(select, { target: { value: 'B' } })
     expect(onSave).toHaveBeenCalledWith('B', undefined)
   })
+
+  it('allows negative currency values without a min="0" constraint', () => {
+    render(<CellEditor column={makeColumn('currency')} value="-50.00" onSave={onSave} onCancel={onCancel} />)
+    const input = screen.getByRole('spinbutton') as HTMLInputElement
+    expect(input.getAttribute('min')).toBeNull()
+    expect(input.value).toBe('-50.00')
+    fireEvent.change(input, { target: { value: '-75.25' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onSave).toHaveBeenCalledWith('-75.25', 'next-row')
+  })
 })
