@@ -224,6 +224,17 @@ describe('pruning trusts only what Pulse wrote (security sweep M1)', () => {
     expect(copies()).toEqual([last.slice(place.length + 1)])
   })
 
+  it('never reuses a filename just pruned when 5+ copies finish within the same wall-clock second', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 3, 18, 19, 30, 50))
+    setSecondPlaceConfig({ dir: place, keep: 3 })
+    const made: string[] = []
+    for (let i = 0; i < 5; i++) made.push((await copyToSecondPlace()).lastCopyPath!)
+    expect(new Set(made).size).toBe(5)
+    for (const p of made.slice(2)) expect(existsSync(p)).toBe(true)
+    for (const p of made.slice(0, 2)) expect(existsSync(p)).toBe(false)
+  })
+
   it('leaves an old copy that changed after Pulse wrote it', async () => {
     setSecondPlaceConfig({ dir: place, keep: 2 })
     const first = (await copyToSecondPlace()).lastCopyPath!

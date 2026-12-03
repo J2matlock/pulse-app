@@ -62,6 +62,13 @@ function stamp(d = new Date()): string {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
 }
 
+function parseStampMs(name: string): number {
+  const m = COPY_NAME.exec(name)
+  if (!m) return 0
+  const s = m[1]!
+  return new Date(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8), +s.slice(9, 11), +s.slice(11, 13), +s.slice(13, 15)).getTime()
+}
+
 /** A copy's own error, already in plain words */
 class PlaceError extends Error {}
 
@@ -166,7 +173,13 @@ export function copyToSecondPlace(from?: string): Promise<SecondPlaceConfig> {
     const cfg = getSecondPlaceConfig()
     if (!cfg.dir) return cfg
     const dir = cfg.dir
-    const attemptAt = new Date()
+    const own = ownCopiesFor(cfg.ownCopies, dir) ?? []
+    const startMs = Date.now()
+    const prevLatestMs = own.reduce((m, c) => {
+      const ms = Date.parse(c.madeAt)
+      return ms <= startMs + 60_000 && ms > m ? ms : m
+    }, 0)
+    const attemptAt = new Date(prevLatestMs >= startMs ? prevLatestMs + 1 : startMs)
     const attempt = attemptAt.toISOString()
     let dest: string | null = null
     // A lock or quit while this runs: the key is gone, so the copy is abandoned
@@ -185,8 +198,15 @@ export function copyToSecondPlace(from?: string): Promise<SecondPlaceConfig> {
       if (from && normPath(dirname(from)) === normPath(dir)) {
         dest = from // "Back up now…" saved it straight into the second place
       } else {
-        // Two copies in the same second get the next free second's name
-        let t = Date.now()
+        // Rapid copies in the same second advance past both files on disk and Pulse's
+        // own recorded copies so a new copy never reuses a name just pruned in the same second
+        const nameNowMs = Date.now()
+        let maxOwnStampMs = 0
+        for (const c of own) {
+          const ms = parseStampMs(c.name)
+          if (ms <= nameNowMs + 60_000 && ms > maxOwnStampMs) maxOwnStampMs = ms
+        }
+        let t = maxOwnStampMs > 0 ? Math.max(nameNowMs, maxOwnStampMs + 1000) : nameNowMs
         dest = join(dir, `pulse-copy-${stamp(new Date(t))}.pulse-backup`)
         while (existsSync(dest)) { t += 1000; dest = join(dir, `pulse-copy-${stamp(new Date(t))}.pulse-backup`) }
         if (from) await copyWhole(from, dest)
