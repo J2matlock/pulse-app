@@ -81,6 +81,8 @@ import { markSampleRows } from '../src/main/sample-data'
 import { setupLink } from '../src/main/links'
 import { applyDateRules } from '../src/main/starters'
 import { registerExportHandlers } from '../src/main/ipc/ipc-export'
+import { listDeletedColumns } from '../src/main/list-trash'
+import { stageConfigOf } from '../src/shared/stages'
 
 let dir: string
 
@@ -324,6 +326,72 @@ describe('2. Column value normalization and options registration', () => {
     expect(linkedFor('Beta')).toEqual(['Smith, Jane'])
     expect(linkedFor('Gamma')).toEqual(['Jane Smith', 'Bob Lee'])
   })
+
+  it('keeps "Smith, Jane" and "Acme, Inc." whole when they are not existing names, and never makes records from comma pieces', async () => {
+    const projects = makeGrid('Projects', [{ name: 'Project', isName: true }])
+    const staff = makeGrid('Staff', [{ name: 'Name', isName: true }])
+    insertSeedRow(staff.gridId, [{ colId: staff.columnIds[0]!, value: 'Jane Smith' }], 0)
+    insertSeedRow(staff.gridId, [{ colId: staff.columnIds[0]!, value: 'Bob Lee' }], 1)
+    const { columnIds: linkColIds } = setupLink(
+      { from_grid_id: projects.gridId, to_grid_id: staff.gridId, label_forward: 'Assigned', label_backward: 'Projects', cardinality: 'many_to_many' },
+      { showOnOther: false, logChanges: false },
+    )
+    const csvPath = writeCsv('projects2.csv', 'Project,Assigned\nAlpha,"Smith, Jane"\nBeta,"Acme, Inc."\nGamma,"Jane Smith, Bob Lee"\n')
+    const preview = await parseImportFile(csvPath)
+    const result = await executeImport({
+      gridId: projects.gridId, filePath: csvPath, cleanData: true, createMissingLinks: true, duplicateStrategy: 'none',
+      columnMappings: [{ sourceIndex: 0, action: projects.columnIds[0]! }, { sourceIndex: 1, action: linkColIds[0]! }],
+    }, preview)
+
+    const staffNames = (testDb.db.prepare('SELECT display_name FROM rows WHERE grid_id = ? ORDER BY id').all(staff.gridId) as Array<{ display_name: string }>).map(r => r.display_name)
+    expect(staffNames).toEqual(['Jane Smith', 'Bob Lee', 'Smith, Jane', 'Acme, Inc.'])
+    expect(result.createdLinkedRowIds).toHaveLength(2)
+  })
+
+  it('a stage column never gets more than 30 choices from an import, so the Board keeps working', async () => {
+    const labels = Array.from({ length: 25 }, (_, i) => `Stage ${i + 1}`)
+    const cfg = JSON.stringify({
+      options: labels.map(label => ({ label, color: '#22c55e' })),
+      stage: { options: labels.map(value => ({ value })) },
+    })
+    const { gridId, columnIds } = makeGrid('Jobs', [{ name: 'Job', isName: true }, { name: 'Status', type: 'status', config: cfg }])
+    const lines = Array.from({ length: 10 }, (_, i) => `Job ${i},New ${i + 1}`)
+    const csvPath = writeCsv('stages.csv', `Job,Status\n${lines.join('\n')}\n`)
+    const preview = await parseImportFile(csvPath)
+    const result = await executeImport({
+      gridId, filePath: csvPath, cleanData: true, duplicateStrategy: 'none',
+      columnMappings: [{ sourceIndex: 0, action: columnIds[0]! }, { sourceIndex: 1, action: columnIds[1]! }],
+    }, preview)
+    const col = testDb.db.prepare('SELECT column_type, config FROM columns WHERE id = ?').get(columnIds[1]!) as { column_type: string; config: string }
+    const stage = stageConfigOf(col)
+    expect(stage).not.toBeNull()
+    const saved = JSON.parse(col.config) as { options: Array<{ label: string }> }
+    expect(saved.options.map(o => o.label)).toEqual(stage!.options.map(o => o.value))
+    expect(saved.options).toHaveLength(30)
+    expect(result.warnings.some(w => w.includes('Status') && w.includes('30'))).toBe(true)
+    // Every value is still kept on its record
+    expect((testDb.db.prepare('SELECT COUNT(*) AS n FROM cells WHERE column_id = ?').get(columnIds[1]!) as { n: number }).n).toBe(10)
+  })
+
+  it('reads decimal commas ("12,5", "1.234,5") as numbers, and makes a column of unreadable numbers text', async () => {
+    const csvPath = writeCsv('hours.csv', 'Name,Hours,Count\nAna,"12,5",3\nBen,"7,25",4\nCara,"1.234,5",5\n')
+    const preview = await parseImportFile(csvPath)
+    expect(preview.detectedColumns[1]!.detectedType).toBe('number')
+    const { gridId, columnIds } = makeGrid('Timesheet', [{ name: 'Name', isName: true }])
+    const result = await executeImport({
+      gridId, filePath: csvPath, cleanData: true, duplicateStrategy: 'none',
+      columnMappings: [
+        { sourceIndex: 0, action: columnIds[0]! },
+        { sourceIndex: 1, action: 'create', newName: 'Hours', newType: 'number' },
+        { sourceIndex: 2, action: 'create', newName: 'Count', newType: 'number' },
+      ],
+    }, preview)
+    const hours = (testDb.db.prepare('SELECT value FROM cells WHERE column_id = ? ORDER BY row_id').all(result.createdColumnIds[0]!) as Array<{ value: string }>).map(r => r.value)
+    expect(hours).toEqual(['12.5', '7.25', '1234.5'])
+
+    const mixed = writeCsv('mixed.csv', 'Name,Size\nA,"12,5"\nB,"1,234.5"\n')
+    expect((await parseImportFile(mixed)).detectedColumns[1]!.detectedType).toBe('text')
+  })
 })
 
 describe('3. Creatable column types, widths, deduplication, and date rule widths', () => {
@@ -370,6 +438,47 @@ describe('3. Creatable column types, widths, deduplication, and date rule widths
     const autoCreated = cols.find(c => c.column_type === 'auto_number')!
     const autoCells = (testDb.db.prepare('SELECT value FROM cells WHERE column_id = ? ORDER BY row_id').all(autoCreated.id) as Array<{ value: string }>).map(r => r.value)
     expect(autoCells).toEqual(['0010', '0011'])
+  })
+
+  it('an auto-number column made by an import numbers the records already in the list too', async () => {
+    const { gridId, columnIds } = makeGrid('Tickets', [{ name: 'Title', isName: true }])
+    const first = insertSeedRow(gridId, [{ colId: columnIds[0]!, value: 'Old one' }], 0)
+    const second = insertSeedRow(gridId, [{ colId: columnIds[0]!, value: 'Old two' }], 1)
+    const csvPath = writeCsv('tickets.csv', 'Title,Ticket #\nNew one,\nNew two,\n')
+    const preview = await parseImportFile(csvPath)
+    const result = await executeImport({
+      gridId, filePath: csvPath, cleanData: true, duplicateStrategy: 'none',
+      columnMappings: [
+        { sourceIndex: 0, action: columnIds[0]! },
+        { sourceIndex: 1, action: 'create', newName: 'Ticket #', newType: 'auto_number' },
+      ],
+    }, preview)
+    const numCol = result.createdColumnIds[0]!
+    const numberOf = (rowId: number) => (testDb.db.prepare('SELECT value FROM cells WHERE row_id = ? AND column_id = ?').get(rowId, numCol) as { value: string } | undefined)?.value
+    const all = [first, second, ...result.newRowIds].map(numberOf)
+    expect(all.every(v => !!v)).toBe(true)
+    expect(new Set(all).size).toBe(4)
+    expect(numberOf(first)).toBe('0001')
+    expect(numberOf(second)).toBe('0002')
+  })
+
+  it('a number from the file that is already in use gets a new one, with a warning', async () => {
+    const { gridId, columnIds } = makeGrid('Tickets', [
+      { name: 'Title', isName: true },
+      { name: 'Ticket #', type: 'auto_number', config: JSON.stringify({ prefix: '', pad: 0, next: 3 }) },
+    ])
+    insertSeedRow(gridId, [{ colId: columnIds[0]!, value: 'Old one' }, { colId: columnIds[1]!, value: '1' }], 0)
+    insertSeedRow(gridId, [{ colId: columnIds[0]!, value: 'Old two' }, { colId: columnIds[1]!, value: '2' }], 1)
+    const csvPath = writeCsv('tickets2.csv', 'Title,Ticket #\nNew one,2\nNew two,7\nNew three,7\n')
+    const preview = await parseImportFile(csvPath)
+    const result = await executeImport({
+      gridId, filePath: csvPath, cleanData: true, duplicateStrategy: 'none',
+      columnMappings: [{ sourceIndex: 0, action: columnIds[0]! }, { sourceIndex: 1, action: columnIds[1]! }],
+    }, preview)
+    const values = (testDb.db.prepare('SELECT value FROM cells WHERE column_id = ?').all(columnIds[1]!) as Array<{ value: string }>).map(r => r.value)
+    expect(values).toHaveLength(5)
+    expect(new Set(values).size).toBe(5)
+    expect(result.warnings.some(w => w.includes('Ticket #') && w.includes('already'))).toBe(true)
   })
 
   it('widens narrow date columns to at least 250px when applyDateRules attaches a deadline rule', () => {
@@ -496,9 +605,77 @@ describe('6. Full IMPORT_UNDO cleanup (created columns & created linked rows)', 
     // Newly created "Sq Ft" column is gone so rematching columns won't create "Sq Ft 2"
     const propCols = (testDb.db.prepare('SELECT name FROM columns WHERE grid_id = ? ORDER BY position').all(properties.gridId) as Array<{ name: string }>).map(c => c.name)
     expect(propCols).toEqual(['Unit #', 'Owner'])
+    // ...and waits in the column Trash with its values, so restoring the records can bring them back
+    expect(listDeletedColumns(properties.gridId).map(c => [c.name, c.values])).toEqual([['Sq Ft', 2]])
 
-    // Created missing-link owner row is removed while pre-existing owner stays
-    const ownerRows = (testDb.db.prepare('SELECT id, display_name FROM rows WHERE grid_id = ?').all(owners.gridId) as Array<{ id: number; display_name: string }>)
+    // The created missing-link owner is in the Trash too; the pre-existing owner stays
+    const ownerRows = (testDb.db.prepare('SELECT id, display_name FROM rows WHERE grid_id = ? AND deleted_at IS NULL').all(owners.gridId) as Array<{ id: number; display_name: string }>)
     expect(ownerRows).toEqual([{ id: existingOwnerId, display_name: 'Existing LLC' }])
+    expect(testDb.db.prepare('SELECT deleted_at FROM rows WHERE id = ?').get(result.createdLinkedRowIds[0]!)).toEqual({ deleted_at: expect.any(String) })
+  })
+
+  it('acts only on what the import made: other records and columns named in the request are left alone', async () => {
+    const properties = makeGrid('Properties', [{ name: 'Unit #', isName: true }])
+    const owners = makeGrid('Owners', [{ name: 'Owner Name', isName: true }])
+    const ownerId = insertSeedRow(owners.gridId, [{ colId: owners.columnIds[0]!, value: 'Existing LLC' }], 0)
+    const oldUnit = insertSeedRow(properties.gridId, [{ colId: properties.columnIds[0]!, value: '100' }], 0)
+    const csvPath = writeCsv('props2.csv', 'Unit #\n101\n')
+    const preview = await parseImportFile(csvPath)
+    const result = await executeImport({
+      gridId: properties.gridId, filePath: csvPath, cleanData: true, duplicateStrategy: 'none',
+      columnMappings: [{ sourceIndex: 0, action: properties.columnIds[0]! }],
+    }, preview)
+    const undoRes = await invokeIpc(IPC.IMPORT_UNDO, properties.gridId, [...result.newRowIds, oldUnit], {
+      createdColumnIds: [properties.columnIds[0]!], createdLinkedRowIds: [ownerId],
+    }) as { ok: boolean; data: { moved: number } }
+    expect(undoRes).toEqual({ ok: true, data: { moved: 1 } })
+    expect(testDb.db.prepare('SELECT deleted_at FROM rows WHERE id = ?').get(oldUnit)).toEqual({ deleted_at: null })
+    expect(testDb.db.prepare('SELECT deleted_at FROM rows WHERE id = ?').get(ownerId)).toEqual({ deleted_at: null })
+    expect(testDb.db.prepare('SELECT 1 AS x FROM columns WHERE id = ?').get(properties.columnIds[0]!)).toEqual({ x: 1 })
+    // A second undo of the same import has nothing left to do
+    expect((await invokeIpc(IPC.IMPORT_UNDO, properties.gridId, result.newRowIds) as { ok: boolean }).ok).toBe(false)
+  })
+
+  it('a self-linked list: names of records in the same file are linked, not made twice, and Undo takes back what it made', async () => {
+    const households = makeGrid('Households', [{ name: 'Name', isName: true }])
+    const { columnIds: linkColIds } = setupLink(
+      { from_grid_id: households.gridId, to_grid_id: households.gridId, label_forward: 'Related to', label_backward: 'Related from', cardinality: 'many_to_many' },
+      { showOnOther: false, logChanges: false },
+    )
+    const csvPath = writeCsv('households.csv', 'Name,Related to\nAnn,Bob\nBob,\nCara,Carl\n')
+    const preview = await parseImportFile(csvPath)
+    const result = await executeImport({
+      gridId: households.gridId, filePath: csvPath, cleanData: true, createMissingLinks: true, duplicateStrategy: 'none',
+      columnMappings: [{ sourceIndex: 0, action: households.columnIds[0]! }, { sourceIndex: 1, action: linkColIds[0]! }],
+    }, preview)
+    const names = () => (testDb.db.prepare('SELECT display_name FROM rows WHERE grid_id = ? AND deleted_at IS NULL ORDER BY id').all(households.gridId) as Array<{ display_name: string }>).map(r => r.display_name)
+    expect(names()).toEqual(['Ann', 'Bob', 'Cara', 'Carl'])
+    expect(result.createdLinkedRowIds).toHaveLength(1)
+
+    const undoRes = await invokeIpc(IPC.IMPORT_UNDO, households.gridId, result.newRowIds, { createdLinkedRowIds: result.createdLinkedRowIds }) as { ok: boolean }
+    expect(undoRes.ok).toBe(true)
+    expect(names()).toEqual([])
+  })
+
+  it('takes back the choices and Board lanes it added to existing columns', async () => {
+    const statusCfg = JSON.stringify({ options: [{ label: 'Open', color: '#22c55e' }], stage: { options: [{ value: 'Open' }] } })
+    const dropCfg = JSON.stringify({ options: ['Housing'] })
+    const { gridId, columnIds } = makeGrid('Cases', [
+      { name: 'Name', isName: true },
+      { name: 'Stage', type: 'status', config: statusCfg },
+      { name: 'Program', type: 'dropdown', config: dropCfg },
+    ])
+    const csvPath = writeCsv('cases.csv', 'Name,Stage,Program\nAna,Closed,Housng\nBen,Open,HOUSING \n')
+    const preview = await parseImportFile(csvPath)
+    const result = await executeImport({
+      gridId, filePath: csvPath, cleanData: true, duplicateStrategy: 'none',
+      columnMappings: [{ sourceIndex: 0, action: columnIds[0]! }, { sourceIndex: 1, action: columnIds[1]! }, { sourceIndex: 2, action: columnIds[2]! }],
+    }, preview)
+    const configOf = (id: number) => (testDb.db.prepare('SELECT config FROM columns WHERE id = ?').get(id) as { config: string }).config
+    expect(configOf(columnIds[2]!)).not.toBe(dropCfg)
+    const undoRes = await invokeIpc(IPC.IMPORT_UNDO, gridId, result.newRowIds) as { ok: boolean }
+    expect(undoRes.ok).toBe(true)
+    expect(configOf(columnIds[1]!)).toBe(statusCfg)
+    expect(configOf(columnIds[2]!)).toBe(dropCfg)
   })
 })

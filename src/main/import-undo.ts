@@ -1,0 +1,114 @@
+/**
+ * "Undo this import": main keeps what each list's last import made (in memory,
+ * forgotten when the database closes) and undoes only that, whatever ids the
+ * request names. Everything goes to the Trash rather than away for good, so
+ * the imported records, the columns made for them and the records "Add the
+ * missing ones" made can all be restored.
+ */
+import { getDb, invalidateGridStmtCache } from './database'
+import { invalidateColumnCache } from './column-cache'
+import { trashColumn } from './list-trash'
+import { keepSamplesUntouched } from './sample-marks'
+import { refreshDisplayNames } from './display-names'
+import { canNameRecords } from '../shared/types'
+
+export interface ImportUndoRecord {
+  gridId: number
+  newRowIds: number[]
+  createdColumnIds: number[]
+  /** Records "Add the missing ones" made, in any list (the import's own when it links to itself) */
+  createdLinkedRowIds: number[]
+  /** Existing columns whose choices (and Board lanes) the import added to: put back unless changed since */
+  configs: Array<{ columnId: number; before: string | null; after: string }>
+  /** The list's name format, when putting first and last names together set it */
+  displayFormat?: { before: string | null; after: string }
+}
+
+export class ImportUndoError extends Error {}
+
+const lastImports = new Map<number, ImportUndoRecord>()
+/** The connection the records belong to: a lock, a restore or another database opens a new one, and they're forgotten */
+let recordsDb: unknown = null
+
+function forFreshConnection(): void {
+  const db = getDb()
+  if (db !== recordsDb) { lastImports.clear(); recordsDb = db }
+}
+
+/** Remember what an import made, replacing the list's earlier one */
+export function rememberImport(rec: ImportUndoRecord): void {
+  forFreshConnection()
+  lastImports.set(rec.gridId, rec)
+}
+
+export interface ImportUndoResult { moved: number; deletedColumns?: number; deletedLinkedRows?: number }
+
+/**
+ * Undo the list's last import. Only what that import made is touched; ids in
+ * the request that it didn't make are ignored. One transaction; afterwards the
+ * import can't be undone again.
+ */
+export function undoImport(gridId: number, rowIds: number[], extra?: { createdColumnIds?: number[]; createdLinkedRowIds?: number[] }): ImportUndoResult {
+  forFreshConnection()
+  const rec = lastImports.get(gridId)
+  if (!rec) throw new ImportUndoError("This import can't be undone any more. Pulse was locked or closed since, or it was already undone.")
+  const named = (ids: number[] | undefined, made: number[]) => {
+    const asked = new Set(ids ?? [])
+    return made.filter(id => asked.has(id))
+  }
+  const rows = named(rowIds, rec.newRowIds)
+  // The wizard names created columns from the summary when the result had none listed
+  const colIds = named(extra?.createdColumnIds, rec.createdColumnIds)
+  const linkedRowIds = named(extra?.createdLinkedRowIds, rec.createdLinkedRowIds)
+
+  const db = getDb()
+  let moved = 0
+  let deletedColumns = 0
+  let deletedLinkedRows = 0
+  db.transaction(() => {
+    const trash = db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND grid_id = ? AND deleted_at IS NULL")
+    for (const id of rows) moved += trash.run(id, gridId).changes
+    const trashAnywhere = db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL")
+    for (const id of linkedRowIds) deletedLinkedRows += trashAnywhere.run(id).changes
+
+    // Columns go to the column Trash with their values, as a deleted column does
+    keepSamplesUntouched(db, gridId, () => {
+      const colOf = db.prepare('SELECT id, is_name_column FROM columns WHERE id = ? AND grid_id = ?')
+      const leaving = new Set(colIds)
+      for (const colId of colIds) {
+        const col = colOf.get(colId, gridId) as { id: number; is_name_column: number } | undefined
+        if (!col) continue
+        let standInId: number | null | undefined
+        if (col.is_name_column === 1) {
+          const others = (db.prepare('SELECT id, column_type FROM columns WHERE grid_id = ? ORDER BY position, id').all(gridId) as Array<{ id: number; column_type: string }>)
+            .filter(c => !leaving.has(c.id))
+          if (others.length === 0) {
+            standInId = Number(db.prepare("INSERT INTO columns (grid_id, name, column_type, position, is_name_column, is_identifier, width) VALUES (?, 'Name', 'text', 0, 1, 1, 200)").run(gridId).lastInsertRowid)
+          } else {
+            const other = others.find(c => canNameRecords(c.column_type)) ?? others[0]!
+            db.prepare('UPDATE columns SET is_name_column = 1 WHERE id = ?').run(other.id)
+            standInId = other.id
+          }
+        }
+        trashColumn(colId, { standInId })
+        db.prepare('DELETE FROM columns WHERE id = ?').run(colId)
+        deletedColumns++
+      }
+    })
+
+    // Choices and Board lanes it added, unless someone changed the column since
+    const configNow = db.prepare('SELECT config FROM columns WHERE id = ?')
+    const putBack = db.prepare('UPDATE columns SET config = ? WHERE id = ?')
+    for (const c of rec.configs) {
+      if ((configNow.get(c.columnId) as { config: string | null } | undefined)?.config === c.after) putBack.run(c.before, c.columnId)
+    }
+    if (rec.displayFormat) {
+      db.prepare('UPDATE grids SET display_format = ? WHERE id = ? AND display_format = ?').run(rec.displayFormat.before, gridId, rec.displayFormat.after)
+    }
+    if (deletedColumns > 0 || rec.displayFormat) refreshDisplayNames(gridId)
+  })()
+  lastImports.delete(gridId)
+  for (const colId of [...colIds, ...rec.configs.map(c => c.columnId)]) invalidateColumnCache(colId)
+  if (deletedColumns > 0 && typeof invalidateGridStmtCache === 'function') invalidateGridStmtCache()
+  return { moved, ...(deletedColumns > 0 ? { deletedColumns } : {}), ...(deletedLinkedRows > 0 ? { deletedLinkedRows } : {}) }
+}

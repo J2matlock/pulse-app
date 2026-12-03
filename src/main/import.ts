@@ -29,8 +29,10 @@ import { hasDisplayFormat, isLastNameColumnName, refreshDisplayNames } from './d
 import { assignAutoNumbers, bumpAutoNumbersPastValues } from './auto-number'
 import { addLink, createLinkedRecord, getLinkType, otherGridOf } from './links'
 import { holdsOne, linkColumnSpecs, type LinkDirection } from '../shared/links'
-import { LIVE_ROW, notTrashedRow } from '../shared/liveRecords'
+import { LIVE_ROW, NOT_TRASHED_ROW, notTrashedRow } from '../shared/liveRecords'
 import { columnTraits } from '../shared/columnTraits'
+import { MAX_STAGES, stageConfigOf } from '../shared/stages'
+import { rememberImport, type ImportUndoRecord } from './import-undo'
 
 const STATUS_COLORS = ['#22c55e', '#3b82f6', '#eab308', '#f97316', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899']
 
@@ -279,8 +281,9 @@ function detectColumnType(samples: string[]): DetectedColumn['detectedType'] {
     return 'currency'
   }
 
-  // Number
-  if (nonEmpty.every(s => !isNaN(Number(s.trim().replace(/,/g, ''))) && s.trim() !== '')) return 'number'
+  // Number, with a decimal point or (every value agreeing) a decimal comma; anything else stays text
+  const decimalComma = usesDecimalComma(nonEmpty)
+  if (nonEmpty.every(s => readNumber(s, decimalComma) !== null || (!s.includes(',') && Number.isFinite(Number(s.trim()))))) return 'number'
 
   // Heuristic: if column name suggests a date AND most values parse as dates, treat as date
   // (handled at call site via header name check)
@@ -603,19 +606,38 @@ function normalizeCurrency(value: string): string {
   return v
 }
 
-/** Strip thousands-separator commas from valid formatted numbers so <input type="number"> never renders blank */
-function normalizeNumber(value: string): string {
+/** "12,5" or "1.234,5": only a decimal comma reads these (a thousands group has 3 digits) */
+const DECIMAL_COMMA_ONLY = /^[-+]?(\d+,\d{1,2}|\d{1,3}(\.\d{3})+,\d+)$/
+
+/**
+ * A column of numbers written with a decimal comma ("12,5", "1.234,5"): some
+ * value can only be read that way and none needs a decimal point. "1,250"
+ * alone stays a thousands separator.
+ */
+function usesDecimalComma(values: string[]): boolean {
+  const vs = values.map(v => v.trim()).filter(Boolean)
+  return vs.some(v => DECIMAL_COMMA_ONLY.test(v)) && vs.every(v => readNumber(v, true) !== null)
+}
+
+/** A typed number as a plain one ("-1250.5"), or null when it can't be read with this decimal mark */
+function readNumber(value: string, decimalComma: boolean): string | null {
   const trimmed = value.trim()
-  const unsigned = trimmed.startsWith('-') || trimmed.startsWith('+') ? trimmed.slice(1) : trimmed
-  const [intPart = '', ...decParts] = unsigned.split('.')
-  if (decParts.length > 1 || (decParts.length === 1 && !/^\d+$/.test(decParts[0]!))) return value
-  const validInt = intPart.includes(',')
-    ? intPart.split(',').every((seg, idx) => idx === 0 ? /^\d{1,3}$/.test(seg) : /^\d{3}$/.test(seg))
-    : /^\d+$/.test(intPart)
-  if (!validInt) return value
   const sign = trimmed.startsWith('-') ? '-' : ''
+  const unsigned = trimmed.startsWith('-') || trimmed.startsWith('+') ? trimmed.slice(1) : trimmed
+  const [point, group] = decimalComma ? [',', '.'] : ['.', ',']
+  const [intPart = '', ...decParts] = unsigned.split(point)
+  if (decParts.length > 1 || (decParts.length === 1 && !/^\d+$/.test(decParts[0]!))) return null
+  const validInt = intPart.includes(group)
+    ? intPart.split(group).every((seg, idx) => idx === 0 ? /^\d{1,3}$/.test(seg) : /^\d{3}$/.test(seg))
+    : /^\d+$/.test(intPart)
+  if (!validInt) return null
   const dec = decParts.length === 1 ? `.${decParts[0]}` : ''
-  return `${sign}${intPart.replace(/,/g, '')}${dec}`
+  return `${sign}${intPart.split(group).join('')}${dec}`
+}
+
+/** Separators dropped and a decimal comma made a point, so <input type="number"> never renders blank; unreadable text is kept as typed */
+function normalizeNumber(value: string, decimalComma = false): string {
+  return readNumber(value, decimalComma) ?? value
 }
 
 /** Format comma- or semicolon-separated tags into a JSON string array if not already one */
@@ -636,7 +658,7 @@ function normalizeTag(value: string): string {
 }
 
 /** Normalize a cell value based on detected type */
-function normalizeValue(value: string, type: string, cleanData: boolean, dateOrder: 'mdy' | 'dmy' = 'mdy'): string {
+function normalizeValue(value: string, type: string, cleanData: boolean, dateOrder: 'mdy' | 'dmy' = 'mdy', decimalComma = false): string {
   const v = cleanData ? value.trim() : value
   if (!v) return ''
   switch (type) {
@@ -646,7 +668,7 @@ function normalizeValue(value: string, type: string, cleanData: boolean, dateOrd
     case 'deadline': return normalizeDate(v, dateOrder)
     case 'checkbox': return normalizeCheckbox(v)
     case 'currency': return normalizeCurrency(v)
-    case 'number': return normalizeNumber(v)
+    case 'number': return normalizeNumber(v, decimalComma)
     case 'tag': return normalizeTag(v)
     default: return v
   }
@@ -1348,6 +1370,12 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
       byLower: Map<string, string>
       colors: Map<string, string>
       dirty: boolean
+      /** Most choices it can hold: a Board's stage column has one lane per choice, and 30 lanes at most */
+      cap: number
+      /** New values kept on their records but not added as choices, past the cap */
+      leftOut: number
+      /** Its config before the import, for Undo */
+      before: string | null
     }
     const choiceCols = new Map<number, ChoiceColState>()
     for (const [srcIdx, info] of colMap.entries()) {
@@ -1373,11 +1401,13 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
           colors.set(label, opt.color)
         }
       }
-      choiceCols.set(srcIdx, { columnId: info.columnId, type: info.type, cfg, labels, byLower, colors, dirty: info.created })
+      const cap = stageConfigOf({ column_type: info.type, config: rawCfg }) ? MAX_STAGES : 200
+      choiceCols.set(srcIdx, { columnId: info.columnId, type: info.type, cfg, labels, byLower, colors, dirty: info.created, cap, leftOut: 0, before: rawCfg })
     }
 
     // First + last name into one (UX-A-07). A list's default name already adds a shown
     // "Last name" column to the name, which would read "Alice Johnson Johnson"
+    let displayFormatChange: ImportUndoRecord['displayFormat'] = undefined
     const askedCombine = options.combineNames
     let combine = askedCombine && Number.isInteger(askedCombine.firstIndex) && Number.isInteger(askedCombine.lastIndex)
       && askedCombine.firstIndex >= 0 && askedCombine.lastIndex >= 0 && askedCombine.firstIndex !== askedCombine.lastIndex
@@ -1390,7 +1420,9 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
         const hadRows = (db.prepare('SELECT COUNT(*) AS c FROM rows WHERE grid_id = ?').get(gridId) as { c: number }).c > 0
         if (!hadRows && nameColName && !/[{}]/.test(nameColName)) {
           // A new list: its names come from the name column alone
-          db.prepare('UPDATE grids SET display_format = ? WHERE id = ?').run(`{${nameColName}}`, gridId)
+          const before = (db.prepare('SELECT display_format FROM grids WHERE id = ?').get(gridId) as { display_format: string | null }).display_format
+          displayFormatChange = { before, after: `{${nameColName}}` }
+          db.prepare('UPDATE grids SET display_format = ? WHERE id = ?').run(displayFormatChange.after, gridId)
         } else {
           combine = null
           warnings.push(`First and last names were kept apart, because "${lastCol.name}" already adds the last name to each name.`)
@@ -1466,7 +1498,7 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
           const type = colMap.get(srcIdx)?.type
           const raw = cellValue(row, srcIdx)
           if (!type || !raw) return raw
-          return holdsDate(type) ? importedDate(row, srcIdx) : normalizeValue(raw, type, cleanData, dateOrders.get(srcIdx))
+          return holdsDate(type) ? importedDate(row, srcIdx) : normalizeValue(raw, type, cleanData, dateOrders.get(srcIdx), decimalCommas.has(srcIdx))
         }
         dupKeyOf = (row) => {
           const name = norm(stored(row, src))
@@ -1491,6 +1523,11 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
       dateOrders.set(srcIdx, a.order)
       const w = dateOrderWarning(headers[srcIdx] ?? `Column ${srcIdx + 1}`, a)
       if (w) dateOrderWarnings.push(w)
+    }
+    // Decimal comma or point, decided per number column from all of its values
+    const decimalCommas = new Set<number>()
+    for (const [srcIdx, info] of colMap.entries()) {
+      if (info.type === 'number' && usesDecimalComma(allRows.map(r => String(r[srcIdx] ?? '')))) decimalCommas.add(srcIdx)
     }
     const flipCols = new Set(options.flipLastFirst
       ? preview.detectedColumns.filter(c => {
@@ -1528,34 +1565,41 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
       return v
     }
 
-    // Link columns (W04): names are matched to the other list's records, exactly but ignoring case
+    // Link columns (W04): names are matched to the other list's records, exactly but ignoring case.
+    // The names are read once every row of the file is in, so a list linked to itself matches
+    // records of the same file instead of making them a second time.
     const linkCols = new Map<number, { typeId: number; direction: LinkDirection; single: boolean; otherGridId: number; label: string; byName: Map<string, number>; unmatched: Set<string> }>()
     const createdLinkedRowIds: number[] = []
-    for (const [srcIdx, info] of colMap.entries()) {
-      if (info.type !== 'link') continue
-      const cfg = linkColumnSpecs([{ id: info.columnId, column_type: 'link', config: (db.prepare('SELECT config FROM columns WHERE id = ?').get(info.columnId) as { config: string | null } | undefined)?.config ?? null }])[0]
-      const type = cfg ? getLinkType(cfg.typeId) : undefined
-      if (!cfg || !type) continue
-      const otherGridId = otherGridOf(type, cfg.direction)
-      const byName = new Map<string, number>()
-      for (const r of db.prepare(`SELECT id, display_name FROM rows WHERE grid_id = ? AND ${notTrashedRow('')} AND COALESCE(display_name, '') != '' ORDER BY (id IN (SELECT row_id FROM sample_rows)) ASC, is_active DESC, id`).all(otherGridId) as Array<{ id: number; display_name: string }>) {
-        const k = r.display_name.trim().toLowerCase()
-        if (!byName.has(k)) byName.set(k, r.id)
+    const pendingLinks: Array<{ rowId: number; srcIdx: number; raw: string; line: number }> = []
+    const readLinkTargets = () => {
+      for (const [srcIdx, info] of colMap.entries()) {
+        if (info.type !== 'link') continue
+        const cfg = linkColumnSpecs([{ id: info.columnId, column_type: 'link', config: (db.prepare('SELECT config FROM columns WHERE id = ?').get(info.columnId) as { config: string | null } | undefined)?.config ?? null }])[0]
+        const type = cfg ? getLinkType(cfg.typeId) : undefined
+        if (!cfg || !type) continue
+        const otherGridId = otherGridOf(type, cfg.direction)
+        const byName = new Map<string, number>()
+        for (const r of db.prepare(`SELECT id, display_name FROM rows WHERE grid_id = ? AND ${notTrashedRow('')} AND COALESCE(display_name, '') != '' ORDER BY (id IN (SELECT row_id FROM sample_rows)) ASC, is_active DESC, id`).all(otherGridId) as Array<{ id: number; display_name: string }>) {
+          const k = r.display_name.trim().toLowerCase()
+          if (!byName.has(k)) byName.set(k, r.id)
+        }
+        linkCols.set(srcIdx, { typeId: type.id, direction: cfg.direction, single: holdsOne(type.cardinality, cfg.direction), otherGridId,
+          label: cfg.direction === 'forward' ? type.label_forward : type.label_backward, byName, unmatched: new Set() })
       }
-      linkCols.set(srcIdx, { typeId: type.id, direction: cfg.direction, single: holdsOne(type.cardinality, cfg.direction), otherGridId,
-        label: cfg.direction === 'forward' ? type.label_forward : type.label_backward, byName, unmatched: new Set() })
     }
     const importLinks = (rowId: number, srcIdx: number, raw: string) => {
       const lc = linkCols.get(srcIdx)
       if (!lc) return
       // A side that holds many takes "Jane Smith; Bob Lee", or CSV export's "Jane Smith, Bob Lee"
-      // when the whole string isn't itself an existing target record name (like "Smith, Jane")
+      // when every part is an existing name. Otherwise the cell is one name ("Smith, Jane",
+      // "Acme, Inc."), so a missing record is never made out of the pieces of a name.
       let rawNames: string[]
       if (lc.single) {
         rawNames = [raw]
       } else if (raw.includes(';')) {
         rawNames = raw.split(';')
-      } else if (raw.includes(',') && !lc.byName.has(raw.trim().toLowerCase())) {
+      } else if (raw.includes(',') && !lc.byName.has(raw.trim().toLowerCase())
+        && raw.split(',').map(n => n.trim()).filter(Boolean).every(n => lc.byName.has(n.toLowerCase()))) {
         rawNames = raw.split(',')
       } else {
         rawNames = [raw]
@@ -1623,13 +1667,13 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
       for (const [srcIdx, info] of colMap.entries()) {
         const rawVal = cellValue(importRow, srcIdx)
         if (!rawVal) continue
-        if (info.type === 'link') { importLinks(rowId, srcIdx, rawVal); continue }
+        if (info.type === 'link') { pendingLinks.push({ rowId, srcIdx, raw: rawVal, line: lineOf(i) }); continue }
 
         // The destination column's type decides the format (an existing date
         // column gets YYYY-MM-DD even if the samples looked like text)
         let normalized = holdsDate(info.type)
           ? importedDate(importRow, srcIdx, true)
-          : normalizeValue(rawVal, info.type, cleanData, dateOrders.get(srcIdx))
+          : normalizeValue(rawVal, info.type, cleanData, dateOrders.get(srcIdx), decimalCommas.has(srcIdx))
 
         // Match case against existing dropdown/status options and register any new distinct options
         const choiceCol = choiceCols.get(srcIdx)
@@ -1643,9 +1687,11 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
             } else {
               normalized = trimmedChoice
               choiceCol.byLower.set(lowerChoice, trimmedChoice)
-              if (choiceCol.labels.length < 200 && trimmedChoice.length <= 200) {
+              if (choiceCol.labels.length < choiceCol.cap && trimmedChoice.length <= 200) {
                 choiceCol.labels.push(trimmedChoice)
                 choiceCol.dirty = true
+              } else {
+                choiceCol.leftOut++
               }
             }
           } else {
@@ -1685,6 +1731,7 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
 
   // Persist updated options (and Board stage options) for dropdown & status columns
   const updatedConfigColIds: number[] = []
+  const changedConfigs: ImportUndoRecord['configs'] = []
   const saveColConfig = db.prepare('UPDATE columns SET config = ? WHERE id = ?')
   for (const choiceCol of choiceCols.values()) {
     if (!choiceCol.dirty) continue
@@ -1697,7 +1744,7 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
       const stageOpts = [...stage.options]
       const seenStageLower = new Set(stageOpts.map(o => (typeof o?.value === 'string' ? o.value.trim().toLowerCase() : '')).filter(Boolean))
       for (const label of choiceCol.labels) {
-        if (stageOpts.length >= 30) break
+        if (stageOpts.length >= MAX_STAGES) break
         const lower = label.toLowerCase()
         if (!seenStageLower.has(lower) && label.length <= 200) {
           seenStageLower.add(lower)
@@ -1706,8 +1753,18 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
       }
       cfg.stage = { ...stage, options: stageOpts }
     }
-    saveColConfig.run(JSON.stringify(cfg), choiceCol.columnId)
+    const after = JSON.stringify(cfg)
+    saveColConfig.run(after, choiceCol.columnId)
     updatedConfigColIds.push(choiceCol.columnId)
+    if (!createdColumnIds.includes(choiceCol.columnId)) changedConfigs.push({ columnId: choiceCol.columnId, before: choiceCol.before, after })
+  }
+  for (const [srcIdx, choiceCol] of choiceCols) {
+    if (choiceCol.leftOut === 0) continue
+    const n = choiceCol.leftOut
+    const name = colMap.get(srcIdx)?.name ?? headers[srcIdx] ?? `Column ${srcIdx + 1}`
+    warnings.push(choiceCol.cap === MAX_STAGES
+      ? `"${name}" is your board's stage column, which can have up to ${MAX_STAGES} stages, so ${n} new value${n === 1 ? ' wasn\'t' : 's weren\'t'} added as ${n === 1 ? 'a stage' : 'stages'}. They're kept as typed; change them to a stage in the list.`
+      : `"${name}" can have up to ${choiceCol.cap} choices, so ${n} new value${n === 1 ? ' wasn\'t' : 's weren\'t'} added as ${n === 1 ? 'a choice' : 'choices'}. They're kept as typed.`)
   }
 
   // Backfill display_name for all rows in this grid — the SQLite trigger fires on cell
@@ -1739,14 +1796,48 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
     })
     backfillDisplayName()
   }
-  // Imported numbers are kept; numbering carries on after the highest, and rows without one get one
+  // Imported numbers are kept; numbering carries on after the highest, and rows without one get one.
+  // A number from the file that a record already has (or that comes twice in the file) isn't
+  // kept: two records never share one. A new auto-number column numbers the list's own records
+  // first, oldest position first, so none is left without a number it can't be given by hand.
+  const newRowSet = new Set(newRowIds)
   db.transaction(() => {
+    const clearCell = db.prepare('DELETE FROM cells WHERE row_id = ? AND column_id = ?')
+    for (const [srcIdx, info] of colMap) {
+      if (info.type !== 'auto_number') continue
+      const cells = db.prepare('SELECT row_id, value FROM cells WHERE column_id = ?').all(info.columnId) as Array<{ row_id: number; value: string | null }>
+      const held = new Set(cells.filter(c => !newRowSet.has(c.row_id) && c.value?.trim()).map(c => c.value!.trim().toLowerCase()))
+      const valueOf = new Map(cells.map(c => [c.row_id, c.value?.trim().toLowerCase() ?? '']))
+      let reused = 0
+      for (const id of newRowIds) {
+        const v = valueOf.get(id)
+        if (!v) continue
+        if (held.has(v)) { clearCell.run(id, info.columnId); reused++ } else held.add(v)
+      }
+      if (reused > 0) warnings.push(`${reused} number${reused === 1 ? '' : 's'} in "${headers[srcIdx] ?? info.name}" ${reused === 1 ? 'was' : 'were'} already in use, so ${reused === 1 ? 'it got a new one' : 'they got new ones'}.`)
+    }
     bumpAutoNumbersPastValues(gridId)
+    const createdAuto = new Set([...colMap.values()].filter(c => c.created && c.type === 'auto_number').map(c => c.columnId))
+    if (createdAuto.size > 0) {
+      const others = new Set((db.prepare("SELECT id FROM columns WHERE grid_id = ? AND column_type = 'auto_number'").all(gridId) as Array<{ id: number }>)
+        .map(c => c.id).filter(id => !createdAuto.has(id)))
+      const own = (db.prepare(`SELECT r.id FROM rows r WHERE r.grid_id = ? AND ${NOT_TRASHED_ROW} ORDER BY r.position, r.id`).all(gridId) as Array<{ id: number }>)
+        .map(r => r.id).filter(id => !newRowSet.has(id))
+      assignAutoNumbers(gridId, own, { keep: others })
+    }
     assignAutoNumbers(gridId, newRowIds)
   })()
   if (hasDisplayFormat(gridId)) db.transaction(() => refreshDisplayNames(gridId))()
+  // Links last, once every row of the file is in and named (a list linked to itself finds them)
+  readLinkTargets()
+  for (const p of pendingLinks) {
+    currentRow = p.line
+    importLinks(p.rowId, p.srcIdx, p.raw)
+  }
+  currentRow = null
   db.exec('COMMIT')
   began = false
+  rememberImport({ gridId, newRowIds, createdColumnIds, createdLinkedRowIds, configs: changedConfigs, ...(displayFormatChange ? { displayFormat: displayFormatChange } : {}) })
 
   for (const colId of new Set([...createdColumnIds, ...updatedConfigColIds])) {
     invalidateColumnCache(colId)

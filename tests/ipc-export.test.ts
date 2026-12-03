@@ -309,11 +309,20 @@ describe('IMPORT_UNDO (audit X-19)', () => {
   it('moves the imported records to Trash, and only that list\'s', async () => {
     const a = seedGrid(testDb.db, { rowCount: 3 })
     const b = seedGrid(testDb.db, { name: 'Other', rowCount: 1 })
-    const result = await invoke(IPC.IMPORT_UNDO, a.gridId, [...a.rowIds.slice(0, 2), b.rowIds[0]]) as { ok: true; data: { moved: number } }
+    const { rememberImport } = await import('../src/main/import-undo')
+    rememberImport({ gridId: a.gridId, newRowIds: a.rowIds.slice(0, 2), createdColumnIds: [], createdLinkedRowIds: [], configs: [] })
+    const result = await invoke(IPC.IMPORT_UNDO, a.gridId, [...a.rowIds, b.rowIds[0]], { createdLinkedRowIds: [b.rowIds[0]] }) as { ok: true; data: { moved: number } }
     expect(result.ok).toBe(true)
-    expect(result.data.moved).toBe(2)
+    expect(result.data).toEqual({ moved: 2 })
     const trashed = testDb.db.prepare('SELECT COUNT(*) AS n FROM rows WHERE deleted_at IS NOT NULL').get() as { n: number }
     expect(trashed.n).toBe(2)
+  })
+
+  it('refuses when main has no import to undo for that list', async () => {
+    const a = seedGrid(testDb.db, { rowCount: 2 })
+    const result = await invoke(IPC.IMPORT_UNDO, a.gridId, a.rowIds) as { ok: boolean }
+    expect(result.ok).toBe(false)
+    expect((testDb.db.prepare('SELECT COUNT(*) AS n FROM rows WHERE deleted_at IS NOT NULL').get() as { n: number }).n).toBe(0)
   })
 
   it('rejects an empty or bad request', async () => {

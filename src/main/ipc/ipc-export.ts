@@ -10,9 +10,7 @@ import { logger } from '../logger'
 import { secureWrap, ok, fail, assertSafePath, validId, enforceWritable, logNonFatal, withCorrelation, pickSavePath } from './ipc-utils'
 import { handlersFor, idArg, idListArg, schemaArg, textArg } from './ipc-define'
 import { openDatabase, getDb, resolveDatabasePath, closeDatabase, setEncryptionKey, latestSchemaVersion, DatabaseOpenError, invalidateGridStmtCache } from '../database'
-import { invalidateColumnCache } from './ipc-cell'
-import { purgeRecordLeftovers, pruneAfterPurge } from '../purge-hooks'
-import { canNameRecords } from '../../shared/types'
+import { undoImport, ImportUndoError } from '../import-undo'
 import { dbOpenFailedCode } from '../../shared/dbOpen'
 import { getProvider } from '../contacts'
 import {
@@ -703,7 +701,9 @@ export function registerExportHandlers(): void {
     createdLinkedRowIds: z.array(z.number().int().positive()).max(50_000).optional(),
   }).optional()
 
-  // "Undo this import": imported records go to Trash; newly created columns and missing-link records are removed
+  // "Undo this import": what the list's last import made goes to the Trash (records, the columns
+  // it made, the records "Add the missing ones" made), and choices it added are taken back.
+  // Main knows what the import made; ids in the request it didn't make are ignored.
   define(IPC.IMPORT_UNDO, [
     idArg('Invalid list'),
     idListArg('Nothing to undo', 'Nothing to undo', { min: 0, max: 50_000 }),
@@ -714,35 +714,12 @@ export function registerExportHandlers(): void {
     if (rowIds.length === 0 && colIds.length === 0 && linkedRowIds.length === 0) {
       return fail('Nothing to undo')
     }
-    const db = getDb()
-    const trashRow = db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND grid_id = ? AND deleted_at IS NULL")
-    const delCol = db.prepare('DELETE FROM columns WHERE id = ? AND grid_id = ?')
-    const delLinkedRow = db.prepare('DELETE FROM rows WHERE id = ? AND grid_id != ?')
-    let moved = 0
-    let deletedColumns = 0
-    let deletedLinkedRows = 0
-    db.transaction(() => {
-      for (const id of rowIds) moved += trashRow.run(id, gridId).changes
-      if (linkedRowIds.length > 0) {
-        purgeRecordLeftovers(db, linkedRowIds)
-        for (const id of linkedRowIds) deletedLinkedRows += delLinkedRow.run(id, gridId).changes
-        if (deletedLinkedRows > 0) pruneAfterPurge(db, linkedRowIds)
-      }
-      for (const colId of colIds) deletedColumns += delCol.run(colId, gridId).changes
-      if (deletedColumns > 0) {
-        const remainingCols = db.prepare('SELECT id, column_type, is_name_column FROM columns WHERE grid_id = ? ORDER BY position, id')
-          .all(gridId) as Array<{ id: number; column_type: string; is_name_column: number }>
-        if (remainingCols.length === 0) {
-          db.prepare("INSERT INTO columns (grid_id, name, column_type, position, is_name_column, is_identifier, width) VALUES (?, 'Name', 'text', 0, 1, 1, 200)").run(gridId)
-        } else if (!remainingCols.some(c => c.is_name_column === 1)) {
-          const candidate = remainingCols.find(c => canNameRecords(c.column_type)) ?? remainingCols[0]!
-          db.prepare('UPDATE columns SET is_name_column = 1 WHERE id = ?').run(candidate.id)
-        }
-      }
-    })()
-    for (const colId of colIds) invalidateColumnCache(colId)
-    if (deletedColumns > 0 && typeof invalidateGridStmtCache === 'function') invalidateGridStmtCache()
-    return ok({ moved, ...(deletedColumns > 0 ? { deletedColumns } : {}), ...(deletedLinkedRows > 0 ? { deletedLinkedRows } : {}) })
+    try {
+      return ok(undoImport(gridId, rowIds, extra))
+    } catch (err) {
+      if (err instanceof ImportUndoError) return fail(err.message)
+      throw err
+    }
   }, { write: true })
 
   // ── Setup Templates (.pulse) ────────────────────────────────────────────────

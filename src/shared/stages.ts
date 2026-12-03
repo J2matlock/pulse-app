@@ -28,8 +28,11 @@ export const stageOptionSchema = z.object({
   }).strict().optional(),
 }).strict()
 
+/** Most stages (Board lanes) a stage column can have; its choices are its stages */
+export const MAX_STAGES = 30
+
 export const stageConfigSchema = z.object({
-  options: z.array(stageOptionSchema).min(1).max(30),
+  options: z.array(stageOptionSchema).min(1).max(MAX_STAGES),
   /** The board hides cards that have been done for longer than this (days) */
   hideDoneAfterDays: z.number().int().min(0).max(3650).optional(),
   /** Moves a record makes by itself (PLAN 6b-3, shared/autoMoves.ts); none unless set */
