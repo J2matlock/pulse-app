@@ -482,7 +482,7 @@ export function GridToolbar(): React.ReactElement {
             type="button"
             aria-pressed={!hasStage || viewMode === 'table'}
             onClick={() => setViewMode('table')}
-            className={`inline-flex min-h-8 items-center gap-1 px-3 rounded-lg text-sm font-medium transition-colors ${
+            className={`hit-44 inline-flex min-h-8 items-center gap-1 px-3 rounded-lg text-sm font-medium transition-colors ${
               !hasStage || viewMode === 'table'
                 ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
                 : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
@@ -498,7 +498,7 @@ export function GridToolbar(): React.ReactElement {
               if (hasStage) setViewMode('board')
               else setShowBoardSetup(true)
             }}
-            className={`inline-flex min-h-8 items-center gap-1 px-3 rounded-lg text-sm font-medium transition-colors ${
+            className={`hit-44 inline-flex min-h-8 items-center gap-1 px-3 rounded-lg text-sm font-medium transition-colors ${
               hasStage && viewMode === 'board'
                 ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
                 : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'

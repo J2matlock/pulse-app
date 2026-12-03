@@ -36,7 +36,7 @@ function openingTags(src: string, tag: string): Array<{ text: string; line: numb
   return out
 }
 
-const SMALL = /(?<![\w:-])(?:h-[4-8]|w-[4-8]|p-0\.5|p-1|p-1\.5|py-0\.5|py-0)(?![\w.[-])/
+const SMALL = /(?<![\w:-])(?:min-h-[4-8]|h-[4-8]|w-[4-8]|p-0\.5|p-1|p-1\.5|py-0\.5|py-0)(?![\w.[-])/
 const BIG_ENOUGH = /hit-44|(?<![\w-])btn(?:-(?:primary|secondary|danger|compact(?:-[a-z]+)?))?(?![\w-])|min-h-\[44px\]|minHeight:\s*44|(?<![\w-])h-1[12]\b|min-h-11|size-11/
 
 // Deliberate exceptions, with the reason in D-035
