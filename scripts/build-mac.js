@@ -12,7 +12,7 @@
  *   APPLE_TEAM_ID + APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD   notarization
  *   (or APPLE_API_KEY + APPLE_API_KEY_ID + APPLE_API_ISSUER)
  * Without them the build is unsigned (ad hoc): fine for testing on your own
- * Mac, but other Macs will refuse to open it. See plans/macos-build.md.
+ * Mac, but other Macs will refuse to open it.
  */
 const { execSync } = require('child_process')
 const fs = require('fs')
@@ -24,7 +24,7 @@ const STAGING = path.join(ROOT, '.build-staging-mac')
 const DIST = path.join(ROOT, 'dist')
 
 if (process.platform !== 'darwin') {
-  console.error('[build-mac] This script must run on macOS. See plans/macos-build.md.')
+  console.error('[build-mac] This script must run on macOS. See "Building from Source" in README.md.')
   process.exit(1)
 }
 
