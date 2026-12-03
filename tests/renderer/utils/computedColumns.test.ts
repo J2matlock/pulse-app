@@ -1,6 +1,6 @@
 /** Age and Days-until store nothing: copy and highlight rules use the number the cell shows (bug sweep S5). */
 import { describe, it, expect } from 'vitest'
-import type { Column, GridRow, CellFormatRule } from '../../../src/shared/types'
+import type { Column, GridRow, CellFormatRule, ParsedAlertRule } from '../../../src/shared/types'
 import { ageInYears, computedColumnText, withComputedValues } from '../../../src/renderer/utils/computedColumns'
 import { evalCellFormat } from '../../../src/renderer/components/grid/CellConditionalFormatPanel'
 import { formatCellForClipboard } from '../../../src/renderer/components/grid/gridHelpers'
@@ -46,5 +46,15 @@ describe('computed columns', () => {
   it('leaves a row with no worked-out columns as it was', () => {
     const r = row('2020-01-01')
     expect(withComputedValues(r, [dob], [])).toBe(r)
+  })
+})
+
+describe('a Days-until column whose date is hidden', () => {
+  it('colour rules count to when the hidden date is due, the same as the cell shows', () => {
+    const rule = { id: 5, name: 'Yearly', description: null, thresholds: [], interval_days: 365, interval_months: null, end_of_month: 0, kind: 'interval', rule_config: null, rule_condition: null, business_days: 0, is_system: 0, created_at: '' } as unknown as ParsedAlertRule
+    const ruled = { id: 1, column_type: 'date', config: JSON.stringify({ alert_rule_id: 5 }) } as Column
+    // Done 65 days ago, due again in 300; only Days-until is on show
+    const seen = withComputedValues(row(shifted(0, -65)), [days], [rule], [days, ruled])
+    expect(Number(seen.col_3)).toBe(300)
   })
 })

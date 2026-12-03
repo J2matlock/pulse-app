@@ -5,6 +5,7 @@ import type { GridRow, Column, CellFormatRule } from '../../../shared/types'
 import { evalCellFormat } from './CellConditionalFormatPanel'
 import { withComputedValues } from '../../utils/computedColumns'
 import { useAlertStore } from '../../stores/alertStore'
+import { useGridStore } from '../../stores/gridStore'
 import { getClientName } from '../../utils/clientName'
 import { useVocab } from '../../hooks/useVocab'
 
@@ -55,7 +56,8 @@ export function ContextMenuColorRules({
   const rowHighlightSources: Array<{ colId: number; colName: string; rules: CellFormatRule[]; matchedRule: CellFormatRule; isColumnLevel: boolean }> = []
   if (cmRow) {
     // Age and Days-until compare the number the cell shows
-    const rowOriginal = withComputedValues(cmRow, columns, useAlertStore.getState().rules)
+    // Their date may be a hidden column
+    const rowOriginal = withComputedValues(cmRow, columns, useAlertStore.getState().rules, [...columns, ...useGridStore.getState().hiddenColumns])
     for (const col of columns) {
       if (col.id !== contextMenu.colId) {
         const otherCellRules = cellFormats.get(`${contextMenu.rowId}_${col.id}`) ?? []

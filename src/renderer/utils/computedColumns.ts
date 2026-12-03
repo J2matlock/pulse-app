@@ -56,13 +56,15 @@ export function computedColumnText(col: Column, row: GridRow, columns: readonly 
 /**
  * The row with each Age and Days-until column's number filled in, for
  * highlight rules that compare it ("Age greater than 65"). The same row when
- * there are none, so memos downstream don't change.
+ * there are none, so memos downstream don't change. `sources` is where their
+ * dates are looked up: every column, hidden ones included, or a hidden date
+ * with a deadline rule would be counted to its last-done date (GRD-04).
  */
-export function withComputedValues(row: GridRow, columns: readonly Column[], rules: Rules): GridRow {
+export function withComputedValues(row: GridRow, columns: readonly Column[], rules: Rules, sources: readonly Column[] = columns): GridRow {
   let out: GridRow | null = null
   for (const col of columns) {
     if (!isComputedColumnType(col.column_type)) continue
-    const n = computedColumnNumber(col, row, columns, rules)
+    const n = computedColumnNumber(col, row, sources, rules)
     out ??= { ...row }
     out[`col_${col.id}` as const] = n === null ? null : String(n)
   }

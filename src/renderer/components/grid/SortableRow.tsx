@@ -33,6 +33,8 @@ export interface SortableRowProps {
   /** The cell in this record that takes the list's single Tab stop, if any */
   tabStopColId?: number | null
   columns: Column[]
+  /** Every column, hidden ones included: where Age and Days-until find their date for colour rules */
+  allColumns?: Column[]
   columnMap: Map<number, Column>
   alertRuleMap: Map<number, ParsedAlertRule>
   /** Meter readings, quota counts, steps and extensions; a new one redraws deadline colors */
@@ -98,6 +100,7 @@ export const SortableRow = React.memo(function SortableRow({
   focusedColId,
   tabStopColId = null,
   columns,
+  allColumns,
   columnMap,
   alertRuleMap,
   deadlineContext,
@@ -142,7 +145,7 @@ export const SortableRow = React.memo(function SortableRow({
   // Pre-compute row-level formatting (cell rules + column rules with highlightRow=true).
   const rowOriginal = row.original as GridRow
   // Highlight rules on Age and Days-until compare the number the cell shows (bug sweep S5)
-  const evalRow = useMemo(() => withComputedValues(rowOriginal, columns, alertRuleMap), [rowOriginal, columns, alertRuleMap, deadlineContext]) // eslint-disable-line react-hooks/exhaustive-deps -- deadlineContext: done flags and counts change what Days-until shows
+  const evalRow = useMemo(() => withComputedValues(rowOriginal, columns, alertRuleMap, allColumns ?? columns), [rowOriginal, columns, allColumns, alertRuleMap, deadlineContext]) // eslint-disable-line react-hooks/exhaustive-deps -- deadlineContext: done flags and counts change what Days-until shows
   const rowFormatStyle = useMemo<React.CSSProperties>(
     () => rowHighlightStyle({ hasAnyHighlightRules, highlightColumnIds, cellFormats, parsedColumnConfigs, evalRow, rowMap, rowId }),
     [hasAnyHighlightRules, highlightColumnIds, cellFormats, parsedColumnConfigs, evalRow, rowMap, rowId],
@@ -562,7 +565,7 @@ export const SortableRow = React.memo(function SortableRow({
   if (prevFocused && nextFocused && prev.focusedColId !== next.focusedColId) return false
   if (prev.tabStopColId !== next.tabStopColId) return false
 
-  if (prev.columns !== next.columns) return false
+  if (prev.columns !== next.columns || prev.allColumns !== next.allColumns) return false
   if (prev.cellFormats !== next.cellFormats) return false
   if (prev.parsedColumnConfigs !== next.parsedColumnConfigs) return false
   if (prev.hasAnyHighlightRules !== next.hasAnyHighlightRules) return false

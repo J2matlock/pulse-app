@@ -640,6 +640,7 @@ export function DataGrid(): React.ReactElement {
       focusedColId={focusedCell?.columnId ?? null}
       tabStopColId={tabStop?.rowId === row.original.row_id ? tabStop.columnId : null}
       columns={columns}
+      allColumns={allColumns}
       columnMap={columnMap}
       alertRuleMap={alertRuleMap}
       deadlineContext={deadlineContext}
