@@ -689,24 +689,28 @@ describe('ImportWizard', () => {
       useWorkspaceStore.setState({ features: { ...prevFeatures, personFields: false } })
       try {
         const tradePreview = {
-          sheets: ['Sheet1'], activeSheet: 0, headers: ['Tenant', 'Unit #'],
-          rows: [['Alice', '101']],
+          sheets: ['Sheet1'], activeSheet: 0, headers: ['Tenant', 'Unit #', 'Owner', 'Paid'],
+          rows: [['Alice', '101', 'Acme', 'yes']],
           detectedColumns: [
             { index: 0, originalName: 'Tenant', detectedType: 'text', samples: ['Alice'] },
             { index: 1, originalName: 'Unit #', detectedType: 'text', samples: ['101'] },
+            { index: 2, originalName: 'Owner', detectedType: 'text', samples: ['Acme'] },
+            { index: 3, originalName: 'Paid', detectedType: 'checkbox', samples: ['yes'] },
           ],
           detectedHeaderRow: 0, headerDetectionConfidence: 'high', rawRowCount: 2, dataRowCount: 1,
         }
         const base = mockInvoke.getMockImplementation()!
         mockInvoke.mockImplementation((channel: string, ...args: unknown[]) => {
           if (channel === 'import:file-preview') return Promise.resolve({ ok: true, data: tradePreview })
-          if (channel === 'import:detect-columns') return Promise.resolve({ ok: true, data: [{ sourceIndex: 0, action: 7 }, { sourceIndex: 1, action: 18 }] })
+          if (channel === 'import:detect-columns') return Promise.resolve({ ok: true, data: [{ sourceIndex: 0, action: 7 }, { sourceIndex: 1, action: 18 }, { sourceIndex: 2, action: 19 }, { sourceIndex: 3, action: 20 }] })
           if (channel === 'grid:get') return Promise.resolve({
             ok: true,
             data: {
               columns: [
                 { id: 7, name: 'Tenant', column_type: 'text', is_name_column: 1 },
                 { id: 18, name: 'Unit #', column_type: 'text', is_name_column: 0 },
+                { id: 19, name: 'Owner', column_type: 'link', is_name_column: 0 },
+                { id: 20, name: 'Paid', column_type: 'checkbox', is_name_column: 0 },
               ],
               rows: [{ row_id: 1 }],
             },
@@ -723,6 +727,8 @@ describe('ImportWizard', () => {
         expect(screen.queryByText(/date of birth/)).toBeNull()
         fireEvent.click(screen.getByRole('radio', { name: 'Match by another column instead' }))
         expect((screen.getByLabelText('Column to check for duplicates') as HTMLSelectElement).value).toBe('18')
+        // A link stores no value to compare and a checkbox can't tell records apart, so neither is offered
+        expect([...(screen.getByLabelText('Column to check for duplicates') as HTMLSelectElement).options].map(o => o.text)).toEqual(['Unit #'])
         fireEvent.click(screen.getByRole('button', { name: /^Import/ }))
         await screen.findByText('We brought in 80 clients')
         expect(importCalls()[0]![1]).toMatchObject({ duplicateStrategy: 'by_column', duplicateColumnId: 18 })

@@ -2,6 +2,7 @@ import React from 'react'
 import { ChevronDown } from 'lucide-react'
 import type { Column } from '../../../shared/types'
 import { looksLikeBirthColumn } from '../../../shared/parseDate'
+import { columnTraits } from '../../../shared/columnTraits'
 import { useVocab } from '../../hooks/useVocab'
 import { useFeature } from '../../hooks/useFeature'
 import { useHoldsPeople } from '../../hooks/useRecordKind'
@@ -41,8 +42,10 @@ export function ImportOptionsStep({
     || mappings.some(m => m.action === 'create' && looksLikeBirthColumn(m.newName ?? ''))
   const showDobOption = hasDobColumn || (personFields && holdsPeople) || duplicateStrategy === 'name_and_dob'
 
-  // Mapped existing non-name columns (e.g. Unit #, Account #, VIN) that can identify duplicates
-  const byColumnChoices = existingColumns.filter(ec => ec.is_name_column !== 1 && mappings.some(m => m.action === ec.id))
+  // Mapped existing non-name columns (e.g. Unit #, Account #, VIN) that can identify duplicates: ones that hold
+  // a value per record and could name one (a link stores none, a checkbox or notes can't tell records apart)
+  const byColumnChoices = existingColumns.filter(ec => ec.is_name_column !== 1 && mappings.some(m => m.action === ec.id)
+    && columnTraits(ec.column_type).storesCells && columnTraits(ec.column_type).canName)
   const showByColumn = byColumnChoices.length > 0 || duplicateStrategy === 'by_column'
 
   const strategyOptions: Array<{ value: ImportOptions['duplicateStrategy']; label: string }> = [

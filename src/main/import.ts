@@ -1473,6 +1473,13 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
         keyColId = nameColId
         keySrc = nameSourceIndex
       }
+      // A link keeps no value to compare, and a checkbox or notes can't tell records apart
+      const keyTraits = keySrc === null ? null : columnTraits(colMap.get(keySrc)!.type)
+      if (duplicateStrategy === 'by_column' && keyColId !== nameColId && keyTraits && !(keyTraits.storesCells && keyTraits.canName)) {
+        warnings.push('The column chosen for spotting duplicates can\'t tell them apart, so duplicates were matched by name.')
+        keyColId = nameColId
+        keySrc = nameSourceIndex
+      }
 
       let dobColId: number | undefined
       let dobSrc: number | null = null

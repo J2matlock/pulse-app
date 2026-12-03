@@ -177,6 +177,28 @@ describe('1. Sample-data duplicate collision', () => {
   })
 })
 
+describe('1b. Matching duplicates by another column', () => {
+  it('a link column can\'t spot duplicates (it keeps no value), so names are used instead, with a warning', async () => {
+    const units = makeGrid('Units', [{ name: 'Tenant', isName: true }])
+    const owners = makeGrid('Owners', [{ name: 'Owner', isName: true }])
+    insertSeedRow(owners.gridId, [{ colId: owners.columnIds[0]!, value: 'Acme' }], 0)
+    insertSeedRow(units.gridId, [{ colId: units.columnIds[0]!, value: 'Alice' }], 0)
+    const { columnIds: linkColIds } = setupLink(
+      { from_grid_id: units.gridId, to_grid_id: owners.gridId, label_forward: 'Owner', label_backward: 'Units', cardinality: 'many_to_one' },
+      { showOnOther: false, logChanges: false },
+    )
+    const csvPath = writeCsv('units-dup.csv', 'Tenant,Owner\nAlice,Acme\nBob,Acme\n')
+    const preview = await parseImportFile(csvPath)
+    const result = await executeImport({
+      gridId: units.gridId, filePath: csvPath, cleanData: true, duplicateStrategy: 'by_column', duplicateColumnId: linkColIds[0]!,
+      columnMappings: [{ sourceIndex: 0, action: units.columnIds[0]! }, { sourceIndex: 1, action: linkColIds[0]! }],
+    }, preview)
+    expect(result.imported).toBe(1)
+    expect(result.skippedNames).toEqual(['Alice'])
+    expect(result.warnings.some(w => w.includes("can't tell them apart"))).toBe(true)
+  })
+})
+
 describe('2. Column value normalization and options registration', () => {
   it('case-matches existing dropdown/status options and auto-appends new options (incl. Board stage)', async () => {
     const initialStatusCfg = JSON.stringify({
