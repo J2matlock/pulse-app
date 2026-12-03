@@ -18,7 +18,7 @@ export async function tickChecklistItem(
   hooks: { onUndo?: () => void; onRedo?: () => void; onRepeat?: (nextDue: string) => void } = {},
 ): Promise<boolean> {
   const completedAt = new Date().toISOString()
-  const updates = { is_completed: 1, completed_at: completedAt }
+  const updates: Partial<ChecklistItem> = { is_completed: 1, completed_at: completedAt }
   // Sent with the due date it was shown with, so a second tick of the same item (shown in two
   // places) can't log it twice or move a repeating item on a second cycle
   const res = 'due_date' in item
