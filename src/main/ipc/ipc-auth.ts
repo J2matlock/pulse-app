@@ -8,7 +8,7 @@ import { secureWrap, ok, fail, withCorrelation, assertSafePath, enforceWritable,
 import { checkNewPassword } from '../../shared/passwordPolicy'
 import { openDatabase, closeDatabase, resolveDatabasePath, checkCloudSyncPath, getDb, DatabaseOpenError } from '../database'
 import { dbOpenFailedCode } from '../../shared/dbOpen'
-import { KEYRING_UNAVAILABLE } from '../../shared/authErrors'
+import { KEYRING_UNAVAILABLE, NEWER_SIGN_IN } from '../../shared/authErrors'
 import { moveAsideExistingDatabase, restoreBackupOnNewInstall, runAutoBackupOnLock, getBackupMadeInfo, copyBeforeClosingIfSet, LOCK_COPY_MS, restoreDone } from '../backup'
 import { recordRestore } from '../restore-history'
 import { describeRestoreError } from '../restore-errors'
@@ -136,6 +136,7 @@ export function registerAuthHandlers(): void {
       }
       // Not a wrong password: the OS password vault isn't ready (AUDIT-021)
       if (msg === KEYRING_UNAVAILABLE) return fail(KEYRING_UNAVAILABLE)
+      if (msg === NEWER_SIGN_IN) return fail(NEWER_SIGN_IN)
       throw err // let wrapHandler log unexpected errors
     }
   })
@@ -156,6 +157,7 @@ export function registerAuthHandlers(): void {
         return fail(msg)
       }
       if (msg === KEYRING_UNAVAILABLE) return fail(KEYRING_UNAVAILABLE)
+      if (msg === NEWER_SIGN_IN) return fail(NEWER_SIGN_IN)
       throw err // let wrapHandler log unexpected errors
     }
   })

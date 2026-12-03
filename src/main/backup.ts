@@ -21,7 +21,7 @@ import { logger } from './logger'
 import { logNonFatal } from './ipc/ipc-utils'
 import Store from 'electron-store'
 import { PRIVATE_FILE_MODE, ensurePrivateDir, makeFilePrivate, privateStoreOptions, tightenStore } from './private-files'
-import { getStoredDbPath, getDbKey, getKeyEnvelope, isValidKeyEnvelope, unwrapKeyEnvelope, adoptRestoredDbKey, type KeyEnvelope } from './auth'
+import { getStoredDbPath, getDbKey, getKeyEnvelope, isNewerKeyEnvelope, isValidKeyEnvelope, unwrapKeyEnvelope, adoptRestoredDbKey, type KeyEnvelope } from './auth'
 import { checkNewPassword } from '../shared/passwordPolicy'
 import { MS_PER_DAY } from '../shared/constants'
 import { LIMIT_MB_RANGE, formatBytes } from '../shared/attachments'
@@ -1073,6 +1073,7 @@ export async function openBackupWithSecret(backupPath: string, secret: string): 
     if (!zip.entries.some(e => e.entryName === KEY_ENVELOPE_ENTRY)) throw new BackupOpenError("This backup doesn't carry what another computer needs to open it. Make a new one with \"Back up now\".")
     let envelope: unknown
     try { envelope = JSON.parse((await zip.readEntry(KEY_ENVELOPE_ENTRY)).toString('utf8')) } catch { envelope = null }
+    if (isNewerKeyEnvelope(envelope)) throw new BackupOpenError(NEWER_BACKUP)
     if (!isValidKeyEnvelope(envelope)) throw new BackupOpenError("This backup's key information is damaged. Make a new one with \"Back up now\".")
     try { dbKey = await unwrapKeyEnvelope(envelope, secret) } catch {
       throw new BackupOpenError("That password or recovery key doesn't open this backup. If you changed your password after it was made, try the old one, or your recovery key.")
@@ -1660,6 +1661,7 @@ async function stageBackupForNewInstall(opts: {
     }
     let envelope: unknown
     try { envelope = JSON.parse((await zip.readEntry(KEY_ENVELOPE_ENTRY)).toString('utf8')) } catch { envelope = null }
+    if (isNewerKeyEnvelope(envelope)) throw new Error(NEWER_BACKUP)
     if (!isValidKeyEnvelope(envelope)) throw new Error('The backup\'s key information is damaged')
 
     dbKey = await unwrapKeyEnvelope(envelope, secret)

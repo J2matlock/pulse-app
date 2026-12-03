@@ -28,7 +28,7 @@ import { ensurePrivateDir, privateStoreOptions, tightenStore } from './private-f
 import { logger } from './logger'
 import { logNonFatal } from './ipc/ipc-utils'
 import { checkNewPassword } from '../shared/passwordPolicy'
-import { KEYRING_UNAVAILABLE } from '../shared/authErrors'
+import { KEYRING_UNAVAILABLE, NEWER_SIGN_IN } from '../shared/authErrors'
 
 /**
  * bcrypt silently truncates passwords at 72 bytes. Pre-hash with SHA-256 for longer
@@ -518,7 +518,7 @@ async function unlockWithPassword(
         // A pre-1.1.7 hash is bcrypt over the raw password, which only looks at its
         // first 72 bytes: a different password sharing them passes bcrypt, and only
         // the key unwrap tells them apart. That's a wrong password, not an error (A24-09).
-        if (!match.legacy || isSaltError(err)) throw err
+        if (!match.legacy || isSaltError(err) || (err instanceof Error && err.message === NEWER_SIGN_IN)) throw err
         recordFailedAttempt()
         logger.warn('auth', 'Unlock failed: invalid password', { failedAttempts: _getFailedAttempts() })
         throw new Error('Incorrect password')
@@ -882,6 +882,20 @@ export function getKeyEnvelope(): KeyEnvelope | null {
   }
 }
 
+/**
+ * A key envelope this version can't read because a newer Pulse wrote it: a
+ * version above 1, or a slot in a wrapping format after `s1:`. Checked before
+ * `isValidKeyEnvelope`, so such a backup says "made by a newer version of
+ * Pulse" rather than "damaged" or "wrong password". A later version that
+ * changes the envelope or the slot format must raise `v` or the prefix number.
+ */
+export function isNewerKeyEnvelope(x: unknown): boolean {
+  if (!x || typeof x !== 'object') return false
+  const e = x as Record<string, unknown>
+  if (typeof e.v === 'number' && Number.isInteger(e.v) && e.v > 1) return true
+  return [e.wrapped_db_key_password, e.wrapped_db_key_recovery].some(w => typeof w === 'string' && isNewerWrapFormat(w))
+}
+
 export function isValidKeyEnvelope(x: unknown): x is KeyEnvelope {
   if (!x || typeof x !== 'object') return false
   const e = x as Record<string, unknown>
@@ -963,6 +977,12 @@ export function isScryptWrapped(wrapped: string): boolean {
   return typeof wrapped === 'string' && wrapped.startsWith(SCRYPT_WRAPPED_PREFIX)
 }
 
+/** `s2:`, `s3:`, …: a wrapping format from a later version (legacy slots are bare hex, `s1:` is scrypt) */
+function isNewerWrapFormat(wrapped: string): boolean {
+  const m = /^s(\d+):/.exec(wrapped)
+  return !!m && m[1] !== '1'
+}
+
 function deriveScryptWrappingKey(passphrase: string, salt: Buffer): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     crypto.scrypt(passphrase, salt, 32, SCRYPT_PARAMS, (err, key) => {
@@ -988,6 +1008,8 @@ async function wrapWithPassphrase(rawKey: string, passphrase: string, salt: Buff
 }
 
 async function unwrapWithPassphrase(wrapped: string, passphrase: string, salt: Buffer): Promise<string> {
+  // Read as a legacy slot it would fail like a wrong password
+  if (isNewerWrapFormat(wrapped)) throw new Error(NEWER_SIGN_IN)
   if (isScryptWrapped(wrapped)) {
     const wrapKey = await deriveScryptWrappingKey(passphrase, salt)
     return unwrapKey256Payload(wrapped.slice(SCRYPT_WRAPPED_PREFIX.length), wrapKey)

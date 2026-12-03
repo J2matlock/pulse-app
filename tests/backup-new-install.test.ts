@@ -59,10 +59,10 @@ vi.mock('../src/main/logger', () => ({
 const BetterSqlite3 = require('better-sqlite3-multiple-ciphers')
 import { setupPassword, generateRecoveryKey, getDbKey, lockApp, isPasswordSetup, verifyAndUnlock, changePassword } from '../src/main/auth'
 import { allMigrations, seedGrid } from './helpers'
-import { createProdFormatDb } from './backupTestUtils'
+import { createProdFormatDb, readZip, writeZip } from './backupTestUtils'
 import { seedWorkspace } from './seedWorkspace'
 import bcrypt from 'bcryptjs'
-import { runManualBackup, restoreBackupOnNewInstall, moveAsideExistingDatabase, withBackupDbFile, runScheduledBackupNow, setScheduledConfig, getScheduledConfig, describeBackupError, getBackupHealth, checkAndRunScheduled, runAutoBackupOnLock, setMaxBackupBytesForTests, MAX_BACKUP_BYTES, verifyBackup, restoreOtherPulseBackup, getBackupMadeInfo, LOCKED_DURING_RESTORE } from '../src/main/backup'
+import { runManualBackup, restoreBackupOnNewInstall, moveAsideExistingDatabase, withBackupDbFile, runScheduledBackupNow, setScheduledConfig, getScheduledConfig, describeBackupError, getBackupHealth, checkAndRunScheduled, runAutoBackupOnLock, setMaxBackupBytesForTests, MAX_BACKUP_BYTES, verifyBackup, restoreOtherPulseBackup, getBackupMadeInfo, LOCKED_DURING_RESTORE, openBackupWithSecret } from '../src/main/backup'
 
 function openWithKey(path: string, hex: string) {
   const db = new BetterSqlite3(path)
@@ -348,6 +348,17 @@ describe('Restoring another Pulse\'s backup from Settings', { timeout: 60_000 },
     wipeToFreshInstall()
     await restoreBackupOnNewInstall({ backupPath: usbCopy, secret: NEW_PWD, newPassword: 'Third-Password-123', hint: '' })
     expect(getDbKey().toString('hex')).toBe(newKey)
+  })
+
+  it('a backup whose key format comes from a newer Pulse says so, not "damaged" or "wrong password"', async () => {
+    const { backupPath } = await makeBackupOnOldComputer()
+    const env = JSON.parse((await readZip(backupPath)).get('key-envelope.json')!.toString('utf8')) as Record<string, unknown>
+    const newer = join(state.dir, 'usb', 'from-a-newer-pulse.pulse-backup')
+    await writeZip(newer, { 'pulse.db': 'not read', 'key-envelope.json': JSON.stringify({ ...env, v: 2 }) })
+    wipeToFreshInstall()
+    await expect(restoreBackupOnNewInstall({ backupPath: newer, secret: PWD, newPassword: 'Chosen-After-Restore-1', hint: '' }))
+      .rejects.toThrow('made by a newer version of Pulse')
+    await expect(openBackupWithSecret(newer, PWD)).rejects.toThrow('made by a newer version of Pulse')
   })
 
   it('refuses a backup from a newer Pulse before changing the data or the password (S4)', async () => {

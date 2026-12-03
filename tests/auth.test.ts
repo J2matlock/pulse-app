@@ -71,9 +71,11 @@ import {
   unwrapKeyEnvelope,
   adoptRestoredDbKey,
   isValidKeyEnvelope,
+  isNewerKeyEnvelope,
   isScryptWrapped,
   SETUP_GRACE_MS,
 } from '../src/main/auth'
+import { NEWER_SIGN_IN } from '../src/shared/authErrors'
 import * as nodeCrypto from 'crypto'
 import bcrypt from 'bcryptjs'
 
@@ -453,6 +455,27 @@ describe('Memory-hard scrypt KDF & PBKDF2 backwards compatibility', () => {
     lockApp()
     expect((await unwrapKeyEnvelope(mixedEnv, pwd)).toString('hex')).toBe(dbKeyHex)
     expect((await unwrapKeyEnvelope(mixedEnv, rk)).toString('hex')).toBe(dbKeyHex)
+  })
+
+  it('tells a format from a newer Pulse apart from a wrong password', async () => {
+    const pwd = 'Newer-Format-Pass-123!'
+    await setupPassword(pwd, '', '/tmp/x.db')
+    const env = getKeyEnvelope()!
+    // What this version writes is its own format
+    expect(env.v).toBe(1)
+    expect(isNewerKeyEnvelope(env)).toBe(false)
+    expect(isNewerKeyEnvelope({ v: 1, salt_password: env.salt_password, wrapped_db_key_password: 'aa:bb:cc' })).toBe(false)
+    // A later envelope version, or a later slot format, is "newer", not "damaged"
+    expect(isNewerKeyEnvelope({ ...env, v: 2 })).toBe(true)
+    expect(isNewerKeyEnvelope({ ...env, wrapped_db_key_password: `s2:${env.wrapped_db_key_password.slice(3)}` })).toBe(true)
+    expect(isNewerKeyEnvelope({ ...env, wrapped_db_key_recovery: 's10:aa:bb:cc' })).toBe(true)
+    expect(isNewerKeyEnvelope(null)).toBe(false)
+
+    // This computer's sign-in rewritten by a newer Pulse: the right password says so, and isn't counted as wrong
+    lockApp()
+    mockStoreData.set('wrapped_db_key_password', `s2:${(mockStoreData.get('wrapped_db_key_password') as string).slice(3)}`)
+    await expect(verifyAndUnlock(pwd)).rejects.toThrow(NEWER_SIGN_IN)
+    await expect(verifyAndUnlock('not-the-password')).rejects.toThrow('Incorrect password')
   })
 })
 
