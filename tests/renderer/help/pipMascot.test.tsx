@@ -265,14 +265,14 @@ describe('PipMascot constellation', () => {
     expect(screen.getByTestId('pip-mascot')).toBeTruthy()
   })
 
-  it('supports compact variant with boop interactivity and accessible button sizing', () => {
+  it('compact Pip is decoration: no Tab stop, hidden from screen readers, a click still says hello', () => {
     document.documentElement.classList.add('reduce-motion')
-    render(<PipMascot mood="guiding" compact />)
+    const { container } = render(<PipMascot mood="guiding" compact />)
 
     const compactBtn = screen.getByTestId('pip-mascot-compact')
     expect(compactBtn.getAttribute('data-pip-mood')).toBe('guiding')
-    expect(compactBtn.getAttribute('aria-label')).toBe('Say hello to Pip, your Pulse guide')
-    expect(compactBtn.className).toContain('hit-44')
+    expect(compactBtn.getAttribute('aria-hidden')).toBe('true')
+    expect(container.querySelector('button, a[href], input, [tabindex]:not([tabindex="-1"])')).toBeNull()
 
     fireEvent.click(compactBtn)
     expect(compactBtn.getAttribute('data-pip-mood')).toBe('thumbs-up')

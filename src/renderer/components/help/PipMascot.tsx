@@ -954,18 +954,18 @@ export function PipMascot({
     return hidden ? (
       <></>
     ) : (
-      <button
-        type="button"
+      // Decoration beside the words: not a Tab stop or something read out; a click still says hello
+      <span
+        aria-hidden="true"
         onClick={handleBoop}
         onPointerMove={handlePointerMove}
         onPointerLeave={handlePointerLeave}
         data-testid="pip-mascot-compact"
         data-pip-mood={activeMood}
-        aria-label="Say hello to Pip, your Pulse guide"
-        className="hit-44 min-h-11 min-w-11 shrink-0 rounded-full hover:bg-blue-50 dark:hover:bg-slate-800 p-1 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500"
+        className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full hover:bg-blue-50 dark:hover:bg-slate-800 p-1"
       >
         {svgEl}
-      </button>
+      </span>
     )
   }
 
