@@ -279,6 +279,7 @@ export const IPC = {
   LINK_COUNTS_FOR_GRID: 'links:counts-for-grid',
   /** main → window: links on these records changed */
   RECORD_LINKS_CHANGED: 'links:changed',
+  CARRIED_WRITTEN: 'carry:written', // push: main → renderer, arg: ids of records an amount or date a form carried was kept in step on
 
   // Stages and the board (W06)
   STAGE_CONFIG_SAVE: 'stages:config-save',
@@ -612,4 +613,5 @@ export const EVENT_CHANNELS = [
   IPC.AUTH_FORCE_LOCK,
   IPC.RENAME_FOLLOWED,
   IPC.AUTO_MOVES_HAPPENED,
+  IPC.CARRIED_WRITTEN,
 ] as const

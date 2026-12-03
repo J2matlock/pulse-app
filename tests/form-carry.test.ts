@@ -14,10 +14,11 @@ import { tmpdir } from 'os'
 import { IPC } from '../src/shared/ipc-channels'
 
 const handlers = new Map<string, (...args: unknown[]) => unknown>()
+const sent = vi.hoisted(() => [] as Array<[string, unknown]>)
 vi.mock('electron', () => ({
   app: { isPackaged: false, getPath: () => join(tmpdir(), 'pulse-test-form-carry'), getName: () => 'Pulse Test', getVersion: () => '0.0.0-test', commandLine: { appendSwitch: () => {} }, on: () => {} },
   ipcMain: { handle: (channel: string, handler: (...args: unknown[]) => unknown) => { handlers.set(channel, handler) }, on: () => {} },
-  BrowserWindow: class { static getAllWindows() { return [] } },
+  BrowserWindow: class { static getAllWindows() { return [{ isDestroyed: () => false, webContents: { send: (ch: string, arg: unknown) => { sent.push([ch, arg]) } } }] } },
   dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }), showSaveDialog: async () => ({ canceled: true }), showMessageBoxSync: () => 0 },
   shell: { openPath: async () => '', openExternal: async () => {} },
 }))
@@ -110,6 +111,30 @@ describe('the target follows the record that carried it', () => {
     expect(balance(u)).toBe(1900)
     await invoke(IPC.CELL_UPDATE, p, C.payAmount, '')
     expect(balance(u)).toBe(2000)
+  })
+
+  it('tells the window which records an edit, a link change or the Trash wrote, once per change (a form tells it itself)', async () => {
+    const [u1, u2] = units as [number, number]
+    const tick = () => new Promise(r => setImmediate(r))
+    await tick()
+    sent.length = 0
+    const p = submitForm(payForm().id, null, { [C.payName!]: 'R-7', [C.payUnit!]: [u1], [C.payAmount!]: '100' }).rowId
+    await tick()
+    expect(sent.filter(([ch]) => ch === IPC.CARRIED_WRITTEN)).toEqual([])
+    sent.length = 0
+    const written = () => sent.filter(([ch]) => ch === IPC.CARRIED_WRITTEN).map(([, ids]) => [...(ids as number[])].sort((a, b) => a - b))
+    await invoke(IPC.CELL_UPDATE, p, C.payAmount, '60')
+    await tick()
+    expect(written()).toEqual([[u1]])
+    expect(sent).toContainEqual([IPC.CASE_LOG_CHANGED, u1])
+    sent.length = 0
+    addLink(linkTypeOf(payments), p, u2)
+    await tick()
+    expect(written()).toEqual([[u1, u2].sort((a, b) => a - b)])
+    sent.length = 0
+    await invoke(IPC.ROW_DELETE, p)
+    await tick()
+    expect(written()).toEqual([[u2]])
   })
 
   it('a re-link moves the amount to the other unit', () => {

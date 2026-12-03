@@ -29,12 +29,14 @@
  * target since deleted for good, or its column, is skipped without an error.
  */
 import { z } from 'zod'
+import { BrowserWindow } from 'electron'
 import { getDb } from './database'
 import { writeCellEdit } from './cell-write'
 import { onCarryChange, type CarryReason } from './carry-hooks'
 import { word } from './vocab'
 import { rematerializeForRecord } from './appointments'
-import { logNonFatal } from './ipc/ipc-utils'
+import { logNonFatal, notifyCaseLogChanged } from './ipc/ipc-utils'
+import { IPC } from '../shared/ipc-channels'
 import { linkColumnSpecs } from '../shared/links'
 import { formatDue } from '../shared/deadlineEngine'
 import { FORM_CARRY_PREFIX, type FormChange } from '../shared/forms'
@@ -169,6 +171,29 @@ let collector: FormChange['carried'] | null = null
 let paused = 0
 let syncing = false
 
+/**
+ * Records kept in step outside a form (an edit, a link change, the Trash), told
+ * to open windows once the change is done: the open list reloads them and their
+ * notes re-read. A form's own submit, undo and redo refresh what they carried.
+ */
+let toAnnounce: Set<number> | null = null
+function announce(rowId: number): void {
+  if (collector) return
+  if (!toAnnounce) {
+    const ids = new Set<number>()
+    toAnnounce = ids
+    // After the change's transaction and its reply
+    setImmediate(() => {
+      if (toAnnounce === ids) toAnnounce = null
+      try {
+        BrowserWindow.getAllWindows().forEach(w => { if (!w.isDestroyed()) w.webContents.send(IPC.CARRIED_WRITTEN, [...ids]) })
+        for (const id of ids) notifyCaseLogChanged(id)
+      } catch (err) { logNonFatal('form-carry', 'announce kept-in-step records', err) }
+    })
+  }
+  toAnnounce.add(rowId)
+}
+
 /** Run `fn` with the target cells this module changes listed in `into` */
 export function collectCarried<T>(into: FormChange['carried'], fn: () => T): T {
   const before = collector
@@ -261,6 +286,7 @@ function syncRecord(rowId: number, reason: CarryReason): void {
       const note = `${toCol.name} went ${back ? 'back ' : ''}${delta > 0 ? 'up' : 'down'} by ${amountWords}: ${because(reason, source, fromCol, fromCol && Number.isFinite(amount) ? amountText(fromCol, amount) : '', desired !== 0, word('record', {}, toCol.grid_id))}`
       const { previous, sysLogId } = writeCellEdit(t, e.to, toCol.grid_id, plainNumber(next), { name: toCol.name, column_type: toCol.column_type, config: configOf(toCol) }, { carryNote: note })
       collector?.push({ rowId: t, columnId: e.to, previous, next: plainNumber(next), noteId: sysLogId })
+      announce(t)
       const now = have + delta
       if (Math.abs(now) < 1e-9 && desired === 0) delete e.applied[key]
       else e.applied[key] = parseFloat(now.toFixed(6))
@@ -306,11 +332,13 @@ function syncDates(rowId: number, memo: CarryMemo, reason: { kind: 'trash' | 're
         if (now !== s.set) {
           // Changed since (by hand, or by a later entry): left as it is, and said so
           note.run(t, `${toCol.name} was left at ${dayWords(now)}: ${who} was moved to the Trash, but ${toCol.name} has changed since it was set to ${dayWords(s.set)}`)
+          announce(t)
           continue
         }
         const { previous, sysLogId } = writeCellEdit(t, d.to, toCol.grid_id, s.before, { name: toCol.name, column_type: toCol.column_type, config: configOf(toCol) },
           { carryNote: `${toCol.name} went back to ${dayWords(s.before)}: ${who} was moved to the Trash` })
         collector?.push({ rowId: t, columnId: d.to, previous, next: s.before, noteId: sysLogId })
+        announce(t)
         d.set[key] = { ...s, back: true }
         moved.add(t)
       } else {
@@ -321,6 +349,7 @@ function syncDates(rowId: number, memo: CarryMemo, reason: { kind: 'trash' | 're
         const { previous, sysLogId } = writeCellEdit(t, d.to, toCol.grid_id, s.set, { name: toCol.name, column_type: toCol.column_type, config: configOf(toCol) },
           { carryNote: `${toCol.name} went forward to ${dayWords(s.set)}: ${who} was restored from the Trash` })
         collector?.push({ rowId: t, columnId: d.to, previous, next: s.set, noteId: sysLogId })
+        announce(t)
         d.set[key] = { before: now, set: s.set }
         moved.add(t)
       }
