@@ -17,6 +17,16 @@ Pulse started as a caseload tracker built by a care coordinator with 12+ years i
 - **Four built-in themes:** Light, Dark, System, and a sleek, luminous **Bliss** theme—all with 15px+ readable text, 44px click targets, keyboard navigation, and high-contrast support.
 - **Private & offline by design:** no accounts, no cloud lock-in, and no telemetry. Your database is encrypted at rest with quantum-resistant SQLCipher (`AES-256`) and memory-hard `scrypt`-wrapped keys (`AES-256-GCM`), auto-locks on inactivity or sleep, and supports automatic local backups plus optional encrypted off-site backups over hybrid post-quantum TLS 1.3 (`X25519MLKEM768`). The only automatic network call is an optional read-only update check (which can be turned off in Settings → About).
 
+## Why Offline Desktop?
+
+- **Zero remote SaaS attack surface:** Automated AI vulnerability scanners, credential-stuffing botnets, and multi-tenant cloud database breaches target internet-exposed web apps holding thousands of organizations' records in one honey-pot. Pulse opens zero network ports, exposes zero web logins or APIs, and holds zero central servers—remote attackers cannot probe or breach a cloud account that doesn't exist.
+- **No off-season or per-seat subscription bleed:** Seasonal operations (campgrounds, marinas, winter storage, chimney/dock crews, community programs) and small offices never pay monthly rent while closed for the season or adding a front-desk helper.
+- **Instant in metal barns, rural dead zones & outages:** Steel pole barns, waterfront sheds, field offices, and storm outages stall cloud apps; Pulse opens in under a second with zero internet signal.
+- **Works forever—zero vendor lock-in:** With no license server, no account phone-home, `GPL-3.0-only` source code, and 1-click CSV/PDF exports, your workspace keeps running on your hardware indefinitely—even decades from now.
+- **Staff-safe Everyday Mode:** Lock column definitions, formulas, and delete controls with one switch so front-desk staff, volunteers, or seasonal helpers can enter daily work and print notices without ever breaking your setup (backed by 100-step undo and soft-delete Trash).
+- **Domain vocabulary instead of corporate CRM jargon:** Rename every screen to match your domain (*Clients, Tenants, Units, Horses, Drivers, Grants, Vessels*) and switch off any unused modules so the interface stays calm.
+- **1-click bridge to physical paper & audit binders:** Go straight from a color-coded due item to a 100% pre-filled printable notice, itemized table letter, or complete PDF handoff packet with zero Word mail-merge setup.
+
 ## Full Capability Overview
 
 Every capability below is unlocked in the free app and can be mixed, matched, or switched off per workspace (see the interactive overview at [baringasoft.com/features.html](https://baringasoft.com/features.html)):
