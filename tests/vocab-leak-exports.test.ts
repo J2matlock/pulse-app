@@ -93,6 +93,13 @@ afterEach(() => cleanupTestDb(testDb))
 
 const allSections = { deadlines: true, checklist: true, caseLog: true, scratchPad: true, contactInfo: true, gridData: true }
 const dest = (name: string) => join(testDb.tmpDir, name)
+/** A report over every row of a source; appointments are on for it (an appointments report is refused while they're off) */
+function reportWithAppointmentsOn(source: 'records' | 'activities' | 'appointments' | 'deadlines') {
+  const was = (testDb.db.prepare("SELECT value FROM settings WHERE key = 'workspace_features'").get() as { value: string } | undefined)?.value ?? '{}'
+  const save = testDb.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)")
+  save.run(JSON.stringify({ ...JSON.parse(was), appointments: true }))
+  try { return runReport(gridId, { source, filters: [], groupBy: [], values: [] }) } finally { save.run(was) }
+}
 
 describe('exports use the workspace words', () => {
   it('list PDF', async () => {
@@ -158,7 +165,7 @@ describe('exports use the workspace words', () => {
     await exportComplianceSummary(month, undefined, dest('compliance.pdf'))
     writeFileSync(dest('labels.pdf'), Buffer.from(buildLabelsPdf({ gridId }, columnIds[0]!, 'avery-5160').pdf.output('arraybuffer')))
     for (const source of ['records', 'activities', 'appointments', 'deadlines'] as const) {
-      const r = runReport(gridId, { source, filters: [], groupBy: [], values: [] })
+      const r = reportWithAppointmentsOn(source)
       writeFileSync(dest(`report-${source}.csv`), reportToCsv(r))
       writeFileSync(dest(`report-${source}.pdf`), buildReportPdf('Report', 'All', r))
     }
@@ -190,7 +197,7 @@ describe('exports use the workspace words', () => {
     await exportComplianceSummary(month, undefined, dest('compliance.pdf'))
     writeFileSync(dest('labels.pdf'), Buffer.from(buildLabelsPdf({ gridId }, columnIds[0]!, 'avery-5160').pdf.output('arraybuffer')))
     for (const source of ['records', 'activities', 'appointments', 'deadlines'] as const) {
-      const r = runReport(gridId, { source, filters: [], groupBy: [], values: [] })
+      const r = reportWithAppointmentsOn(source)
       writeFileSync(dest(`report-${source}.csv`), reportToCsv(r))
       writeFileSync(dest(`report-${source}.pdf`), buildReportPdf('Report', 'All', r))
     }
