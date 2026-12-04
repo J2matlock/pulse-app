@@ -177,7 +177,8 @@ export function AlertsSection(): React.ReactElement {
           <FeatureOffer feature="notifications" always message={FEATURE_SUGGESTIONS.notifications.message} />
         </section>
       )}
-      {showReminders && <BackgroundSection />}
+      {/* With Reminders off it still shows while it's on: it's the only way to turn it off */}
+      <BackgroundSection remindersOff={!showReminders} />
       <DaysOffSection />
     </>
   )

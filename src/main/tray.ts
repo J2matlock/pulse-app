@@ -31,8 +31,10 @@ export function isTrayMode(): boolean {
  * Counts taken on an earlier day are out of date after midnight ("due today" is now overdue),
  * so they aren't shown then.
  */
-export function trayTooltip(snap: Pick<LockedSnapshot, 'counts'> & { date?: string } | null, unlocked: boolean, today: string = localDateString()): string {
+export function trayTooltip(snap: Pick<LockedSnapshot, 'counts'> & { date?: string; notificationsOn?: boolean } | null, unlocked: boolean, today: string = localDateString()): string {
   if (unlocked) return PRODUCT_NAME
+  // Reminders switched off: the icon doesn't keep saying what's due either
+  if (snap?.notificationsOn === false) return `${PRODUCT_NAME} (locked)`
   if (snap?.date && snap.date !== today) return `${PRODUCT_NAME} (locked): unlock to see what's due`
   const parts: string[] = []
   if (snap && snap.counts.dueToday > 0) parts.push(`${snap.counts.dueToday} due today`)

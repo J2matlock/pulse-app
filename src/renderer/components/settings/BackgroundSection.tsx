@@ -10,12 +10,24 @@ import { safeInvoke } from '../../utils/safeInvoke'
 import { friendlyError } from '../../utils/friendlyError'
 import { MoreSettings } from './MoreSettings'
 
-export function BackgroundSection(): React.ReactElement {
+/**
+ * remindersOff: the Reminders feature is switched off. The section still shows while
+ * either switch is on (and stays for the visit once shown), since this is the only
+ * place to turn them off; with both off it has nothing to offer then.
+ */
+export function BackgroundSection({ remindersOff = false }: { remindersOff?: boolean } = {}): React.ReactElement | null {
   const [settings, setSettings] = useState<BackgroundSettings | null>(null)
+  const [wasOn, setWasOn] = useState(false)
 
   useEffect(() => {
-    void safeInvoke(IPC.BACKGROUND_GET).then(r => { if (r.ok) setSettings(r.data) })
+    void safeInvoke(IPC.BACKGROUND_GET).then(r => {
+      if (!r.ok) return
+      setSettings(r.data)
+      if (r.data.trayMode || r.data.openAtLogin) setWasOn(true)
+    })
   }, [])
+
+  if (remindersOff && !wasOn) return null
 
   async function save(patch: Partial<Pick<BackgroundSettings, 'trayMode' | 'openAtLogin'>>) {
     const res = await safeInvoke(IPC.BACKGROUND_SET, patch)
@@ -27,6 +39,9 @@ export function BackgroundSection(): React.ReactElement {
     <section className="pb-4 border-b border-slate-200 dark:border-slate-700" aria-label="Running in the background">
       {/* Few need it, so the whole section folds away; open when either is on (Q1c) */}
       <MoreSettings label="Running in the background" changed={!!settings && (settings.trayMode || settings.openAtLogin)} data-testid="background-more">
+        {remindersOff && (
+          <p className="text-base text-slate-600 dark:text-slate-300">Reminders are off, so no reminders arrive. Pulse still stays in the tray while this is on.</p>
+        )}
         <label className="flex items-start gap-3 cursor-pointer select-none" style={{ minHeight: 44 }}>
           <input type="checkbox" className="mt-1 w-5 h-5 flex-shrink-0" disabled={!settings} checked={!!settings?.trayMode}
             onChange={e => void save({ trayMode: e.target.checked })} />

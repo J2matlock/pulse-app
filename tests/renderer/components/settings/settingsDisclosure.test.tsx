@@ -210,6 +210,18 @@ describe('Deadlines & reminders', () => {
     render(<BackgroundSection />)
     await waitFor(() => expect((screen.getByTestId('background-more') as HTMLDetailsElement).open).toBe(true))
   })
+
+  it('with Reminders off, still shows while it is on, so it can be turned off; not when both are off', async () => {
+    background(true)
+    render(<BackgroundSection remindersOff />)
+    await screen.findByRole('checkbox', { name: /Keep Pulse running in the background/ })
+    expect(screen.getByText(/Reminders are off/)).toBeTruthy()
+    cleanup()
+    background(false)
+    const { container } = render(<BackgroundSection remindersOff />)
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('background:get'))
+    expect(container.textContent).toBe('')
+  })
 })
 
 describe('Column settings', () => {
