@@ -31,7 +31,7 @@ export const START_TOPICS: HelpTopic[] = [
     id: 'start-tour',
     area: 'start',
     title: 'Take the tour of Pulse',
-    intro: 'The tour points at the main parts of Pulse one at a time: the sidebar, the list, the dashboard, the calendar and Settings. It takes about two minutes and changes nothing.',
+    intro: 'The tour points at the main parts of Pulse one at a time: the sidebar, the {list}, {a record}\'s page, the dashboard, the calendar, tasks, {contact:many}, Settings and Help. It takes a few minutes and changes nothing. Parts for features you have switched off are left out, and in Everyday mode so are the steps about making {a list} and adding a column.',
     steps: [
       'Click "Help" in the sidebar.',
       'Click "Take the tour".',
@@ -76,7 +76,7 @@ export const START_TOPICS: HelpTopic[] = [
     steps: [
       'Go to Settings and open "Words & features".',
       'Click "Open a template file…" and pick the file. (On Windows you can also double-click the file.)',
-      'Choose which of its {list:many} you want, and whether to use its words and turn on the features it uses.',
+      'Choose which of its {list:many} you want. Tick "Use this template\'s words everywhere" to take its words, and "Turn on the features it uses" to switch those on.',
       'Review what will be added, then add it.',
     ],
     asks: ['someone gave me a template file', 'open a .pulse template file', 'how do I use a template', 'load a ready made setup', 'install the template I bought'],
@@ -91,9 +91,13 @@ export const START_TOPICS: HelpTopic[] = [
     related: ['tpl-update', 'tpl-share-setup', 'tpl-sample-data'],
     sections: {
       why: ['Instead of building 7 lists, 100 columns, deadline rules, forms, letters, and reports from scratch, a .pulse file installs a tested structure in under ten seconds.'],
-      fits: ['Opening a .pulse file updates Words & features in Settings, populates This setup in Help, and lets you remove sample records cleanly once you are ready to enter real data.'],
-      mistakes: ['Always choose the option to back up before adding if you already keep live records in that workspace.'],
-      not: ['Opening a .pulse file never deletes existing records or phones home to any license server.'],
+      fits: [
+        'Added to a workspace you already use, it only turns on the features the file lists (it never turns one off) and changes only the words the file names; your other words stay. Its {list:many}, reports and help tips then show in "This setup" in Help.',
+        'A report in the file with the same name as one Pulse makes by itself keeps the file\'s settings, description and dashboard pin. A rule, checklist or letter that only shares a name with one you have is added beside it with a 2 after its name, and Pulse says so.',
+        'Sample {record:many}, if you added them, can be removed in one step from Settings > "Data" once you start for real.',
+      ],
+      mistakes: ['If the workspace already holds real {record:many}, click "Back up now…" in Settings > "Backup" first. An added {list} you don\'t want can be deleted from its menu in the sidebar.'],
+      not: ['Opening a .pulse file never deletes or changes the {record:many} you already have, and Pulse doesn\'t go online to open it.'],
     },
   },
   {

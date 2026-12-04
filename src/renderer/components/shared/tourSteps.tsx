@@ -120,7 +120,7 @@ export const STEPS: TourStep[] = [
     title: 'Your {record} list',
     subtitle: 'Like a spreadsheet, but smarter',
     description:
-      'Each line is one {record}. Each column tracks a piece of information — names, dates, phone numbers, status, and more. Click any cell to edit it. Click the small person icon at the left edge of any {record} to open that {record}\'s page.',
+      'Each line is one {record}. Each column tracks a piece of information — names, dates, phone numbers, status, and more. Click any cell to edit it. Click the small icon at the left edge of any {record} to open that {record}\'s page.',
     tip: 'Use arrow keys to move between cells. Press Enter or F2 to start editing. Press Escape to cancel.',
     icon: <Table2 className="w-6 h-6" />,
     position: 'bottom',
@@ -143,7 +143,7 @@ export const STEPS: TourStep[] = [
     title: 'Customize your columns',
     subtitle: 'Track exactly what you need',
     description:
-      'Need to track something new? Click "More" and then "Add a column…" to create columns for any type of information — text, dates, phone numbers, dropdowns, checkboxes, and more. You can rename, reorder, or hide columns at any time.',
+      'Need to track something new? Click "Add column" (on a narrow window it is under "More", as "Add a column…") to make a column for any kind of information: text, dates, phone numbers, dropdowns, checkboxes and more. You can rename, reorder or hide columns at any time.',
     icon: <Columns3 className="w-6 h-6" />,
     position: 'bottom',
     route: '#/grid',
@@ -208,7 +208,7 @@ export const STEPS: TourStep[] = [
     title: 'Import your existing data',
     subtitle: 'Bring in your spreadsheets',
     description:
-      'Already tracking {record:many} in Excel or CSV? Click "More" and then "Import from CSV or Excel…" to bring that data in. The import wizard walks you through mapping your columns so everything lands in the right place.',
+      'Already tracking {record:many} in Excel or CSV? Click "More" and then "Import from CSV or Excel…" to bring that data in. Pulse matches the columns and shows a summary of what it guessed before anything is added, and you can change any guess.',
     icon: <Upload className="w-6 h-6" />,
     position: 'bottom',
     route: '#/grid',
@@ -315,7 +315,7 @@ export const STEPS: TourStep[] = [
     title: 'Deadline countdown',
     subtitle: 'Color-coded due dates for this {record}',
     description:
-      'See all upcoming deadlines for this {record} in one place, color-coded by urgency. Click any date to update it. This panel pulls from all your date columns automatically.',
+      'See every deadline for this {record} in one place, color-coded by urgency. It lists each column that has a deadline rule. Click one to mark it done, give more time, or change its date.',
     icon: <Clock className="w-6 h-6" />,
     position: 'left',
     get route() { const id = getFirstRowId(); return id ? `#/profile/${id}` : '#/grid' },
@@ -330,7 +330,7 @@ export const STEPS: TourStep[] = [
     title: 'Your daily overview',
     subtitle: 'Start each day here',
     description:
-      'The Dashboard shows what needs your attention right now — overdue deadlines in red, upcoming due dates this week, and completed tasks. Click any {record} name to open that {record}\'s page.',
+      'The Dashboard shows what needs your attention right now: what is overdue, what comes due soon, and what was recently done. Click any {record} name to open that {record}\'s page.',
     icon: <LayoutDashboard className="w-6 h-6" />,
     position: 'right',
     route: '#/dashboard',
@@ -352,7 +352,7 @@ export const STEPS: TourStep[] = [
     title: 'Calendar',
     subtitle: 'Everything that\'s due, by day',
     description:
-      'The calendar shows every deadline by day, week or month, so you can see a busy week coming. Click a day to see what\'s due and open any {record} from there.',
+      'The calendar shows deadlines and events by month, week or day, or as a list (Agenda), so you can see a busy week coming. Click a day to see what\'s due and open any {record} from there.',
     icon: <CalendarDays className="w-6 h-6" />,
     position: 'right',
     route: '#/calendar',
@@ -377,7 +377,7 @@ export const STEPS: TourStep[] = [
     title: 'Create and manage tasks',
     subtitle: 'Due dates, priorities, and recurrence',
     description:
-      'Click "+ Add task" or press Ctrl+Shift+T to create a new task. Set a priority level (low, medium, high, urgent), assign a due date, and optionally make it recurring — daily, weekly, or monthly.',
+      'Click "+ Add task" or press Ctrl+Shift+T to create a new task. Set a priority (low, normal, high or urgent) and a due date. To make it repeat or snooze it, click the ⋯ next to the task.',
     icon: <ClipboardList className="w-6 h-6" />,
     position: 'bottom',
     route: '#/tasks',
@@ -454,7 +454,7 @@ export const STEPS: TourStep[] = [
     title: 'Change your password',
     subtitle: 'Enter current, then new',
     description:
-      'Click "Change…" to expand the password form. Enter your current password, then type your new password twice. Your data stays the same — only the encryption wrapper changes. Your recovery key remains valid.',
+      'Click "Change…" to open the password form. Enter your current password, then type your new password twice. Your data stays the same and your recovery key keeps working.',
     icon: <Shield className="w-6 h-6" />,
     position: 'right',
     route: '#/settings?tab=security',
@@ -466,7 +466,7 @@ export const STEPS: TourStep[] = [
     title: 'Backup tab',
     subtitle: 'Keep your data safe',
     description:
-      'Click the Backup tab to manage your backups. Create manual backups, restore from a previous backup, and choose when to be reminded to back up. Backups are encrypted with the same key as your database.',
+      'Click the Backup tab to manage your backups: make one now, keep a copy somewhere other than this computer, restore an earlier one, and choose when to be reminded to back up. Every backup is encrypted, like your data.',
     icon: <Shield className="w-6 h-6" />,
     position: 'right',
     route: '#/settings?tab=backup',
