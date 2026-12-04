@@ -4,7 +4,7 @@
  * "List settings…" (plans/generalization/W02-list-kinds.md §5): loads the list,
  * previews the display name, saves only what changed, and undoes in one step.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest'
 import React from 'react'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 
@@ -88,6 +88,19 @@ describe('List settings', () => {
     expect(screen.getByText('Honda ABC123')).toBeTruthy()
     fireEvent.change(screen.getByLabelText("How to show each one's name"), { target: { value: '{Make} – {Plate}' } })
     expect(screen.getByText('Honda – ABC123')).toBeTruthy()
+  })
+
+  it('offers no chip for a link or worked-out column, and its part of the example stays empty', async () => {
+    const before = full.columns
+    full.columns = [...before, col(4, 'Owner', { column_type: 'link' }), col(5, 'Total', { column_type: 'formula' })]
+    full.rows = [{ ...full.rows[0]!, col_4: '12\u241eDana', col_5: '40' } as never]
+    onTestFinished(() => { full.columns = before })
+    await open()
+    expect(screen.getByRole('button', { name: 'Make' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Owner' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Total' })).toBeNull()
+    fireEvent.change(screen.getByLabelText("How to show each one's name"), { target: { value: '{Make} – {Owner} {Total}' } })
+    expect(screen.getByText('Honda')).toBeTruthy()
   })
 
   it('says what changes when a list of people becomes things', async () => {

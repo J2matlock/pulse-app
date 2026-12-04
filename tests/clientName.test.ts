@@ -48,6 +48,21 @@ function makeRow(cols: Record<string, string | null>, overrides?: Partial<GridRo
 // getClientName
 // ---------------------------------------------------------------------------
 describe('getClientName', () => {
+  it('leaves a link or worked-out column out of a name format, as the stored name does', () => {
+    useGridStore.setState({ grids: [{ id: 1, name: 'Fleet', display_format: '{Make} – {Owner} ({Total})' } as never] })
+    const columns = [
+      makeColumn({ id: 1, name: 'Make', is_name_column: 1 }),
+      makeColumn({ id: 2, name: 'Owner', column_type: 'link' }),
+      makeColumn({ id: 3, name: 'Total', column_type: 'formula' }),
+    ]
+    const row = makeRow({ col_1: 'Honda', col_2: '12\u241eDana', col_3: '40' })
+    try {
+      expect(getClientName(row, columns)).toBe('Honda')
+    } finally {
+      useGridStore.setState({ grids: [] })
+    }
+  })
+
   beforeEach(() => { setWords() })
 
   it('returns "First Last" when both name and last name columns have values', () => {

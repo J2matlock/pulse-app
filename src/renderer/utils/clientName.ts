@@ -1,4 +1,4 @@
-import type { Column, GridRow } from '../../shared/types'
+import { storesNoCells, type Column, type GridRow } from '../../shared/types'
 import { wordNow } from './vocab'
 import { useGridStore } from '../stores/gridStore'
 import { renderDisplayFormat } from '../../shared/displayFormat'
@@ -16,7 +16,9 @@ function formattedName(row: GridRow, columns: Column[]): string {
     // Two columns with the same name: the first one wins, as in main
     if (key in values) continue
     const value = row[`col_${c.id}` as keyof GridRow]
-    values[key] = typeof value === 'string' ? value : ''
+    // A link or worked-out column has no stored value for main to put in a name (PDFs, exports,
+    // search), so it is left out here too; the list's own value for a link is an id with a name
+    values[key] = !storesNoCells(c.column_type) && typeof value === 'string' ? value : ''
   }
   return renderDisplayFormat(format, values)
 }

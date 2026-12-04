@@ -7,7 +7,7 @@ import { Settings2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { IPC } from '../../../shared/ipc-channels'
 import type { GridSettingsPatch } from '../../../shared/ipc-contract'
-import { isPersonKind, type Column, type Grid, type GridRow, type RecordKind } from '../../../shared/types'
+import { isPersonKind, storesNoCells, type Column, type Grid, type GridRow, type RecordKind } from '../../../shared/types'
 import { guessArticle, resolveVocab, VOCAB_WORD_MAX, type Vocab, type VocabKey } from '../../../shared/vocab'
 import { DISPLAY_FORMAT_MAX, renderDisplayFormat } from '../../../shared/displayFormat'
 import { safeInvoke } from '../../utils/safeInvoke'
@@ -112,6 +112,8 @@ export function ListSettingsDialog({ gridId, onClose, onOpenRequirements }: Prop
       const key = c.name.trim().toLowerCase()
       if (key in values) continue
       // Without a record yet, show where each column would go
+      // A link or worked-out column can't be part of a name: the example leaves it out as the saved name will
+      if (storesNoCells(c.column_type)) { values[key] = ''; continue }
       values[key] = loaded.firstRow ? String(loaded.firstRow[`col_${c.id}` as keyof GridRow] ?? '') : `[${c.name}]`
     }
     const fromName = nameColumn && loaded.firstRow ? String(loaded.firstRow[`col_${nameColumn.id}` as keyof GridRow] ?? '') : ''
@@ -296,7 +298,7 @@ export function ListSettingsDialog({ gridId, onClose, onOpenRequirements }: Prop
                   Usually {nameColumn ? <>the <strong>{nameColumn.name}</strong> column</> : 'the name column'} is enough. To show more, click the columns to add them.
                 </p>
                 <div className="flex flex-wrap gap-2" aria-label="Columns you can add">
-                  {loaded.columns.map(c => (
+                  {loaded.columns.filter(c => !storesNoCells(c.column_type)).map(c => (
                     <button key={c.id} type="button" onClick={() => insertToken(c.name)}
                       className="hit-44 px-3 py-1 rounded-full border border-slate-300 dark:border-slate-600 text-base text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500">
                       {c.name}
