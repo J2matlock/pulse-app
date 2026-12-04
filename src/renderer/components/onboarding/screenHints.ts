@@ -47,7 +47,7 @@ export const HINTS: Record<HintId, ScreenHintDef | null> = {
   },
   calendar: {
     route: /^\/calendar$/,
-    text: 'Click a day to see everything due that day, or to add an appointment.',
+    text: 'Click a day to see everything due that day, or to add something on it, like an event or a task.',
   },
   tasks: {
     route: /^\/tasks$/,

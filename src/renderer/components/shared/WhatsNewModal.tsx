@@ -31,6 +31,8 @@ export const RELEASES: ReleaseEntry[] = [
       'Cleaner toolbar with direct Table and Board tabs, one-click board setup, and one-click column choices and link settings',
       'Itemised letter tables, conditional lines, and ready-to-import bookkeeper exports (QuickBooks Online and plain CSV)',
       'A second backup destination (a USB drive, or a folder Google Drive, OneDrive or Dropbox keeps in sync), memory-hard scrypt key wrapping, and immediate lock on sleep',
+      'Everyday mode (hide setup tools) in Settings → Words & features keeps columns, rules and other setup out of the way for people who only fill things in; anyone can switch it off',
+      'Undo reaches further: "Undo this import" takes back exactly what an import added, and deleting {a contact}, a category or one of the {priority:many} can be undone',
       'Pulse 3 can\'t open backups made by Pulse 4, or a computer\'s sign-in once Pulse 4 has unlocked it, and says "Incorrect password" if you try: use Pulse 4 on every computer that shares backups',
     ],
   },

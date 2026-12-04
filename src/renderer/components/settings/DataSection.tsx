@@ -19,6 +19,7 @@ import { localDateString } from '../../../shared/dates'
 import { friendlyError } from '../../utils/friendlyError'
 import { DangerButton, SecondaryButton } from '../ui/Button'
 import { useEverydayMode } from '../../stores/everydayModeStore'
+import { DIRECT_DRIVE_BACKUP } from '../../../shared/directDriveBackup'
 
 /** "Remove sample data", while a template file's sample entries (or an old sample list) are still out. */
 function SampleDataControls(): React.ReactElement | null {
@@ -348,7 +349,7 @@ export function DataSection(): React.ReactElement {
               <p className="text-base font-medium text-red-700 dark:text-red-400">Start over</p>
               <p className="text-sm text-slate-500 dark:text-slate-400">Erase all data and start fresh. This can't be undone.</p>
               <p className="text-sm text-red-600 dark:text-red-400 mt-1">
-                Deletes everything Pulse keeps on this computer, so Pulse can&apos;t open it again: every {t('record')}, column and setting, the automatic backups, and any files an earlier version of Pulse left behind. Backups you saved somewhere else (a USB drive, another folder, your second place or Google Drive) are not deleted: delete those yourself if you no longer want them. If Google Drive backup is on, Pulse also signs out of it. The files are deleted, not shredded: if this computer&apos;s disk is encrypted (BitLocker or FileVault, for example), what&apos;s left on it stays protected.
+                Deletes everything Pulse keeps on this computer, so Pulse can&apos;t open it again: every {t('record')}, column and setting, the automatic backups, and any files an earlier version of Pulse left behind. Backups you saved somewhere else (a USB drive, another folder, your second place or Google Drive) are not deleted: delete those yourself if you no longer want them.{DIRECT_DRIVE_BACKUP && ' If Google Drive backup is on, Pulse also signs out of it.'} The files are deleted, not shredded: if this computer&apos;s disk is encrypted (BitLocker or FileVault, for example), what&apos;s left on it stays protected.
               </p>
             </div>
             <div className="flex items-center gap-3 flex-wrap">
