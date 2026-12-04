@@ -12,6 +12,7 @@ import { friendlyError } from '../../utils/friendlyError'
 import { IPC_READ_ONLY } from '../../../shared/constants'
 import { isOn, type FeatureKey } from '../../../shared/features'
 import { MoreSettings } from './MoreSettings'
+import { pulseEvents } from '../../events'
 
 /**
  * The words people can change, in the order they matter. (Appointments and stages arrive with their features.)
@@ -65,6 +66,7 @@ export function WordsEditor(): React.ReactElement {
   const saved = useWorkspaceStore(s => s.vocab)
   const update = useWorkspaceStore(s => s.update)
   const [draft, setDraft] = useState<Vocab>(() => resolveVocab(saved))
+  const pending = useRef({ dirty: false, hasErrors: false, draft })
   const [saving, setSaving] = useState(false)
   const { t } = useVocab(null)
   const features = useWorkspaceStore(s => s.features)
@@ -77,10 +79,22 @@ export function WordsEditor(): React.ReactElement {
     .filter(g => gridVocab[g.id] && Object.keys(gridVocab[g.id]!).length > 0)
     .map(g => ({ id: g.id, name: g.name, word: gridVocab[g.id]!.record?.one }))
 
-  // Words changed elsewhere (a template file applied, another window): start from them
-  useEffect(() => { setDraft(resolveVocab(saved)) }, [saved])
+  // Words changed elsewhere (a template file applied, another window): start from them. The store
+  // hands out a new object on every load or feature switch, so only different words count, and
+  // typing that was replaced is said so.
+  const savedKey = JSON.stringify(toStored(resolveVocab(saved)))
+  const lastSaved = useRef(savedKey)
+  useEffect(() => {
+    if (savedKey === lastSaved.current) return
+    const typed = pending.current.draft
+    const hadChanges = JSON.stringify(toStored(typed)) !== lastSaved.current
+    const ownSave = JSON.stringify(toStored(trimmed(typed))) === savedKey
+    lastSaved.current = savedKey
+    if (hadChanges && !ownSave) toast('The words were changed somewhere else, so the changes you hadn\'t saved here were replaced.')
+    setDraft(resolveVocab(JSON.parse(savedKey) as Partial<Vocab>))
+  }, [savedKey])
 
-  const dirty = JSON.stringify(toStored(draft)) !== JSON.stringify(toStored(resolveVocab(saved)))
+  const dirty = JSON.stringify(toStored(draft)) !== savedKey
   const errors = useMemo(() => Object.fromEntries(rows.flatMap(r => {
     const one = wordError(draft[r.key].one)
     const many = wordError(draft[r.key].many)
@@ -89,11 +103,19 @@ export function WordsEditor(): React.ReactElement {
   const hasErrors = Object.keys(errors).length > 0
 
   // Leaving the tab (or Settings) with changes saves them instead of dropping them
-  const pending = useRef({ dirty, hasErrors, draft })
   useEffect(() => { pending.current = { dirty, hasErrors, draft } })
+  // A lock closes the database before this unmounts: send them while it is still open
+  const flushed = useRef<string | null>(null)
+  useEffect(() => pulseEvents.on('app:locking', () => {
+    const p = pending.current
+    if (!p.dirty || p.hasErrors) return
+    const vocab = toStored(trimmed(p.draft))
+    flushed.current = JSON.stringify(vocab)
+    update({ vocab }).catch(() => { flushed.current = null })
+  }), [update])
   useEffect(() => () => {
     const p = pending.current
-    if (!p.dirty) return
+    if (!p.dirty || flushed.current === JSON.stringify(toStored(trimmed(p.draft)))) return
     if (p.hasErrors) { toast.error('Your word changes weren\'t saved: some boxes need fixing first.'); return }
     update({ vocab: toStored(trimmed(p.draft)) }).then(
       () => { toast.success('Your word changes were saved.') },

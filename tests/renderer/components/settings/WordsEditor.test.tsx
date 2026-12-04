@@ -15,6 +15,9 @@ import { IPC } from '../../../../src/shared/ipc-channels'
 import { HUMAN_SERVICES_VOCAB } from '../../../../src/shared/vocab'
 import { setWords, setFeatures, EXISTING_FEATURES } from '../../vocabFixture'
 import { useGridStore } from '../../../../src/renderer/stores/gridStore'
+import { useWorkspaceStore } from '../../../../src/renderer/stores/workspaceStore'
+import { pulseEvents } from '../../../../src/renderer/events'
+import toast from 'react-hot-toast'
 
 const preview = () => screen.getByText(/due this week/).textContent?.replace(/^Preview: /, '')
 const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save words' }))
@@ -99,6 +102,33 @@ describe('WordsEditor', () => {
     save()
     await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('Words saved. Lists with their own words keep them.'))
     useGridStore.setState({ grids: [] as never })
+  })
+
+  it('keeps typed words when a feature is switched or the same words load again', () => {
+    render(<WordsEditor />)
+    fireEvent.change(screen.getByLabelText('What you track: one'), { target: { value: 'pet' } })
+    act(() => useWorkspaceStore.setState({ vocab: {}, features: { ...EXISTING_FEATURES, appointments: true } }))
+    expect((screen.getByLabelText('What you track: one') as HTMLInputElement).value).toBe('pet')
+    expect((screen.getByRole('button', { name: 'Save words' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('words changed somewhere else replace unsaved typing, and say so', () => {
+    render(<WordsEditor />)
+    fireEvent.change(screen.getByLabelText('What you track: one'), { target: { value: 'pet' } })
+    act(() => useWorkspaceStore.setState({ vocab: { record: { one: 'customer', many: 'customers', article: 'a' } } }))
+    expect((screen.getByLabelText('What you track: one') as HTMLInputElement).value).toBe('customer')
+    expect(vi.mocked(toast)).toHaveBeenCalledWith(expect.stringMatching(/changed somewhere else/))
+  })
+
+  it('a lock sends unsaved words before the database closes, and only once', async () => {
+    const { unmount } = render(<WordsEditor />)
+    fireEvent.change(screen.getByLabelText('What you track: one'), { target: { value: 'pet' } })
+    act(() => pulseEvents.emit('app:locking'))
+    expect(mockInvoke).toHaveBeenCalledTimes(1)
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.WORKSPACE_UPDATE, expect.objectContaining({ vocab: expect.objectContaining({ record: expect.objectContaining({ one: 'pet' }) }) }))
+    unmount()
+    await act(async () => {})
+    expect(mockInvoke).toHaveBeenCalledTimes(1)
   })
 
   it('leaves untouched words alone when the person leaves', () => {
