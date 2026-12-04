@@ -1309,16 +1309,19 @@ export function TemplateManager({ onApply, onClose, title = 'Checklist templates
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-slate-100 dark:border-slate-700 flex-shrink-0 flex items-center justify-between">
+        <div className="px-5 py-3 border-t border-slate-100 dark:border-slate-700 flex-shrink-0 flex items-center justify-between gap-4">
           {view === 'list' ? (
             <>
-              <p className="text-sm text-slate-500 dark:text-slate-400">
+              {/* The note takes the room that's left and wraps; the button keeps its size beside it */}
+              <p className="min-w-0 flex-1 text-sm text-slate-500 dark:text-slate-400">
                 {footer}
               </p>
               {!everydayMode && (
-                <PrimaryButton size="compact" onClick={openCreate} icon={<Plus className="w-4 h-4" />}>
-                  New template
-                </PrimaryButton>
+                <div className="shrink-0">
+                  <PrimaryButton size="compact" onClick={openCreate} icon={<Plus className="w-4 h-4" />}>
+                    New template
+                  </PrimaryButton>
+                </div>
               )}
             </>
           ) : (
