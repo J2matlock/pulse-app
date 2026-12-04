@@ -6,7 +6,7 @@
 import { BrowserWindow } from 'electron'
 import { z } from 'zod'
 import { IPC } from '../../shared/ipc-channels'
-import { formatBytes } from '../../shared/attachments'
+import { formatBytes, MAX_FILES_AT_ONCE } from '../../shared/attachments'
 import { parseDbTimestamp } from '../../shared/dates'
 import { ok, fail, validId, assertSafePath, notifyCaseLogChanged, pickSavePath, pickOpenPaths } from './ipc-utils'
 import {
@@ -80,7 +80,7 @@ export function registerAttachmentHandlers(): void {
 
   // Every check answers the same message, so their order doesn't show
   define(IPC.ATTACHMENT_ADD_PATHS, [
-    idArg(BAD), z.array(z.string(BAD), BAD).min(1, BAD).max(50, BAD), z.unknown(),
+    idArg(BAD), z.array(z.string(BAD), BAD).min(1, BAD).max(MAX_FILES_AT_ONCE, BAD), z.unknown(),
   ], async (rowId, paths, opts) => {
     const o = cleanOpts(opts)
     if (!o) return fail(BAD)

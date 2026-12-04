@@ -14,6 +14,8 @@ export interface Attachment {
 }
 
 export const MAX_FILE_BYTES = 15 * 1024 * 1024
+/** Files one add (dialog or drop) may bring */
+export const MAX_FILES_AT_ONCE = 50
 export const DEFAULT_LIMIT_MB = 1000
 export const LIMIT_MB_RANGE = { min: 100, max: 4000 } as const
 /** Images this size or smaller get a thumbnail */

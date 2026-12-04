@@ -55,6 +55,19 @@ describe('profile files', () => {
   })
 })
 
+describe('dropping files', () => {
+  it('more than 50 at once says so, instead of a general error', async () => {
+    const toast = (await import('react-hot-toast')).default as unknown as { error: ReturnType<typeof vi.fn> }
+    toast.error.mockClear()
+    render(<RecordFiles rowId={4} />)
+    const zone = screen.getByText(/Drop files here/).closest('div')!.parentElement!
+    const many = Array.from({ length: 51 }, (_, i) => new File(['x'], `scan-${i}.pdf`))
+    await act(async () => { fireEvent.drop(zone, { dataTransfer: { files: many, types: ['Files'] } }) })
+    expect(invoke).not.toHaveBeenCalledWith('attachments:add-paths', expect.anything(), expect.anything(), expect.anything())
+    expect(toast.error).toHaveBeenCalledWith('Add up to 50 files at a time.')
+  })
+})
+
 describe('the keyboard in Files', () => {
   const settle = () => act(async () => { await new Promise(r => setTimeout(r, 0)) })
 
