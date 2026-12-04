@@ -206,4 +206,18 @@ describe('Everyday mode (hide setup tools)', () => {
     expect(screen.getByRole('button', { name: /Add / })).toBeTruthy()
     expect(screen.getByTestId('toolbar-view-switch')).toBeTruthy()
   })
+
+  it('leaves the priority levels out of the Show menu, where they can be renamed, re-scored and deleted', () => {
+    setWords(undefined, {}, { ...EXISTING_FEATURES, priority: true })
+    const { unmount } = render(<MemoryRouter><GridToolbar /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: 'Show' }))
+    expect(screen.getByRole('menuitem', { name: /acuity levels…|priorit/i })).toBeTruthy()
+    unmount()
+
+    useEverydayModeStore.setState({ everydayMode: true, isLoaded: true })
+    render(<MemoryRouter><GridToolbar /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: 'Show' }))
+    expect(screen.getByRole('menuitemcheckbox', { name: /Show archived/ })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: /acuity levels…|priorit/i })).toBeNull()
+  })
 })

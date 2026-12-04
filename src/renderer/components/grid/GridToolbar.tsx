@@ -346,7 +346,8 @@ export function GridToolbar(): React.ReactElement {
           <span className="flex-1">Show archived {t('record', { many: true })}</span>
           {showArchived && <span aria-hidden="true">✓</span>}
         </button>
-        {priorityOn && (
+        {/* The levels and their points are setup: Everyday mode hides them, like List settings */}
+        {priorityOn && !everydayMode && (
           <button role="menuitem" className={MENU_ITEM}
             style={{ minHeight: 44 }}
             onClick={() => { setShowViewMenu(false); setShowAcuityPanel(true) }}>
