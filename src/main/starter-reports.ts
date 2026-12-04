@@ -150,10 +150,17 @@ export function addStarterReports(s: Starter, gridIds: Record<string, number>, o
     const same = listReports(gridId).find(r => r.name.toLowerCase() === name.toLowerCase())
     return same ? same.id : saveReport({ name, gridId, config }).id
   }
+  // The file's own report wins over the ready-made one of the same name (case ignored):
+  // its settings, description and pin stay, under its spelling
+  const fileNames = new Set((s.reports ?? []).flatMap(r => {
+    const gridId = Object.hasOwn(gridIds, r.list) ? gridIds[r.list] : undefined
+    return gridId ? [`${gridId}:${r.name.trim().toLowerCase()}`] : []
+  }))
   order.forEach((key, i) => {
     const gridId = Object.hasOwn(gridIds, key) ? gridIds[key] : undefined
     if (!gridId) return
     for (const r of suggestedFor(gridId, i === 0)) {
+      if (fileNames.has(`${gridId}:${r.name.trim().toLowerCase()}`)) continue
       try { save(gridId, r.name, r.config) } catch { /* a list this doesn't fit: skip quietly */ }
     }
   })

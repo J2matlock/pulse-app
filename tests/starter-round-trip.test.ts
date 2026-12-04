@@ -21,7 +21,8 @@ import { applyStarter, exportWorkspaceStarter } from '../src/main/starters'
 import { saveReport, listReports, runReport } from '../src/main/report-builder'
 import { listForms } from '../src/main/forms'
 import { parseStarter, type Starter } from '../src/shared/starters/schema'
-import { templateSource } from './templateFixtures'
+import { templateSource, readTemplate } from './templateFixtures'
+import { planStarterUpdate } from '../src/main/starter-update'
 
 let dir: string
 beforeEach(() => { testDb = createTestDb(); dir = mkdtempSync(join(tmpdir(), 'pulse-round-trip-')) })
@@ -148,6 +149,43 @@ describe('reports that show or filter on a link column', () => {
     }
     // Saved again on the second computer, it says the same
     expect(comparable(exportWorkspaceStarter())).toEqual(comparable(first))
+  })
+})
+
+describe('a file report named like one Pulse makes by itself', () => {
+  it('is the one kept, with its own spelling, settings, description and pin, and an unchanged newer file adds nothing', () => {
+    // The names Pulse gives its own reports on this file's lists
+    applyStarter(templateSource('library'), { lists: ['books', 'members', 'desk-log'], applyWords: true, applyFeatures: true, sampleData: false })
+    const own = (grid: string) => listReports(gridId(grid)).map(r => r.name)
+    const byStage = own('Desk log').find(n => / by Status$/.test(n))!
+    expect(byStage).toBeTruthy()
+    expect(own('Books')).toContain('Overdue deadlines')
+
+    cleanupTestDb(testDb); testDb = createTestDb()
+    const file = { ...readTemplate('library'), version: 1 }
+    file.reports = [...file.reports,
+      { name: byStage.toLowerCase(), list: 'desk-log', description: 'Entries at each step, with the entry names.', pinned: true,
+        config: { source: 'records', filters: [], groupBy: [{ field: 'col:Status' }], values: [{ fn: 'count' }], columns: ['col:Entry', 'col:Status'] } },
+      { name: 'OVERDUE deadlines', list: 'books', description: 'Only the books that are late.',
+        config: { source: 'deadlines', filters: [{ field: 'dl:state', operator: 'equals', value: 'Overdue' }], groupBy: [], values: [{ fn: 'count' }], columns: ['col:Title', 'dl:rule'] } },
+    ]
+    const res = applyStarter(fileSource(file), all(file))
+    expect(res.warnings).toEqual([])
+    const named = (grid: string, name: string) => listReports(gridId(grid)).filter(r => r.name.toLowerCase() === name.toLowerCase())
+    const stage = named('Desk log', byStage)
+    expect(stage.map(r => r.name)).toEqual([byStage.toLowerCase()])
+    expect(stage[0]!.config.about).toBe('Entries at each step, with the entry names.')
+    expect((stage[0]!.config.columns ?? []).map(c => colName(Number(String(c).slice(4))))).toEqual(['Entry', 'Status'])
+    const pinned = JSON.parse((testDb.db.prepare("SELECT value FROM settings WHERE key = 'dashboard_reports'").get() as { value: string }).value) as number[]
+    expect(pinned).toContain(stage[0]!.id)
+    const overdue = named('Books', 'Overdue deadlines')
+    expect(overdue.map(r => r.name)).toEqual(['OVERDUE deadlines'])
+    expect(overdue[0]!.config.about).toBe('Only the books that are late.')
+    // Nothing else was lost or doubled: every other report Pulse makes is still there once
+    expect(own('Books').filter(n => n.toLowerCase() === 'overdue deadlines')).toHaveLength(1)
+
+    // The same file, one version on, has nothing to update
+    expect(planStarterUpdate({ ...file, version: 2 }).nothingToDo).toBe(true)
   })
 })
 
