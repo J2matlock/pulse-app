@@ -58,7 +58,9 @@ Uninstallable=no
 CreateUninstallRegKey=no
 DisableProgramGroupPage=yes
 
-; Skip all wizard pages — go straight to extraction progress bar
+; Skip all wizard pages — go straight to extraction progress bar. Inno still
+; shows the Ready page when no page comes before it (DisableReadyPage is ignored
+; then), so CurPageChanged below moves past it without a click.
 DisableWelcomePage=yes
 DisableDirPage=yes
 DisableReadyPage=yes
@@ -96,8 +98,12 @@ SolidCompression=yes
 
 [Messages]
 SetupWindowTitle=Pulse by BaringaSoft
+WizardInstalling=Unpacking Pulse
 InstallingLabel=Setting up Pulse...
-StatusExtractFiles=Unpacking files... %1
+; The file being unpacked shows on its own line; this message takes no %1
+StatusExtractFiles=Unpacking files...
+ExitSetupTitle=Stop unpacking Pulse?
+ExitSetupMessage=Pulse isn't ready yet. If you stop now, it unpacks again the next time you open PULSE.exe.%n%nStop now?
 
 ; ── Files to pack ────────────────────────────────────────────────────────────
 
@@ -296,12 +302,30 @@ begin
   end;
 end;
 
+// ── No "Ready to Install" page: go straight to unpacking ──────────────────
+
+const
+  BM_CLICK = $00F5;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  // The wizard isn't on screen yet when its first page is chosen, so a direct
+  // OnClick here does nothing; a posted click runs as soon as it is shown
+  if CurPageID = wpReady then
+    PostMessage(WizardForm.NextButton.Handle, BM_CLICK, 0, 0);
+end;
+
 // ── Post-extraction: stamp version, hide folder, launch ───────────────────
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
 begin
+  // Unpacking starts: forget the old stamp first, so an unpacking that is
+  // cancelled or cut short is never taken for a finished one next time
+  if CurStep = ssInstall then
+    DeleteFile(GetVersionFilePath);
+
   if CurStep = ssPostInstall then
   begin
     // Write version stamp so subsequent launches skip extraction

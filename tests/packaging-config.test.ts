@@ -82,6 +82,17 @@ describe('Windows launcher', () => {
     expect(iss).toContain('Type: filesandordirs; Name: "{app}\\resources"')
   })
 
+  // Inno shows the Ready page anyway when no page comes before it
+  it('goes straight to unpacking, and a cut-short unpacking is never taken as finished', () => {
+    const code = read('scripts/pulse-launcher.iss').split('[Code]')[1] ?? ''
+    expect(code).toMatch(/if CurPageID = wpReady then\s+PostMessage\(WizardForm\.NextButton\.Handle, BM_CLICK, 0, 0\)/)
+    expect(code).toMatch(/if CurStep = ssInstall then\s+DeleteFile\(GetVersionFilePath\)/)
+    // The unpacking page's own words: no unfilled placeholder, and stopping says it unpacks again
+    const iss = read('scripts/pulse-launcher.iss')
+    expect(iss).toMatch(/^StatusExtractFiles=[^%\n]*$/m)
+    expect(iss).toMatch(/^ExitSetupMessage=.*unpacks again/m)
+  })
+
   it("names the app, its version and publisher in the exe's details, not an installer", () => {
     const iss = read('scripts/pulse-launcher.iss')
     for (const line of ['VersionInfoVersion={#AppNumericVersion}', 'VersionInfoCompany={#AppPublisher}', 'VersionInfoCopyright={#AppCopyright}', 'VersionInfoDescription={#AppProductName}', 'AppPublisher={#AppPublisher}']) {
