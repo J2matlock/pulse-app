@@ -48,6 +48,15 @@ interface Props {
 // Moved to setup/rowWords.ts (shared with the spreadsheet start); tests import them from here
 export { ROW_CHOICES, guessRows } from './setup/rowWords'
 
+/** Where a template file opened or dropped during setup is taken at once; elsewhere it waits */
+const TAKES_FILE: ReadonlySet<Step> = new Set<Step>(['welcome', 'start'])
+
+function fileWaitingText(step: Step): string {
+  return step === 'done'
+    ? 'Your template file opens once you leave this screen.'
+    : 'Your template file is ready. Finish setup and it opens next, or go Back to the start to use it now.'
+}
+
 /** Remember where setup is, so a lock or a closed window picks it up again */
 function saveProgress(progress: SetupProgress | null): void {
   void safeInvoke(IPC.ONBOARDING_SAVE_PROGRESS, progress).catch(() => { /* resuming is a nicety */ })
@@ -143,21 +152,35 @@ export default function SetupView({ start = 'welcome', onCancel, onComplete }: P
     void openTemplate()
   }, [start, openTemplate])
 
-  // A v2 workspace .pulse file double-clicked on first run opens straight into applying that template
+  // A v2 workspace .pulse file double-clicked (or dropped) on first run opens straight into applying
+  // that template, but only where setup chooses how to start. Mid-step it waits: jumping back would
+  // throw away what was typed or leave a half-made list next to the template's. After the last step
+  // it stays with main, and the main screen opens it once setup is done.
+  const stepRef = useRef(step)
+  useEffect(() => { stepRef.current = step }, [step])
+  const [fileWaiting, setFileWaiting] = useState(false)
+  const checkPendingRef = useRef<() => Promise<void>>(async () => {})
   useEffect(() => {
     let live = true
     const checkPending = async () => {
       try {
         const res = await safeInvoke(IPC.FILE_ASSOC_GET_PENDING)
         if (!live) return
+        const takesFile = TAKES_FILE.has(stepRef.current)
+        if (takesFile) setFileWaiting(false)
         if (!res.ok) {
           if (res.error) {
-            setError(friendlyError(res.error, TEMPLATE_FILE_REFUSED))
-            setStep('start')
+            const message = friendlyError(res.error, TEMPLATE_FILE_REFUSED)
+            if (takesFile) { setError(message); setStep('start') } else toast.error(message)
           }
           return
         }
         if (res.data?.workspace) {
+          if (!takesFile) {
+            setFileWaiting(true)
+            toast(fileWaitingText(stepRef.current), { id: 'setup-file-waiting' })
+            return
+          }
           autoOpened.current = true
           const opened = res.data.workspace
           try { await safeInvoke(IPC.FILE_ASSOC_CLEAR_PENDING) } catch { /* ignore */ }
@@ -168,6 +191,7 @@ export default function SetupView({ start = 'welcome', onCancel, onComplete }: P
         }
       } catch { /* ignore */ }
     }
+    checkPendingRef.current = checkPending
     void checkPending()
     const unsub = window.api.on(IPC.FILE_ASSOC_PENDING_ARRIVED, () => {
       void checkPending()
@@ -177,6 +201,10 @@ export default function SetupView({ start = 'welcome', onCancel, onComplete }: P
       unsub()
     }
   }, [])
+  // Back at the start (Continue, or Back from a step): the waiting file opens now
+  useEffect(() => {
+    if (fileWaiting && TAKES_FILE.has(step)) void checkPendingRef.current()
+  }, [fileWaiting, step])
 
   const finish = useCallback(async () => {
     try { await safeInvoke(IPC.ONBOARDING_COMPLETE) } catch { /* the app still works; setup can be finished later */ }
@@ -306,6 +334,9 @@ export default function SetupView({ start = 'welcome', onCancel, onComplete }: P
             </div>
           )}
 
+          {fileWaiting && !TAKES_FILE.has(step) && (
+            <p role="status" className="px-8 pt-6 -mb-4 text-base text-blue-800 dark:text-blue-200">{fileWaitingText(step)}</p>
+          )}
           {resumed && step !== 'done' && (
             <p role="status" className="px-8 pt-6 -mb-4 text-base text-slate-600 dark:text-slate-300">Picking up where you left off.</p>
           )}

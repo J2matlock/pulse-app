@@ -328,6 +328,45 @@ describe('SetupView', () => {
     expect(mockInvoke).toHaveBeenCalledWith(IPC.ONBOARDING_COMPLETE)
   })
 
+  it('a template file that arrives mid-step waits, keeps what was typed, and opens back at the start', async () => {
+    let pending: { filePath: string; preview: null; workspace: typeof opened } | null = null
+    const base = mockInvoke.getMockImplementation()!
+    mockInvoke.mockImplementation((channel: string, ...args: unknown[]) =>
+      channel === IPC.FILE_ASSOC_GET_PENDING ? Promise.resolve({ ok: true, data: pending }) : base(channel, ...args))
+    render(<SetupView onComplete={onComplete} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Get started/ }))
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Dana Lee' } })
+
+    pending = { filePath: '/tmp/library.pulse', preview: null, workspace: opened }
+    for (const cb of eventHandlers.get(IPC.FILE_ASSOC_PENDING_ARRIVED) ?? []) cb()
+    expect(await screen.findByText(/Your template file is ready/)).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect((screen.getByLabelText('Full name') as HTMLInputElement).value).toBe('Dana Lee')
+    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.FILE_ASSOC_CLEAR_PENDING)
+
+    fireEvent.click(screen.getByRole('button', { name: /Continue/ }))
+    expect(await screen.findByRole('dialog', { name: 'Neighborhood library' })).toBeTruthy()
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.SETTINGS_UPDATE, 'profile_name', 'Dana Lee')
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.FILE_ASSOC_CLEAR_PENDING)
+  })
+
+  it('on "You\'re all set" a template file stays for the main screen instead of sending setup back to the start', async () => {
+    let pending: { filePath: string; preview: null; workspace: typeof opened } | null = null
+    const base = mockInvoke.getMockImplementation()!
+    mockInvoke.mockImplementation((channel: string, ...args: unknown[]) =>
+      channel === IPC.FILE_ASSOC_GET_PENDING ? Promise.resolve({ ok: true, data: pending }) : base(channel, ...args))
+    toStart()
+    fireEvent.click(await screen.findByRole('button', { name: /Open a template file…/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'apply template' }))
+    await screen.findByText("You're all set")
+    pending = { filePath: '/tmp/library.pulse', preview: null, workspace: opened }
+    for (const cb of eventHandlers.get(IPC.FILE_ASSOC_PENDING_ARRIVED) ?? []) cb()
+    expect(await screen.findByText(/opens once you leave this screen/)).toBeTruthy()
+    expect(screen.getByText("You're all set")).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.FILE_ASSOC_CLEAR_PENDING)
+  })
+
   it('opens a newly arrived v2 workspace .pulse file when FILE_ASSOC_PENDING_ARRIVED fires during setup', async () => {
     let pending: { filePath: string; preview: null; workspace: typeof opened } | null = null
     const base = mockInvoke.getMockImplementation()!
