@@ -96,6 +96,7 @@ const EXTENSION = /\.[A-Za-z0-9]{1,8}$/
 
 /** Endings of the kinds of file Pulse keeps (see sniffType): a rename may switch between these */
 const KEPT_EXTENSIONS = new Set(['pdf', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'heif', 'rtf', 'txt', 'csv', 'docx', 'xlsx', 'pptx', 'odt', 'ods'])
+export const isKeptExtension = (ext: string): boolean => KEPT_EXTENSIONS.has(ext.toLowerCase())
 
 /**
  * Renaming "scan.pdf" to "Intake scan" keeps ".pdf": without it "Save a copy"

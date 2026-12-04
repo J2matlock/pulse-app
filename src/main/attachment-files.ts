@@ -11,7 +11,7 @@ import { join } from 'path'
 import { shell } from 'electron'
 import { getPortableDataDir } from './data-dir'
 import { registerCloseHook } from './database'
-import { attachmentBytes, getAttachment, AttachmentError } from './attachments'
+import { attachmentBytes, getAttachment, AttachmentError, cleanFileName, keepExtension, isKeptExtension } from './attachments'
 import { atomicWriteFileAsync } from './export-shared'
 import { PREVIEW_MAX_BYTES, isImage } from '../shared/attachments'
 import { logger } from './logger'
@@ -26,9 +26,23 @@ const EXT: Record<string, string> = {
 }
 const REMOVE_AFTER_MS = 10 * 60 * 1000
 
-/** The ending for a kind of file Pulse keeps ("pdf"), worked out from its bytes when it was added */
-export function extensionForMime(mime: string): string | undefined {
-  return EXT[mime]
+/** Other endings a kind is just as well known by */
+const SAME_KIND: Record<string, string[]> = { jpg: ['jpeg'], heic: ['heif'] }
+
+/**
+ * The name "Save a copy" suggests: it ends as the bytes really are. A rename
+ * may give a kept file another kept ending ("report.pdf" for a Word file);
+ * that one is swapped for the right one, or the copy would open in the wrong
+ * program. Any other ending stays, with the right one after it (D-021).
+ */
+export function suggestedCopyName(fileName: string, mime: string): string {
+  const name = cleanFileName(fileName)
+  const ext = EXT[mime]
+  if (!ext) return name
+  const own = /\.([A-Za-z0-9]{1,8})$/.exec(name)?.[1]?.toLowerCase()
+  if (own === ext || SAME_KIND[ext]?.includes(own ?? '')) return name
+  if (own && isKeptExtension(own)) return cleanFileName(`${name.slice(0, -own.length - 1)}.${ext}`)
+  return keepExtension(name, `file.${ext}`)
 }
 
 export function openedFilesDir(): string {

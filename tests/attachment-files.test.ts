@@ -13,7 +13,7 @@ vi.mock('../src/main/database', () => ({ getDb: () => t.db, cachedStmt: (_k: str
 vi.mock('../src/main/logger', () => ({ logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } }))
 
 import { addAttachments } from '../src/main/attachments'
-import { writeOpenedCopy, wipeOpenedFiles, openedFilesDir, saveAttachmentCopy, previewAttachment, openAttachment } from '../src/main/attachment-files'
+import { writeOpenedCopy, wipeOpenedFiles, openedFilesDir, saveAttachmentCopy, previewAttachment, openAttachment, suggestedCopyName } from '../src/main/attachment-files'
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 9, 9])
 const PDF = Buffer.from('%PDF-1.7\nsecret contents')
@@ -67,5 +67,21 @@ describe('saving a copy and previews', () => {
     expect(previewAttachment(add('p.png', PNG).id)).toEqual({ dataUrl: `data:image/png;base64,${PNG.toString('base64')}` })
     expect(previewAttachment(add('x.pdf', PDF).id)).toBeNull()
     expect(existsSync(openedFilesDir())).toBe(false)
+  })
+})
+
+describe('the name "Save a copy" suggests', () => {
+  const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  it('ends as the bytes really are, even after a rename to another kept ending', () => {
+    expect(suggestedCopyName('Intake form.docx', DOCX)).toBe('Intake form.docx')
+    // A Word file renamed "report.pdf" would open in a PDF reader and fail
+    expect(suggestedCopyName('report.pdf', DOCX)).toBe('report.docx')
+    expect(suggestedCopyName('photo.png', 'image/jpeg')).toBe('photo.jpg')
+    // Either ending a kind is known by is fine
+    expect(suggestedCopyName('photo.JPEG', 'image/jpeg')).toBe('photo.JPEG')
+    expect(suggestedCopyName('scan.heif', 'image/heic')).toBe('scan.heif')
+    // An ending that isn't a kept kind stays in the name, with the real one after it (D-021)
+    expect(suggestedCopyName('run.bat', 'text/plain')).toBe('run.bat.txt')
+    expect(suggestedCopyName('Intake scan', 'application/pdf')).toBe('Intake scan.pdf')
   })
 })
