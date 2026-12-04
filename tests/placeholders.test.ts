@@ -45,6 +45,9 @@ describe('placeholders', () => {
     const res = resolvePlaceholders('{{today+14}} / {{today-2}} / {{today + 30}} / {{now}}', vehicles.rowIds[0]!, vehicles.gridId, at)
     expect(res.text).toBe('Oct 16, 2026 / Sep 30, 2026 / Nov 1, 2026 / 2:05 pm')
     expect(res.unknown ?? []).toEqual([])
+    // {{now}} follows the clock chosen in Settings, like every other time a letter writes
+    t.db.prepare("INSERT INTO settings (key, value) VALUES ('clock_format', '24h')").run()
+    expect(resolvePlaceholders('{{now}}', vehicles.rowIds[0]!, vehicles.gridId, at).text).toBe('14:05')
   })
 
   it('keep every older placeholder working', () => {

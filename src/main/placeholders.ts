@@ -422,7 +422,7 @@ export function resolvePlaceholders(content: string, rowId: number, gridId: numb
     case_manager_name: profile.profile_name ?? '', case_manager_title: profile.profile_title ?? '', case_manager_org: profile.profile_org ?? '',
     case_manager_phone: profile.profile_phone ?? '', case_manager_email: profile.profile_email ?? '',
     today: formatDue(ymdToday), 'today:long': longDate(ymdToday), today_date: longDate(ymdToday),
-    now: formatTime(`${ymdToday}T${String(today.getHours()).padStart(2, '0')}:${String(today.getMinutes()).padStart(2, '0')}`, '12h'),
+    now: formatTime(`${ymdToday}T${String(today.getHours()).padStart(2, '0')}:${String(today.getMinutes()).padStart(2, '0')}`, clockFormatNow()),
   }
   // Older letters name columns in snake case ({{date_of_birth}}), with a few well-known extras
   for (const c of columns) fixed[snake(c.name)] ??= columnText(c, rowId, cells)
