@@ -88,3 +88,15 @@ describe('cipher settings (N1)', () => {
     fresh.close()
   })
 })
+
+describe('temporary files', () => {
+  it('every connection opened with the shared settings keeps SQLite temporary data in memory', () => {
+    // The cipher doesn't cover temp tables, big sorts or VACUUM's working copy;
+    // on disk they would be readable. 2 = MEMORY. This covers the read-only
+    // connections that check or preview a backup as well as the open database.
+    const path = join(dir, 'temp-store.db')
+    const db = openTheNewWay(path)
+    expect(db.pragma('temp_store', { simple: true })).toBe(2)
+    db.close()
+  })
+})

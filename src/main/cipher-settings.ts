@@ -36,4 +36,9 @@ export const CIPHER_SETTINGS = [
 /** Set them on a connection that has no key yet */
 export function applyCipherSettings(db: { pragma: (sql: string) => unknown }): void {
   for (const p of CIPHER_SETTINGS) db.pragma(p)
+  // Not a cipher setting, but it belongs on every connection for the same
+  // reason: the cipher doesn't cover SQLite's temporary files, so they stay in
+  // memory. Here it also reaches the read-only connections that check or
+  // preview a backup, not just the open database.
+  db.pragma('temp_store = MEMORY')
 }
