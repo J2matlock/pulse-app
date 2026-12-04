@@ -4,6 +4,7 @@
  * optional note), No-show, Mark cancelled, Edit and Delete, or Back to
  * scheduled once it has an outcome. Marking a future one done says, in the
  * Done form, that it hasn't happened yet (no separate question, Q4).
+ * An event (no record) only gets Done, Edit and Delete.
  */
 import React, { useState } from 'react'
 import { Check, UserX, Ban, Pencil, Trash2, RotateCcw, CalendarX } from 'lucide-react'
@@ -12,6 +13,7 @@ import { localDateString } from '../../../shared/dates'
 import { setAppointmentStatus, deleteAppointment, endSeries } from '../../utils/appointmentActions'
 import { useVocab } from '../../hooks/useVocab'
 import { RowMenu } from '../ui/RowMenu'
+import { PrimaryButton } from '../ui/Button'
 import { AppointmentDialog } from './AppointmentDialog'
 import { ScopeDialog } from './ScopeDialog'
 
@@ -35,6 +37,10 @@ export function AppointmentActions({ appointment: a, onChanged, showEndSeries = 
   const future = a.start_at.slice(0, 10) > localDateString()
   // Buttons name the appointment too, since a list can show several
   const named = (action: string) => `${action} (${a.title})`
+  // An event has no record: there is nothing to write a note on (main would drop the text) and
+  // nobody to be a no-show, and "Cancelled" only hid it from the Today card, with no way back on
+  // the calendar, which opens an event in its edit box. It gets Done, Edit and Delete.
+  const isEvent = a.row_id === null
 
   async function remove(scope: 'one' | 'following' | 'all') {
     setDeleting(false)
@@ -74,7 +80,9 @@ export function AppointmentActions({ appointment: a, onChanged, showEndSeries = 
 
   return (
     <div className="flex flex-wrap gap-2">
-      {a.status === 'scheduled' ? (
+      {a.status === 'scheduled' && isEvent ? (
+        <PrimaryButton size="compact" icon={<Check className="w-4 h-4" />} aria-label={named('Done')} onClick={() => void setAppointmentStatus(a, 'done').then(after)}>Done</PrimaryButton>
+      ) : a.status === 'scheduled' ? (
         <>
           <button type="button" className="btn-compact-primary" aria-label={named('Done…')} onClick={() => setDoneNote('')}><Check className="w-4 h-4" />Done…</button>
           <button type="button" className="btn-compact-secondary" aria-label={named('No-show')} onClick={() => void setAppointmentStatus(a, 'no_show').then(after)}><UserX className="w-4 h-4" />No-show</button>

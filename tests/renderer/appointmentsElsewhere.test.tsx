@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** Appointments elsewhere (W07 §7): the dashboard Today card and the profile section. */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest'
 import React from 'react'
 import { render, screen, fireEvent, act, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
@@ -39,6 +39,30 @@ describe('Today card', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Done… (Intake)' }))
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Mark done' })) })
     expect(invoke).toHaveBeenCalledWith('appointments:set-status', 1, 'done', {})
+  })
+
+  it('gives an event (no record) Done, Edit and Delete only: no note box, no No-show, no Cancelled', async () => {
+    const event = { ...appt(9, `${today}T14:00`, 'Staff meeting'), row_id: null, record_name: null, grid_id: null }
+    const usual = invoke.getMockImplementation()!
+    onTestFinished(() => { invoke.mockImplementation(usual) })
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'appointments:list') return { ok: true, data: [event] } as never
+      if (channel === 'appointments:set-status') return { ok: true, data: { previous: 'scheduled', caseLogId: null, voidedNoteId: null, updatedDates: [], rowId: null } } as never
+      return { ok: true, data: null } as never
+    })
+    render(<MemoryRouter><TodayCard /></MemoryRouter>)
+    await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+    expect(screen.queryByRole('button', { name: 'No-show (Staff meeting)' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Cancelled (Staff meeting)' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Done… (Staff meeting)' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'More (Staff meeting)' }))
+    expect(screen.getByRole('menuitem', { name: 'Edit' })).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'More (Staff meeting)' }))
+    // Done marks it at once: there is no record to write a note on
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Done (Staff meeting)' })) })
+    expect(invoke).toHaveBeenCalledWith('appointments:set-status', 9, 'done', {})
+    expect(screen.queryByLabelText(/Note for the record/)).toBeNull()
   })
 })
 
