@@ -108,7 +108,10 @@ export const TASK_TOPICS: HelpTopic[] = [
     feature: 'tasks',
     go: TASKS,
     needs: [],
-    guide: [step(label('Delete completed'), 'Tick a task to finish it; "Delete completed" clears finished ones.', 'Finished tasks can be cleared together.', 'They go at once; Undo brings them back.', TASKS)],
+    guide: [
+      step(tour('tasks-area'), 'Tick the circle next to a task when it is done.', 'Finished tasks move under "Completed".', '"Delete completed" appears once something is finished.', TASKS),
+      step(label('Delete completed'), 'Click "Delete completed" to clear finished ones.', 'Finished tasks can be cleared together.', 'They go at once; Undo brings them back.', TASKS),
+    ],
   },
 ]
 
