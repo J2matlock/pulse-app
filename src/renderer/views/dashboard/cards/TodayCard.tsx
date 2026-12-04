@@ -16,7 +16,7 @@ import { useFeature } from '../../../hooks/useFeature'
 /** Same window as the briefing's count (main: OUTCOME_LOOKBACK_DAYS) */
 const OUTCOME_DAYS = 14
 
-export function TodayCard(): React.ReactElement {
+export function TodayCard(): React.ReactElement | null {
   const navigate = useNavigate()
   const clock = useSettingsStore(s => s.clockFormat)
   const { t } = useVocab(null)
