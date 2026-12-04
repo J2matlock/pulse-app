@@ -865,7 +865,7 @@ export function applyDateRules(gridId: number, answers: import('../shared/ipc-co
     return count
   })()
   for (const id of touchedIds) invalidateColumnCache(id)
-  if (touchedIds.length > 0 && typeof invalidateGridStmtCache === 'function') invalidateGridStmtCache()
+  if (touchedIds.length > 0) invalidateGridStmtCache()
   return linked
 }
 

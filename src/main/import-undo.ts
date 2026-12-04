@@ -109,6 +109,6 @@ export function undoImport(gridId: number, rowIds: number[], extra?: { createdCo
   })()
   lastImports.delete(gridId)
   for (const colId of [...colIds, ...rec.configs.map(c => c.columnId)]) invalidateColumnCache(colId)
-  if (deletedColumns > 0 && typeof invalidateGridStmtCache === 'function') invalidateGridStmtCache()
+  if (deletedColumns > 0) invalidateGridStmtCache()
   return { moved, ...(deletedColumns > 0 ? { deletedColumns } : {}), ...(deletedLinkedRows > 0 ? { deletedLinkedRows } : {}) }
 }
