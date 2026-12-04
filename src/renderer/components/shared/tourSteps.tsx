@@ -28,6 +28,9 @@ import {
 import { useGridStore } from '../../stores/gridStore'
 import { featureNow } from '../../hooks/useFeature'
 import type { FeatureKey } from '../../../shared/features'
+import type { GuideTarget } from '../../../shared/help/types'
+import { setupHidden } from '../../stores/everydayModeStore'
+import { isEverydayLockedTarget } from '../help/everydayModeHelp'
 
 // The tour's steps: what each one points at, says, and which screen it opens
 
@@ -47,9 +50,21 @@ export interface TourStep {
   spotlight?: 'column'
 }
 
-/** Steps to play: switched-off features and steps that don't apply are left out */
+/**
+ * Steps to play: switched-off features and steps that don't apply are left out, and so, in
+ * Everyday mode, are steps on the setup controls it hides: the tour is for the people that
+ * mode is set up for, and mustn't teach them to switch it off
+ */
 export function tourSteps(steps: TourStep[]): TourStep[] {
-  return steps.filter(s => (!s.feature || featureNow(s.feature)) && (!s.skipIf || !s.skipIf()))
+  const hideSetup = setupHidden()
+  return steps.filter(s => (!s.feature || featureNow(s.feature)) && (!s.skipIf || !s.skipIf())
+    && !(hideSetup && isEverydayLockedTarget(tourTarget(s.target), text => text)))
+}
+
+/** A step's selector as a guide target: `[data-tour="x"]` is the tour mark x */
+function tourTarget(selector: string): GuideTarget {
+  const m = /^\[data-tour="([^"]+)"\]$/.exec(selector.trim())
+  return m ? { tour: m[1]! } : { css: selector }
 }
 
 function getFirstRowId(): number | null {

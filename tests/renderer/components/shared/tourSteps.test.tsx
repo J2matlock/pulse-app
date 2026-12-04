@@ -13,6 +13,7 @@ import { FAQ_ITEMS as faqItems } from '../../../../src/renderer/views/help/faqDa
 import { firstRuleColumnId, ruleColumnTarget } from '../../../../src/renderer/components/shared/tourSteps'
 import { computeTooltipPosition } from '../../../../src/renderer/components/shared/tourPosition'
 import { useGridStore } from '../../../../src/renderer/stores/gridStore'
+import { useEverydayModeStore } from '../../../../src/renderer/stores/everydayModeStore'
 import type { Column } from '../../../../src/shared/types'
 import { setWords, setFeatures, EXISTING_FEATURES } from '../../vocabFixture'
 
@@ -54,6 +55,17 @@ describe('tour steps', () => {
     expect(showMeSteps(['contacts', 'add-provider'])).toEqual([])
     setFeatures()
     expect(showMeSteps(['contacts', 'add-provider'])).toHaveLength(2)
+  })
+
+  it('in Everyday mode, the tour leaves out the steps on setup controls it hides (New list, Add column)', () => {
+    useEverydayModeStore.setState({ everydayMode: true, isLoaded: true })
+    try {
+      const ids = tourSteps(STEPS).map(s => s.id)
+      expect(ids).not.toContain('new-caseload')
+      expect(ids).not.toContain('add-column')
+      expect(ids).toContain('grid')
+    } finally { useEverydayModeStore.setState({ everydayMode: false }) }
+    expect(tourSteps(STEPS).map(s => s.id)).toContain('add-column')
   })
 
   it('every "Show me" in Help names steps that exist', () => {
