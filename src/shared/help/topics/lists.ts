@@ -223,6 +223,7 @@ export const LIST_TOPICS: HelpTopic[] = [
       why: ['With many {record:many}, typing part of a name is quicker than scrolling.'],
       fits: [
         'The search only hides what doesn\'t match while you look; clear it to see everything. When nothing matches, Pulse says whether a match is in the Trash or archived.',
+        'It looks at what the {list} shows. A phone number is found by its digits however it was typed (5550113 finds (555) 555-0113), and an amount however it is written (1200, 1,200 and $1,200.00 find the same one).',
       ],
       not: ['It doesn\'t search inside attached files.', 'It doesn\'t change the order or save anything.'],
       related: ['search every list at once', 'show only some records', 'find and replace'],
