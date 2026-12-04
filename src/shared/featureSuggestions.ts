@@ -107,7 +107,7 @@ export const FEATURE_SUGGESTIONS: Record<FeatureKey, FeatureSuggestion> = {
   },
   focusMode: {
     helpWords: ['focus', 'one at a time', 'distraction'],
-    message: 'Go through what needs attention one at a time? Turn on Focus mode.',
+    message: 'Want to see only what is late or due today? Turn on Focus mode.',
   },
   letters: {
     helpWords: ['letter', 'mail merge', 'envelope', 'label', 'template'],

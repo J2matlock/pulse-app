@@ -61,7 +61,7 @@ const FEATURE_DEFS = {
   tasks: { group: 'Planning', label: 'Tasks', description: 'Your own to-do list, with repeating tasks.', blankDefault: true, available: true },
   appointments: { group: 'Planning', label: '{Appointment:many}', description: 'Schedule {appointment:many}, one-off or repeating, and see them on the calendar.', blankDefault: false, available: true },
   notifications: { group: 'Planning', label: 'Reminders', description: 'A desktop reminder each morning with how much is due.', blankDefault: false, available: true },
-  focusMode: { group: 'Planning', label: 'Focus mode', description: 'Go through what needs attention one at a time.', blankDefault: false, available: true },
+  focusMode: { group: 'Planning', label: 'Focus mode', description: 'See only what is late or due today, with nothing else on screen.', blankDefault: false, available: true },
 
   letters: { group: 'Reports', label: 'Letters and documents', description: 'Fill in letters and documents from templates.', blankDefault: false, available: true },
   summaryReport: { group: 'Reports', label: 'Summary report', description: 'A report of activity and deadlines for a period, for a supervisor.', blankDefault: false, available: true },
