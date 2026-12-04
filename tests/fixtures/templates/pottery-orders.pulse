@@ -1,0 +1,83 @@
+{
+  "pulse_template": "2.0",
+  "type": "workspace",
+  "id": "pottery-orders",
+  "name": "Pottery orders",
+  "description": "Customers with orders on a board and payments, and a balance worked out from both. Made up, for tests.",
+  "icon": "calculator",
+  "lists": [
+    {
+      "key": "customers",
+      "name": "Customers",
+      "kind": "person",
+      "columns": [
+        { "name": "Name", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Billed", "column_type": "summary", "position": 1, "config": "{\"summary\":{\"link\":\"Orders\",\"show\":\"total\",\"column\":\"Price\"}}" },
+        { "name": "Orders made", "column_type": "summary", "position": 2, "config": "{\"summary\":{\"link\":\"Orders\",\"show\":\"count\"}}" },
+        { "name": "Paid in", "column_type": "summary", "position": 3, "config": "{\"summary\":{\"link\":\"Payments\",\"show\":\"total\",\"column\":\"Amount\"}}" },
+        { "name": "Balance", "column_type": "formula", "position": 4, "config": "{\"formula\":{\"text\":\"[Billed] - [Paid in]\",\"result\":\"currency\",\"decimals\":2}}" },
+        { "name": "Last pickup", "column_type": "summary", "position": 5, "config": "{\"summary\":{\"link\":\"Orders\",\"show\":\"latest\",\"column\":\"Picked up on\"}}" }
+      ]
+    },
+    {
+      "key": "orders",
+      "name": "Orders",
+      "kind": "job",
+      "columns": [
+        { "name": "Order", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Stage", "column_type": "status", "position": 1, "config": "{\"options\":[{\"label\":\"Open\",\"color\":\"#3b82f6\"},{\"label\":\"Picked up\",\"color\":\"#22c55e\"}]}" },
+        { "name": "Price", "column_type": "currency", "position": 2 },
+        { "name": "Picked up on", "column_type": "date", "position": 3 }
+      ],
+      "stage": {
+        "column": "Stage",
+        "options": [
+          { "value": "Open", "color": "blue" },
+          { "value": "Picked up", "done": true, "onEnter": { "stampColumn": "Picked up on" } }
+        ]
+      },
+      "links": [
+        { "to": "customers", "label_forward": "Customer", "label_backward": "Orders", "cardinality": "many_to_one" }
+      ]
+    },
+    {
+      "key": "payments",
+      "name": "Payments",
+      "kind": "thing",
+      "columns": [
+        { "name": "Payment", "column_type": "text", "position": 0, "is_name_column": 1 },
+        { "name": "Amount", "column_type": "currency", "position": 1 },
+        { "name": "Paid on", "column_type": "date", "position": 2 }
+      ],
+      "links": [
+        { "to": "customers", "label_forward": "Customer", "label_backward": "Payments", "cardinality": "many_to_one" }
+      ]
+    }
+  ],
+  "sampleData": {
+    "records": {
+      "customers": [
+        { "Name": "Wren Alder" },
+        { "Name": "Otto Basalt" }
+      ],
+      "orders": [
+        { "Order": "Six mugs", "Stage": "Picked up", "Price": "120.00", "Picked up on": { "daysFromToday": -40 } },
+        { "Order": "Serving bowl", "Stage": "Picked up", "Price": "80.00", "Picked up on": { "daysFromToday": -12 } },
+        { "Order": "Teapot", "Stage": "Open", "Price": "50.00" },
+        { "Order": "Planter", "Stage": "Picked up", "Price": "60.00", "Picked up on": { "daysFromToday": -25 } }
+      ],
+      "payments": [
+        { "Payment": "Deposit", "Amount": "150.00", "Paid on": { "daysFromToday": -50 } },
+        { "Payment": "Paid ahead", "Amount": "200.00", "Paid on": { "daysFromToday": -10 } }
+      ]
+    },
+    "links": [
+      { "from": "orders#0", "to": "customers#0", "link": "Customer" },
+      { "from": "orders#1", "to": "customers#0", "link": "Customer" },
+      { "from": "orders#2", "to": "customers#0", "link": "Customer" },
+      { "from": "orders#3", "to": "customers#1", "link": "Customer" },
+      { "from": "payments#0", "to": "customers#0", "link": "Customer" },
+      { "from": "payments#1", "to": "customers#0", "link": "Customer" }
+    ]
+  }
+}

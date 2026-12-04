@@ -813,7 +813,7 @@ function loadSampleData(sd: SampleDataSpec, gridIds: Record<string, number>, war
     }
     loadSampleAppointments(sd.appointments ?? [], byRef, warnings)
     // About a year of everyday history, so reports have something to show
-    rowIds.push(...addSampleHistory(seed, rowsByGrid))
+    addSampleHistory(seed, rowsByGrid)
     // Tracked once everything is in, so the fingerprints match what the user first sees
     markSampleRows(rowIds)
   })()

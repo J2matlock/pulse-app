@@ -362,7 +362,7 @@ describe('applying a starter', () => {
     expect(cols.some(c => c.column_type === 'date' && !('alert_rule_name' in JSON.parse(c.config)) && c.width < 250)).toBe(true)
   })
 
-  it('gives sample data a past: added dates over the year, older everyday notes, finished jobs in past months', async () => {
+  it('gives sample data a past: added dates over the year and older everyday notes, but no records beyond the file\'s own', async () => {
     const { applyStarter, removeSampleData, sampleRowIds } = await starters()
     const res = applyStarter(templateSource('library'), { lists: ['books', 'members', 'desk-log'], applyWords: false, applyFeatures: false, sampleData: true })
     const db = testDb.db
@@ -374,14 +374,11 @@ describe('applying a starter', () => {
     expect(gen.length).toBeGreaterThan(10)
     expect(gen.every(g => g.after >= 0)).toBe(true)
     expect(new Set(gen.map(g => g.log_type)).size).toBeGreaterThan(1)
-    // Done entries copied back into past months, with their book, finished dates spread over the year
-    const jobs = db.prepare(`SELECT COUNT(*) AS n, COUNT(DISTINCT substr(v.value, 1, 7)) AS months FROM rows r
-      JOIN cells v ON v.row_id = r.id JOIN columns c ON c.id = v.column_id AND c.name = 'Closed on' WHERE r.grid_id = ?`).get(res.gridIds['desk-log']) as { n: number; months: number }
-    expect(jobs.n).toBeGreaterThan(12)
-    expect(jobs.months).toBeGreaterThan(8)
-    // Copies of the linked entry keep its book; the unlinked one ("Lost card") stays unlinked
-    const linked = db.prepare(`SELECT COUNT(*) AS n FROM rows r WHERE r.grid_id = ? AND EXISTS (SELECT 1 FROM record_links l WHERE l.from_row_id = r.id)`).get(res.gridIds['desk-log']) as { n: number }
-    expect(linked.n).toBeGreaterThan(2)
+    // Finished entries aren't copied into past months: a copy linked to the same book would count on it
+    const sample = readTemplate('library').sampleData.records as Record<string, unknown[]>
+    for (const key of ['books', 'members', 'desk-log']) {
+      expect((db.prepare('SELECT COUNT(*) AS n FROM rows WHERE grid_id = ?').get(res.gridIds[key]) as { n: number }).n).toBe(sample[key]!.length)
+    }
     // Same every time, and all of it goes with "Remove sample data"
     const tracked = sampleRowIds().length
     expect(tracked).toBe((db.prepare('SELECT COUNT(*) AS n FROM rows').get() as { n: number }).n)
@@ -672,7 +669,7 @@ describe("a template file's sample data", () => {
     const res = applyStarter(templateSource('library'), { lists: ['books', 'members', 'desk-log'], applyWords: false, applyFeatures: false, sampleData: true })
     const db = testDb.db
     const all = (db.prepare('SELECT id FROM rows ORDER BY id').all() as Array<{ id: number }>).map(r => r.id)
-    expect(all.length).toBeGreaterThan(10)
+    expect(all.length).toBeGreaterThan(5)
     expect(sampleRowIds()).toEqual(all)
     // The person makes one book their own by changing its shelf, and adds a real member
     const book = db.prepare("SELECT id FROM rows WHERE grid_id = ? AND display_name = 'Counting Clouds'").get(res.gridIds.books) as { id: number }
