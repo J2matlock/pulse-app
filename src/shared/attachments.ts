@@ -33,6 +33,15 @@ export function formatBytes(n: number): string {
   return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`
 }
 
+/**
+ * Copy to another list and Duplicate don't take files: said where a copy is
+ * made of records that have some. `many`: more than one record is copied.
+ */
+export function filesStayBehind(count: number, many: boolean): string {
+  if (many) return `${count} ${count === 1 ? 'file stays' : 'files stay'} with the originals; files aren't copied.`
+  return count === 1 ? 'Its file stays with the original; files aren\'t copied.' : `Its ${count} files stay with the original; files aren't copied.`
+}
+
 export const isImage = (mime: string) => /^image\/(png|jpeg|gif|webp)$/.test(mime)
 
 /** The "Files" count columns among these (W09 §7) */

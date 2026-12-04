@@ -317,6 +317,7 @@ export const IPC = {
   ATTACHMENT_ADD: 'attachments:add',
   ATTACHMENT_ADD_PATHS: 'attachments:add-paths',
   ATTACHMENT_LIST: 'attachments:list',
+  ATTACHMENT_COUNT: 'attachments:count',
   ATTACHMENT_DESCRIBE: 'attachments:describe',
   ATTACHMENT_DELETE: 'attachments:delete',
   ATTACHMENT_RESTORE: 'attachments:restore',

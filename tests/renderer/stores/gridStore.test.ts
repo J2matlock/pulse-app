@@ -17,6 +17,7 @@ vi.stubGlobal('crypto', { randomUUID: () => 'test-uuid-' + Math.random().toStrin
 
 import { useGridStore, followRenamedChoice, rememberedFilters } from '../../../src/renderer/stores/gridStore'
 import { useUndoStore } from '../../../src/renderer/stores/undoStore'
+import { useWorkspaceStore } from '../../../src/renderer/stores/workspaceStore'
 import { IPC } from '../../../src/shared/ipc-channels'
 import type { GridRow, Column, Grid } from '../../../src/shared/types'
 
@@ -590,6 +591,41 @@ describe('gridStore', () => {
       await useUndoStore.getState().redo()
       expect(callsTo(IPC.ROW_RESTORE_DELETED)).toEqual([[77]])
       expect(callsTo(IPC.ROW_DUPLICATE)).toHaveLength(1)
+    })
+
+    it('a duplicate of a record with files says its files stay with the original, only while Files is on', async () => {
+      const files = (n: number) => {
+        const inner = mockInvoke.getMockImplementation()!
+        mockInvoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === IPC.ATTACHMENT_COUNT ? { ok: true, data: n } : inner(channel, ...args))
+      }
+      const said = () => useUndoStore.getState().undoStack.at(-1)!.description
+      try {
+        useWorkspaceStore.setState({ features: { attachments: true } })
+        useGridStore.setState({ activeGridId: 1, rows: [makeRow(1)] })
+        route(78); files(3)
+        await useGridStore.getState().duplicateRow(1)
+        expect(callsTo(IPC.ATTACHMENT_COUNT)).toEqual([[[1]]])
+        expect(said()).toMatch(/\. Its 3 files stay with the original; files aren't copied\.$/)
+
+        route(79); files(1)
+        await useGridStore.getState().duplicateRow(1)
+        expect(said()).toMatch(/\. Its file stays with the original; files aren't copied\.$/)
+
+        // No files: nothing said
+        route(80); files(0)
+        await useGridStore.getState().duplicateRow(1)
+        expect(said()).not.toMatch(/file/)
+
+        // Files off: not asked, not said
+        useWorkspaceStore.setState({ features: { attachments: false } })
+        mockInvoke.mockClear()
+        route(81); files(3)
+        await useGridStore.getState().duplicateRow(1)
+        expect(callsTo(IPC.ATTACHMENT_COUNT)).toEqual([])
+        expect(said()).not.toMatch(/file/)
+      } finally {
+        useWorkspaceStore.setState({ features: {} })
+      }
     })
   })
 

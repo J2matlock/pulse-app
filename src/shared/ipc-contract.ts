@@ -894,6 +894,8 @@ export interface IPCContract {
   'attachments:add':        { args: [rowId: number, opts?: AttachmentAddOptions];              return: AttachmentAddResult }
   'attachments:add-paths':  { args: [rowId: number, paths: string[], opts?: AttachmentAddOptions]; return: AttachmentAddResult }
   'attachments:list':       { args: [rowId: number, includeDeleted?: boolean];                 return: Attachment[] }
+  /** How many files these records hold together (removed ones not counted) */
+  'attachments:count':      { args: [rowIds: number[]];                                        return: number }
   'attachments:describe':   { args: [id: number, patch: { fileName?: string; description?: string | null }]; return: Attachment }
   'attachments:delete':     { args: [id: number];                                              return: void }
   'attachments:restore':    { args: [id: number];                                              return: void }

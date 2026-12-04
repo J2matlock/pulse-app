@@ -12,6 +12,31 @@ import toast from 'react-hot-toast'
 import { useVocab } from '../../hooks/useVocab'
 import type { MovedAway, ContractChannel, IPCContract } from '../../../shared/ipc-contract'
 import { carryKind } from '../../../shared/columnCarry'
+import { filesStayBehind } from '../../../shared/attachments'
+import { useFeature } from '../../hooks/useFeature'
+
+/** How many files the records hold, when Files is on (a copy leaves them with the originals) */
+function useFilesOn(rowIds: number[]): number {
+  const filesOn = useFeature('attachments')
+  const [count, setCount] = useState(0)
+  const key = rowIds.join(',')
+  useEffect(() => {
+    if (!filesOn || !key) { setCount(0); return }
+    let live = true
+    void safeInvoke(IPC.ATTACHMENT_COUNT, key.split(',').map(Number)).then(r => { if (live) setCount(r.ok ? r.data : 0) })
+    return () => { live = false }
+  }, [filesOn, key])
+  return count
+}
+
+function FilesStayNote({ count, many }: { count: number; many: boolean }): React.ReactElement {
+  return (
+    <p className="flex items-start gap-2 text-base text-slate-600 dark:text-slate-300" data-testid="copy-files-stay">
+      <AlertCircle className="w-4 h-4 flex-shrink-0 mt-1" />
+      <span>{filesStayBehind(count, many)}</span>
+    </p>
+  )
+}
 
 async function invoke<C extends ContractChannel>(channel: C, ...args: IPCContract[C]['args']): Promise<IPCContract[C]['return']> {
   const result = await safeInvoke(channel, ...args)
@@ -121,6 +146,7 @@ export function MoveToGridModal({ rowId, sourceGridId, sourceColumns, onDone, on
   const [mode, setMode] = useState<'move' | 'copy'>('move')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const files = useFilesOn([rowId])
 
   useEffect(() => {
     void invoke(IPC.GRID_GET_ALL).then(all => {
@@ -227,6 +253,7 @@ export function MoveToGridModal({ rowId, sourceGridId, sourceColumns, onDone, on
             ? `The ${t('record')} will be moved to the selected ${t('list')} and removed from this one. Columns with matching names will carry over their data.`
             : `A copy of the ${t('record')} will be added to the selected ${t('list')}. The original stays here. Checklists, ${t('activity', { many: true })} and the ${t('activityLog')} are not copied.`}
         </p>
+        {mode === 'copy' && files > 0 && <FilesStayNote count={files} many={false} />}
 
         {/* Grid picker */}
         <div>
@@ -288,6 +315,7 @@ export function BulkMoveToGridModal({ rowIds, sourceGridId, sourceColumns, onDon
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [targetColumns, setTargetColumns] = useState<Column[]>([])
+  const files = useFilesOn(rowIds)
 
   useEffect(() => {
     void invoke(IPC.GRID_GET_ALL).then(all => {
@@ -395,6 +423,7 @@ export function BulkMoveToGridModal({ rowIds, sourceGridId, sourceColumns, onDon
         <p className="text-base text-slate-500 dark:text-slate-400">
           {mode === 'move' ? `${t('record', { many: true, cap: true })} will be removed from this ${t('list')}.` : `The originals stay in this ${t('list')}.`}
         </p>
+        {mode === 'copy' && files > 0 && <FilesStayNote count={files} many />}
 
         <div>
           <label htmlFor="bulk-move-dest-grid" className="block text-base font-medium text-slate-700 dark:text-slate-300 mb-1.5">Destination {t('list')}</label>

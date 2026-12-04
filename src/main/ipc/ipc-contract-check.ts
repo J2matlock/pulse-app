@@ -14,7 +14,7 @@ import type { runAutoMovesNow, recentAutoMoves, undoAutoMoves, setColumnAutoMove
 import type { listAppointments, recordAppointments, createAppointment, updateAppointment, deleteAppointment, setAppointmentStatus, countUpcomingForRecords, cancelUpcomingForRecords, endSeriesOn, ApptSnapshot, StatusChange, StatusOptions } from '../appointments'
 import type { calendarItems, deadlineOptionsForDay } from '../calendar'
 import type { listForms, saveForm, submitForm, redoFormSubmit, FormValues } from '../forms'
-import type { listAttachments, describeAttachment, attachmentUsage, purgeDeletedAttachments, trashedAttachments, AddResult } from '../attachments'
+import type { listAttachments, countAttachments, describeAttachment, attachmentUsage, purgeDeletedAttachments, trashedAttachments, AddResult } from '../attachments'
 import type { previewAttachment } from '../attachment-files'
 import type { reportFields, runReport, listReports, saveReport, reportLinkNotes } from '../report-builder'
 import type { getReminderSettings, setReminderSettings } from '../reminders'
@@ -99,6 +99,7 @@ export type IPCContractChecks = [
 
   // Attachments
   Expect<Fits<ReturnType<typeof listAttachments>, Ret<'attachments:list'>>>,
+  Expect<Fits<ReturnType<typeof countAttachments>, Ret<'attachments:count'>>>,
   Expect<Fits<ReturnType<typeof describeAttachment>, Ret<'attachments:describe'>>>,
   Expect<Fits<ReturnType<typeof attachmentUsage> & { text: string }, Ret<'attachments:usage'>>>,
   Expect<Fits<ReturnType<typeof purgeDeletedAttachments>, Ret<'attachments:purge'>>>,

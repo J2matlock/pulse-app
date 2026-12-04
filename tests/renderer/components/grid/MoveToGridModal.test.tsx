@@ -50,6 +50,9 @@ import { MoveToGridModal, BulkMoveToGridModal, ColumnCarryPreview } from '../../
 import type { Column } from '../../../../src/shared/types'
 import { IPC } from '../../../../src/shared/ipc-channels'
 import { setWords } from '../../vocabFixture'
+import { safeInvoke } from '../../../../src/renderer/utils/safeInvoke'
+import { useWorkspaceStore } from '../../../../src/renderer/stores/workspaceStore'
+import { waitFor } from '@testing-library/react'
 
 function makeColumn(id: number, name: string): Column {
   return {
@@ -61,6 +64,54 @@ function makeColumn(id: number, name: string): Column {
 }
 
 beforeEach(() => { setWords() })
+
+describe('Copy says the files stay with the original', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(safeInvoke).mockImplementation((async (channel: string, ...args: unknown[]) => {
+      if (channel === IPC.ATTACHMENT_COUNT) return { ok: true, data: (args[0] as number[]).length * 3 }
+      return { ok: true, data: [] }
+    }) as unknown as typeof safeInvoke)
+  })
+  const filesOn = (on: boolean) => useWorkspaceStore.setState({ features: { attachments: on } })
+
+  it('one record: said under Copy only, with the number of files', async () => {
+    filesOn(true)
+    render(<MoveToGridModal rowId={7} sourceGridId={1} sourceColumns={[makeColumn(1, 'Name')]} onDone={vi.fn()} onCancel={vi.fn()} />)
+    await waitFor(() => expect(vi.mocked(safeInvoke)).toHaveBeenCalledWith(IPC.ATTACHMENT_COUNT, [7]))
+    // Move takes the files along: nothing to say
+    expect(screen.queryByTestId('copy-files-stay')).toBeNull()
+    fireEvent.click(screen.getByText('Copy'))
+    expect((await screen.findByTestId('copy-files-stay')).textContent).toBe("Its 3 files stay with the original; files aren't copied.")
+    filesOn(false)
+  })
+
+  it('several records: the files on all of them', async () => {
+    filesOn(true)
+    render(<BulkMoveToGridModal rowIds={[1, 2]} sourceGridId={1} sourceColumns={[makeColumn(1, 'Name')]} onDone={vi.fn()} onCancel={vi.fn()} />)
+    fireEvent.click(screen.getByText('Copy'))
+    expect((await screen.findByTestId('copy-files-stay')).textContent).toBe("6 files stay with the originals; files aren't copied.")
+    filesOn(false)
+  })
+
+  it('says nothing when Files is off, or the record has no files', async () => {
+    filesOn(false)
+    const { unmount } = render(<MoveToGridModal rowId={7} sourceGridId={1} sourceColumns={[makeColumn(1, 'Name')]} onDone={vi.fn()} onCancel={vi.fn()} />)
+    fireEvent.click(screen.getByText('Copy'))
+    await new Promise(r => setTimeout(r, 20))
+    expect(vi.mocked(safeInvoke).mock.calls.some(c => c[0] === IPC.ATTACHMENT_COUNT)).toBe(false)
+    expect(screen.queryByTestId('copy-files-stay')).toBeNull()
+    unmount()
+
+    filesOn(true)
+    vi.mocked(safeInvoke).mockImplementation((async (channel: string) => ({ ok: true, data: channel === IPC.ATTACHMENT_COUNT ? 0 : [] })) as unknown as typeof safeInvoke)
+    render(<MoveToGridModal rowId={7} sourceGridId={1} sourceColumns={[makeColumn(1, 'Name')]} onDone={vi.fn()} onCancel={vi.fn()} />)
+    fireEvent.click(screen.getByText('Copy'))
+    await waitFor(() => expect(vi.mocked(safeInvoke)).toHaveBeenCalledWith(IPC.ATTACHMENT_COUNT, [7]))
+    expect(screen.queryByTestId('copy-files-stay')).toBeNull()
+    filesOn(false)
+  })
+})
 
 describe('MoveToGridModal', () => {
   beforeEach(() => { vi.clearAllMocks() })

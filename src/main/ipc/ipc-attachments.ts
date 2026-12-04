@@ -10,12 +10,12 @@ import { formatBytes, MAX_FILES_AT_ONCE } from '../../shared/attachments'
 import { parseDbTimestamp } from '../../shared/dates'
 import { ok, fail, validId, assertSafePath, notifyCaseLogChanged, pickSavePath, pickOpenPaths } from './ipc-utils'
 import {
-  AttachmentError, addAttachments, listAttachments, describeAttachment, deleteAttachment, restoreAttachment, attachmentUsage, purgeDeletedAttachments, getAttachment,
+  AttachmentError, addAttachments, listAttachments, countAttachments, describeAttachment, deleteAttachment, restoreAttachment, attachmentUsage, purgeDeletedAttachments, getAttachment,
   trashedAttachments, purgeAttachment,
   type AddResult,
 } from '../attachments'
 import { openAttachment, saveAttachmentCopy, previewAttachment, suggestedCopyName } from '../attachment-files'
-import { handlersFor, idArg } from './ipc-define'
+import { handlersFor, idArg, idListArg } from './ipc-define'
 import { askQuestion } from '../questions'
 
 function action<T>(fn: () => T) {
@@ -92,6 +92,9 @@ export function registerAttachmentHandlers(): void {
 
   define(IPC.ATTACHMENT_LIST, [idArg(), z.unknown()], (rowId, includeDeleted) =>
     ok(listAttachments(rowId, { includeDeleted: includeDeleted === true })))
+
+  define(IPC.ATTACHMENT_COUNT, [idListArg('Invalid request', 'Invalid ID', { min: 1, max: 100_000 })], (rowIds) =>
+    ok(countAttachments(rowIds)))
 
   define(IPC.ATTACHMENT_DESCRIBE, [idArg(BAD), z.unknown()], (id, patch) => {
     const p = (patch && typeof patch === 'object' ? patch : {}) as Record<string, unknown>

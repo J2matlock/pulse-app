@@ -16,6 +16,8 @@ import type { GridState } from './gridTypes'
 import { motionReduced, ROW_LEAVE_MS, ROW_FLASH_MS } from '../utils/reducedMotion'
 import { isStartingValue, startingValue } from '../../shared/columnDefault'
 import { localDateString } from '../../shared/dates'
+import { filesStayBehind } from '../../shared/attachments'
+import { featureNow } from '../hooks/useFeature'
 
 /** Values main filled in on a new row (auto numbers, "Start new … with" values), so it shows them straight away. */
 async function autoFilledValues(gridId: number, rowId: number, columns: Column[]): Promise<Partial<GridRow>> {
@@ -372,9 +374,12 @@ export const createRowSlice = (set: SetState, get: GetState) => ({
       // Get client name after grid reload for a meaningful description
       const sourceRow = get().rows.find(r => r.row_id === rowId)
       const clientName = sourceRow ? getClientName(sourceRow, get().columns) : wordNow('record', { cap: true })
+      // The copy has none of the original's files: say so when there are some
+      let files = 0
+      if (featureNow('attachments')) { try { files = await invoke(IPC.ATTACHMENT_COUNT, [rowId]) } catch { /* the toast just doesn't say */ } }
       useUndoStore.getState().pushWithToast({
         id: crypto.randomUUID(),
-        description: `Duplicated "${clientName}"`,
+        description: files > 0 ? `Duplicated "${clientName}". ${filesStayBehind(files, false)}` : `Duplicated "${clientName}"`,
         timestamp: Date.now(),
         category: 'structural',
         icon: 'copy',

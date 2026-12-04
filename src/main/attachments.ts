@@ -181,6 +181,19 @@ export function listAttachments(rowId: number, opts: { includeDeleted?: boolean 
   return getDb().prepare(`SELECT ${COLS} FROM attachments WHERE row_id = ? ${opts.includeDeleted ? '' : 'AND deleted_at IS NULL'} ORDER BY created_at DESC, id DESC`).all(rowId) as Attachment[]
 }
 
+/** How many files (not removed) the records hold together: Copy and Duplicate say these stay behind */
+export function countAttachments(rowIds: number[]): number {
+  const db = getDb()
+  let total = 0
+  // In slices, under SQLite's limit on bound values
+  for (let i = 0; i < rowIds.length; i += 500) {
+    const slice = rowIds.slice(i, i + 500)
+    const r = db.prepare(`SELECT COUNT(*) AS n FROM attachments WHERE deleted_at IS NULL AND row_id IN (${slice.map(() => '?').join(',')})`).get(...slice) as { n: number }
+    total += r.n
+  }
+  return total
+}
+
 export function getAttachment(id: number): Attachment | undefined {
   return getDb().prepare(`SELECT ${COLS} FROM attachments WHERE id = ?`).get(id) as Attachment | undefined
 }

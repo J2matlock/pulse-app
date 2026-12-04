@@ -27,6 +27,9 @@ describe('help about files', () => {
     // Opened copies go to the computer's temporary files folder, not the data folder
     expect(faq('files-safety')).toMatch(/temporary files folder \(not with your Pulse data/)
     expect(topicText('file-open')).toMatch(/temporary files folder/)
+    // A move takes the files; Copy and Duplicate leave them with the original
+    expect(topicText('rec-move-list')).toMatch(/go with it on a move; a copy has none of them/)
+    expect(topicText('rec-duplicate')).toMatch(/stay with the original/)
     expect(faq('files-safety')).toMatch(/never holds files/)
     expect(faq('gs-workspace-share')).toMatch(/the files kept on them/)
     expect(topicText('tpl-share-setup')).toMatch(/the files kept on them/)

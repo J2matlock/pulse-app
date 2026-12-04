@@ -451,6 +451,53 @@ describe('IPC Row — ROW_DUPLICATE', () => {
   })
 })
 
+describe('Files on a record: a move takes them, a copy or duplicate leaves them (owner decision, files audit 2026-12-03)', () => {
+  it('the moved record keeps every file (same ids, same bytes); copies and duplicates have none, and the count says how many stay', async () => {
+    const { mkdtempSync, writeFileSync, rmSync } = await import('fs')
+    const { tmpdir } = await import('os')
+    const { join } = await import('path')
+    const { addAttachments, listAttachments, attachmentBytes, countAttachments } = await import('../src/main/attachments')
+    const dir = mkdtempSync(join(tmpdir(), 'pulse-move-files-'))
+    try {
+      const src = seedGrid(testDb.db, { name: 'Source', rowCount: 2, columnCount: 1 })
+      const tgt = seedGrid(testDb.db, { name: 'Target', rowCount: 0, columnCount: 1 })
+      const [rowId, other] = [src.rowIds[0]!, src.rowIds[1]!]
+      const pdf = join(dir, 'court order.pdf'), txt = join(dir, 'visit.txt')
+      writeFileSync(pdf, '%PDF-1.7\nmade up\n'); writeFileSync(txt, 'Home visit notes')
+      const added = addAttachments(rowId, [pdf, txt]).added.map(a => a.id).sort()
+      addAttachments(other, [txt])
+      expect(countAttachments([rowId])).toBe(2)
+      expect(countAttachments([rowId, other])).toBe(3)
+
+      const copy = await invoke(IPC.ROW_COPY_TO_GRID, rowId, tgt.gridId) as any
+      const dup = await invoke(IPC.ROW_DUPLICATE, rowId) as any
+      expect(listAttachments(copy.data)).toEqual([])
+      expect(listAttachments(dup.data)).toEqual([])
+      expect(countAttachments([copy.data, dup.data])).toBe(0)
+
+      expect((await invoke(IPC.ROW_MOVE_TO_GRID, rowId, tgt.gridId) as any).ok).toBe(true)
+      const moved = listAttachments(rowId)
+      expect(moved.map(a => a.id).sort()).toEqual(added)
+      expect(attachmentBytes(moved.find(a => a.file_name === 'visit.txt')!.id).toString()).toBe('Home visit notes')
+      // And back again
+      await invoke(IPC.ROW_MOVE_TO_GRID, rowId, src.gridId)
+      expect(listAttachments(rowId).map(a => a.id).sort()).toEqual(added)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('the count leaves out removed files and holds for many records at once', async () => {
+    const { countAttachments } = await import('../src/main/attachments')
+    const { rowIds } = seedGrid(testDb.db, { rowCount: 2, columnCount: 1 })
+    const put = testDb.db.prepare("INSERT INTO attachments (row_id, file_name, mime_type, size_bytes, sha256, created_at, deleted_at) VALUES (?, 'a.txt', 'text/plain', 1, 'x', datetime('now'), ?)")
+    put.run(rowIds[0], null); put.run(rowIds[0], '2026-12-01 10:00:00'); put.run(rowIds[1], null)
+    expect(countAttachments([rowIds[0]!])).toBe(1)
+    // More ids than one slice of 500, most of them for nothing
+    expect(countAttachments([...Array.from({ length: 1200 }, (_, i) => 900000 + i), rowIds[0]!, rowIds[1]!])).toBe(2)
+  })
+})
+
 describe('IPC Row — ROW_MOVE_TO_GRID', () => {
   it('moves a row to another grid', async () => {
     const src = seedGrid(testDb.db, { name: 'Source', rowCount: 1, columnCount: 2 })
