@@ -21,7 +21,7 @@ vi.mock('electron', () => ({
 vi.mock('../src/main/prefs', () => ({ prefs: () => ({ get: (k: string, d: unknown) => (k in h.prefs ? h.prefs[k] : d), set: (k: string, v: unknown) => { h.prefs[k] = v } }) }))
 vi.mock('../src/main/database', () => ({ registerCloseHook: (fn: () => void) => { h.closeHooks.push(fn) } }))
 vi.mock('../src/main/backup', () => ({ runAutoBackup: async () => { h.order.push('backup'); if (h.backupGate) await h.backupGate }, copyBeforeClosingIfSet: async () => { h.order.push('copy outside') }, LOCK_COPY_MS: 5000, recordAutoBackupFailure: () => {}, describeBackupError: () => 'The backup couldn\'t be saved.' }))
-vi.mock('../src/main/reminders', () => ({ snapshotForLock: () => null, setLockedSnapshot: () => {} }))
+vi.mock('../src/main/reminders', () => ({ snapshotForLock: () => null, setLockedSnapshot: () => {}, setReminderShowGate: () => {} }))
 vi.mock('../src/main/logger', () => ({ logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } }))
 vi.mock('../src/main/ipc/ipc-utils', () => ({ logNonFatal: () => {} }))
 
@@ -57,7 +57,7 @@ describe('the tray tooltip', () => {
 describe('closing the window in background mode', () => {
   it('hides, backs up, then locks', async () => {
     let unlocked = true
-    initTray({ window: () => null, isUnlocked: () => unlocked, lock: () => { h.order.push('lock'); unlocked = false } })
+    initTray({ window: () => null, isUnlocked: () => unlocked, lock: async () => { h.order.push('lock'); unlocked = false } })
     await closeToTray(win())
     expect(h.order).toEqual(['hide', 'copy outside', 'backup', 'lock'])
   })
@@ -65,7 +65,7 @@ describe('closing the window in background mode', () => {
   it('a second launch while it is still locking waits until it has locked (security sweep L1)', async () => {
     let unlocked = true
     let finishBackup = () => {}
-    initTray({ window: () => null, isUnlocked: () => unlocked, lock: () => { h.order.push('lock'); unlocked = false } })
+    initTray({ window: () => null, isUnlocked: () => unlocked, lock: async () => { h.order.push('lock'); unlocked = false } })
     h.backupGate = new Promise<void>(r => { finishBackup = r })
     void closeToTray(win())
     let shownWhileUnlocked: boolean | null = null
@@ -78,8 +78,19 @@ describe('closing the window in background mode', () => {
     h.backupGate = null
   })
 
+  it('waits for a lock that takes time (the window sends its edits, a copy, a restore under way)', async () => {
+    let unlocked = true
+    initTray({ window: () => null, isUnlocked: () => unlocked, lock: () => new Promise<void>(r => setTimeout(() => { h.order.push('lock'); unlocked = false; r() }, 20)) })
+    void closeToTray(win())
+    await new Promise(r => setTimeout(r, 0))
+    let shownWhileUnlocked: boolean | null = null
+    await afterTrayLock().then(() => { shownWhileUnlocked = unlocked })
+    expect(shownWhileUnlocked).toBe(false)
+    expect(h.order).toEqual(['hide', 'copy outside', 'backup', 'lock'])
+  })
+
   it('does not lock or back up again when already locked', async () => {
-    initTray({ window: () => null, isUnlocked: () => false, lock: () => { h.order.push('lock') } })
+    initTray({ window: () => null, isUnlocked: () => false, lock: async () => { h.order.push('lock') } })
     await closeToTray(win())
     expect(h.order).toEqual(['hide'])
   })

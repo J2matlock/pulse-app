@@ -11,7 +11,7 @@ import { join } from 'path'
 import { prefs } from './prefs'
 import { registerCloseHook } from './database'
 import { runAutoBackup, recordAutoBackupFailure, describeBackupError, copyBeforeClosingIfSet, LOCK_COPY_MS } from './backup'
-import { snapshotForLock, setLockedSnapshot, type LockedSnapshot } from './reminders'
+import { snapshotForLock, setLockedSnapshot, setReminderShowGate, type LockedSnapshot } from './reminders'
 import { logger } from './logger'
 import { logNonFatal } from './ipc/ipc-utils'
 import { PRODUCT_NAME } from '../shared/constants'
@@ -49,7 +49,8 @@ function iconPath(): string {
 interface TrayHooks {
   window: () => BrowserWindow | null
   isUnlocked: () => boolean
-  lock: (reason: string) => void
+  /** Settles once locked: the window's edits sent, a copy made, any restore under way finished */
+  lock: (reason: string) => Promise<void>
 }
 
 let hooks: TrayHooks | null = null
@@ -66,7 +67,7 @@ function buildMenu(): Menu {
   return Menu.buildFromTemplate([
     // Wait for a lock in progress, so "Open" never shows the unlocked app
     { label: `Open ${PRODUCT_NAME}`, click: () => { void afterTrayLock().then(showWindow) } },
-    { label: 'Lock now', enabled: hooks?.isUnlocked() ?? false, click: () => hooks?.lock('locked from the tray') },
+    { label: 'Lock now', enabled: hooks?.isUnlocked() ?? false, click: () => { void hooks?.lock('locked from the tray') } },
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() },
   ])
@@ -113,6 +114,8 @@ function destroyTray(): void {
 /** Called once at startup with how to reach the window and lock */
 export function initTray(h: TrayHooks): void {
   hooks = h
+  // A reminder clicked while the window closes to the tray waits for the lock too
+  setReminderShowGate(afterTrayLock)
   // Any lock while in background mode keeps what reminders need (memory only)
   registerCloseHook(() => {
     if (!isTrayMode()) return
@@ -148,7 +151,9 @@ export function closeToTray(win: BrowserWindow): Promise<void> {
           logNonFatal('tray', 'auto-backup on close to tray', err)
           try { recordAutoBackupFailure(describeBackupError(err)) } catch (recErr) { logNonFatal('tray', 'record backup failure', recErr) }
         }
-        hooks.lock('window closed to the tray')
+        // Until this settles the window is still unlocked; "Open", a second launch
+        // and a reminder click wait for it through afterTrayLock()
+        try { await hooks.lock('window closed to the tray') } catch (err) { logNonFatal('tray', 'lock on close to tray', err) }
       }
       logger.info('tray', 'Running in the background')
     } finally {

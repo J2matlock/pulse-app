@@ -4,6 +4,7 @@ import { createTestDb, cleanupTestDb, seedGrid, type TestDb } from './helpers'
 
 let t: TestDb
 const shown: string[] = []
+const wins: unknown[] = []
 vi.mock('electron', () => ({
   Notification: class {
     static isSupported() { return true }
@@ -12,13 +13,13 @@ vi.mock('electron', () => ({
     on() {}
     show() { shown.push(this.body) }
   },
-  BrowserWindow: { getAllWindows: () => [] },
+  BrowserWindow: { getAllWindows: () => wins },
   app: { getPath: () => '/tmp', isPackaged: false },
 }))
 vi.mock('../src/main/database', () => ({ getDb: () => t.db, cachedStmt: (_k: string, sql: string) => t.db.prepare(sql) }))
 vi.mock('../src/main/logger', () => ({ logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } }))
 
-import { dailyDue, dailySummaryText, reminderTick, setReminderSettings, getReminderSettings, reminderPatchSchema, DEFAULT_REMINDERS, apptRemindersDue, apptReminderText, resetSentAppointments, lockedReminders, snapshotForLock, setLockedSnapshot, lockedSnapshot, type ApptForReminder } from '../src/main/reminders'
+import { dailyDue, dailySummaryText, reminderTick, setReminderSettings, getReminderSettings, reminderPatchSchema, DEFAULT_REMINDERS, apptRemindersDue, apptReminderText, resetSentAppointments, lockedReminders, snapshotForLock, setLockedSnapshot, lockedSnapshot, focusWindow, setReminderShowGate, type ApptForReminder } from '../src/main/reminders'
 import { localDateFromToday, localDateString } from '../src/shared/dates'
 
 const at = (h: number, m = 0, day = 2) => new Date(2026, 9, day, h, m)
@@ -211,5 +212,23 @@ describe('while locked in the tray (W11 §3)', () => {
       expect(t.db.prepare("SELECT value FROM settings WHERE key = 'reminders_last_daily'").get()).toEqual({ value: localDateString(new Date()) })
       expect(lockedSnapshot()).toBeNull()
     })
+  })
+})
+
+describe('clicking a reminder', () => {
+  const events: string[] = []
+  const fakeWindow = { isDestroyed: () => false, isMinimized: () => false, restore: () => {}, show: () => { events.push('show') }, focus: () => {}, webContents: { send: (_c: string, route: string) => { events.push(`open ${route}`) } } }
+  beforeEach(() => { t = createTestDb(); events.length = 0; wins.length = 0; wins.push(fakeWindow) })
+  afterEach(() => { cleanupTestDb(t); wins.length = 0; setReminderShowGate(() => Promise.resolve()) })
+
+  it('waits until a close to the tray has locked before showing the window', async () => {
+    let release = () => {}
+    setReminderShowGate(() => new Promise<void>(r => { release = r }))
+    const done = focusWindow('/dashboard')
+    await new Promise(r => setTimeout(r, 5))
+    expect(events).toEqual([])
+    release()
+    await done
+    expect(events).toEqual(['show', 'open /dashboard'])
   })
 })

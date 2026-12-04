@@ -264,7 +264,13 @@ function dbOpen(): boolean {
   try { getDb(); return true } catch { return false }
 }
 
-function focusWindow(route: string): void {
+/** Settles once a close to the tray has finished locking (set by the tray, which imports this file) */
+let beforeShow: () => Promise<void> = () => Promise.resolve()
+export function setReminderShowGate(gate: () => Promise<void>): void { beforeShow = gate }
+
+/** A reminder was clicked: bring the window back, but never while a close to the tray is still locking */
+export async function focusWindow(route: string): Promise<void> {
+  try { await beforeShow() } catch (err) { logNonFatal('reminders', 'wait for the tray lock', err) }
   const win = BrowserWindow.getAllWindows()[0]
   if (!win || win.isDestroyed()) return
   if (win.isMinimized()) win.restore()
@@ -276,7 +282,7 @@ function focusWindow(route: string): void {
 function show(body: string, route: string): boolean {
   if (!Notification.isSupported()) return false
   const n = new Notification({ title: 'Pulse', body, silent: false })
-  n.on('click', () => focusWindow(route))
+  n.on('click', () => { void focusWindow(route) })
   n.show()
   return true
 }
