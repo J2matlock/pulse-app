@@ -361,6 +361,42 @@ function foldedToolbarLabel(target: GuideTarget, fill: (text: string) => string)
   return null
 }
 
+/** Pip's own layers: the help window, the guide's dim and bubble */
+const HELP_LAYERS = '[data-help-layer], [data-help-guide], [data-help-bubble], [data-help-window]'
+
+/** What a dialog, menu or popover is, for "is it covered by one?" */
+const COVERING_LAYERS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-guide-layer], [data-dialog-backdrop]'
+
+/**
+ * The open dialog, menu or popover drawn over the middle of an element it isn't part of, or null
+ * when the element can be seen there. A covered control can't be clicked, so a guide mustn't point
+ * at it: the box over it would sit on whatever the dialog has in that place.
+ */
+export function coveringLayer(el: Element): Element | null {
+  if (typeof document === 'undefined' || typeof document.elementsFromPoint !== 'function') return null
+  const r = el.getBoundingClientRect()
+  if (r.width === 0 && r.height === 0) return null
+  const x = r.left + r.width / 2
+  const y = r.top + r.height / 2
+  // Off screen or under a scroller's edge: scrolling it into view deals with that
+  if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return null
+  const top = document.elementsFromPoint(x, y).find(e => !e.closest(HELP_LAYERS))
+  if (!top || top === el || el.contains(top) || top.contains(el)) return null
+  const layer = top.closest(COVERING_LAYERS)
+  if (!layer || layer.contains(el)) return null
+  return layer
+}
+
+/**
+ * The first element that matches, unless a dialog or menu covers it and another match isn't
+ * covered: then that one. Only a covered first match costs a second look.
+ */
+function uncoveredFirst<T extends Element>(list: T[], matches: (el: T) => boolean = () => true): T | undefined {
+  const firstMatch = list.find(matches)
+  if (!firstMatch || !coveringLayer(firstMatch)) return firstMatch
+  return list.find(el => el !== firstMatch && matches(el) && !coveringLayer(el)) ?? firstMatch
+}
+
 /** Open dialogs and menus (not the help box's own), the top one first */
 function openLayers(): Element[] {
   return Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"], [data-guide-layer]'))
@@ -385,8 +421,9 @@ function byName(label: string, root: ParentNode = document, within?: string, clo
     Array.from(root.querySelectorAll(sel)).filter(el => isShown(el, closedContainer)),
   )
 
+  // The same name can be on the page and in a dialog over it: the one that can be seen wins
   for (const list of lists) {
-    const exact = list.find(el => {
+    const exact = uncoveredFirst(list, el => {
       const names = namesOf(el, closedContainer).map(normLabel)
       return wants.some(w => names.includes(w))
     })
@@ -394,7 +431,7 @@ function byName(label: string, root: ParentNode = document, within?: string, clo
   }
 
   for (const list of lists) {
-    const prefix = list.find(el => {
+    const prefix = uncoveredFirst(list, el => {
       const names = namesOf(el, closedContainer).map(normLabel)
       return wants.some(w => names.some(n => wordPrefixMatch(n, w)))
     })
@@ -666,8 +703,8 @@ function controlOf(el: Element, closedContainer?: boolean | Element): HTMLElemen
 }
 
 function first(list: NodeListOf<Element>, closedContainer?: boolean | Element): HTMLElement | null {
-  for (const el of Array.from(list)) if (el instanceof HTMLElement && isShown(el, closedContainer)) return el
-  return null
+  const all = Array.from(list).filter((el): el is HTMLElement => el instanceof HTMLElement)
+  return uncoveredFirst(all, el => isShown(el, closedContainer)) ?? null
 }
 
 function cssEscape(s: string): string {

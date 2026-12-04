@@ -26,7 +26,7 @@ import { PrimaryButton, SecondaryButton } from '../ui/Button'
 import { Toggle } from '../ui/Toggle'
 import { LAYER } from '../ui/layers'
 import { EVERYDAY_MODE_HELP_TEXT, isEverydayLockedTarget, turnOffEverydayModeFromHelp } from './everydayModeHelp'
-import { atPlace, bestGridForTopic, ensureFirstRecordOpen, findTarget, gridNamed, isNamed, namedProblem, normLabel, placeHash, prepareNamed, resolveGuideTarget, screenOfHash, type GridFeatureNeed, type ResolveContext } from './findTarget'
+import { atPlace, bestGridForTopic, coveringLayer, ensureFirstRecordOpen, findTarget, gridNamed, isNamed, namedProblem, normLabel, placeHash, prepareNamed, resolveGuideTarget, screenOfHash, type GridFeatureNeed, type ResolveContext } from './findTarget'
 import { goToPlace } from './TopicView'
 import { FEATURE_TOPIC } from '../../../shared/help/needs'
 import { pointerSpot, placeBubble, type Box, type Side } from './guidePlacement'
@@ -35,6 +35,12 @@ import { OPENS_BUILDER_ACTIONS, changesSetup, runQuickAction } from './quickActi
 
 /** The bubble's width at its normal size */
 const BUBBLE_W = 380
+/** Said when the step's target was pointed at and a dialog or menu now covers it: the person did the step */
+const OPENED_HINT = 'That\'s it open. Press Next when you\'re ready.'
+/** Said when the step's target has been scrolled out of sight */
+const OUT_OF_SIGHT_HINT = 'It is scrolled out of sight. Scroll back to it, or press Back and then Next and I will find it again.'
+/** Said when what the step points at is under a box that is open on top of it */
+const COVERED_TEXT = 'What this step points at is behind the box that is open now. Finish or close that box, and I will point at it.'
 /** How long a step waits for its target before saying what to do first */
 const MISSING_AFTER_MS = 1200
 /**
@@ -154,6 +160,8 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
   const [target, setTarget] = useState<Box | null>(null)
   const [hint, setHint] = useState<string | null>(null)
   const [missing, setMissing] = useState(false)
+  /** The step's target is there but under a dialog or menu that isn't part of it */
+  const [covered, setCovered] = useState(false)
   // A thing named by a runtime topic that this workspace doesn't have (any more)
   const [gone, setGone] = useState<string | null>(null)
   const [pointer, setPointer] = useState<{ x: number; y: number }>(() => ({ x: window.innerWidth / 2, y: window.innerHeight / 2 }))
@@ -199,11 +207,14 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
   // Each step (and "Show this step again"): go to its place first, then track its target in real time
   useEffect(() => {
     setMissing(false)
+    setCovered(false)
     setGone(null)
     setHint(null)
     setArrived(false)
     setTarget(null)
     let cancelled = false
+    // Seen uncovered during this step: a dialog over it now is most likely what the step opened
+    let sawOwnTarget = false
 
     const needs = inferredGridNeeds(topic, guide.steps, guide.index, f)
     const letterList = letterListFor(topic)
@@ -235,7 +246,6 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
     let activeEl: HTMLElement | null = null
     let elObserver: ResizeObserver | null = null
     let rafId = 0
-    let settleEnd = 0
     let settleRaf = 0
     let foundAt = 0
 
@@ -276,14 +286,19 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
       }
     }
 
+    // Follows the target every frame while it has one: a sidebar sliding shut, a row the list moves,
+    // an animation or a change of text size moves it without any event the box could listen to
     const runSettleLoop = () => {
       stopSettle()
       if (IS_JSDOM || typeof requestAnimationFrame === 'undefined') return
-      settleEnd = Date.now() + 250
+      let last = ''
       const tick = () => {
-        if (activeEl && activeEl.isConnected) syncBox(activeEl)
-        if (Date.now() < settleEnd) settleRaf = requestAnimationFrame(tick)
-        else settleRaf = 0
+        if (cancelled || !activeEl) { settleRaf = 0; return }
+        if (!activeEl.isConnected) { settleRaf = 0; scheduleSync(); return }
+        const r = activeEl.getBoundingClientRect()
+        const now = `${r.left},${r.top},${r.width},${r.height},${window.innerWidth},${window.innerHeight}`
+        if (now !== last) { last = now; syncBox(activeEl) }
+        settleRaf = requestAnimationFrame(tick)
       }
       settleRaf = requestAnimationFrame(tick)
     }
@@ -352,11 +367,22 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
         }
       }
 
-      setHint(resolvedHint)
+      // Never point at something a dialog or menu covers: the box would sit on whatever is over it
+      const cover = el ? coveringLayer(el) : null
+      if (el && !cover && el === res.el) sawOwnTarget = true
+      if (cover) {
+        el = null
+        resolvedHint = sawOwnTarget ? OPENED_HINT : null
+      }
+      setCovered(!!cover && !sawOwnTarget)
+
       if (el) {
         const clipped = visibleBoxOf(el)
         if (activeEl !== el) foundAt = Date.now()
         const settling = Date.now() - foundAt < SCROLL_SETTLE_MS
+        // Scrolled away after it was found: say so rather than show nothing
+        if (!clipped && !settling && !IS_JSDOM) resolvedHint = OUT_OF_SIGHT_HINT
+        setHint(resolvedHint)
         if ((scrolledFor.current !== stepKey || settling) && needsScrollIntoView(el, clipped)) {
           scrolledFor.current = stepKey
           el.scrollIntoView?.({ block: 'center', inline: 'center' })
@@ -376,11 +402,13 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
         syncBox(el)
         setMissing(false)
       } else {
+        setHint(resolvedHint)
         activeEl = null
         elObserver?.disconnect()
         stopSettle()
         setTarget(null)
-        if ((everydayMode && isEverydayLockedTarget(step.target, f)) || Date.now() - started > MISSING_AFTER_MS) setMissing(true)
+        if (cover && sawOwnTarget) setMissing(false)
+        else if ((everydayMode && isEverydayLockedTarget(step.target, f)) || Date.now() - started > MISSING_AFTER_MS) setMissing(true)
       }
     }
 
@@ -610,6 +638,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
   function missingMessage(): { text: string; calm?: boolean; action?: { label: string; run: () => void } } | null {
     if (gone) return { text: `${gone} You can carry on with Next.` }
     if (!missing) return null
+    if (covered) return { text: COVERED_TEXT }
     const label = 'label' in step.target ? f(step.target.label) : ''
     const feature = topic?.feature
     if (feature && !featureNow(feature)) {
@@ -708,7 +737,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
     <div className={`fixed inset-0 ${LAYER.guide} pointer-events-none`} data-help-guide="">
       {/* The dim, with a hole over the target; it lets every click through */}
       {cutout ? (
-        <div aria-hidden="true" className="fixed rounded-lg"
+        <div aria-hidden="true" className="fixed rounded-lg" data-guide-box={target ? `${target.x},${target.y},${target.w},${target.h}` : undefined}
           style={{
             left: cutout.left,
             top: cutout.top,
@@ -767,7 +796,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
             <div id="guide-step-text" className="space-y-2 text-base leading-relaxed" aria-live="polite">
               {what ? (
                 <>
-                  <p className="font-semibold">{f(what.text)}</p>
+                  <p className="font-semibold" data-guide-why="">{f(what.text)}</p>
                   <p className="text-slate-600 dark:text-slate-300">{modHelp(f(step.do))}</p>
                 </>
               ) : (

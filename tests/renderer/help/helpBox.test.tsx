@@ -109,6 +109,51 @@ describe('the help box', () => {
     expect(screen.getByRole('dialog', { name: /^Show me:/ }).textContent).toMatch(/I can't see "Find and replace…" on the screen yet/)
   })
 
+  it('never points at a control a dialog covers: once opened it says so, and opened before it says what is in the way', async () => {
+    const doc = document as Document & { elementsFromPoint?: (x: number, y: number) => Element[] }
+    const rectOf = (r: { left: number; top: number; width: number; height: number }) => () => ({ ...r, x: r.left, y: r.top, right: r.left + r.width, bottom: r.top + r.height, toJSON: () => r }) as DOMRect
+    let dialog: HTMLElement | null = null
+    doc.elementsFromPoint = () => {
+      const add = document.querySelector('[data-tour="add-client"]')
+      return [dialog, add].filter((e): e is Element => !!e)
+    }
+    const openDialog = () => {
+      dialog = document.createElement('div')
+      dialog.setAttribute('role', 'dialog')
+      dialog.setAttribute('aria-label', 'A form')
+      dialog.getBoundingClientRect = rectOf({ left: 0, top: 0, width: 800, height: 600 })
+      document.body.appendChild(dialog)
+    }
+    try {
+      const { unmount } = render(<App />)
+      const add = document.querySelector('[data-tour="add-client"]') as HTMLElement
+      add.getBoundingClientRect = rectOf({ left: 100, top: 100, width: 120, height: 44 })
+      act(() => useHelpStore.getState().startGuide('rec-add'))
+      await settle()
+      expect(document.querySelector('[data-guide-box]')?.getAttribute('data-guide-box')).toBe('100,100,120,44')
+      // The step opened a form over it: no box over the form, and the bubble says it's done
+      act(() => openDialog())
+      await settle()
+      expect(document.querySelector('[data-guide-box]')).toBeNull()
+      expect(screen.queryByTestId('guide-pointer')).toBeNull()
+      expect(screen.getByRole('dialog', { name: /^Show me:/ }).textContent).toMatch(/That's it open/)
+      act(() => useHelpStore.getState().stop())
+      unmount()
+
+      // Started with the form already open: it says the control is behind it
+      render(<App />)
+      const add2 = document.querySelector('[data-tour="add-client"]') as HTMLElement
+      add2.getBoundingClientRect = rectOf({ left: 100, top: 100, width: 120, height: 44 })
+      act(() => useHelpStore.getState().startGuide('rec-add'))
+      await act(async () => { await vi.advanceTimersByTimeAsync(1600) })
+      expect(document.querySelector('[data-guide-box]')).toBeNull()
+      expect(screen.getByRole('dialog', { name: /^Show me:/ }).textContent).toMatch(/behind the box that is open now/)
+    } finally {
+      dialog?.remove()
+      delete doc.elementsFromPoint
+    }
+  })
+
   it('in Everyday mode still says what to do first for a target that is not setup', async () => {
     useEverydayModeStore.setState({ everydayMode: true })
     try {
