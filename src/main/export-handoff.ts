@@ -10,7 +10,7 @@
 import { getDb } from './database'
 import { jsPDF, atomicWriteFileAsync, getClientName, lineHeight, exportParts } from './export-shared'
 import { renderProfileToDoc } from './export-pdf'
-import { loadAuditTrail, drawAuditClients, auditFootnote } from './export-audit'
+import { loadAuditTrail, drawAuditClients, auditFootnote, AUDIT_PT } from './export-audit'
 import { listAttachments, attachmentBytes } from './attachments'
 import { formatBytes } from '../shared/attachments'
 import { parseDbTimestamp, shortDate } from '../shared/dates'
@@ -45,21 +45,22 @@ export function drawFiles(doc: InstanceType<typeof jsPDF>, rowId: number, opts: 
   doc.setFontSize(16)
   doc.setFont('helvetica', 'bold')
   doc.text('Files', marginL, 20)
-  doc.setFontSize(10)
+  doc.setFontSize(AUDIT_PT)
+  const line = lineHeight(doc)
   let y = 30
   for (const f of files) {
     if (y > pageH - 24) { doc.addPage(); y = 20 }
     doc.setFont('helvetica', 'bold')
-    doc.text(doc.splitTextToSize(f.file_name, width) as string[], marginL, y)
-    y += 5
+    const name = doc.splitTextToSize(f.file_name, width) as string[]
+    doc.text(name, marginL, y)
+    y += name.length * line
     doc.setFont('helvetica', 'normal')
     const added = shortDate(parseDbTimestamp(f.created_at))
     const meta = doc.splitTextToSize([formatBytes(f.size_bytes), `added ${added}`, f.description].filter(Boolean).join('  ·  '), width) as string[]
     doc.text(meta, marginL, y)
-    y += meta.length * 5 + 3
+    y += meta.length * line + 3
   }
   if (!opts.includePictures) {
-    doc.setFontSize(9)
     doc.text('The files themselves are kept in Pulse and are not part of this PDF.', marginL, Math.min(y + 4, pageH - 14))
     return 0
   }
@@ -134,7 +135,7 @@ export async function exportHandoffPacket(opts: HandoffOptions, destPath: string
     }
   }
   y += 6
-  doc.setFontSize(10)
+  doc.setFontSize(AUDIT_PT)
   // The contents name only what the packet holds: switched-off features stay out (exportParts)
   const parts = exportParts()
   const hasFiles = parts.files && listAttachments(opts.rowId).length > 0
@@ -154,10 +155,11 @@ export async function exportHandoffPacket(opts: HandoffOptions, destPath: string
   doc.setFontSize(16)
   doc.setFont('helvetica', 'bold')
   doc.text('Audit trail', marginL, 20)
-  doc.setFontSize(9)
+  doc.setFontSize(AUDIT_PT)
   doc.setFont('helvetica', 'normal')
-  doc.text(doc.splitTextToSize(auditFootnote(opts.gridId), width), marginL, 27)
-  drawAuditClients(doc, loadAuditTrail({ rowId: opts.rowId }), 38, marginL)
+  const footnote = doc.splitTextToSize(auditFootnote(opts.gridId), width) as string[]
+  doc.text(footnote, marginL, 27)
+  drawAuditClients(doc, loadAuditTrail({ rowId: opts.rowId }), 27 + footnote.length * lineHeight(doc) + 8, marginL)
 
   const pages = doc.getNumberOfPages()
   const pageH = doc.internal.pageSize.height

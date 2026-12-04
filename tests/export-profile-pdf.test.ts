@@ -22,7 +22,8 @@ vi.mock('electron', () => ({
 }))
 
 import { exportPdfProfile, deadlineSummary } from '../src/main/export-pdf'
-import { exportHandoffPacket } from '../src/main/export-handoff'
+import { exportHandoffPacket, drawFiles } from '../src/main/export-handoff'
+import { exportAuditReport } from '../src/main/export-audit'
 import { jsPDF } from '../src/main/export-shared'
 
 /** Every string drawn while `run` ran, with the font size it was drawn at */
@@ -175,6 +176,26 @@ describe('profile PDF', () => {
     const body = drawn.filter(d => !/^Printed |^Page \d+ of \d+$/.test(d.text))
     expect(body.some(d => d.text.includes('Home visit went well'))).toBe(true)
     expect(body.filter(d => d.size < 11)).toEqual([])
+  })
+
+  it('prints the handoff packet, its file list and the audit trail at 11 pt or larger; only page footers are smaller', async () => {
+    const { gridId, rowId } = seedRecord()
+    const packet = await sizedText(() => exportHandoffPacket({ rowId, gridId }, join(testDb.tmpDir, 'packet.pdf')))
+    const body = (d: Array<{ text: string; size: number }>) => d.filter(x => !/^Handoff packet: |^Printed |^Page \d+ of \d+$/.test(x.text))
+    expect(packet.some(d => d.text.startsWith('Contents:'))).toBe(true)
+    expect(packet.some(d => d.text === 'Audit trail')).toBe(true)
+    expect(body(packet).filter(d => d.size < 11)).toEqual([])
+
+    // The file list, with a long name that wraps
+    const att = Number(testDb.db.prepare("INSERT INTO attachments (row_id, file_name, mime_type, size_bytes, sha256) VALUES (?, ?, 'application/pdf', 2048, 'ab')").run(rowId, `${'Signed release of information '.repeat(4)}.pdf`).lastInsertRowid)
+    testDb.db.prepare('INSERT INTO attachment_blobs (attachment_id, data) VALUES (?, ?)').run(att, Buffer.from([1, 2]))
+    const files = await sizedText(async () => drawFiles(new jsPDF({ unit: 'mm', format: 'a4' }), rowId, {}))
+    expect(files.some(d => d.text.includes('not part of this PDF'))).toBe(true)
+    expect(files.filter(d => d.size < 11)).toEqual([])
+
+    const audit = await sizedText(() => exportAuditReport({ rowId }, join(testDb.tmpDir, 'audit.pdf'), 'Maria'))
+    expect(audit.some(d => d.text.includes('Times are local'))).toBe(true)
+    expect(body(audit).filter(d => d.size < 11)).toEqual([])
   })
 
   it('prints open checklist items with a drawn box, not a garbled line (AUDIT-035)', async () => {

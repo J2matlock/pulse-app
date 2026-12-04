@@ -11,7 +11,7 @@
 import { getDb } from './database'
 import { activityLabel } from './activity-types'
 import { isSystemActivityType, type SystemActivityType } from '../shared/activityTypes'
-import { jsPDF, autoTable, lastTableY, atomicWriteFileAsync, stripHtml } from './export-shared'
+import { jsPDF, autoTable, lastTableY, atomicWriteFileAsync, stripHtml, lineHeight } from './export-shared'
 import { parseDbTimestamp, shortDate, localDateString } from '../shared/dates'
 import { CASE_NOTE_DELETE_WINDOW_MINUTES } from '../shared/constants'
 import { word } from './vocab'
@@ -183,6 +183,11 @@ export function loadAuditTrail(scope: AuditScope): AuditClient[] {
   })
 }
 
+/** Body text of the audit trail, as in the other PDFs (persona study R7); only page footers are smaller */
+export const AUDIT_PT = 11
+/** "Dec 13, 2026, 10:45 PM" stays on one line at 11 pt */
+const AUDIT_COLUMNS = { 0: { cellWidth: 44 }, 1: { cellWidth: 38 } } as const
+
 /** Draw each client's audit table starting at `y`. Returns the number of entries drawn. */
 export function drawAuditClients(doc: InstanceType<typeof jsPDF>, shown: AuditClient[], y: number, marginL: number): number {
   if (shown.length === 0) {
@@ -196,17 +201,17 @@ export function drawAuditClients(doc: InstanceType<typeof jsPDF>, shown: AuditCl
     doc.setFontSize(13)
     doc.setFont('helvetica', 'bold')
     doc.text(c.clientName, marginL, y)
-    doc.setFontSize(10)
+    doc.setFontSize(AUDIT_PT)
     doc.setFont('helvetica', 'normal')
     // The count is of events, not records: "12 records" under a record's name reads as something else
-    doc.text(`${c.gridName}  ·  ${c.trashNote ? `${c.trashNote}  ·  ` : ''}${c.events.length} entr${c.events.length === 1 ? 'y' : 'ies'}`, marginL, y + 5)
+    doc.text(`${c.gridName}  ·  ${c.trashNote ? `${c.trashNote}  ·  ` : ''}${c.events.length} entr${c.events.length === 1 ? 'y' : 'ies'}`, marginL, y + 5.5)
     autoTable(doc, {
-      startY: y + 8,
+      startY: y + 9,
       head: [['When', 'What', 'Details']],
       body: c.events.length > 0 ? c.events.map(e => [fmtWhen(e.at), e.what, e.details]) : [['', '', 'Nothing recorded in this period']],
-      styles: { fontSize: 9, cellPadding: 1.8, overflow: 'linebreak' },
+      styles: { fontSize: AUDIT_PT, cellPadding: 1.8, overflow: 'linebreak', textColor: 0 },
       headStyles: { fillColor: [51, 65, 85] },
-      columnStyles: { 0: { cellWidth: 36 }, 1: { cellWidth: 34 } },
+      columnStyles: AUDIT_COLUMNS,
       margin: { left: marginL, right: marginL },
     })
     y = lastTableY(doc) + 10
@@ -243,9 +248,9 @@ export function drawRestores(doc: InstanceType<typeof jsPDF>, restores: RestoreE
       'Data restored',
       `${e.backupMadeAt ? `From a backup made ${fmtWhen(e.backupMadeAt)}` : 'From a backup'} · Pulse ${e.appVersion}`,
     ]),
-    styles: { fontSize: 9, cellPadding: 1.8, overflow: 'linebreak' },
+    styles: { fontSize: AUDIT_PT, cellPadding: 1.8, overflow: 'linebreak', textColor: 0 },
     headStyles: { fillColor: [51, 65, 85] },
-    columnStyles: { 0: { cellWidth: 36 }, 1: { cellWidth: 34 } },
+    columnStyles: AUDIT_COLUMNS,
     margin: { left: marginL, right: marginL },
   })
   return lastTableY(doc) + 10
@@ -265,16 +270,17 @@ export async function exportAuditReport(scope: AuditScope, destPath: string, sco
   doc.setFontSize(18)
   doc.setFont('helvetica', 'bold')
   doc.text(`Audit trail: ${scopeLabel}`, marginL, 18)
-  doc.setFontSize(10)
+  doc.setFontSize(AUDIT_PT)
   doc.setFont('helvetica', 'normal')
   const range = scope.from || scope.to ? `${scope.from ? fmtDate(scope.from) : 'Beginning'} to ${scope.to ? fmtDate(scope.to) : 'today'}` : 'All dates'
   const generated = new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
   doc.text(`${range}  ·  Generated ${generated}${workerName ? `  ·  ${workerName}` : ''}`, marginL, 25)
-  doc.setFontSize(9)
-  const note = `${auditFootnote(scope.gridId)} Contains ${word('record')} information: keep secure.`
-  doc.text(doc.splitTextToSize(note, pageW - marginL * 2), marginL, 31)
+  const note = doc.splitTextToSize(`${auditFootnote(scope.gridId)} Contains ${word('record')} information: keep secure.`, pageW - marginL * 2) as string[]
+  doc.text(note, marginL, 31)
+  // What follows starts under the note, however many lines it took
+  const top = 31 + note.length * lineHeight(doc) + 8
 
-  const total = drawAuditClients(doc, shown, drawRestores(doc, restoresInRange(scope), 42, marginL), marginL)
+  const total = drawAuditClients(doc, shown, drawRestores(doc, restoresInRange(scope), top, marginL), marginL)
   // Page numbers, so a printed copy can be checked for missing pages
   const pages = doc.getNumberOfPages()
   for (let i = 1; i <= pages; i++) {

@@ -19,6 +19,26 @@ vi.mock('electron', () => ({
 }))
 
 import { exportContactPdf, exportDirectoryPdf, exportLetterPdf } from '../src/main/export-pdf'
+import { jsPDF } from '../src/main/export-shared'
+
+/** Every string drawn while `run` ran, with the font size it was drawn at */
+async function sizedText(run: () => Promise<unknown>): Promise<Array<{ text: string; size: number }>> {
+  type Doc = Record<string, (...a: unknown[]) => unknown>
+  type Hook = [string, (this: Doc) => void]
+  const out: Array<{ text: string; size: number }> = []
+  const events = (jsPDF.API as unknown as { events: Hook[] }).events
+  const hook: Hook = ['initialized', function (this: Doc) {
+    const text = this.text!
+    this.text = (...args: unknown[]) => {
+      const t = args[0]
+      out.push({ text: Array.isArray(t) ? t.join(' ') : String(t), size: Number(this.getFontSize!()) })
+      return text.apply(this, args)
+    }
+  }]
+  events.push(hook)
+  try { await run() } finally { events.splice(events.indexOf(hook), 1) }
+  return out
+}
 
 beforeEach(() => {
   testDb = createTestDb()
@@ -53,6 +73,16 @@ describe('contact PDF', () => {
     const all = runs(dest('c.pdf'))
     expect(all.some(r => r === address)).toBe(false)
     expect(all.join(' ')).toContain('United States')
+  })
+})
+
+describe('contact PDF type size', () => {
+  it('prints its details, referral steps and linked records at 11 pt or larger; only the page footer is smaller', async () => {
+    const id = addProvider({ name: 'Harbor Clinic', org_name: 'Harbor Health', phone_main: '555-0100', email: 'front@harbor.example', referral_process: 'Fax the referral form, then call to confirm.' })
+    testDb.db.prepare("INSERT INTO provider_interactions (provider_id, contact_type, content) VALUES (?, 'call', 'Asked about the waiting list; they have two openings next month.')").run(id)
+    const drawn = await sizedText(() => exportContactPdf(id, dest('size.pdf')))
+    expect(drawn.some(d => d.text.includes('Fax the referral form'))).toBe(true)
+    expect(drawn.filter(d => !/ — CONFIDENTIAL$|^Page \d+ of \d+$/.test(d.text) && d.size < 11)).toEqual([])
   })
 })
 

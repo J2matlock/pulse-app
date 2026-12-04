@@ -586,7 +586,8 @@ export async function exportContactPdf(providerId: number, destPath: string): Pr
   doc.setFontSize(20)
   doc.setFont('helvetica', 'bold')
   doc.text(provider.name, marginL, 18)
-  doc.setFontSize(9)
+  // Body text at 11 pt or more (persona study R7); only the page footer is smaller
+  doc.setFontSize(GRID_PDF_MIN_PT)
   doc.setFont('helvetica', 'normal')
   const subtitle = [provider.org_name, provider.title].filter(Boolean).join('  \u00b7  ')
   if (subtitle) doc.text(subtitle, marginL, 26)
@@ -609,19 +610,19 @@ export async function exportContactPdf(providerId: number, destPath: string): Pr
 
   function kv(label: string, value: string): void {
     if (y > pageH - 20) { doc.addPage(); y = 18 }
-    doc.setFontSize(9)
+    doc.setFontSize(GRID_PDF_MIN_PT)
     doc.setFont('helvetica', 'bold')
     doc.text(label + ':', marginL, y)
+    const labelW = doc.getStringUnitWidth(label + ':') * GRID_PDF_MIN_PT / doc.internal.scaleFactor
     doc.setFont('helvetica', 'normal')
-    const labelW = doc.getStringUnitWidth(label + ':') * 9 / doc.internal.scaleFactor
     // Wrap long values (an address, notes, hours) instead of running off the page
     const valueX = marginL + labelW + 2
     const lines = doc.splitTextToSize(value || '\u2014', Math.max(20, marginR - valueX)) as string[]
     lines.forEach((line, i) => {
-      if (i > 0) { y += 5; if (y > pageH - 15) { doc.addPage(); y = 18 } }
+      if (i > 0) { y += 5.5; if (y > pageH - 15) { doc.addPage(); y = 18 } }
       doc.text(line, valueX, y)
     })
-    y += 6
+    y += 6.5
   }
 
   // ── Contact Info ──
@@ -652,13 +653,13 @@ export async function exportContactPdf(providerId: number, destPath: string): Pr
   // ── Referral Process ──
   if (provider.referral_process) {
     sectionTitle('Referral Process')
-    doc.setFontSize(9)
+    doc.setFontSize(GRID_PDF_MIN_PT)
     doc.setFont('helvetica', 'normal')
     const lines = doc.splitTextToSize(provider.referral_process, contentW)
     for (const line of lines) {
       if (y > pageH - 15) { doc.addPage(); y = 18 }
       doc.text(line, marginL, y)
-      y += 5
+      y += 5.5
     }
     y += 4
   }
@@ -685,16 +686,16 @@ export async function exportContactPdf(providerId: number, destPath: string): Pr
     for (const ix of interactions) {
       if (y > pageH - 20) { doc.addPage(); y = 18 }
       const dateStr = shortDate(parseDbTimestamp(ix.created_at))
-      doc.setFontSize(9)
+      doc.setFontSize(GRID_PDF_MIN_PT)
       doc.setFont('helvetica', 'bold')
       doc.text(`${dateStr}  [${ix.contact_type.toUpperCase()}]`, marginL, y)
-      y += 5
+      y += 5.5
       doc.setFont('helvetica', 'normal')
       const lines = doc.splitTextToSize(stripHtml(ix.content), contentW)
       for (const line of lines) {
         if (y > pageH - 15) { doc.addPage(); y = 18 }
         doc.text(line, marginL, y)
-        y += 5
+        y += 5.5
       }
       y += 2
     }
@@ -734,10 +735,10 @@ export async function exportContactPdf(providerId: number, destPath: string): Pr
       if (y > pageH - 15) { doc.addPage(); y = 18 }
       const clientName = clientNameMap.get(`${link.row_id}:${link.grid_id}`) ?? `${word('record', { cap: true }, link.grid_id)} #${link.row_id}`
       const gridName = gridNameMap.get(link.grid_id)
-      doc.setFontSize(9)
+      doc.setFontSize(GRID_PDF_MIN_PT)
       doc.setFont('helvetica', 'normal')
       doc.text(`${clientName}${gridName ? ` (${gridName})` : ''}`, marginL, y)
-      y += 5
+      y += 5.5
     }
     y += 4
   }
