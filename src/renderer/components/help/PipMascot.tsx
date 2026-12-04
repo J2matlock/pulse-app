@@ -33,6 +33,9 @@ export const DIZZY_WINDOW_MS = 2500
 const DEFAULT_SPEECH =
   "Hi, I'm Pip! Ask how to do anything below, and I'll walk you right to it."
 
+/** Each quip once (two acts never share one, but stay safe if they do) */
+const QUIP_TEXTS: readonly string[] = [...new Set(Object.values(BOOP_QUIPS))]
+
 function readHiddenPref(): boolean {
   try {
     return typeof localStorage !== 'undefined' && localStorage.getItem(HIDE_KEY) === '1'
@@ -202,9 +205,24 @@ export function PipMascot({
             Hide companion
           </button>
         </div>
-        <p className="text-base leading-snug text-slate-800 dark:text-slate-100">
-          {shownSpeech}
-        </p>
+        {/* Every text Pip can say sits in the same cell, all but the showing one
+            invisible, so the card is always as tall as the longest and a click
+            never makes the help window jump */}
+        <div className="grid">
+          {[speech ?? DEFAULT_SPEECH, ...QUIP_TEXTS].map((text, i) => {
+            const shown = quip ? i > 0 && text === shownSpeech : i === 0
+            return (
+              <p
+                key={i}
+                data-pip-speech={shown ? 'shown' : 'reserve'}
+                aria-hidden={shown ? undefined : true}
+                className={`col-start-1 row-start-1 text-base leading-snug text-slate-800 dark:text-slate-100${shown ? '' : ' invisible'}`}
+              >
+                {text}
+              </p>
+            )
+          })}
+        </div>
       </div>
     </div>
   )

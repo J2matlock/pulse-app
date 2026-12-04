@@ -60,6 +60,13 @@ function getAllCircleSignature(container: HTMLElement): string {
     .join('|')
 }
 
+/** The one line Pip is saying (the others are kept invisible to hold the card's height) */
+function shownSpeech(): string | null {
+  const shown = document.querySelectorAll('[data-testid="pip-mascot"] [data-pip-speech="shown"]')
+  expect(shown.length).toBe(1)
+  return shown[0]!.textContent
+}
+
 /** Timers Pip has waiting (React's own zero-delay work is let run first) */
 function pendingTimers(): number {
   act(() => {
@@ -221,7 +228,7 @@ describe('PipMascot constellation', () => {
     // The click still answers in words, but nothing plays
     expect(screen.getByTestId('pip-mascot').getAttribute('data-pip-mood')).toBe('eureka')
     expect(screen.getByTestId('pip-mascot').getAttribute('data-pip-act')).toBeNull()
-    expect(screen.getByText(BOOP_QUIPS[BOOP_ACTS[0]])).toBeTruthy()
+    expect(shownSpeech()).toBe(BOOP_QUIPS[BOOP_ACTS[0]])
     unmount()
 
     // Case 2: prefers-reduced-motion: reduce media query
@@ -334,7 +341,7 @@ describe('PipMascot in motion', () => {
       fireEvent.click(boop)
       expect(mascot.getAttribute('data-pip-act')).toBe(expected)
       expect(mascot.getAttribute('data-pip-mood')).toBe('puzzled')
-      expect(mascot.querySelector('p')?.textContent).toBe(BOOP_QUIPS[expected])
+      expect(shownSpeech()).toBe(BOOP_QUIPS[expected])
       seen.add(BOOP_QUIPS[expected])
       // Slow enough clicks never make Pip dizzy
       env.advance(700)
@@ -344,10 +351,67 @@ describe('PipMascot in motion', () => {
     fireEvent.click(boop)
     expect(mascot.getAttribute('data-pip-act')).toBe(BOOP_ACTS[0])
     env.advance(3300)
-    expect(mascot.querySelector('p')?.textContent).toBe(BOOP_QUIPS[BOOP_ACTS[0]])
+    expect(shownSpeech()).toBe(BOOP_QUIPS[BOOP_ACTS[0]])
     env.advance(150)
     expect(screen.getByText('Custom idle prompt')).toBeTruthy()
     expect(mascot.getAttribute('data-pip-act')).toBeNull()
+  })
+
+  it('a click never changes the layout: every text stays in one cell, only the showing one is read out', () => {
+    const env = manualEnv()
+    const speech = 'A long speech about asking in your own words, which wraps in a narrow window.'
+    const narrow = (mood: PipMood): React.ReactElement => (
+      <PipEnvContext.Provider value={env}>
+        <div style={{ width: 340 }}>
+          <PipMascot mood={mood} speech={speech} />
+        </div>
+      </PipEnvContext.Provider>
+    )
+    const { rerender } = render(narrow('idle'))
+    env.advance(1000)
+    const mascot = screen.getByTestId('pip-mascot')
+    const boop = screen.getByRole('button', { name: 'Say hello to Pip, your Pulse guide' })
+    const svg = boop.querySelector('svg')!
+    const layout = (): string => {
+      const cells = Array.from(mascot.querySelectorAll('[data-pip-speech]'))
+      const parents = new Set(cells.map(c => c.parentElement))
+      expect(parents.size).toBe(1)
+      for (const c of cells) {
+        const shown = c.getAttribute('data-pip-speech') === 'shown'
+        expect(c.classList.contains('invisible')).toBe(!shown)
+        expect(c.getAttribute('aria-hidden')).toBe(shown ? null : 'true')
+        expect(c.classList.contains('col-start-1') && c.classList.contains('row-start-1')).toBe(true)
+      }
+      return JSON.stringify({
+        texts: cells.map(c => c.textContent),
+        card: mascot.className,
+        button: boop.className,
+        svg: [svg.getAttribute('width'), svg.getAttribute('height')],
+      })
+    }
+    const before = layout()
+    expect(JSON.parse(before).texts).toHaveLength(1 + Object.keys(BOOP_QUIPS).length)
+    for (let i = 0; i < BOOP_ACTS.length; i += 1) {
+      fireEvent.click(boop)
+      env.advance(300)
+      expect(layout()).toBe(before)
+      env.advance(500)
+      expect(layout()).toBe(before)
+    }
+    env.advance(3000)
+    for (let i = 0; i < DIZZY_CLICKS; i += 1) {
+      fireEvent.click(boop)
+      env.advance(100)
+      expect(layout()).toBe(before)
+    }
+    expect(shownSpeech()).toBe(BOOP_QUIPS.dizzy)
+    env.advance(4000)
+    expect(layout()).toBe(before)
+    expect(shownSpeech()).toBe(speech)
+    // A mood change is not a layout change either
+    rerender(narrow('celebrate'))
+    env.advance(500)
+    expect(layout()).toBe(before)
   })
 
   it(`${DIZZY_CLICKS} quick clicks make Pip dizzy, with its own quip`, () => {
@@ -363,7 +427,7 @@ describe('PipMascot in motion', () => {
     }
     fireEvent.click(boop)
     expect(mascot.getAttribute('data-pip-act')).toBe('dizzy')
-    expect(screen.getByText(BOOP_QUIPS.dizzy)).toBeTruthy()
+    expect(shownSpeech()).toBe(BOOP_QUIPS.dizzy)
     // The count starts again after getting dizzy
     env.advance(300)
     fireEvent.click(boop)

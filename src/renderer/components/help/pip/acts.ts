@@ -182,7 +182,7 @@ const assemble: ActFn = (f, t, _p, ctx) => {
     }
     n.x = x
     n.y = y
-    n.r *= 1 + 0.9 * bump(q, 0.9, 1.5)
+    n.r *= 1 + 0.55 * bump(q, 0.9, 1.5)
   })
   // Lines draw only once both their stars have landed
   const count = f.edges.length
@@ -508,15 +508,15 @@ const hop: ActFn = (f, t, p, ctx) => {
 // ── sparkle cascade: glitter rains down and lights each star as it passes ───
 
 const sparkleCascade: ActFn = (f, t, p, ctx) => {
-  const count = ctx.compact ? 5 : 10
+  const count = ctx.compact ? 6 : 13
   for (let j = 0; j < count; j += 1) {
-    const born = j * 0.08
+    const born = j * 0.065
     const age = t - born
     if (age <= 0 || age > 1) continue
     const x = 14 + hash01(j * 3.7) * 68 + Math.sin(age * 6 + j) * 3
     const y = 4 + 82 * (age * (0.55 + 0.45 * age))
     const tw = Math.abs(Math.sin(age * Math.PI * 1.5 + j))
-    addGlint(f, x, y, (ctx.compact ? 3.4 : 2.6) * (0.4 + 0.6 * tw) * bump(age, 0, 1), {
+    addGlint(f, x, y, (ctx.compact ? 4 : 3.4) * (0.4 + 0.6 * tw) * bump(age, 0, 1), {
       color: j % 3 === 0 ? AMBER : j % 3 === 1 ? WHITE : CYAN,
       opacity: bump(age, 0, 1),
       spin: age * 120 + j * 20,

@@ -38,9 +38,9 @@ function Defs({ uid }: { uid: string }): React.ReactElement {
         <stop offset="100%" stopColor="#f97316" stopOpacity="0" />
       </radialGradient>
       <radialGradient id={`${uid}-flare`} cx="50%" cy="50%" r="50%">
-        <stop offset="0%" stopColor="#fef3c7" stopOpacity="0.55" />
-        <stop offset="55%" stopColor="#fde68a" stopOpacity="0.18" />
-        <stop offset="100%" stopColor="#fde68a" stopOpacity="0" />
+        <stop offset="0%" stopColor="#f0f9ff" stopOpacity="0.7" />
+        <stop offset="55%" stopColor="#67e8f9" stopOpacity="0.22" />
+        <stop offset="100%" stopColor="#67e8f9" stopOpacity="0" />
       </radialGradient>
       {/* Effects may spill just past the backdrop, never across the card's words */}
       <clipPath id={`${uid}-clip`}>
