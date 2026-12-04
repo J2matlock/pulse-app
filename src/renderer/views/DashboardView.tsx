@@ -37,7 +37,7 @@ import type { FollowUpRow, RawDeadlineRow, ArchivedRow, ExtendedDeadlineInfo, To
 import { SummaryCard } from './dashboard/SummaryCard'
 import { DeadlineRow } from './dashboard/DeadlineRow'
 import { completeDeadlines, skippedForBulkDone } from './dashboard/completeDeadline'
-import { dashboardTileCounts, deadlinesMayBeCut, followUpsMayBeCut } from './dashboard/tileCounts'
+import { dashboardTileCounts, deadlinesMayBeCut, followUpsMayBeCut, isLateDeadline } from './dashboard/tileCounts'
 import { useListsChanged } from './dashboard/useDashboardRefresh'
 import { deadlineLabel } from '../../shared/deadlineLabel'
 import { ColorKeyPopover } from '../components/grid/ColorKeyPopover'
@@ -282,7 +282,9 @@ export default function DashboardView(): React.ReactElement {
       const daysUntil = row.daysUntil !== undefined ? row.daysUntil : computeDaysUntil(row.date_value, interval)
       // An unparseable date can't be placed on the timeline — don't show it as "due today"
       if (daysUntil === null) return []
-      const threshold: AlertThreshold | null = rule ? getMatchingThreshold(daysUntil, rule.thresholds) ?? null : null
+      // A used-up quota is overdue whatever its end date, so it takes the rule's overdue color
+      const colorDays = isLateDeadline({ daysUntil, state: row.state }) ? Math.min(daysUntil, -1) : daysUntil
+      const threshold: AlertThreshold | null = rule ? getMatchingThreshold(colorDays, rule.thresholds) ?? null : null
       return [{
         rowId: row.row_id,
         clientName: row.client_name ?? `Unnamed ${wordNow('record', {}, row.grid_id)}`,
@@ -388,7 +390,8 @@ export default function DashboardView(): React.ReactElement {
   // Everything on "What's due", soonest first; the search filters this, the next-step banner doesn't
   const priorityItems = useMemo((): PriorityItem[] => {
     const items: PriorityItem[] = []
-    for (const d of deadlines) { if (d.threshold !== null) items.push({ kind: 'deadline', data: d, sortKey: d.daysUntil }) }
+    // Overdue (and a used-up quota) is always listed, as the Overdue tile counts it, even past the rule's colors
+    for (const d of deadlines) { if (d.threshold !== null || isLateDeadline(d)) items.push({ kind: 'deadline', data: d, sortKey: d.daysUntil }) }
     for (const { task, daysUntil } of tasksWithDays) items.push({ kind: 'task', data: task, daysUntil, sortKey: daysUntil })
     for (const { item: ci, daysUntil } of checklistWithDays) items.push({ kind: 'checklist', data: ci, daysUntil, sortKey: daysUntil })
     for (const { followUp, daysUntil } of followUpsWithDays) items.push({ kind: 'followup', data: followUp, daysUntil, sortKey: daysUntil })

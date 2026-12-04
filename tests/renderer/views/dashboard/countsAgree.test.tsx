@@ -40,7 +40,7 @@ vi.mock('../../../../src/renderer/views/dashboard/SummaryCard', () => ({
   ),
 }))
 vi.mock('../../../../src/renderer/views/dashboard/DeadlineRow', () => ({
-  DeadlineRow: ({ deadline }: { deadline: { clientName: string } }) => <div role="listitem" data-testid="row">{deadline.clientName}</div>,
+  DeadlineRow: ({ deadline }: { deadline: { clientName: string; threshold: { label: string } | null } }) => <div role="listitem" data-testid="row" data-threshold={deadline.threshold?.label}>{deadline.clientName}</div>,
 }))
 vi.mock('../../../../src/renderer/views/dashboard/TaskRow', () => ({
   TaskRow: ({ task }: { task: { title: string } }) => <div role="listitem" data-testid="row">{task.title}</div>,
@@ -123,6 +123,19 @@ describe('the dashboard counts one way', () => {
     render(<MemoryRouter><DashboardView /></MemoryRouter>)
     await act(async () => { await new Promise(r => setTimeout(r, 20)) })
     expect(tile('Overdue').getAttribute('data-sub')).toBe('for 3 clients')
+  })
+
+  it("What's due lists a used-up quota whose end date is further off than the rule's colors, in the overdue color", async () => {
+    vi.mocked(safeInvoke).mockImplementation(((channel: string) => {
+      if (channel === 'dashboard:get-all') return Promise.resolve({ ok: true, data: { stats: { totalActive: 9, followUpsPending: 0, activeByList: [] }, deadlines: [dl(12, 'Quota Quentin', 200, 'overdue')], followUps: [], archived: [] } })
+      return Promise.resolve({ ok: true, data: [] })
+    }) as never)
+    render(<MemoryRouter><DashboardView /></MemoryRouter>)
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    expect(tile('Overdue').getAttribute('data-value')).toBe('1')
+    expect(tabCount(/What's due/)).toBe(1)
+    const row = screen.getByText('Quota Quentin')
+    expect(row.getAttribute('data-threshold')).toBe('Soon')
   })
 
   it("What's due still lists the task with no date, and no window counts it", async () => {

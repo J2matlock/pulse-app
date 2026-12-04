@@ -188,8 +188,8 @@ describe('DashboardView — interactions', () => {
 
     const priorityTab = screen.getByRole('tab', { name: /What's due/i })
     expect(priorityTab.getAttribute('aria-selected')).toBe('true')
-    // 2 deadlines with a rule + 1 task + 1 follow-up
-    expect(priorityTab.textContent).toContain('(4)')
+    // 2 deadlines with a rule + 1 late deadline with no colors (the Overdue tile counts it too) + 1 task + 1 follow-up
+    expect(priorityTab.textContent).toContain('(5)')
   })
 
   it('switches to the Next 7 days tab and shows WeekViewTab content', async () => {
