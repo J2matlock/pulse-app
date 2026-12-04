@@ -20,7 +20,7 @@ import { useAlertStore } from '../../stores/alertStore'
 import { useEverydayMode } from '../../stores/everydayModeStore'
 import { StageSettingsDialog } from '../stages/StageSettingsDialog'
 import { getClientName } from '../../utils/clientName'
-import { getAlertThreshold } from '../../utils/deadlineCalc'
+import { deadlineChipText, getAlertThreshold } from '../../utils/deadlineCalc'
 import { resolveAlertColor } from '../../utils/alertColors'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { useVocab } from '../../hooks/useVocab'
@@ -106,16 +106,21 @@ const Card = React.memo(function Card({ row, name, number, fields, due, linkColu
             {inStage.days === 0 ? 'Moved here today' : `${inStage.approximate ? 'About ' : ''}${inStage.days} day${inStage.days === 1 ? '' : 's'} here`}
           </span>
         )}
-        {(due || acuity || links.length > 0) && (
+        {/* The nearest deadline gets a row of its own: a block with square corners wraps
+            onto a second line cleanly, where a pill became a lopsided blob */}
+        {due && (
+          <span data-testid="board-card-due"
+            className={`block rounded-lg px-2 py-1 text-sm ${color?.className ?? 'bg-slate-100 dark:bg-slate-700'}`}
+            style={color?.style}
+            title={due.result.detail || cardDueText(due)}>
+            <span className="block font-semibold break-words">{due.column.name}<span className="sr-only">: </span></span>
+            <span className="block">{deadlineChipText(due.result, null)}</span>
+          </span>
+        )}
+        {(acuity || links.length > 0) && (
           <span className="flex flex-wrap items-center gap-1">
-            {due && (
-              <span className={`px-2 py-0.5 rounded-full text-sm font-medium ${color?.className ?? 'bg-slate-100 dark:bg-slate-700'}`} style={color?.style}
-                title={due.result.detail || cardDueText(due)}>
-                {cardDueText(due)}
-              </span>
-            )}
-            {acuity && <span className="px-2 py-0.5 rounded-full text-sm text-white" style={{ backgroundColor: acuity.color }}>{acuity.name}</span>}
-            {links.map(l => <span key={l.rowId} className="px-2 py-0.5 rounded-full text-sm bg-blue-50 dark:bg-blue-900/30 text-blue-800 dark:text-blue-200 truncate max-w-[10rem]">{l.name}</span>)}
+            {acuity && <span className="px-2 py-0.5 rounded-lg text-sm text-white" style={{ backgroundColor: acuity.color }}>{acuity.name}</span>}
+            {links.map(l => <span key={l.rowId} className="px-2 py-0.5 rounded-lg text-sm bg-blue-50 dark:bg-blue-900/30 text-blue-800 dark:text-blue-200 truncate max-w-[10rem]">{l.name}</span>)}
           </span>
         )}
       </button>
