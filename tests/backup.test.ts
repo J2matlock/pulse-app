@@ -112,6 +112,8 @@ import {
   runScheduledBackupNow,
   restoreDone,
   whileRestoring,
+  backupBeforeUpdate,
+  runPreMigrationBackup,
   describeBackupError,
   type DatabaseBridge,
 } from '../src/main/backup'
@@ -1046,6 +1048,54 @@ describe('a full data drive, and how much room backups take', () => {
     const info = getBackupInfo()
     expect(info.backupFolderBytes).toBe(6000)
     expect(info.backupDriveFreeBytes).toBeGreaterThan(0)
+  })
+})
+
+describe('safety copies survive a clock that went back a little', () => {
+  /** A local YYYYMMDD-HHmmss stamp, as Pulse names its copies */
+  function stampAt(d: Date): string {
+    const p = (n: number): string => String(n).padStart(2, '0')
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
+  }
+  /** Three copies made a few hours "later" than now: the clock was put back, or the person flew west */
+  function writeLaterCopies(prefix: string, suffix: string, count: number): string[] {
+    const names = Array.from({ length: count }, (_, i) => i + 2).map(h => `${prefix}${stampAt(new Date(Date.now() + h * 60 * 60 * 1000))}${suffix}`)
+    for (const n of names) writeFileSync(join(backupDir, n), 'made before the clock went back')
+    return names
+  }
+
+  it('restoreFromDb keeps the safety copy it just made, so the copy it names exists', async () => {
+    t.db.close()
+    const backupPath = join(backupDir, 'clock-back.db')
+    copyFileSync(t.dbPath, backupPath)
+    setDatabaseBridge({ closeDatabase: () => {}, getDb: () => { throw new Error('DB closed') } })
+    writeLaterCopies('pulse-pre-restore-', '.db', 3)
+    const safetyPath = await restoreFromDb(backupPath)
+    expect(existsSync(safetyPath)).toBe(true)
+    expect(readdirSync(backupDir).filter(f => f.startsWith('pulse-pre-restore-') && f.endsWith('.db'))).toHaveLength(3)
+  })
+
+  it('restoreFromPulseBackup keeps the safety copy it just made', async () => {
+    seedGrid(t.db, { rowCount: 2, columnCount: 1 })
+    const { destPath } = await runManualBackup(join(t.tmpDir, 'out', 'clock-back'))
+    writeLaterCopies('pulse-pre-restore-', '.db', 3)
+    const safetyPath = await restoreFromPulseBackup(destPath)
+    expect(existsSync(safetyPath)).toBe(true)
+  })
+
+  it('a backup before a template update keeps the copy it just made', async () => {
+    writeLaterCopies('pulse-before-update-', '.pulse-backup', 5)
+    const dest = await backupBeforeUpdate()
+    expect(existsSync(dest)).toBe(true)
+    expect(readdirSync(backupDir).filter(f => f.startsWith('pulse-before-update-'))).toHaveLength(5)
+  })
+
+  it('a copy before a schema upgrade keeps the copy it just made', () => {
+    writeLaterCopies('pulse-pre-migration-v1-to-v2-', '.db', 5)
+    runPreMigrationBackup(55, 56, t.dbPath, t.db)
+    const made = readdirSync(backupDir).filter(f => f.startsWith('pulse-pre-migration-v55-to-v56-'))
+    expect(made).toHaveLength(1)
+    expect(readdirSync(backupDir).filter(f => f.startsWith('pulse-pre-migration-'))).toHaveLength(5)
   })
 })
 

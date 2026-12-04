@@ -633,7 +633,13 @@ function pruneAutoBackups(dir: string, justMade: string): void {
 /** Pulse's name for a scheduled backup */
 const SCHEDULED_NAME = /^pulse-scheduled-\d{8}-\d{6}\.pulse-backup$/
 
-/** Only for Pulse's own folders (the data folder is owner-only); `except`, the copy just made, is never removed */
+/**
+ * Only for Pulse's own folders (the data folder is owner-only); `except`, the
+ * copy just made, is never removed. Every caller that prunes right after
+ * writing a copy passes it: names carry local time, so after the clock went
+ * back (less than a day, which rankStamp still trusts) the new copy can sort
+ * as the oldest and would be the one removed.
+ */
 export function pruneBackups(dir: string, prefix: string, suffix: string, keep: number, except?: string): void {
   // Oldest first by the YYYYMMDD-HHmmss stamp in the name, wherever it sits: in
   // "pulse-pre-migration-v9-to-v10-<stamp>.db" the versions come first, and as
@@ -645,7 +651,8 @@ export function pruneBackups(dir: string, prefix: string, suffix: string, keep: 
     .filter(f => f.startsWith(prefix) && f.endsWith(suffix) && f !== except)
     .sort((a, b) => stamp(a).localeCompare(stamp(b)) || (a < b ? -1 : a > b ? 1 : 0))
 
-  while (files.length > (except ? keep - 1 : keep)) {
+  const keepsJustMade = !!except && except.startsWith(prefix) && except.endsWith(suffix)
+  while (files.length > (keepsJustMade ? keep - 1 : keep)) {
     const oldest = files.shift()!
     try { unlinkSync(join(dir, oldest)) } catch (err) {
       logger.warn('backup', `Could not prune old backup ${oldest}`, err)
@@ -1195,10 +1202,11 @@ const MAX_PRE_MIGRATION_BACKUPS = 5
 /** Safety copies made before a restore: the newest few are kept, since each is a whole database (files included) */
 const MAX_PRE_RESTORE_COPIES = 3
 
-function prunePreRestoreCopies(dir: string): void {
+/** `justMade`, the safety copy this restore just wrote, is never removed */
+function prunePreRestoreCopies(dir: string, justMade: string): void {
   try {
-    pruneBackups(dir, 'pulse-pre-restore-', '.db', MAX_PRE_RESTORE_COPIES)
-    pruneBackups(dir, 'pulse-pre-restore-', '.pulse-backup', MAX_PRE_RESTORE_COPIES)
+    pruneBackups(dir, 'pulse-pre-restore-', '.db', MAX_PRE_RESTORE_COPIES, basename(justMade))
+    pruneBackups(dir, 'pulse-pre-restore-', '.pulse-backup', MAX_PRE_RESTORE_COPIES, basename(justMade))
   } catch (err) { logNonFatal('backup', 'prune pre-restore copies', err) }
 }
 
@@ -1217,7 +1225,7 @@ export async function backupBeforeUpdate(): Promise<string> {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const dest = join(dir, `pulse-before-update-${nowTimestamp()}.pulse-backup`)
   await createPulseBackup(dbPath, dest, 'before-update')
-  try { pruneBackups(dir, 'pulse-before-update-', '.pulse-backup', MAX_BEFORE_UPDATE_COPIES) } catch (err) { logNonFatal('backup', 'prune before-update copies', err) }
+  try { pruneBackups(dir, 'pulse-before-update-', '.pulse-backup', MAX_BEFORE_UPDATE_COPIES, basename(dest)) } catch (err) { logNonFatal('backup', 'prune before-update copies', err) }
   return dest
 }
 
@@ -1265,7 +1273,7 @@ export function runPreMigrationBackup(
       try { chmodSync(destPath, 0o600) } catch (err) { logNonFatal('backup', 'chmod pre-migration backup file', err) }
     }
 
-    pruneBackups(backupDir, 'pulse-pre-migration-', '.db', MAX_PRE_MIGRATION_BACKUPS)
+    pruneBackups(backupDir, 'pulse-pre-migration-', '.db', MAX_PRE_MIGRATION_BACKUPS, basename(destPath))
 
     logger.info('backup', `Pre-migration backup saved: ${destPath}`)
   } catch (err) {
@@ -1320,7 +1328,7 @@ export async function restoreFromDb(backupDbPath: string): Promise<string> {
   const safetyPath = join(safetyDir, `pulse-pre-restore-${nowTimestamp()}.db`)
   if (existsSync(dbPath)) {
     atomicCopyFileSync(dbPath, safetyPath)
-    prunePreRestoreCopies(safetyDir)
+    prunePreRestoreCopies(safetyDir, safetyPath)
   }
 
   // Close DB before overwriting to avoid file-lock issues (especially on Windows)
@@ -1369,7 +1377,7 @@ export async function restoreFromPulseBackup(backupZipPath: string): Promise<str
   const safetyPath = join(safetyDir, `pulse-pre-restore-${nowTimestamp()}.db`)
   if (existsSync(dbPath)) {
     atomicCopyFileSync(dbPath, safetyPath)
-    prunePreRestoreCopies(safetyDir)
+    prunePreRestoreCopies(safetyDir, safetyPath)
   }
 
   // Close DB before overwriting to avoid file-lock issues (especially on Windows)
@@ -1701,8 +1709,9 @@ async function stageBackupForNewInstall(opts: {
 async function commitStagedBackup(staged: StagedBackupRestore, opts: {
   newPassword: string
   hint: string
-  dropOrphan?: boolean
-}): Promise<void> {
+  /** The safety copy of the data being replaced: the moved-aside original is removed only while this file is on disk */
+  dropOrphanIfSaved?: string
+}): Promise<string | null> {
   const dbPath = resolveDatabasePath()
   const orphaned = moveAsideExistingDatabase(dbPath)
   if (orphaned) logger.warn('backup', `Existing database moved aside before restore: ${orphaned}`)
@@ -1727,12 +1736,23 @@ async function commitStagedBackup(staged: StagedBackupRestore, opts: {
     }
     throw err
   }
-  if (opts.dropOrphan && orphaned) {
+  if (opts.dropOrphanIfSaved && orphaned) {
+    // Check, then delete: the original goes only while its safety copy is still there
+    if (!savedCopyExists(opts.dropOrphanIfSaved)) {
+      logger.warn('backup', `The safety copy is missing, so the previous database stays at ${orphaned}`)
+      return orphaned
+    }
     try {
       if (existsSync(orphaned)) unlinkSync(orphaned)
       removeWalFiles(orphaned)
     } catch (err) { logNonFatal('backup', 'remove orphaned database after pre-restore safety backup', err) }
+    return null
   }
+  return orphaned
+}
+
+function savedCopyExists(path: string): boolean {
+  try { return statSync(path).size > 0 } catch { return false }
 }
 
 /**
@@ -1784,14 +1804,15 @@ export async function restoreOtherPulseBackup(opts: {
     mkdirSync(safetyDir, { recursive: true, mode: 0o700 })
     const safetyPath = join(safetyDir, `pulse-pre-restore-${nowTimestamp()}.pulse-backup`)
     await createPulseBackup(dbPath, safetyPath, 'pre-restore')
-    prunePreRestoreCopies(safetyDir)
+    prunePreRestoreCopies(safetyDir, safetyPath)
     // Locked while the safety copy was written (a lock that didn't wait): replacing the
     // data now would set a key again behind the lock screen, so nothing is changed
     try { getDbKey() } catch { throw new Error(LOCKED_DURING_RESTORE) }
     closeDatabaseIfOpen()
-    await commitStagedBackup(staged, { newPassword: opts.newPassword, hint: opts.hint, dropOrphan: true })
+    const keptOriginal = await commitStagedBackup(staged, { newPassword: opts.newPassword, hint: opts.hint, dropOrphanIfSaved: safetyPath })
     logger.info('backup', 'Backup from another Pulse restored', { schemaVersion: staged.schemaVersion })
-    return { safetyPath, schemaVersion: staged.schemaVersion }
+    // Name a file that is there: the safety copy, or the original when that copy went missing
+    return { safetyPath: keptOriginal ?? safetyPath, schemaVersion: staged.schemaVersion }
   } finally {
     staged.dbKey.fill(0)
     try { rmSync(staged.tmpDir, { recursive: true, force: true }) } catch (err) { logNonFatal('backup', 'cleanup restore temp dir', err) }

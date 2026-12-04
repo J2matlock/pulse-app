@@ -4,7 +4,7 @@
  * Uses the real auth.ts + backup.ts with a real SQLCipher database.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, existsSync, rmSync, readdirSync, writeFileSync, copyFileSync, readFileSync } from 'fs'
+import { mkdtempSync, existsSync, rmSync, readdirSync, writeFileSync, copyFileSync, readFileSync, mkdirSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -348,6 +348,29 @@ describe('Restoring another Pulse\'s backup from Settings', { timeout: 60_000 },
     wipeToFreshInstall()
     await restoreBackupOnNewInstall({ backupPath: usbCopy, secret: NEW_PWD, newPassword: 'Third-Password-123', hint: '' })
     expect(getDbKey().toString('hex')).toBe(newKey)
+  })
+
+  it('keeps the safety copy it just made when older copies are dated a few hours ahead (the clock went back)', async () => {
+    const { backupPath } = await makeBackupOnOldComputer()
+    wipeToFreshInstall()
+    const newKey = await setUpNewComputerWithData()
+    const dir = join(state.dir, 'backups')
+    mkdirSync(dir, { recursive: true })
+    const p = (n: number): string => String(n).padStart(2, '0')
+    for (const h of [2, 3, 4]) {
+      const d = new Date(Date.now() + h * 60 * 60 * 1000)
+      const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
+      writeFileSync(join(dir, `pulse-pre-restore-${stamp}.pulse-backup`), 'made before the clock went back')
+    }
+
+    const { safetyPath } = await restoreOtherPulseBackup({ backupPath, secret: PWD, newPassword: 'Chosen-After-Restore-1', hint: '' })
+    // The copy the success message names is there, and it still opens with the password used before
+    expect(existsSync(safetyPath)).toBe(true)
+    const names = await withBackupDbFile(safetyPath, (dbFile) => {
+      const s = openWithKey(dbFile, newKey)
+      try { return personNames(s) } finally { s.close() }
+    })
+    expect(names).toEqual(['Sam New'])
   })
 
   it('a backup whose key format comes from a newer Pulse says so, not "damaged" or "wrong password"', async () => {
