@@ -246,7 +246,7 @@ export const NOTE_TOPICS: HelpTopic[] = [
     id: 'snippet-make',
     area: 'notes',
     title: 'Make a snippet for text you type often',
-    intro: 'A snippet is a short code that turns into longer text, like "fu" becoming a whole sentence. They work in {activity:many} and scratch notes.',
+    intro: 'A snippet is a short code that turns into longer text, like "fu" becoming a whole sentence. They work in {activity:many} (new ones and ones you edit), scratch notes, a {contact}\'s history, written answers on a form and the letter editor.',
     steps: ['Click "Snippets" in the sidebar.', 'Click "New snippet".', 'Type a one-word trigger and the text it becomes, then save.'],
     asks: ['make a snippet', 'save text I type often', 'shortcut for a sentence', 'autotext'],
     words: ['snippet', 'autotext', 'boilerplate', 'phrase', 'abbreviation', 'canned text'],

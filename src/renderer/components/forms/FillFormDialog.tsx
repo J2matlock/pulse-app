@@ -29,6 +29,7 @@ import { refreshAfterForm } from '../../utils/formRefresh'
 import type { FormPreset } from '../../utils/formPreset'
 import { tagText } from '../../../shared/tagValue'
 import { isRequiredColumn } from '../../../shared/requiredFields'
+import { useSnippetBox } from '../../hooks/useSnippetBox'
 
 type Value = string | number[]
 
@@ -275,6 +276,24 @@ function formDefault(c: Column): string | null {
   return (c.column_type === 'number' || c.column_type === 'currency') && !formNumberOk(v) ? null : v
 }
 
+/** A written answer with the "/" snippet menu, as in a note */
+function SnippetAnswer({ id, value, onChange, name, multiline = false }: {
+  id: string; value: string; onChange: (v: string) => void; name?: string; multiline?: boolean
+}): React.ReactElement {
+  const snippet = useSnippetBox({ value, setValue: onChange, name })
+  const box = {
+    id, value, ...snippet.boxProps,
+    onChange: (e: React.ChangeEvent<HTMLTextAreaElement | HTMLInputElement>) => { onChange(e.target.value); snippet.onChange(e) },
+    onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => { snippet.onKeyDown(e) },
+  }
+  return (
+    <>
+      {multiline ? <textarea className="input w-full" rows={3} {...box} /> : <input type="text" className="input w-full" {...box} />}
+      {snippet.menu}
+    </>
+  )
+}
+
 export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: {
   form: Form
   /** The list's columns (visible and hidden) */
@@ -350,6 +369,8 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
     return () => { live = false }
   }, [startable, linkKey, form.id, form.fields, row, preset, colById])
   const [notes, setNotes] = useState<Record<number, string>>({})
+  // Fills {name} in a snippet typed into an answer
+  const recordName = row?.display_name ?? undefined
   const newRecords = useRef(new Map<number, NewLinkedRecord>())
   const addNewRecord = (record: NewLinkedRecord): LinkChip => {
     const rowId = -(newRecords.current.size + 1)
@@ -512,7 +533,8 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
           {optionsOf(c).filter(o => !offer || offer.includes(o) || o === v).map(o => <option key={o} value={o}>{o}</option>)}
         </select>
       )
-      case 'notes': case 'address': return <textarea id={id} className="input w-full" rows={3} value={v} onChange={e => set(e.target.value)} />
+      case 'notes': return <SnippetAnswer id={id} multiline value={v} name={recordName} onChange={set} />
+      case 'address': return <textarea id={id} className="input w-full" rows={3} value={v} onChange={e => set(e.target.value)} />
       case 'phone': return <input id={id} type="tel" className="input w-full" value={v} onChange={e => set(e.target.value)} />
       case 'email': return <input id={id} type="email" className="input w-full" value={v} onChange={e => set(e.target.value)} />
       case 'url': return <input id={id} type="url" className="input w-full" value={v} onChange={e => set(e.target.value)} />
@@ -520,6 +542,7 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
       case 'link': return <LinkField id={id} column={c} value={links[c.id] ?? []} onNew={addNewRecord}
         onChange={nv => setLinks(s => ({ ...s, [c.id]: nv }))}
         onPendingTextChange={text => setPendingLinkText(s => ({ ...s, [c.id]: text }))} />
+      case 'text': return <SnippetAnswer id={id} value={v} name={recordName} onChange={set} />
       default: return <input id={id} type="text" className="input w-full" value={v} onChange={e => set(e.target.value)} />
     }
   }
@@ -560,7 +583,7 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
               <div key={i} className="col-span-2">
                 <label htmlFor={id} className="block text-base font-semibold text-slate-800 dark:text-slate-100 mb-1">{f.label}{f.required && <span className="text-red-600" aria-label="required"> *</span>}</label>
                 {f.help && <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">{f.help}</p>}
-                <textarea id={id} className="input w-full" rows={3} value={notes[i] ?? ''} onChange={e => setNotes(s => ({ ...s, [i]: e.target.value }))} />
+                <SnippetAnswer id={id} multiline value={notes[i] ?? ''} name={recordName} onChange={v => setNotes(s => ({ ...s, [i]: v }))} />
               </div>
             )
             const c = colById.get(f.columnId)

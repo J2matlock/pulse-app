@@ -19,6 +19,7 @@ import { CaseLogEditHistory } from './CaseLogEditHistory'
 import { useCopyFeedback } from '../../hooks/useCopyFeedback'
 import { formatMeasure, parseExtraMeasures, type MeasureDef } from '../../../shared/measures'
 import { DangerButton, IconButton } from '../ui/Button'
+import { useSnippetBox } from '../../hooks/useSnippetBox'
 
 interface Props {
   entry: CaseLogEntryType
@@ -36,6 +37,8 @@ interface Props {
   onSetMeasures?: (id: number, measures: NoteMeasureValues) => void
   /** Correct the day it happened (YYYY-MM-DD) */
   onSetDay?: (id: number, day: string) => void
+  /** Fills {name} in a snippet typed while editing */
+  recordName?: string
 }
 
 /** Built-in and custom numbers sent when a note's numbers are corrected; extra is left out when unchanged */
@@ -61,7 +64,7 @@ export function formatDate(dateStr: string): string {
   return shortDate(ymdToDate(dateStr))
 }
 
-export function CaseLogEntry({ entry, onPin, onEdit, onDelete, onVoid, onCompleteFollowUp, onRestore, tracking, onSetMeasures, onSetDay }: Props) {
+export function CaseLogEntry({ entry, onPin, onEdit, onDelete, onVoid, onCompleteFollowUp, onRestore, tracking, onSetMeasures, onSetDay, recordName }: Props) {
   const days = noteDays(entry)
   const [editDay, setEditDay] = useState(days.happened)
   const [editMinutes, setEditMinutes] = useState('')
@@ -84,6 +87,7 @@ export function CaseLogEntry({ entry, onPin, onEdit, onDelete, onVoid, onComplet
   const [editing, setEditing] = useState(false)
   const { copied, copyToClipboard } = useCopyFeedback()
   const [editContent, setEditContent] = useState(entry.content)
+  const snippet = useSnippetBox({ value: editContent, setValue: setEditContent, name: recordName })
   const [askVoid, setAskVoid] = useState(false)
   const [voidReason, setVoidReason] = useState('')
   const canDelete = isWithinDeleteWindow(entry.created_at)
@@ -276,8 +280,10 @@ export function CaseLogEntry({ entry, onPin, onEdit, onDelete, onVoid, onComplet
             <textarea
               autoFocus
               value={editContent}
-              onChange={e => setEditContent(e.target.value)}
+              {...snippet.boxProps}
+              onChange={e => { setEditContent(e.target.value); snippet.onChange(e) }}
               onKeyDown={e => {
+                if (snippet.onKeyDown(e)) return
                 if (e.key === 'Enter' && isMod(e)) { e.preventDefault(); void handleSaveEdit() }
                 if (e.key === 'Escape') { setEditing(false); setEditContent(entry.content) }
               }}
@@ -286,6 +292,7 @@ export function CaseLogEntry({ entry, onPin, onEdit, onDelete, onVoid, onComplet
                          focus:outline-hidden focus:ring-3 focus:ring-blue-500"
               style={{ fontSize: 15 }}
             />
+            {snippet.menu}
             {onSetDay && !isSystem && (
               <label className="flex items-center gap-2 text-base text-slate-700 dark:text-slate-200">When
                 <input type="date" className="input w-auto" max={localDateString()} value={editDay} onChange={e => setEditDay(e.target.value)} />

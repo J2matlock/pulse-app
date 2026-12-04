@@ -970,6 +970,7 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
                     tracking={tracking}
                     onSetMeasures={handleSetMeasures}
                     onSetDay={handleSetDay}
+                    recordName={clientName}
                   />
                   {filesOn && <NoteFiles rowId={rowId} noteId={entry.id} files={filesByNote.get(entry.id) ?? NO_FILES} canAttach={entry.log_type !== 'system' && !entry.voided_at} />}
                 </div>
@@ -993,6 +994,7 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
                 tracking={tracking}
                 onSetMeasures={handleSetMeasures}
                 onSetDay={handleSetDay}
+                recordName={clientName}
               />
               {filesOn && <NoteFiles rowId={rowId} noteId={entry.id} files={filesByNote.get(entry.id) ?? NO_FILES} canAttach={entry.log_type !== 'system' && !entry.voided_at} />}
             </div>

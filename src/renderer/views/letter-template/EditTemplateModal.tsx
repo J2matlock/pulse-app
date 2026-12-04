@@ -14,6 +14,7 @@ import { useVocab } from '../../hooks/useVocab'
 import { rememberedList, rememberList } from './templateList'
 import { InsertTableDialog } from './InsertTableDialog'
 import { SecondaryButton } from '../../components/ui/Button'
+import { useSnippetBox } from '../../hooks/useSnippetBox'
 
 interface EditModalProps {
   template: LetterTemplate | null  // null = new
@@ -25,6 +26,8 @@ export function EditTemplateModal({ template, onSave, onClose }: EditModalProps)
   const [name, setName] = useState(template?.name ?? '')
   const [description, setDescription] = useState(template?.description ?? '')
   const [content, setContent] = useState(template?.content ?? '')
+  // "/" snippets as in a note; {name} stays as typed (a letter isn't about one record yet)
+  const snippet = useSnippetBox({ value: content, setValue: setContent })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Which box a missing-value message is about, so that box points at it (audit A06-14)
@@ -222,7 +225,9 @@ export function EditTemplateModal({ template, onSave, onClose }: EditModalProps)
               aria-invalid={(error && errorField === 'content') || undefined}
               aria-describedby={error && errorField === 'content' ? 'letter-edit-error' : undefined}
               value={content}
-              onChange={e => setContent(e.target.value)}
+              {...snippet.boxProps}
+              onChange={e => { setContent(e.target.value); snippet.onChange(e) }}
+              onKeyDown={e => { snippet.onKeyDown(e) }}
               rows={15}
               placeholder="Dear {{name}},&#10;&#10;This letter is to inform you…"
               className="w-full rounded-lg border border-slate-300 dark:border-slate-600
@@ -231,6 +236,7 @@ export function EditTemplateModal({ template, onSave, onClose }: EditModalProps)
                          resize-y"
               style={{ fontSize: 15 }}
             />
+            {snippet.menu}
             <section aria-labelledby="letter-preview-heading" className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 px-3 py-2 min-h-[10rem] overflow-y-auto max-h-[28rem]">
               <h3 id="letter-preview-heading" className="text-sm font-medium text-slate-500 dark:text-slate-400 mb-1">Preview</h3>
               {content.trim()

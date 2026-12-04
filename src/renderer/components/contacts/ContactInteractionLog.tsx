@@ -9,6 +9,7 @@ import { parseDbTimestamp } from '../../../shared/dates'
 import { isMod, modHelp } from '../../utils/keys'
 import { IconButton } from '../ui/Button'
 import { EmptyState } from '../shared/EmptyState'
+import { useSnippetBox } from '../../hooks/useSnippetBox'
 
 interface Props {
   providerId: number
@@ -46,6 +47,7 @@ function InteractionEntry({
 }) {
   const [editing, setEditing] = useState(false)
   const [editContent, setEditContent] = useState(interaction.content)
+  const editSnippet = useSnippetBox({ value: editContent, setValue: setEditContent })
   const editRef = useRef<HTMLTextAreaElement>(null)
   const config = getTypeConfig(interaction.contact_type)
 
@@ -67,7 +69,8 @@ function InteractionEntry({
     await onDelete(interaction.id)
   }
 
-  function handleEditKeyDown(e: React.KeyboardEvent) {
+  function handleEditKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (editSnippet.onKeyDown(e)) return
     if (e.key === 'Enter' && isMod(e)) {
       e.preventDefault()
       handleSave()
@@ -99,12 +102,14 @@ function InteractionEntry({
               <textarea
                 ref={editRef}
                 value={editContent}
-                onChange={e => setEditContent(e.target.value)}
+                {...editSnippet.boxProps}
+                onChange={e => { setEditContent(e.target.value); editSnippet.onChange(e) }}
                 onKeyDown={handleEditKeyDown}
                 rows={3}
                 className="w-full rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 focus:outline-hidden focus:ring-3 focus:ring-blue-500"
                 style={{ fontSize: 15 }}
               />
+              {editSnippet.menu}
               <div className="flex gap-2">
                 <button
                   onClick={handleSave}
@@ -150,6 +155,7 @@ export function ContactInteractionLog({ providerId }: Props) {
 
   const [newType, setNewType] = useState<ProviderContactType>('note')
   const [newContent, setNewContent] = useState('')
+  const newSnippet = useSnippetBox({ value: newContent, setValue: setNewContent })
   const [submitting, setSubmitting] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
@@ -187,7 +193,8 @@ export function ContactInteractionLog({ providerId }: Props) {
     }
   }, [newContent, newType, submitting, providerId, addInteraction])
 
-  function handleFormKeyDown(e: React.KeyboardEvent) {
+  function handleFormKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (newSnippet.onKeyDown(e)) return
     if (e.key === 'Enter' && isMod(e)) {
       e.preventDefault()
       handleSubmit()
@@ -225,13 +232,15 @@ export function ContactInteractionLog({ providerId }: Props) {
         <textarea
           ref={textareaRef}
           value={newContent}
-          onChange={e => setNewContent(e.target.value)}
+          {...newSnippet.boxProps}
+          onChange={e => { setNewContent(e.target.value); newSnippet.onChange(e) }}
           onKeyDown={handleFormKeyDown}
           rows={3}
           placeholder="What happened?"
           className="w-full rounded-md border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white px-3 py-2 placeholder-slate-500 dark:placeholder-slate-400 focus:outline-hidden focus:ring-3 focus:ring-blue-500 resize-none"
           style={{ fontSize: 15 }}
         />
+        {newSnippet.menu}
         <div className="flex items-center justify-between mt-2">
           <span className="text-sm text-slate-500 dark:text-slate-400" style={{ fontSize: 15 }}>
             {modHelp('Ctrl+Enter to submit')}
