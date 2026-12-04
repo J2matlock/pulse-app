@@ -12,6 +12,7 @@ const staging = require('../scripts/staging-deps.js') as {
   STAGING_INSTALL_CMD: string
   writeStagingPackage: (root: string, staging: string, pkg: Record<string, unknown>, overrides: Record<string, unknown>) => void
   verifyStagedDeps: (staging: string, lock: { packages: Record<string, Record<string, unknown>> }) => string[]
+  missingStagedResources: (staging: string) => string[]
 }
 
 const ROOT = join(__dirname, '..')
@@ -69,6 +70,21 @@ describe('staging install', () => {
     expect(written.build.appId).toBe(pkg.build.appId)
     expect(readFileSync(join(dir, 'package-lock.json'), 'utf8')).toBe(readFileSync(join(ROOT, 'package-lock.json'), 'utf8'))
     for (const f of staging.LICENSE_FILES) expect(existsSync(join(dir, f)), f).toBe(true)
+  })
+
+  it('stages every top-level file the packaged app lists in its resources', () => {
+    // A source missing from the staging folder is only a warning in the build
+    // log; the app then ships without the terms or privacy page.
+    const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { build: { extraResources: Array<{ from: string }> } }
+    const topLevel = pkg.build.extraResources.map(r => r.from).filter(from => !from.includes('/'))
+    expect(topLevel).toEqual(expect.arrayContaining(['LICENSE', 'TERMS.md', 'PRIVACY.md']))
+    for (const from of topLevel) expect(staging.LICENSE_FILES, from).toContain(from)
+    staging.writeStagingPackage(ROOT, dir, pkg as unknown as Record<string, unknown>, {})
+    for (const from of topLevel) expect(existsSync(join(dir, from)), from).toBe(true)
+    // What the build scripts copy afterwards (the build folder) is all that may still be missing
+    expect(staging.missingStagedResources(dir).filter(from => !from.startsWith('build/'))).toEqual([])
+    rmSync(join(dir, 'TERMS.md'))
+    expect(staging.missingStagedResources(dir)).toContain('TERMS.md')
   })
 })
 

@@ -9,8 +9,13 @@
 const fs = require('fs')
 const path = require('path')
 
-/** Files every packaged app ships in its resources folder (see package.json build.extraResources). */
-const LICENSE_FILES = ['LICENSE', 'THIRD_PARTY_LICENSES.txt']
+/**
+ * Files every packaged app ships in its resources folder (see package.json
+ * build.extraResources). electron-builder only warns when a source is missing
+ * from the staging folder and builds without it, so every top-level file that
+ * list names must be here (tests/staging-deps.test.ts compares the two).
+ */
+const LICENSE_FILES = ['LICENSE', 'THIRD_PARTY_LICENSES.txt', 'TERMS.md', 'PRIVACY.md']
 
 /**
  * Write the staging package.json and copy package-lock.json and the license
@@ -92,8 +97,21 @@ function packageAt(dir, rel) {
   return [rel, ...listInstalled(path.join(dir, 'node_modules'), `${rel}/node_modules`)]
 }
 
-/** Throw if the staged tree doesn't match the lock (call right after STAGING_INSTALL_CMD). */
+/** Sources in build.extraResources that aren't in the staging folder (electron-builder would only warn and leave them out). */
+function missingStagedResources(staging) {
+  const pkg = JSON.parse(fs.readFileSync(path.join(staging, 'package.json'), 'utf8'))
+  const listed = (pkg.build && pkg.build.extraResources) || []
+  return listed
+    .map(r => (typeof r === 'string' ? r : r.from))
+    .filter(from => !fs.existsSync(path.join(staging, from)))
+}
+
+/** Throw if the staged tree doesn't match the lock or lacks a file the package lists (call right after STAGING_INSTALL_CMD). */
 function assertStagedDepsMatchLock(root, staging) {
+  const missing = missingStagedResources(staging)
+  if (missing.length) {
+    throw new Error(`Files the packaged app lists are missing from the staging folder:\n  ${missing.join('\n  ')}`)
+  }
   const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'))
   const problems = verifyStagedDeps(staging, lock)
   if (problems.length) {
@@ -102,4 +120,4 @@ function assertStagedDepsMatchLock(root, staging) {
   console.log('[staging] Production dependencies match package-lock.json')
 }
 
-module.exports = { LICENSE_FILES, STAGING_INSTALL_CMD, writeStagingPackage, verifyStagedDeps, assertStagedDepsMatchLock }
+module.exports = { LICENSE_FILES, STAGING_INSTALL_CMD, writeStagingPackage, verifyStagedDeps, missingStagedResources, assertStagedDepsMatchLock }
