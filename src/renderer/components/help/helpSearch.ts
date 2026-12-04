@@ -6,8 +6,8 @@
 import { useMemo } from 'react'
 import { CATALOG_TOPICS, catalogTopic } from '../../../shared/help/catalog'
 import { HELP_TOPICS, helpTopic } from '../../../shared/help/topics'
-import { buildIndex, rankTopics, type HelpIndex } from '../../../shared/help/rank'
-import { topicDocs, workspaceWords } from '../../../shared/help/search'
+import { buildIndex, type HelpIndex } from '../../../shared/help/rank'
+import { isReadyMade, rankHelp, topicDocs, workspaceWords } from '../../../shared/help/search'
 import type { HelpScreen, HelpTopic, SectionKind } from '../../../shared/help/types'
 import { fillVocab, GENERIC_VOCAB } from '../../../shared/vocab'
 import { FAQ_ITEMS } from '../../views/help/faqData'
@@ -16,8 +16,11 @@ import { useHelpStore } from '../../stores/helpStore'
 import { useVocab } from '../../hooks/useVocab'
 import { useHereScreen } from './findTarget'
 
-/** A search answer; `section` when the question was found in one of its sections, which then opens */
-export interface HelpHit { topic: HelpTopic; score: number; section?: SectionKind }
+/**
+ * A search answer; `section` when the question was found in one of its sections, which then opens;
+ * `readyMade` for a ready-made setup, listed apart after the how-to answers
+ */
+export interface HelpHit { topic: HelpTopic; score: number; section?: SectionKind; readyMade?: true }
 
 /** Each topic's FAQ entries, by topic id */
 export function faqFor(topicId: string): typeof FAQ_ITEMS {
@@ -40,7 +43,7 @@ export function helpIndex(runtime: readonly HelpTopic[]): HelpIndex {
   return index
 }
 
-/** Ranked answers to a question, in the workspace's words, nudged by the screen the person is on */
+/** Ranked answers to a question, in the workspace's words, nudged by the screen the person is on; ready-made setups come last */
 export function useHelpResults(query: string, limit = 8): HelpHit[] {
   const runtime = useHelpStore(s => s.runtimeTopics)
   const { v } = useVocab(null)
@@ -48,10 +51,11 @@ export function useHelpResults(query: string, limit = 8): HelpHit[] {
   return useMemo(() => {
     if (!query.trim()) return []
     const byId = new Map(runtime.map(t => [t.id, t]))
-    return rankTopics(helpIndex(runtime), query, { screen, words: workspaceWords(v), limit })
-      .flatMap(h => {
+    return rankHelp(helpIndex(runtime), query, { screen, words: workspaceWords(v), limit })
+      .flatMap((h): HelpHit[] => {
         const topic = byId.get(h.id) ?? catalogTopic(h.id) ?? helpTopic(h.id)
-        return topic ? [h.section ? { topic, score: h.score, section: h.section } : { topic, score: h.score }] : []
+        if (!topic) return []
+        return [{ topic, score: h.score, ...(h.section ? { section: h.section } : {}), ...(isReadyMade(h.id) ? { readyMade: true as const } : {}) }]
       })
   }, [query, runtime, screen, v, limit])
 }

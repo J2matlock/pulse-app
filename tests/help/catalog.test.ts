@@ -4,7 +4,7 @@ import { join } from 'path'
 import { CATALOG_PREFIX, CATALOG_TOPICS, catalogTopic, catalogTopics } from '../../src/shared/help/catalog'
 import { HELP_TOPICS, helpTopic } from '../../src/shared/help/topics'
 import { buildIndex, rankTopics } from '../../src/shared/help/rank'
-import { topicDocs } from '../../src/shared/help/search'
+import { isReadyMade, rankHelp, topicDocs } from '../../src/shared/help/search'
 
 const EXPECTED_COMMERCIAL = [
   'self-storage',
@@ -118,5 +118,18 @@ describe('offline catalog topics', () => {
     expect(rankTopics(index, 'add a column')[0]?.id).toBe('col-add')
     expect(rankTopics(index, 'add a deadline reminder')[0]?.id).toBe('dl-add-rule')
     expect(rankTopics(index, 'how do i put in a new client')[0]?.id).toBe('rec-add')
+  })
+
+  it('lists ready-made setups after the how-to answers, never in front of them', () => {
+    const index = buildIndex([...topicDocs(HELP_TOPICS), ...topicDocs(CATALOG_TOPICS)])
+    for (const query of ['how old is the horse', 'keep photos of the boat', 'i did the pump out how do i record it', 'boat yard setup']) {
+      const ids = rankHelp(index, query).map(h => h.id)
+      const firstReady = ids.findIndex(isReadyMade)
+      if (firstReady >= 0) expect(ids.slice(firstReady).every(isReadyMade), query).toBe(true)
+      expect(ids.filter(isReadyMade).length, query).toBeLessThanOrEqual(2)
+    }
+    // A question about a setup still finds it, under the answers
+    expect(rankHelp(index, 'boat yard setup').map(h => h.id)).toContain('catalog:boat-storage')
+    expect(rankHelp(index, 'how old is the horse')[0]?.id).toBe('col-age')
   })
 })

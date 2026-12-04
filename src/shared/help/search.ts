@@ -5,7 +5,8 @@
  * the index is the same for every workspace.
  */
 import { GENERIC_VOCAB, fillVocab, type Vocab, type VocabKey } from '../vocab'
-import { wordRules, type PhraseRule, type RankDoc } from './rank'
+import { rankTopics, wordRules, type HelpIndex, type PhraseRule, type RankDoc, type RankHit, type RankOptions } from './rank'
+import { CATALOG_PREFIX } from './catalog'
 import { SECTION_KINDS, sectionText, type HelpTopic, type SectionKind, type TopicSections } from './types'
 
 /** Topic text in the general words */
@@ -43,4 +44,21 @@ export function workspaceWords(vocab: Vocab): PhraseRule[] {
     for (const w of [mine.one, mine.many]) if (w && w.toLowerCase() !== gen.one && w.toLowerCase() !== gen.many) pairs.push([w, gen.one])
   }
   return wordRules(pairs)
+}
+
+/** Whether an answer is a ready-made setup from the catalog rather than how to do something */
+export const isReadyMade = (id: string): boolean => id.startsWith(CATALOG_PREFIX)
+
+/**
+ * The help box's answers: how-to topics first (up to `limit`), then at most `readyMade`
+ * ready-made setups after them. A ready-made setup never stands in front of how to build the
+ * same thing yourself, however many of its trade words the question shares.
+ */
+export function rankHelp(index: HelpIndex, query: string, opts: RankOptions & { readyMade?: number } = {}): RankHit[] {
+  const { readyMade = 2, limit = 8, ...rest } = opts
+  const all = rankTopics(index, query, { ...rest, limit: index.docs.length })
+  return [
+    ...all.filter(h => !isReadyMade(h.id)).slice(0, limit),
+    ...all.filter(h => isReadyMade(h.id)).slice(0, readyMade),
+  ]
 }

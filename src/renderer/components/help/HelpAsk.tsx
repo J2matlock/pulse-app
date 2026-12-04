@@ -33,9 +33,11 @@ export function HelpAsk({ query, onQuery, onPick, autoFocus, children }: Props):
   const { f } = useVocab(null)
   const features = useWorkspaceStore(s => s.features)
   const hits = useHelpResults(query)
-  const listRef = useRef<HTMLUListElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const inputId = useId()
   const searching = query.trim().length > 0
+  const answers = hits.filter(h => !h.readyMade)
+  const readyMade = hits.filter(h => h.readyMade)
 
   return (
     <div className="space-y-3">
@@ -91,7 +93,7 @@ export function HelpAsk({ query, onQuery, onPick, autoFocus, children }: Props):
       )}
 
       {hits.length > 0 && (
-        <ul ref={listRef} className="space-y-2" aria-label="Answers, best first"
+        <div ref={listRef} className="space-y-3"
           onKeyDown={e => {
             if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
             const buttons = Array.from(listRef.current?.querySelectorAll<HTMLElement>('button') ?? [])
@@ -101,7 +103,8 @@ export function HelpAsk({ query, onQuery, onPick, autoFocus, children }: Props):
             if (nextI < 0) document.getElementById(inputId)?.focus()
             else buttons[nextI]?.focus()
           }}>
-          {hits.map((h, i) => {
+          {answers.length > 0 && <ul className="space-y-2" aria-label="Answers, best first">
+          {answers.map((h, i) => {
             const t = h.topic
             const off = t.feature && !isOn(features, t.feature)
             return (
@@ -122,7 +125,24 @@ export function HelpAsk({ query, onQuery, onPick, autoFocus, children }: Props):
               </li>
             )
           })}
-        </ul>
+          </ul>}
+          {readyMade.length > 0 && (
+            // Ready-made setups sit apart, after how to do it yourself
+            <section aria-labelledby={`${inputId}-ready`} className="space-y-2">
+              <h3 id={`${inputId}-ready`} className="text-base font-semibold text-slate-800 dark:text-slate-100">Ready-made setups</h3>
+              <ul className="space-y-2">
+                {readyMade.map(h => (
+                  <li key={h.topic.id}>
+                    <button type="button" onClick={() => onPick(h.topic.id)} data-help-topic={h.topic.id}
+                      className="min-h-11 w-full text-left rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 px-3 py-2 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500">
+                      <span className="block text-base font-semibold text-slate-900 dark:text-slate-50">{f(h.topic.title)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
       )}
 
       {!searching && children}
