@@ -8,10 +8,13 @@ import { safeInvoke } from '../../utils/safeInvoke'
 import { friendlyError } from '../../utils/friendlyError'
 import { useUndoStore } from '../../stores/undoStore'
 import { MoreSettings } from './MoreSettings'
+import { ConfirmDialog } from '../shared/ConfirmDialog'
 
 export function FilesStorageSection(): React.ReactElement {
   const [usage, setUsage] = useState<{ count: number; bytes: number; limitBytes: number } | null>(null)
   const [limit, setLimit] = useState('')
+  // Deleting for good can't be undone, so it asks first, as the Trash page does
+  const [confirmEmpty, setConfirmEmpty] = useState(false)
   const load = useCallback(async () => {
     const r = await safeInvoke(IPC.ATTACHMENT_USAGE)
     if (r.ok) { setUsage(r.data); setLimit(String(Math.round(r.data.limitBytes / (1024 * 1024)))) }
@@ -52,9 +55,18 @@ export function FilesStorageSection(): React.ReactElement {
             <input type="number" min={LIMIT_MB_RANGE.min} max={LIMIT_MB_RANGE.max} className="input w-32 mt-1 block" value={limit} onChange={e => setLimit(e.target.value)} />
           </label>
           <button type="button" className="btn-secondary" onClick={() => void saveLimit()}>Save</button>
-          <button type="button" className="btn-secondary" onClick={() => void emptyTrash()}>Remove files in the Trash now</button>
+          <button type="button" className="btn-secondary" onClick={() => setConfirmEmpty(true)}>Remove files in the Trash now</button>
         </div>
       </MoreSettings>
+      <ConfirmDialog
+        open={confirmEmpty}
+        title="Delete the files in the Trash forever?"
+        message="Every file in the Trash will be removed from Pulse for good. This can't be undone."
+        confirmLabel="Delete forever"
+        destructive
+        onConfirm={async () => { setConfirmEmpty(false); await emptyTrash() }}
+        onCancel={() => setConfirmEmpty(false)}
+      />
       <p className="text-sm text-slate-500 dark:text-slate-400">Files are kept inside your Pulse data, locked with your password, so they're part of every backup. Bigger files make backups slower.</p>
     </section>
   )

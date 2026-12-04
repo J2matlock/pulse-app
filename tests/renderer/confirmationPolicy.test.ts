@@ -27,6 +27,7 @@ const ALLOWED: Record<string, { kind: Kind; why: string; count?: number }> = {
   'views/TrashView.tsx': { kind: 'C', count: 4, why: 'Delete a record or a list forever, Empty Trash, and "restore the list first" (a choice)' },
   'components/grid/DeletedColumnsSection.tsx': { kind: 'C', why: 'Delete a column forever (type its name)' },
   'components/shared/TrashFiles.tsx': { kind: 'C', why: 'Delete a file forever' },
+  'components/settings/FilesStorageSection.tsx': { kind: 'C', why: 'Delete every file in the Trash forever ("Remove files in the Trash now")' },
   'components/settings/BackupSection.tsx': { kind: 'C', why: 'Restore a backup over the current data (type RESTORE)' },
   'components/settings/DataSection.tsx': { kind: 'C', why: 'Delete all cell history' },
   'components/settings/LeftoverDocumentsNotice.tsx': { kind: 'C', why: 'Remove the unencrypted documents Pulse 1.x left on disk: deleted from the disk, nothing can bring them back' },

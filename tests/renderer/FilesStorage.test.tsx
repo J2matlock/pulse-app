@@ -46,9 +46,15 @@ describe('files storage settings', () => {
     expect(invoke).toHaveBeenCalledWith('settings:update', 'attachments_max_mb', '1000')
   })
 
-  it('empties the files trash', async () => {
+  it('empties the files trash only after asking, since it can\'t be undone', async () => {
     render(<FilesStorageSection />)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Remove files in the Trash now/ })) })
+    expect(invoke).not.toHaveBeenCalledWith('attachments:purge')
+    expect(screen.getByText(/can't be undone/)).toBeTruthy()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })) })
+    expect(invoke).not.toHaveBeenCalledWith('attachments:purge')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Remove files in the Trash now/ })) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete forever' })) })
     expect(invoke).toHaveBeenCalledWith('attachments:purge')
     expect(toast.success).toHaveBeenCalledWith('Removed 3 files from the Trash')
   })
@@ -57,6 +63,7 @@ describe('files storage settings', () => {
     useUndoStore.setState({ undoStack: [removeStep()], redoStack: [] })
     render(<FilesStorageSection />)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Remove files in the Trash now/ })) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete forever' })) })
     expect(useUndoStore.getState().undoStack).toHaveLength(0)
   })
 })
