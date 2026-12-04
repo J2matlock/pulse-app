@@ -385,6 +385,33 @@ function createAtomicDbSnapshot(dbPath: string, snapshotDir: string, opts?: { co
  * Async: uses streaming hash to avoid blocking the main thread on large DBs.
  */
 async function createPulseBackup(dbPath: string, destPath: string, backupType: string): Promise<number> {
+  const run = writePulseBackupFile(dbPath, destPath, backupType, eraseCount)
+  backupsWriting.add(run)
+  try { return await run } finally { backupsWriting.delete(run) }
+}
+
+/** .pulse-backup files being written now, so "Erase everything" can wait for them */
+const backupsWriting = new Set<Promise<number>>()
+/** Goes up at each "Erase everything": a backup started before it is never put in place after it */
+let eraseCount = 0
+export const ERASED_DURING_BACKUP = 'Pulse was erased while this backup was being written, so it was not kept.'
+
+/**
+ * "Erase everything" calls this first: every backup being written stops
+ * before its file is put in place (it would open with the old password), and
+ * this waits for them, up to `limitMs`.
+ */
+export async function stopBackupsForErase(limitMs: number): Promise<void> {
+  eraseCount++
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([
+    Promise.allSettled([...backupsWriting]),
+    new Promise<void>(r => { timer = setTimeout(r, limitMs) }),
+  ])
+  clearTimeout(timer)
+}
+
+async function writePulseBackupFile(dbPath: string, destPath: string, backupType: string, erasedAtStart: number): Promise<number> {
   const finalPath = destPath.endsWith('.pulse-backup') ? destPath : destPath + '.pulse-backup'
   mkdirSync(dirname(finalPath), { recursive: true, mode: 0o700 })
 
@@ -442,6 +469,10 @@ async function createPulseBackup(dbPath: string, destPath: string, backupType: s
     // Owner-only where the file system has modes (security sweep L4): encrypted,
     // but it carries the key envelope, a target for offline password guessing
     await pipeline(zipfile.outputStream, createWriteStream(tmpZipPath, { mode: PRIVATE_FILE_MODE }))
+    if (eraseCount !== erasedAtStart) {
+      try { unlinkSync(tmpZipPath) } catch (err) { logNonFatal('backup', 'remove a backup written during an erase', err) }
+      throw new Error(ERASED_DURING_BACKUP)
+    }
     makeFilePrivate(tmpZipPath)
     renameSync(tmpZipPath, finalPath)
 
@@ -952,6 +983,8 @@ export async function checkAndRunScheduled(): Promise<void> {
 
 /** Remember a failed scheduled run so Settings, the checkup and the status bar can say so. */
 function recordScheduledFailure(err: unknown): void {
+  // Stopped by "Erase everything": nothing about the erased data is written back into its cleared settings
+  if (err instanceof Error && err.message === ERASED_DURING_BACKUP) return
   try {
     setScheduledConfig({ ...getScheduledConfig(), lastError: describeBackupError(err), lastAttemptISO: new Date().toISOString() })
   } catch (storeErr) { logNonFatal('backup', 'record scheduled backup failure', storeErr) }

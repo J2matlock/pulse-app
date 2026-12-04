@@ -20,12 +20,27 @@ import { clearPendingImport } from '../file-association'
 import { resolveDatabasePath, closeDatabase, getDb, getPortableDataDir } from '../database'
 import { verifyAndUnlock, lockApp } from '../auth'
 import { forgetCloudBackupForErase } from '../cloud-backup'
+import { stopBackupsForErase } from '../backup'
 import { stopScheduledBackup } from '../index'
 import { isLicenseDoc, licenseFilePath } from '../license-files'
 import { isAppLink } from '../external-links'
 import { legacyFilesDir } from '../leftover-documents'
 import { liveGrid } from '../../shared/liveRecords'
 import { getSkippedUpdateVersion, setSkippedUpdateVersion, isValidVersion } from '../prefs'
+
+/** How long "Erase everything" waits for a backup being written to stop */
+const ERASE_BACKUP_WAIT_MS = 30_000
+
+export const ERASE_DB_IN_USE = "Pulse couldn't remove your data because another program is using the file, so nothing was erased. Pulse has locked: close any backup or sync app that may be using it, sign in and try again."
+
+/** What an erase meant to remove and is still there */
+function whatEraseLeftBehind(dbPath: string, dataDir: string, leftovers: RegExp): string[] {
+  const left = [dbPath, dbPath + '-wal', dbPath + '-shm', join(dataDir, 'backups'), legacyFilesDir(dataDir)].filter(p => existsSync(p))
+  try {
+    for (const name of readdirSync(dataDir)) if (leftovers.test(name)) left.push(join(dataDir, name))
+  } catch { /* the folder itself is gone */ }
+  return left
+}
 
 /** Compare two pre-release tag strings per semver 2.0.0; returns >0 if a > b, <0 if a < b, 0 if equal. */
 function comparePreRelease(a: string | undefined, b: string | undefined): number {
@@ -221,6 +236,10 @@ export function registerAppHandlers(): void {
     // times from the erased data for the tray and its reminders
     try { setTrayMode(false) } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET leave background mode', err) }
     stopScheduledBackup()
+    // A backup being written (scheduled, "Run now", the copy for the second place)
+    // is stopped before its file is put in place, and waited for, so no full copy
+    // that opens with the old password is finished after the erase
+    await stopBackupsForErase(ERASE_BACKUP_WAIT_MS)
     // Zero the in-memory DB key immediately, then close the DB connection
     lockApp()
     closeDatabase()
@@ -231,20 +250,24 @@ export function registerAppHandlers(): void {
     clearUserChosenPaths()
     clearPendingImport()
     const dbPath = resolveDatabasePath()
-    if (existsSync(dbPath)) unlinkSync(dbPath)
+    // The data first: if another program holds the file, nothing else is erased
+    // yet, so signing in again opens everything as before and the erase can be tried again
+    try {
+      if (existsSync(dbPath)) unlinkSync(dbPath)
+    } catch (err) {
+      logger.error('ipc-app', 'APP_FACTORY_RESET could not delete the database', err)
+      try { _e.sender.send(IPC.AUTH_FORCE_LOCK) } catch (sendErr) { logNonFatal('ipc-app', 'send force-lock after a failed erase', sendErr) }
+      return fail(ERASE_DB_IN_USE)
+    }
     // Remove WAL/SHM files that can contain unencrypted page data
     for (const suffix of ['-wal', '-shm']) {
       const p = dbPath + suffix
       if (existsSync(p)) try { unlinkSync(p) } catch (err) { logNonFatal('ipc-app', `APP_FACTORY_RESET delete ${suffix}`, err) }
     }
-    // Cancel Pulse's Google Drive access first (a few seconds at most, never stops the erase)
-    await forgetCloudBackupForErase()
-    // Clear all electron-store credentials (wrapped keys, password hash, backup config)
     const dataDir = getPortableDataDir()
-    // pulse-license is left over from versions that had a paid license
-    for (const storeName of ['pulse-secure', 'pulse-prefs', 'pulse-backup-config', 'pulse-backup-status', 'pulse-cloud-backup', 'pulse-license', 'pulse-migration-status']) {
-      try { new Store(privateStoreOptions(storeName, dataDir)).clear() } catch (err) { logNonFatal('ipc-app', `APP_FACTORY_RESET clear store ${storeName}`, err) }
-    }
+    // The sign-in next, with no pause in between: stopped after this point, no
+    // password opens anything that is left
+    try { new Store(privateStoreOptions('pulse-secure', dataDir)).clear() } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET clear store pulse-secure', err) }
     // "Permanently deletes all data" must include every local copy that, together
     // with the old password, could reopen it: the credential backup copy, any
     // quarantined credential files, databases moved aside, and the local backups
@@ -265,12 +288,32 @@ export function registerAppHandlers(): void {
     try { rmSync(join(dataDir, 'backups'), { recursive: true, force: true }) } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET delete local backups', err) }
     // Documents Pulse 1.x kept as plain, unencrypted copies (security sweep M2)
     try { rmSync(legacyFilesDir(dataDir), { recursive: true, force: true }) } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET delete old documents', err) }
+    // Cancel Pulse's Google Drive access (a few seconds at most, never stops the erase);
+    // it reads its own sign-in, so that store is cleared after it
+    await forgetCloudBackupForErase()
+    // The other stores: preferences and backup settings
+    // (pulse-license is left over from versions that had a paid license)
+    for (const storeName of ['pulse-prefs', 'pulse-backup-config', 'pulse-backup-status', 'pulse-cloud-backup', 'pulse-license', 'pulse-migration-status']) {
+      try { new Store(privateStoreOptions(storeName, dataDir)).clear() } catch (err) { logNonFatal('ipc-app', `APP_FACTORY_RESET clear store ${storeName}`, err) }
+    }
     // The system's start-at-login entry follows the cleared preferences now, not at the next launch
     applyLoginItem()
     // The window's own storage (outside the data folder on Windows): the cached
     // workspace words and measure names, and other small window preferences
     try { await session.defaultSession.clearStorageData({ storages: ['localstorage'] }) } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET clear window storage', err) }
-    return ok(true)
+    // Say plainly what couldn't be removed (another program holding a file), rather than "everything"
+    const leftBehind = whatEraseLeftBehind(dbPath, dataDir, leftovers)
+    if (leftBehind.length > 0) {
+      logger.warn('ipc-app', `APP_FACTORY_RESET left ${leftBehind.length} item(s) behind`)
+      try {
+        await dialog.showMessageBox({
+          type: 'warning',
+          message: 'Pulse erased your data and sign-in, but couldn\'t remove everything',
+          detail: `Another program may have been using these. Delete them yourself:\n\n${leftBehind.join('\n')}`,
+        })
+      } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET say what was left', err) }
+    }
+    return ok({ leftBehind })
   })
 
   // { manual: true } is the "Check for updates" button, which always runs. Any

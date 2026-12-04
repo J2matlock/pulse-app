@@ -670,8 +670,8 @@ export interface IPCContract {
   'app:open-license':       { args: [which: LicenseDoc];                  return: true }
   'app:show-file-dialog':   { args: [options: Record<string, unknown>];   return: OpenDialogResult }
   'app:show-save-dialog':   { args: [options: Record<string, unknown>];   return: SaveDialogResult }
-  'app:factory-reset':      { args: [password: string];                   return: true }
   'app:check-for-updates':  { args: [opts?: { manual?: boolean }];        return: { available: boolean; version?: string; downloadUrl?: string; releaseNotes?: string; unreachable?: boolean; setupPending?: boolean } }
+  'app:factory-reset':      { args: [password: string];                   return: { leftBehind: string[] } }
   /** The version the person chose to skip on the update banner, or null */
   'app:update-skipped-get': { args: [];                                   return: string | null }
   /** Skip a version on the update banner; null stops skipping. Returns what is now skipped. */

@@ -114,6 +114,7 @@ import {
   whileRestoring,
   backupBeforeUpdate,
   LOCKED_DURING_RESTORE,
+  stopBackupsForErase,
   runPreMigrationBackup,
   describeBackupError,
   type DatabaseBridge,
@@ -1113,6 +1114,25 @@ describe('restoreDone: a lock waits for a restore', () => {
     await expect(running).rejects.toThrow('damaged')
     await lock
     expect(waited).toBe(true)
+  })
+})
+
+describe('"Erase everything" while a backup is being written', () => {
+  it('the backup is stopped before its file is put in place, and records nothing in the erased settings', async () => {
+    seedGrid(t.db, { rowCount: 5, columnCount: 2 })
+    const dest = join(t.tmpDir, 'scheduled-erase')
+    setScheduledConfig({ enabled: true, intervalHours: 24, destinationDir: dest, lastRunISO: null })
+    const running = runScheduledBackupNow()
+    await stopBackupsForErase(10_000)
+    const result = await running
+    expect(result.ran).toBe(false)
+    const written = existsSync(dest) ? readdirSync(dest).filter(f => f.startsWith('pulse-scheduled-')) : []
+    expect(written).toEqual([])
+    expect(getScheduledConfig().lastError ?? null).toBeNull()
+    expect(getScheduledConfig().lastRunISO).toBeNull()
+    // Backups made after the erase are kept as usual
+    const { destPath } = await runManualBackup(join(t.tmpDir, 'out', 'after-erase'))
+    expect(existsSync(destPath)).toBe(true)
   })
 })
 

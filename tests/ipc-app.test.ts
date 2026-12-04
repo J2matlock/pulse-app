@@ -6,6 +6,8 @@ import { createTestDb, cleanupTestDb, type TestDb } from './helpers'
 import { IPC } from '../src/shared/ipc-channels'
 import { TERMS_URL, PRIVACY_URL } from '../src/shared/constants'
 import type { LockedSnapshot } from '../src/main/reminders'
+import * as fs from 'fs'
+import Store from 'electron-store'
 
 // ── Handler capture ──────────────────────────────────────────────────────────
 const handlers = new Map<string, (...args: unknown[]) => unknown>()
@@ -104,7 +106,7 @@ vi.mock('../src/main/database', async () => {
     getDb: () => testDb.db,
     openDatabase: () => {},
     closeDatabase: () => { lifecycle.calls.push('closeDatabase') },
-    resolveDatabasePath: () => '/tmp/test.db',
+    resolveDatabasePath: () => lifecycle.dbPath,
     checkCloudSyncPath: () => null,
     getPortableDataDir: () => '/tmp/pulse-test-app',
     cachedStmt: (_key: string, sql: string) => testDb.db.prepare(sql),
@@ -136,7 +138,21 @@ vi.mock('../src/main/index', () => ({
   stopScheduledBackup: () => { lifecycle.calls.push('stopScheduledBackup') },
 }))
 
-const lifecycle = vi.hoisted(() => ({ calls: [] as string[] }))
+const lifecycle = vi.hoisted(() => ({ calls: [] as string[], dbPath: '/tmp/test.db', secureAtRevoke: null as boolean | null }))
+
+// A backup being written is stopped and waited for before anything is erased
+vi.mock('../src/main/backup', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/main/backup')>(),
+  stopBackupsForErase: async () => { lifecycle.calls.push('stopBackups') },
+}))
+// Whether the sign-in was already cleared when the Google revoke (up to 5 s) starts
+vi.mock('../src/main/cloud-backup', async (importOriginal) => {
+  const { default: Store } = await import('electron-store')
+  return {
+    ...await importOriginal<typeof import('../src/main/cloud-backup')>(),
+    forgetCloudBackupForErase: async () => { lifecycle.secureAtRevoke = new Store().has('password_hash') },
+  }
+})
 
 const fakeEvent = { senderFrame: { parent: null } }
 
@@ -441,6 +457,38 @@ describe('APP_FACTORY_RESET', () => {
     expect(fs.existsSync(`${dir}/pulse-files`)).toBe(false)
     expect(fs.existsSync(`${dir}/unrelated.txt`)).toBe(true)
     fs.rmSync(`${dir}/unrelated.txt`)
+  })
+
+  it('stops backups being written, then clears the sign-in before the Google revoke starts', async () => {
+    new Store().set('password_hash', 'x')
+    lifecycle.calls.length = 0
+    lifecycle.secureAtRevoke = null
+    const r = await invoke(IPC.APP_FACTORY_RESET, 'correct-password') as any
+    expect(r).toEqual({ ok: true, data: { leftBehind: [] } })
+    expect(lifecycle.calls.indexOf('stopBackups')).toBeGreaterThanOrEqual(0)
+    expect(lifecycle.calls.indexOf('stopBackups')).toBeLessThan(lifecycle.calls.indexOf('lockApp'))
+    expect(lifecycle.secureAtRevoke).toBe(false)
+  })
+
+  it('when another program holds the data file: locks the window, erases nothing else, and says so', async () => {
+    const dir = fs.mkdtempSync('/tmp/pulse-erase-busy-')
+    // A folder where the file should be: deleting it fails like a file another program holds
+    lifecycle.dbPath = `${dir}/pulse.db`
+    fs.mkdirSync(`${lifecycle.dbPath}/held`, { recursive: true })
+    new Store().set('password_hash', 'x')
+    const send = vi.fn()
+    try {
+      const r = await handlers.get(IPC.APP_FACTORY_RESET)!({ ...fakeEvent, sender: { send } }, 'correct-password') as any
+      expect(r.ok).toBe(false)
+      expect(r.error).toMatch(/so nothing was erased. Pulse has locked/)
+      expect(r.error).not.toMatch(/nothing was changed/)
+      expect(send).toHaveBeenCalledWith(IPC.AUTH_FORCE_LOCK)
+      // The sign-in is still there, so signing in opens everything as before
+      expect(new Store().has('password_hash')).toBe(true)
+    } finally {
+      lifecycle.dbPath = '/tmp/test.db'
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('in background mode, leaves nothing from the erased data for the tray and its reminders', async () => {

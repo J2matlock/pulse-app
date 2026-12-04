@@ -390,11 +390,15 @@ export function DataSection(): React.ReactElement {
                 const res = await safeInvoke(IPC.APP_FACTORY_RESET, resetPassword)
                 setResetPassword('')
                 if (res.ok) {
-                  // Nothing is left to show; start again at setup instead of leaving a broken window
-                  toast.success('Everything was erased. Pulse is restarting.')
+                  // Nothing is left to show; start again at setup instead of leaving a broken window.
+                  // Anything that couldn't be removed was listed in a message from Pulse first
+                  toast.success(res.data.leftBehind.length > 0
+                    ? 'Your data was erased, apart from the files Pulse listed. Pulse is restarting.'
+                    : 'Everything was erased. Pulse is restarting.')
                   void safeInvoke(IPC.APP_RELAUNCH)
                 } else {
-                  toast.error(friendlyError(res.error, "We couldn't erase everything — nothing was changed; try again"))
+                  // Main may have locked by now, so this never claims nothing changed; its own message says what happened
+                  toast.error(friendlyError(res.error, "We couldn't finish erasing. If Pulse locked, sign in to see what is still there, then try again."))
                 }
               }}
               className="w-full"

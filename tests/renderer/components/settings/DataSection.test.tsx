@@ -21,7 +21,7 @@ describe('DataSection — reset everything', () => {
     setWords()
     mockInvoke.mockReset()
     mockInvoke.mockImplementation((channel: string) => {
-      if (channel === 'app:factory-reset') return Promise.resolve({ ok: true, data: true })
+      if (channel === 'app:factory-reset') return Promise.resolve({ ok: true, data: { leftBehind: [] } })
       if (channel === 'app:relaunch') return Promise.resolve({ ok: true, data: true })
       if (channel === 'app:show-save-dialog') return Promise.resolve({ ok: true, data: { canceled: false, filePath: '/usb/before-reset.pulse-backup' } })
       if (channel === 'backup:manual-create') return Promise.resolve({ ok: true, data: { destPath: '/usb/before-reset.pulse-backup', sizeBytes: 1 } })
@@ -36,6 +36,33 @@ describe('DataSection — reset everything', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Erase everything' }))
     await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('app:factory-reset', 'my password'))
     await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('app:relaunch'))
+  })
+
+  it('does not claim everything was erased when Pulse listed files it could not remove', async () => {
+    const toast = (await import('react-hot-toast')).default as unknown as { success: ReturnType<typeof vi.fn> }
+    toast.success.mockClear()
+    const base = mockInvoke.getMockImplementation()!
+    mockInvoke.mockImplementation((channel: string, ...rest: unknown[]) => channel === 'app:factory-reset'
+      ? Promise.resolve({ ok: true, data: { leftBehind: ['/data/backups'] } }) : base(channel, ...rest))
+    render(<DataSection />)
+    fireEvent.change(screen.getByLabelText(/to enable/), { target: { value: 'RESET EVERYTHING' } })
+    fireEvent.change(screen.getByLabelText(/Enter your password to confirm/), { target: { value: 'my password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Erase everything' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Your data was erased, apart from the files Pulse listed. Pulse is restarting.'))
+  })
+
+  it('never says nothing was changed when the erase stopped partway', async () => {
+    const toast = (await import('react-hot-toast')).default as unknown as { error: ReturnType<typeof vi.fn> }
+    toast.error.mockClear()
+    const base = mockInvoke.getMockImplementation()!
+    mockInvoke.mockImplementation((channel: string, ...rest: unknown[]) => channel === 'app:factory-reset'
+      ? Promise.resolve({ ok: false, error: 'SQLITE_BUSY: database is locked' }) : base(channel, ...rest))
+    render(<DataSection />)
+    fireEvent.change(screen.getByLabelText(/to enable/), { target: { value: 'RESET EVERYTHING' } })
+    fireEvent.change(screen.getByLabelText(/Enter your password to confirm/), { target: { value: 'my password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Erase everything' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(String(toast.error.mock.calls[0][0])).not.toMatch(/nothing was changed/)
   })
 
   it('offers a backup before erasing', async () => {
