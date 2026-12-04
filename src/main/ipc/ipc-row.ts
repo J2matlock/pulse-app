@@ -23,7 +23,7 @@ import { applyStartingValues } from '../starting-values'
 import { carryKind } from '../../shared/columnCarry'
 import { trackSampleRows } from '../sample-marks'
 import { columnOptionLabels } from '../../shared/stages'
-import { convertValue } from '../column-type'
+import { convertValue, valueReading, type ValueReading } from '../column-type'
 
 // ── IPC payload size limits ────────────────────────────────────────────────
 const MAX_REORDER_ROWS = 5000
@@ -37,9 +37,12 @@ interface ColumnMapping {
   toTarget: Map<number, number>   // source column id → the same-named target column id
   /** Source columns whose target is the same kind of column: values go as they are, deadline marks follow */
   same: Set<number>
-  /** Source columns whose target is another kind: source type, target type and its choices, to check each value */
-  convert: Map<number, { from: string; to: string; choices: string[] | null }>
+  /** Source columns whose target is another kind: source type, target type and its choices, to check each value, and how its dates and numbers read */
+  convert: Map<number, { from: string; to: string; choices: string[] | null; reading: ValueReading }>
 }
+
+/** Target types whose values are read from text the way the source column writes them */
+const READ_AS_WRITTEN = new Set(['date', 'number', 'currency'])
 
 /**
  * Match columns between two lists by name (case-insensitive) and kind: a value
@@ -67,8 +70,15 @@ function buildColumnMapping(srcGridId: number, tgtGridId: number): ColumnMapping
     if (kind === 'no') continue
     taken.add(tgt.id)
     toTarget.set(c.id, tgt.id)
-    if (kind === 'same') same.add(c.id)
-    else convert.set(c.id, { from: c.column_type, to: tgt.column_type, choices: tgt.column_type === 'dropdown' || tgt.column_type === 'status' ? columnOptionLabels(tgt) : null })
+    if (kind === 'same') { same.add(c.id); continue }
+    // Dates and numbers are read as this column writes them (its whole set of values, then
+    // Settings → Date format), as Import and Change type read them (column-type.ts)
+    const values = READ_AS_WRITTEN.has(tgt.column_type)
+      ? (cachedStmt('row_col_values_for_reading', `SELECT c.value FROM cells c JOIN rows r ON r.id = c.row_id
+          WHERE c.column_id = ? AND ${notTrashedRow('r')} AND c.value IS NOT NULL AND TRIM(c.value) != ''`).all(c.id) as Array<{ value: string }>).map(v => v.value)
+      : []
+    convert.set(c.id, { from: c.column_type, to: tgt.column_type, choices: tgt.column_type === 'dropdown' || tgt.column_type === 'status' ? columnOptionLabels(tgt) : null,
+      reading: valueReading(c.name, values) })
   }
   return { srcColMap: new Map(srcCols.map(c => [c.id, c.name])), toTarget, same, convert }
 }
@@ -80,7 +90,7 @@ function buildColumnMapping(srcGridId: number, tgtGridId: number): ColumnMapping
 function carriedValue(mapping: ColumnMapping, srcColId: number, value: string | null): string | null {
   const conv = mapping.convert.get(srcColId)
   if (!conv || value == null || value.trim() === '') return value
-  const v = convertValue(value, conv.to, conv.from)
+  const v = convertValue(value, conv.to, conv.from, conv.reading)
   if (v === null) return null
   if (conv.choices && !conv.choices.includes(v)) return null
   return v

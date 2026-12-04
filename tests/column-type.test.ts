@@ -121,4 +121,12 @@ describe('changing a column type', () => {
     expect(convertValue('maybe', 'checkbox')).toBeNull()
     expect(convertValue('a, b', 'tag')).toBe('["a","b"]')
   })
+
+  it('reads numbers with the column\'s decimal mark, and never makes 12,5 into 125', () => {
+    expect(convertValue('12,5', 'number')).toBeNull()
+    expect(convertValue('12,5', 'number', 'text', { decimalComma: true })).toBe('12.5')
+    expect(convertValue('(1.234,50 €)', 'currency', 'text', { decimalComma: true })).toBe('-1234.5')
+    expect(convertValue('.5', 'number')).toBe('0.5')
+    expect(convertValue('1,250', 'number')).toBe('1250')
+  })
 })

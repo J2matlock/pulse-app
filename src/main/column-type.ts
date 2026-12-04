@@ -8,7 +8,8 @@ import { getDb } from './database'
 import { word } from './vocab'
 import { setCellWithHistory } from './cell-write'
 import { keepSamplesUntouched } from './sample-marks'
-import { parseDate, looksLikeBirthColumn, detectDateOrder, type ParseDateOptions } from '../shared/parseDate'
+import { parseDate, looksLikeBirthColumn, analyzeDateOrder, type ParseDateOptions } from '../shared/parseDate'
+import { readNumber, usesDecimalComma } from './import'
 import { CHANGEABLE_TYPES } from '../shared/columnTypes'
 import { cellText } from '../shared/cellText'
 import { canNameRecords, takesDeadlineRule } from '../shared/types'
@@ -22,21 +23,64 @@ const STORED_FORM_TYPES = new Set(['tag', 'checkbox', 'link'])
 const STATUS_COLORS = ['#22c55e', '#3b82f6', '#eab308', '#f97316', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899']
 
 /**
+ * How a column's values are read as dates and numbers, as Import reads a
+ * column of a file (F-027): the date order from the whole column (one
+ * 25/03/2026 makes 04/05/2026 day first), Settings → Date format deciding only
+ * what the column doesn't; a birthday column's two-digit years never in the
+ * future ("DOB" 3/15/40 is 1940); a decimal comma when some value can only be
+ * read that way ("12,5") and all can.
+ */
+export interface ValueReading {
+  order: 'mdy' | 'dmy'
+  options: ParseDateOptions
+  decimalComma: boolean
+  /** Some dates only day-first reads and some only month-first: one either order reads is a guess */
+  mixedDates: boolean
+}
+
+/** An amount without its currency sign, spaces or accounting brackets: "(1.234,50 €)" is "-1.234,50" */
+function bareAmount(v: string): string {
+  let t = v.replace(/[$€£¥\s]/g, '')
+  const paren = /^\((.*)\)$/.exec(t)
+  if (paren) t = `-${paren[1]!}`
+  // ".5" and "-,5" have a whole part of nothing
+  return t.replace(/^([-+]?)([.,]\d)/, '$10$2')
+}
+
+export function valueReading(name: string, values: string[]): ValueReading {
+  const dates = analyzeDateOrder(values, savedDateOrder())
+  return {
+    order: dates.order,
+    options: { birth: looksLikeBirthColumn(name) },
+    decimalComma: usesDecimalComma(values.map(bareAmount)),
+    mixedDates: dates.dayFirst > 0 && dates.monthFirst > 0,
+  }
+}
+
+/**
  * The value in the new type's form, or null when it doesn't fit. A value in
  * the old type's stored form is read as the text it shows first, so tags
  * become "urgent, new" (not ["urgent","new"]) and a checkbox "Yes" or "No".
+ * Dates and numbers are read as `reading` says (valueReading); without one,
+ * month first and with a decimal point.
  */
-export function convertValue(value: string, to: string, from?: string, dateOrder: 'mdy' | 'dmy' = 'mdy', dateOptions: ParseDateOptions = {}): string | null {
+export function convertValue(value: string, to: string, from?: string, reading: Partial<ValueReading> = {}): string | null {
   const shown = from && from !== to && STORED_FORM_TYPES.has(from) ? cellText(from, value) : value
   const v = shown.trim()
   if (!v) return ''
   switch (to) {
     case 'number':
     case 'currency': {
-      const n = Number(v.replace(/[$,\s]/g, ''))
-      return isNaN(n) ? null : String(n)
+      const n = readNumber(bareAmount(v), reading.decimalComma ?? false)
+      return n === null || !Number.isFinite(Number(n)) ? null : String(Number(n))
     }
-    case 'date': return parseDate(v, dateOrder, dateOptions)
+    case 'date': {
+      const order = reading.order ?? 'mdy'
+      const ymd = parseDate(v, order, reading.options ?? {})
+      // Read one way by this column's day-first dates and another by its month-first ones: not guessed
+      if (ymd !== null && reading.mixedDates && parseDate(v, order === 'mdy' ? 'dmy' : 'mdy', reading.options ?? {}) !== ymd) return null
+      return ymd
+    }
     case 'checkbox': {
       const l = v.toLowerCase()
       if (['true', 'yes', 'y', '1', 'x', '✓'].includes(l)) return 'true'
@@ -60,16 +104,6 @@ function savedDateOrder(): 'mdy' | 'dmy' {
   return v === 'eu' ? 'dmy' : 'mdy'
 }
 
-/**
- * How a column's values are read as dates, as Import reads them (F-027): the
- * order from the whole column (one 25/03/2026 makes 04/05/2026 day first),
- * Settings deciding only what the column doesn't, and a birthday column's
- * two-digit years never in the future ("DOB" 3/15/40 is 1940).
- */
-function dateReading(col: Col, values: string[]): { order: 'mdy' | 'dmy'; options: ParseDateOptions } {
-  return { order: detectDateOrder(values, savedDateOrder()), options: { birth: looksLikeBirthColumn(col.name) } }
-}
-
 interface Col { id: number; grid_id: number; name: string; column_type: string; config: string | null; is_name_column: number }
 
 function load(columnId: number, to: string): { col: Col; cells: Array<{ row_id: number; value: string; live: number }> } {
@@ -91,8 +125,8 @@ export interface TypePreview { total: number; clean: number; examples: string[] 
 export function previewTypeChange(columnId: number, to: string): TypePreview {
   const { col, cells: all } = load(columnId, to)
   const cells = all.filter(c => c.live === 1)
-  const { order, options } = dateReading(col, cells.map(c => c.value))
-  const bad = cells.filter(c => convertValue(c.value, to, col.column_type, order, options) === null)
+  const reading = valueReading(col.name, cells.map(c => c.value))
+  const bad = cells.filter(c => convertValue(c.value, to, col.column_type, reading) === null)
   return { total: cells.length, clean: cells.length - bad.length, examples: [...new Set(bad.map(c => c.value))].slice(0, 5) }
 }
 
@@ -102,13 +136,13 @@ export function changeColumnType(columnId: number, to: string): TypeChangeSnapsh
   const db = getDb()
   const { col, cells } = load(columnId, to)
   if (col.column_type === to) return { previousType: to, previousConfig: col.config, changed: [] }
-  const { order, options } = dateReading(col, cells.filter(c => c.live === 1).map(c => c.value))
+  const reading = valueReading(col.name, cells.filter(c => c.live === 1).map(c => c.value))
   // Converted values aren't edits to the list's sample entries
   return db.transaction((): TypeChangeSnapshot => keepSamplesUntouched(db, col.grid_id, () => {
     const changed: TypeChangeSnapshot['changed'] = []
     const after: string[] = []
     for (const c of cells) {
-      const v = convertValue(c.value, to, col.column_type, order, options)
+      const v = convertValue(c.value, to, col.column_type, reading)
       if (v !== null && v !== c.value) { setCellWithHistory(c.row_id, columnId, v); changed.push({ rowId: c.row_id, old: c.value }) }
       if (c.live === 1) after.push(v ?? c.value)
     }

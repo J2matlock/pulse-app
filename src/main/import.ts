@@ -552,13 +552,13 @@ const DECIMAL_COMMA_ONLY = /^[-+]?(\d+,\d{1,2}|\d{1,3}(\.\d{3})+,\d+)$/
  * value can only be read that way and none needs a decimal point. "1,250"
  * alone stays a thousands separator.
  */
-function usesDecimalComma(values: string[]): boolean {
+export function usesDecimalComma(values: string[]): boolean {
   const vs = values.map(v => v.trim()).filter(Boolean)
   return vs.some(v => DECIMAL_COMMA_ONLY.test(v)) && vs.every(v => readNumber(v, true) !== null)
 }
 
 /** A typed number as a plain one ("-1250.5"), or null when it can't be read with this decimal mark */
-function readNumber(value: string, decimalComma: boolean): string | null {
+export function readNumber(value: string, decimalComma: boolean): string | null {
   const trimmed = value.trim()
   const sign = trimmed.startsWith('-') ? '-' : ''
   const unsigned = trimmed.startsWith('-') || trimmed.startsWith('+') ? trimmed.slice(1) : trimmed

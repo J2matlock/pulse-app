@@ -629,6 +629,41 @@ describe('IPC Row — ROW_MOVE_TO_GRID', () => {
     expect(db.prepare('SELECT value FROM parked_cells WHERE row_id = ? ORDER BY column_id').all(doesNot).map(r => (r as { value: string }).value))
       .toEqual(['Spring 2026', 'Waiting', 'about 40'])
   })
+
+  it('reads dates and numbers the way the workspace and the column write them (06/10/2026 day first, 12,5 with a decimal comma)', async () => {
+    const db = testDb.db
+    db.prepare("INSERT INTO settings (key, value) VALUES ('date_format', 'eu') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run()
+    const src = seedGrid(db, { name: 'Intake', rowCount: 3, columnCount: 3, columnTypes: ['text', 'text', 'text'] })
+    const tgt = seedGrid(db, { name: 'Active', rowCount: 0, columnCount: 3, columnTypes: ['date', 'number', 'currency'] })
+    ;['Start date', 'Amount', 'Fee'].forEach((n, i) => db.prepare('UPDATE columns SET name = ? WHERE id IN (?, ?)').run(n, src.columnIds[i], tgt.columnIds[i]))
+    const put = db.prepare("INSERT INTO cells (row_id, column_id, value, updated_at) VALUES (?, ?, ?, datetime('now'))")
+    const [a, b, c] = src.rowIds as [number, number, number]
+    ;['06/10/2026', '12,5', '1.234,50 €'].forEach((v, i) => put.run(a, src.columnIds[i], v))
+    ;['13/10/2026', '1.234,5', '7,25'].forEach((v, i) => put.run(b, src.columnIds[i], v))
+    put.run(c, src.columnIds[1], '3')
+
+    const copy = await invoke(IPC.ROW_COPY_TO_GRID, a, tgt.gridId) as { ok: boolean; data: number }
+    expect(db.prepare('SELECT column_id, value FROM cells WHERE row_id = ? ORDER BY column_id').all(copy.data))
+      .toEqual([{ column_id: tgt.columnIds[0], value: '2026-10-06' }, { column_id: tgt.columnIds[1], value: '12.5' }, { column_id: tgt.columnIds[2], value: '1234.5' }])
+    await invoke(IPC.ROW_MOVE_TO_GRID, b, tgt.gridId)
+    expect(db.prepare('SELECT column_id, value FROM cells WHERE row_id = ? ORDER BY column_id').all(b))
+      .toEqual([{ column_id: tgt.columnIds[0], value: '2026-10-13' }, { column_id: tgt.columnIds[1], value: '1234.5' }, { column_id: tgt.columnIds[2], value: '7.25' }])
+  })
+
+  it('a date either order reads, in a column that has both kinds, waits for a move back instead of being guessed', async () => {
+    const db = testDb.db
+    const src = seedGrid(db, { name: 'Intake', rowCount: 3, columnCount: 2, columnTypes: ['text', 'text'] })
+    const tgt = seedGrid(db, { name: 'Active', rowCount: 0, columnCount: 2, columnTypes: ['text', 'date'] })
+    db.prepare("UPDATE columns SET name = 'Start' WHERE id IN (?, ?)").run(src.columnIds[1], tgt.columnIds[1])
+    const put = db.prepare("INSERT INTO cells (row_id, column_id, value, updated_at) VALUES (?, ?, ?, datetime('now'))")
+    const [a, b, c] = src.rowIds as [number, number, number]
+    put.run(a, src.columnIds[1], '25/03/2026'); put.run(b, src.columnIds[1], '03/25/2026'); put.run(c, src.columnIds[1], '04/05/2026')
+    await invoke(IPC.ROW_MOVE_TO_GRID, c, tgt.gridId)
+    expect(db.prepare('SELECT COUNT(*) AS n FROM cells WHERE row_id = ? AND column_id = ?').get(c, tgt.columnIds[1])).toEqual({ n: 0 })
+    expect(db.prepare('SELECT value FROM parked_cells WHERE row_id = ? AND column_id = ?').get(c, src.columnIds[1])).toEqual({ value: '04/05/2026' })
+    await invoke(IPC.ROW_MOVE_TO_GRID, c, src.gridId)
+    expect(db.prepare('SELECT value FROM cells WHERE row_id = ? AND column_id = ?').get(c, src.columnIds[1])).toEqual({ value: '04/05/2026' })
+  })
 })
 
 describe('IPC Row — ROW_COPY_TO_GRID', () => {
