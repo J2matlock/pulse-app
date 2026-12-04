@@ -37,10 +37,26 @@ export function portableReports(db: Database, keyOf: Map<number, string>, fileCo
     const key = keyOf.get(gridId)
     return key !== undefined && (fileColumns.get(key) ?? []).some(c => c.name.trim().toLowerCase() === name.trim().toLowerCase())
   }
+  /**
+   * A link column isn't among the file's columns: applying the file makes it from the
+   * link, named after the link's label on its side, when both lists are in the file
+   */
+  const linkName = (c: Col): string | null => {
+    const spec = linkColumnSpecs([c])[0]
+    const type = spec ? types.get(spec.typeId) : undefined
+    if (!spec || !type || !keyOf.has(type.from_grid_id) || !keyOf.has(type.to_grid_id)) return null
+    return spec.direction === 'forward' ? type.label_forward : type.label_backward
+  }
   /** A column of this list, by its name in the file */
   const named = (gridId: number, id: number): string => {
     const c = cols.get(id)
-    if (!c || c.grid_id !== gridId || !inFile(gridId, c.name)) throw new Unportable()
+    if (!c || c.grid_id !== gridId) throw new Unportable()
+    if (c.column_type === 'link') {
+      const name = linkName(c)
+      if (name === null) throw new Unportable()
+      return name
+    }
+    if (!inFile(gridId, c.name)) throw new Unportable()
     return c.name
   }
   /** A column one link away: the link column by the name applying the file gives it (its link's label) */

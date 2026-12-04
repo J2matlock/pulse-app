@@ -18,7 +18,7 @@ vi.mock('../src/main/database', async () => {
 vi.mock('../src/main/logger', () => ({ logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } }))
 
 import { applyStarter, exportWorkspaceStarter } from '../src/main/starters'
-import { saveReport, listReports } from '../src/main/report-builder'
+import { saveReport, listReports, runReport } from '../src/main/report-builder'
 import { listForms } from '../src/main/forms'
 import { parseStarter, type Starter } from '../src/shared/starters/schema'
 import { templateSource } from './templateFixtures'
@@ -95,6 +95,59 @@ describe('a setup saved, applied elsewhere and saved again', () => {
     expect(links).toEqual(first.lists!.flatMap(l => (l.links ?? []).map(k => ({
       from_list: l.name, to_list: first.lists!.find(x => x.key === k.to)!.name, label_forward: k.label_forward, label_backward: k.label_backward,
     }))))
+  })
+})
+
+describe('reports that show or filter on a link column', () => {
+  it('travel in "Save my setup" by the link\'s name and resolve on the other computer, "any of these" and shown columns too', () => {
+    libraryWorkspace()
+    const books = gridId('Books'), members = gridId('Members'), desk = gridId('Desk log')
+    const c = (grid: string, name: string) => `col:${colId(grid, name)}`
+    saveReport({ name: 'On loan by borrower', gridId: books, config: {
+      source: 'records', filters: [{ field: c('Books', 'Borrower'), operator: 'is_not_empty', value: '' }],
+      groupBy: [{ field: c('Books', 'Borrower') }], values: [{ fn: 'count' }], columns: [c('Books', 'Title'), c('Books', 'Borrower')],
+    } })
+    saveReport({ name: 'Members to call', gridId: members, config: {
+      source: 'records', filters: [], groupBy: [], values: [{ fn: 'count' }], columns: [c('Members', 'Name'), c('Members', 'Books on loan')],
+      anyOf: [{ field: c('Members', 'Books on loan'), operator: 'is_empty', value: '' }, { field: c('Members', 'Phone'), operator: 'is_empty', value: '' }],
+    } })
+    saveReport({ name: 'Desk entries by book', gridId: desk, config: {
+      source: 'records', filters: [], groupBy: [{ field: c('Desk log', 'Book') }], values: [{ fn: 'count' }],
+      columns: [c('Desk log', 'Entry'), `lnk:${colId('Desk log', 'Book')}:${colId('Books', 'Title')}`, c('Desk log', 'Member')],
+    } })
+    const names = ['On loan by borrower', 'Members to call', 'Desk entries by book']
+    const leftOut: string[] = []
+    const first = exportWorkspaceStarter(leftOut)
+    expect(leftOut.filter(l => l.includes('report'))).toEqual([])
+    expect(first.reports!.map(r => r.name)).toEqual(expect.arrayContaining(names))
+    expect(first.reports!.find(r => r.name === 'Members to call')!.config).toMatchObject({
+      columns: ['col:Name', 'col:Books on loan'], anyOf: [{ field: 'col:Books on loan' }, { field: 'col:Phone' }],
+    })
+    expect(first.reports!.find(r => r.name === 'Desk entries by book')!.config).toMatchObject({ groupBy: [{ field: 'col:Book' }], columns: ['col:Entry', 'lnk:Book:Title', 'col:Member'] })
+    expect(JSON.stringify(first.reports)).not.toMatch(/"(col|lnk):\d/)
+
+    cleanupTestDb(testDb); testDb = createTestDb()
+    const res = applyStarter(fileSource(first), all(first))
+    expect(res.warnings).toEqual([])
+    const fields = (grid: string, name: string) => {
+      const r = listReports(gridId(grid)).find(x => x.name === name)!
+      const refs: string[] = []
+      const walk = (v: unknown): void => {
+        if (Array.isArray(v)) v.forEach(walk)
+        else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (k === 'field' && typeof x === 'string') refs.push(x); else if (k === 'columns' && Array.isArray(x)) refs.push(...x.map(String)); else walk(x) }
+      }
+      walk(r.config)
+      return refs.map(f => f.startsWith('lnk:') ? `${colName(Number(f.split(':')[1]))} > ${colName(Number(f.split(':')[2]))}` : colName(Number(f.slice(4))))
+    }
+    expect(fields('Books', 'On loan by borrower')).toEqual(['Borrower', 'Borrower', 'Title', 'Borrower'])
+    expect(fields('Members', 'Members to call')).toEqual(['Name', 'Books on loan', 'Books on loan', 'Phone'])
+    expect(fields('Desk log', 'Desk entries by book')).toEqual(['Book', 'Entry', 'Book > Title', 'Member'])
+    for (const [grid, name] of [['Books', names[0]], ['Members', names[1]], ['Desk log', names[2]]] as const) {
+      const r = listReports(gridId(grid)).find(x => x.name === name)!
+      expect(() => runReport(gridId(grid), r.config), name).not.toThrow()
+    }
+    // Saved again on the second computer, it says the same
+    expect(comparable(exportWorkspaceStarter())).toEqual(comparable(first))
   })
 })
 
