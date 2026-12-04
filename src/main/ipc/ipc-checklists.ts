@@ -12,7 +12,6 @@ import { ok, fail, buildSafeSetClause, validId, notifyCaseLogChanged, assertSafe
 import { handlersFor, idArg, idListArg, textArg } from './ipc-define'
 import { getDb } from '../database'
 import type { ChecklistItem, ChecklistTemplate, ChecklistGroup } from '../../shared/types'
-import { seedChecklistTemplates } from '../templates'
 import { applyChecklistTemplate, ChecklistApplyError } from '../checklist-apply'
 import { parseRepeatRule, nextRepeatDate, withAnchorDay, withoutAnchorDay } from '../../shared/recurrence'
 import { localDateString } from '../../shared/dates'
@@ -319,8 +318,8 @@ export function registerChecklistHandlers(): void {
 
   // ── Checklist Templates ────────────────────────────────────────────────────
   define(IPC.CL_TEMPLATE_GET_ALL, [], () => {
-    // Seed pre-built system templates on first load
-    seedChecklistTemplates()
+    // Pulse ships none; built-in ones an install from before 4.0 still has stay (listed first),
+    // since a column's Done or a stage may add them
     const templates = getDb().prepare('SELECT * FROM checklist_templates ORDER BY is_system DESC, name ASC').all() as ChecklistTemplate[]
     return ok(templates)
   })

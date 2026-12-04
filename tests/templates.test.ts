@@ -1062,37 +1062,6 @@ describe('a layout file whose rule or checklist shares a name with one here but 
   })
 })
 
-// ══════════════════════════════════════════════════════════════════════════════
-// seedChecklistTemplates
-// ══════════════════════════════════════════════════════════════════════════════
-
-describe('seedChecklistTemplates', () => {
-  it('deletes any system checklist templates', () => {
-    // Insert a system template
-    testDb.db.prepare(`
-      INSERT INTO checklist_templates (name, items, is_system, created_at)
-      VALUES ('Old System', '["item"]', 1, datetime('now'))
-    `).run()
-
-    templates.seedChecklistTemplates()
-
-    const systemCount = (testDb.db.prepare('SELECT COUNT(*) as c FROM checklist_templates WHERE is_system = 1').get() as { c: number }).c
-    expect(systemCount).toBe(0)
-  })
-
-  it('does not delete user checklist templates', () => {
-    testDb.db.prepare(`
-      INSERT INTO checklist_templates (name, items, is_system, created_at)
-      VALUES ('User Template', '["my item"]', 0, datetime('now'))
-    `).run()
-
-    templates.seedChecklistTemplates()
-
-    const userCount = (testDb.db.prepare('SELECT COUNT(*) as c FROM checklist_templates WHERE is_system = 0').get() as { c: number }).c
-    expect(userCount).toBe(1)
-  })
-})
-
 describe('Template rule links survive moving between databases', () => {
   it('links imported columns to rules by name, not by the source database id', () => {
     const { gridId, columnIds } = seedGrid(testDb.db, { columnTypes: ['text', 'date'] })

@@ -58,10 +58,6 @@ vi.mock('../src/main/database', async () => {
   }
 })
 
-vi.mock('../src/main/templates', () => ({
-  seedChecklistTemplates: () => {},
-}))
-
 const fakeEvent = { senderFrame: { parent: null } }
 
 async function invoke(channel: string, ...args: unknown[]): Promise<any> {
@@ -528,6 +524,14 @@ describe('CL_TEMPLATE_GET_ALL', () => {
     const r = await invoke(IPC.CL_TEMPLATE_GET_ALL) as any
     expect(r.ok).toBe(true)
     expect(Array.isArray(r.data)).toBe(true)
+  })
+
+  it('keeps a built-in template from an install before 4.0, listed first, with what uses it', async () => {
+    const old = testDb.db.prepare("INSERT INTO checklist_templates (name, items, is_system, created_at) VALUES ('Intake packet', '[\"Consent\"]', 1, datetime('now'))").run().lastInsertRowid as number
+    testDb.db.prepare("INSERT INTO checklist_templates (name, items, is_system, created_at) VALUES ('Annual review', '[\"Plan\"]', 0, datetime('now'))").run()
+    const r = await invoke(IPC.CL_TEMPLATE_GET_ALL) as { ok: true; data: Array<{ id: number; name: string; is_system: number }> }
+    expect(r.data.map(t => t.name)).toEqual(['Intake packet', 'Annual review'])
+    expect(testDb.db.prepare('SELECT id FROM checklist_templates WHERE is_system = 1').pluck().all()).toEqual([old])
   })
 })
 

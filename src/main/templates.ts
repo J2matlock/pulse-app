@@ -691,16 +691,6 @@ function upgradeStandardRulesToMonths(db: ReturnType<typeof getDb>): void {
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-// Pre-built checklist templates seed (removed — users create their own)
-// ──────────────────────────────────────────────────────────────────────────────
-
-export function seedChecklistTemplates(): void {
-  // Clean up any previously seeded system templates
-  const db = getDb()
-  db.prepare('DELETE FROM checklist_templates WHERE is_system = 1').run()
-}
-
-// ──────────────────────────────────────────────────────────────────────────────
 // Letter Templates
 // ──────────────────────────────────────────────────────────────────────────────
 
