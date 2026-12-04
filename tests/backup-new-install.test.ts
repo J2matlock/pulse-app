@@ -416,6 +416,25 @@ describe('Restoring another Pulse\'s backup from Settings', { timeout: 60_000 },
     expect(getDbKey().toString('hex')).toBe(newKey)
   })
 
+  it('puts the previous data back, and sets no key behind the lock screen, when Pulse locks while the new sign-in is prepared', async () => {
+    const { backupPath } = await makeBackupOnOldComputer()
+    wipeToFreshInstall()
+    const newKey = await setUpNewComputerWithData()
+    const restoring = restoreOtherPulseBackup({ backupPath, secret: PWD, newPassword: 'Chosen-After-Restore-1', hint: '' })
+    const outcome = restoring.then(() => 'restored', (e: unknown) => (e as Error).message)
+    // The previous database is moved aside just before the new password is hashed
+    while (!readdirSync(state.dir).some(f => f.startsWith('pulse-orphaned-'))) await new Promise(r => setTimeout(r, 1))
+    lockApp()
+    expect(await outcome).toBe(LOCKED_DURING_RESTORE)
+    expect(() => getDbKey()).toThrow()
+    const db = openWithKey(join(state.dir, 'pulse.db'), newKey)
+    expect(personNames(db)).toEqual(['Sam New'])
+    db.close()
+    expect(readdirSync(state.dir).filter(f => f.startsWith('pulse-orphaned-'))).toEqual([])
+    await verifyAndUnlock(NEW_PWD)
+    expect(getDbKey().toString('hex')).toBe(newKey)
+  })
+
   it('changes nothing when the password is wrong', async () => {
     const { backupPath } = await makeBackupOnOldComputer()
     wipeToFreshInstall()

@@ -16,7 +16,8 @@
  *
  * Both wait for a restore under way (backup.ts whileRestoring): the restore
  * needs the key to open what it put in place, and the window shows only the
- * restoring screen meanwhile.
+ * restoring screen meanwhile. Only for so long, though: a restore stuck on a
+ * drive that stopped answering mustn't keep the key through sleep.
  */
 
 export interface LockerDeps {
@@ -28,14 +29,18 @@ export interface LockerDeps {
   autoBackupOnLock: () => void
   /** Wipe the key, close the database, stop timers and tell the window */
   lockAndClose: () => void
-  /** Resolves once no restore is running */
-  restoreDone: () => Promise<void>
+  /** Resolves once no restore is running, or after `limitMs` (the restore then changes nothing more) */
+  restoreDone: (limitMs: number) => Promise<void>
   log: (msg: string) => void
 }
 
 export const FLUSH_WAIT_MS = 1000
 /** Sleep and screen lock wait only this long for the window's pending edits */
 export const SHORT_FLUSH_WAIT_MS = 300
+/** How long sleep and screen lock wait for a restore under way */
+export const SLEEP_RESTORE_WAIT_MS = 10_000
+/** How long the other locks wait for one */
+export const LOCK_RESTORE_WAIT_MS = 60_000
 
 export function makeLockers(deps: LockerDeps): { forceLock: (reason: string) => Promise<void>; lockNow: (reason: string) => Promise<void> } {
   let lockInFlight: Promise<void> | null = null
@@ -46,7 +51,7 @@ export function makeLockers(deps: LockerDeps): { forceLock: (reason: string) => 
     if (lockNowInFlight) return lockNowInFlight
     lockNowInFlight = (async () => {
       try {
-        await deps.restoreDone()
+        await deps.restoreDone(SLEEP_RESTORE_WAIT_MS)
         await deps.flushRenderer(SHORT_FLUSH_WAIT_MS)
         if (!deps.isUnlocked()) return
         deps.log(`Locking now: ${reason}`)
@@ -63,7 +68,7 @@ export function makeLockers(deps: LockerDeps): { forceLock: (reason: string) => 
     if (lockInFlight) return lockInFlight
     lockInFlight = (async () => {
       try {
-        await deps.restoreDone()
+        await deps.restoreDone(LOCK_RESTORE_WAIT_MS)
         await deps.flushRenderer(FLUSH_WAIT_MS)
         // The window may have locked itself meanwhile
         if (!deps.isUnlocked()) return

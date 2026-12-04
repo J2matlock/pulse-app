@@ -923,8 +923,11 @@ export async function unwrapKeyEnvelope(env: KeyEnvelope, secret: string): Promi
  * Adopt a DB key recovered from a backup as this install's key: wrap it with a
  * new password and carry over the old recovery key (so the printed key keeps
  * working). Any existing, unreadable credential file is quarantined, not deleted.
+ * `beforeCommit` runs after the slow work, just before anything is written, and
+ * may throw to stop (a lock went ahead of a restore meanwhile).
  */
-export async function adoptRestoredDbKey(dbKey: Buffer, env: KeyEnvelope, newPassword: string, hint: string, dbPath: string): Promise<void> {
+export async function adoptRestoredDbKey(dbKey: Buffer, env: KeyEnvelope, newPassword: string, hint: string, dbPath: string,
+  opts: { beforeCommit?: () => void } = {}): Promise<void> {
   assertNewPasswordOk(newPassword)
   const recovery = env.salt_recovery && env.wrapped_db_key_recovery && env.recovery_key_hash
     ? { salt: env.salt_recovery, wrapped: env.wrapped_db_key_recovery, hash: env.recovery_key_hash }
@@ -932,6 +935,7 @@ export async function adoptRestoredDbKey(dbKey: Buffer, env: KeyEnvelope, newPas
   // Everything that can fail runs before the working credentials are touched: the
   // restore puts the old database back on failure, and its password must still open it (A24-02)
   const values = await preparePasswordCredentials(dbKey, newPassword, hint, dbPath, recovery)
+  opts.beforeCommit?.()
   if (isPasswordSetup()) {
     // Credentials unreadable, or Settings is restoring another Pulse's backup:
     // the old credential file is moved aside, never deleted

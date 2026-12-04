@@ -3,7 +3,7 @@
  * and the window's contents go at once, never after a copy to the second place.
  */
 import { describe, it, expect } from 'vitest'
-import { makeLockers, SHORT_FLUSH_WAIT_MS, type LockerDeps } from '../src/main/lockers'
+import { makeLockers, SHORT_FLUSH_WAIT_MS, SLEEP_RESTORE_WAIT_MS, LOCK_RESTORE_WAIT_MS, type LockerDeps } from '../src/main/lockers'
 
 function setUp(over: Partial<LockerDeps> = {}) {
   const calls: string[] = []
@@ -73,5 +73,21 @@ describe('a restore under way (it needs the key to open what it put in place)', 
     await locking
     expect(isUnlocked()).toBe(false)
     expect(calls).toContain('lock')
+  })
+})
+
+describe('a restore that never finishes does not hold the lock forever', () => {
+  it('sleep and screen lock wait for it only briefly, the other locks a little longer', async () => {
+    const limits: Array<[string, number]> = []
+    const { lockers, isUnlocked } = setUp({ copyBeforeClosing: async () => {} })
+    const withLimit = setUp({ restoreDone: async (ms) => { limits.push(['lockNow', ms]) } })
+    await withLimit.lockers.lockNow('system is going to sleep')
+    const withLimit2 = setUp({ restoreDone: async (ms) => { limits.push(['forceLock', ms]) }, copyBeforeClosing: async () => {} })
+    await withLimit2.lockers.forceLock('inactivity')
+    expect(limits).toEqual([['lockNow', SLEEP_RESTORE_WAIT_MS], ['forceLock', LOCK_RESTORE_WAIT_MS]])
+    expect(SLEEP_RESTORE_WAIT_MS).toBeLessThanOrEqual(10_000)
+    expect(LOCK_RESTORE_WAIT_MS).toBeLessThanOrEqual(60_000)
+    await lockers.lockNow('screen locked')
+    expect(isUnlocked()).toBe(false)
   })
 })

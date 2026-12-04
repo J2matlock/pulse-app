@@ -1287,6 +1287,12 @@ export function runPreMigrationBackup(
 // ──────────────────────────────────────────────────────────────────────────────
 
 let restoreRunning: Promise<unknown> | null = null
+/** A lock stopped waiting for the restore under way (it took too long): the restore must change nothing more */
+let restoreGivenUp = false
+
+export const RESTORE_UNDER_WAY = 'A restore is already under way. Wait for it to finish, then try again.'
+/** How long a lock or a quit waits for a restore before it goes ahead anyway */
+export const RESTORE_WAIT_MS = 60_000
 
 /**
  * Run a restore from Settings. A lock asked for meanwhile (the idle timer,
@@ -1294,19 +1300,47 @@ let restoreRunning: Promise<unknown> | null = null
  * closes the database and reopens it with the key at the end, so a lock in
  * between left nothing to open it with, rolled the restore back and said the
  * previous data couldn't be put back; and a restore of another Pulse's backup
- * set the key again behind the lock screen.
+ * set the key again behind the lock screen. One restore at a time: a second
+ * would close and replace the database under the first, and its end would let
+ * a lock through while the first still ran.
  */
 export async function whileRestoring<T>(fn: () => Promise<T>): Promise<T> {
+  if (restoreRunning) throw new Error(RESTORE_UNDER_WAY)
+  restoreGivenUp = false
   const run = fn()
   restoreRunning = run
   try { return await run } finally { if (restoreRunning === run) restoreRunning = null }
 }
 
-/** Resolves once no restore is running (at once when none is) */
-export async function restoreDone(): Promise<void> {
-  while (restoreRunning) {
-    try { await restoreRunning } catch { /* the restore reports its own failure */ }
+/**
+ * Resolves once no restore is running (at once when none is), or after
+ * `limitMs`: a backup on a drive that stopped answering mustn't keep the key
+ * in memory through sleep. The lock then goes ahead, and the restore, when it
+ * carries on, stops before it replaces anything (stopIfLockWentAhead) or, past
+ * that point, finds the key gone and asks the person to sign in. Later locks
+ * don't wait again for the same restore.
+ */
+export async function restoreDone(limitMs = RESTORE_WAIT_MS): Promise<void> {
+  const deadline = Date.now() + limitMs
+  while (restoreRunning && !restoreGivenUp) {
+    const run = restoreRunning
+    const left = deadline - Date.now()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timedOut = left <= 0 || await Promise.race([
+      run.then(() => false, () => false),
+      new Promise<boolean>(r => { timer = setTimeout(() => r(true), left) }),
+    ])
+    clearTimeout(timer)
+    if (timedOut && restoreRunning === run) {
+      restoreGivenUp = true
+      logger.warn('backup', 'A restore took too long, so Pulse went ahead without waiting for it; it will change nothing more')
+    }
   }
+}
+
+/** A restore calls this before each step that changes the data: a lock or quit that stopped waiting means stop here */
+function stopIfLockWentAhead(): void {
+  if (restoreGivenUp) throw new Error(LOCKED_DURING_RESTORE)
 }
 
 /**
@@ -1318,6 +1352,8 @@ export async function restoreFromDb(backupDbPath: string): Promise<string> {
   const dbPath = getStoredDbPath()
   if (!dbPath) throw new Error('No active database path found')
   if (!existsSync(backupDbPath)) throw new Error('Backup file not found')
+  // From here on it runs without a pause, so this is the only point a lock can have gone ahead
+  stopIfLockWentAhead()
 
   // Checkpoint WAL so the safety copy captures all recent changes; stop if it can't
   flushWalBeforeRestore()
@@ -1367,6 +1403,7 @@ export async function restoreFromPulseBackup(backupZipPath: string): Promise<str
 
   const dbPath = getStoredDbPath()
   if (!dbPath) throw new Error('No active database path found')
+  stopIfLockWentAhead()
 
   // Checkpoint WAL so the safety copy captures all recent changes; stop if it can't
   flushWalBeforeRestore()
@@ -1421,13 +1458,16 @@ export async function restoreFromPulseBackup(backupZipPath: string): Promise<str
       }
     }
 
+    // Reading the backup may have taken long enough for a lock to go ahead (restoreDone)
+    stopIfLockWentAhead()
     // Remove stale WAL/SHM BEFORE overwriting, then atomic copy
     removeWalFiles(dbPath)
     atomicCopyFileSync(extractedPath, dbPath)
 
   } catch (err) {
-    // Restore the safety backup if anything went wrong
-    if (existsSync(safetyPath)) {
+    // Restore the safety backup if anything went wrong. Not after a lock went
+    // ahead: the data wasn't touched, and the person may have signed in again
+    if (!restoreGivenUp && existsSync(safetyPath)) {
       try { atomicCopyFileSync(safetyPath, dbPath) } catch (restoreErr) { logger.error('backup', 'Safety copy restore failed', restoreErr) }
     }
     throw err
@@ -1711,6 +1751,8 @@ async function commitStagedBackup(staged: StagedBackupRestore, opts: {
   hint: string
   /** The safety copy of the data being replaced: the moved-aside original is removed only while this file is on disk */
   dropOrphanIfSaved?: string
+  /** Runs just before the new sign-in is written; throwing puts the previous database back */
+  beforeCommit?: () => void
 }): Promise<string | null> {
   const dbPath = resolveDatabasePath()
   const orphaned = moveAsideExistingDatabase(dbPath)
@@ -1721,7 +1763,7 @@ async function commitStagedBackup(staged: StagedBackupRestore, opts: {
     if (process.platform !== 'win32') {
       try { chmodSync(dbPath, 0o600) } catch (err) { logNonFatal('backup', 'chmod restored DB', err) }
     }
-    await adoptRestoredDbKey(staged.dbKey, staged.envelope, opts.newPassword, opts.hint, dbPath)
+    await adoptRestoredDbKey(staged.dbKey, staged.envelope, opts.newPassword, opts.hint, dbPath, { beforeCommit: opts.beforeCommit })
   } catch (err) {
     // Put the database that was there back, so a failed restore changes nothing on disk
     if (orphaned) {
@@ -1800,16 +1842,26 @@ export async function restoreOtherPulseBackup(opts: {
   // Validate and stage before creating pre-restore safety backup, pruning, or closing DB
   const staged = await stageBackupForNewInstall(opts)
   try {
+    stopIfLockWentAhead()
     const safetyDir = getBackupDir()
     mkdirSync(safetyDir, { recursive: true, mode: 0o700 })
     const safetyPath = join(safetyDir, `pulse-pre-restore-${nowTimestamp()}.pulse-backup`)
     await createPulseBackup(dbPath, safetyPath, 'pre-restore')
     prunePreRestoreCopies(safetyDir, safetyPath)
-    // Locked while the safety copy was written (a lock that didn't wait): replacing the
-    // data now would set a key again behind the lock screen, so nothing is changed
-    try { getDbKey() } catch { throw new Error(LOCKED_DURING_RESTORE) }
+    // Locked while the backup was read or the safety copy written (a lock that didn't
+    // wait, or one that stopped waiting): replacing the data now would set a key again
+    // behind the lock screen, so nothing is changed
+    const stillUnlocked = (): void => {
+      stopIfLockWentAhead()
+      try { getDbKey() } catch { throw new Error(LOCKED_DURING_RESTORE) }
+    }
+    stillUnlocked()
     closeDatabaseIfOpen()
-    const keptOriginal = await commitStagedBackup(staged, { newPassword: opts.newPassword, hint: opts.hint, dropOrphanIfSaved: safetyPath })
+    const keptOriginal = await commitStagedBackup(staged, {
+      newPassword: opts.newPassword, hint: opts.hint, dropOrphanIfSaved: safetyPath,
+      // The new sign-in takes about a second to prepare: check again just before it is written
+      beforeCommit: stillUnlocked,
+    })
     logger.info('backup', 'Backup from another Pulse restored', { schemaVersion: staged.schemaVersion })
     // Name a file that is there: the safety copy, or the original when that copy went missing
     return { safetyPath: keptOriginal ?? safetyPath, schemaVersion: staged.schemaVersion }

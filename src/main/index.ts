@@ -156,7 +156,7 @@ const { forceLock, lockNow } = makeLockers({
   copyBeforeClosing: () => copyBeforeClosingIfSet(LOCK_COPY_MS),
   autoBackupOnLock: () => runAutoBackupOnLock(),
   lockAndClose: lockAndCloseNow,
-  restoreDone: () => restoreDone(),
+  restoreDone: (limitMs) => restoreDone(limitMs),
   log: (msg) => logger.info('auto-lock', msg),
 })
 

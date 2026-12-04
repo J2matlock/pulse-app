@@ -113,6 +113,7 @@ import {
   restoreDone,
   whileRestoring,
   backupBeforeUpdate,
+  LOCKED_DURING_RESTORE,
   runPreMigrationBackup,
   describeBackupError,
   type DatabaseBridge,
@@ -1112,6 +1113,54 @@ describe('restoreDone: a lock waits for a restore', () => {
     await expect(running).rejects.toThrow('damaged')
     await lock
     expect(waited).toBe(true)
+  })
+})
+
+describe('one restore at a time', () => {
+  it('a second restore is refused while one runs, and a lock still waits for the first', async () => {
+    let finish!: () => void
+    const first = whileRestoring(() => new Promise<void>(r => { finish = r }))
+    let secondRan = false
+    await expect(whileRestoring(async () => { secondRan = true })).rejects.toThrow('A restore is already under way')
+    expect(secondRan).toBe(false)
+    let waited = false
+    const lock = restoreDone().then(() => { waited = true })
+    await new Promise(r => setTimeout(r, 10))
+    expect(waited).toBe(false)
+    finish()
+    await first
+    await lock
+    expect(waited).toBe(true)
+    // Once it ended, the next restore runs
+    await expect(whileRestoring(async () => 'ran')).resolves.toBe('ran')
+  })
+})
+
+describe('a restore that never finishes', () => {
+  it('holds a lock only up to the time limit, then changes nothing when it carries on', async () => {
+    seedGrid(t.db, { rowCount: 3, columnCount: 1 })
+    const { destPath } = await runManualBackup(join(t.tmpDir, 'out', 'stalled'))
+    t.db.pragma('wal_checkpoint(TRUNCATE)')
+    const before = readFileSync(t.dbPath)
+    let release!: () => void
+    const stalled = new Promise<void>(r => { release = r })
+    // The backup's drive stops answering before the restore reads it
+    const restoring = whileRestoring(async () => { await stalled; return restoreFromPulseBackup(destPath) })
+    const outcome = restoring.then(() => 'restored', (e: unknown) => (e as Error).message)
+
+    const started = Date.now()
+    await restoreDone(30)
+    expect(Date.now() - started).toBeLessThan(1000)
+    // The lock went ahead; later locks don't wait again for the same stalled restore
+    const again = Date.now()
+    await restoreDone(5_000)
+    expect(Date.now() - again).toBeLessThan(500)
+
+    release()
+    expect(await outcome).toBe(LOCKED_DURING_RESTORE)
+    expect(readFileSync(t.dbPath).equals(before)).toBe(true)
+    // It counts as over, so the next restore isn't refused
+    await expect(whileRestoring(async () => 'ran')).resolves.toBe('ran')
   })
 })
 
