@@ -47,6 +47,8 @@ const SETUP_LOCKED_LABELS = new Set([
   'move column to the trash',
   'save words',
   'open a template file',
+  // The dashboard's cards, like a report's "Show on dashboard"
+  'customize',
 ])
 
 /** Topics about Words & features and template files, which Everyday mode hides as a whole */

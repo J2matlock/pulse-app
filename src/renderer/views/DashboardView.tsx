@@ -44,6 +44,7 @@ import { ColorKeyPopover } from '../components/grid/ColorKeyPopover'
 import { DashboardCards } from './dashboard/cards/DashboardCards'
 import { BatchDocumentsDialog } from '../components/documents/BatchDocumentsDialog'
 import { useGridStore } from '../stores/gridStore'
+import { useEverydayMode } from '../stores/everydayModeStore'
 import { NO_INTERVAL, toRuleInterval, type RuleInterval } from '../../shared/ruleInterval'
 import { TaskRow } from './dashboard/TaskRow'
 import { FollowUpDashRow } from './dashboard/FollowUpDashRow'
@@ -75,7 +76,10 @@ export default function DashboardView(): React.ReactElement {
   const showTasks = useFeature('tasks')
   const showChecklists = useFeature('checklists')
   const requirementsOn = useFeature('requirements')
-  const [customizing, setCustomizing] = useState(false)
+  const [customizingNow, setCustomizing] = useState(false)
+  // Choosing cards is setup, which Everyday mode hides (like a report's "Show on dashboard")
+  const everydayMode = useEverydayMode()
+  const customizing = customizingNow && !everydayMode
   const gettingStarted = useGettingStarted()
   const tabsRef = useRef<HTMLDivElement>(null)
   const lettersOn = useFeature('letters')
@@ -771,11 +775,13 @@ export default function DashboardView(): React.ReactElement {
                 }} />
             )}
             {reminderLetters && openGridId != null && <BatchDocumentsDialog gridId={openGridId} title="Print reminder letters" preferTemplate="Reminder" onClose={() => setReminderLetters(false)} />}
-            <Tooltip content="Choose which cards show, and their order">
-              <SecondaryButton size="compact" aria-pressed={customizing} onClick={() => setCustomizing(c => !c)} icon={<LayoutGrid className="w-4 h-4" />}>
-                Customize
-              </SecondaryButton>
-            </Tooltip>
+            {!everydayMode && (
+              <Tooltip content="Choose which cards show, and their order">
+                <SecondaryButton size="compact" aria-pressed={customizing} onClick={() => setCustomizing(c => !c)} icon={<LayoutGrid className="w-4 h-4" />}>
+                  Customize
+                </SecondaryButton>
+              </Tooltip>
+            )}
           </div>
           {showCompliance && <ComplianceSummaryDialog onClose={closeCompliance} />}
           {showCalendar && <CalendarExportDialog onClose={closeCalendar} />}

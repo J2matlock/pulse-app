@@ -9,9 +9,11 @@ import { ReportTable } from '../../../components/reports/ReportTable'
 import { ReportChart } from '../../../components/reports/ReportChart'
 import { useDeadlinesVersion } from '../useDashboardRefresh'
 import { friendlyError } from '../../../utils/friendlyError'
+import { useEverydayMode } from '../../../stores/everydayModeStore'
 
 export function SavedReportCard({ id, onUnpin }: { id: number; onUnpin: (id: number) => void }): React.ReactElement | null {
   const navigate = useNavigate()
+  const everydayMode = useEverydayMode()
   const [data, setData] = useState<{ report: SavedReport; result: ReportResult; explanation?: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Its rows change with deadlines marked done, sample data and lists going to the Trash
@@ -32,9 +34,12 @@ export function SavedReportCard({ id, onUnpin }: { id: number; onUnpin: (id: num
           <BarChart3 className="w-5 h-5" aria-hidden="true" />{data?.report.name ?? 'Report'}
         </h2>
         <button type="button" className="btn-compact-secondary" onClick={() => navigate(`/reports?id=${id}`)}>Open</button>
-        <button type="button" aria-label={`Unpin ${data?.report.name ?? 'report'} from the dashboard`} className="hit-44 p-2 rounded-sm text-slate-500 hover:text-red-600 focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500" onClick={() => onUnpin(id)}>
-          <PinOff className="w-4 h-4" />
-        </button>
+        {/* What's pinned is setup, which Everyday mode hides (the report page hides its pin too) */}
+        {!everydayMode && (
+          <button type="button" aria-label={`Unpin ${data?.report.name ?? 'report'} from the dashboard`} className="hit-44 p-2 rounded-sm text-slate-500 hover:text-red-600 focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500" onClick={() => onUnpin(id)}>
+            <PinOff className="w-4 h-4" />
+          </button>
+        )}
       </div>
       {error ? <p className="text-base text-red-700 dark:text-red-300">{error}</p>
         : data ? (

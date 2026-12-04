@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest'
 import React from 'react'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
@@ -142,6 +142,30 @@ describe('Everyday mode (hide setup tools)', () => {
     await act(async () => { render(<ContactRequirementsSettings />) })
     expect(screen.getByText('Jobs')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Set up…|Change…/ })).toBeNull()
+  })
+
+  it('hides the dashboard\'s Customize and a pinned report\'s Unpin, as the report page hides its pin', async () => {
+    const base = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'reports:run-saved'
+      ? { ok: true, data: { report: { id: 7, name: 'Visits this month', config: { groupBy: [] } }, result: { columns: [], rows: [], totals: {}, matched: 0, truncated: null } } } as never
+      : channel === 'dashboard:get-all'
+        ? { ok: true, data: { stats: { totalActive: 0, followUpsPending: 0, activeByList: [] }, deadlines: [], followUps: [], archived: [] } } as never
+        : base(channel, ...args as []))
+    onTestFinished(() => { invoke.mockImplementation(base) })
+    const { default: DashboardView } = await import('../../src/renderer/views/DashboardView')
+    const { SavedReportCard } = await import('../../src/renderer/views/dashboard/cards/SavedReportCard')
+    const page = () => render(<MemoryRouter><DashboardView /><SavedReportCard id={7} onUnpin={() => {}} /></MemoryRouter>)
+    const first = page()
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    expect(screen.getByRole('button', { name: /Customize/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Unpin / })).toBeTruthy()
+    first.unmount()
+
+    act(() => { useEverydayModeStore.setState({ everydayMode: true }) })
+    page()
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    expect(screen.queryByRole('button', { name: /Customize/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Unpin / })).toBeNull()
   })
 
   it('hides Add column and List settings in GridToolbar while keeping Add and Table | Board visible', () => {
