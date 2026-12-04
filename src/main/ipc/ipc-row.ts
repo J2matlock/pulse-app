@@ -297,6 +297,20 @@ const MOVED_AWAY = z.object({
   acuityLevelId: z.number().int().positive().nullable(),
 })
 
+/**
+ * Records back from the Trash get a number in any auto-number column added
+ * while they were there ("Number the ones already here" skips the Trash);
+ * a record that has its number keeps it.
+ */
+function numberRestored(rowIds: number[]): void {
+  const byList = new Map<number, number[]>()
+  for (const id of rowIds) {
+    const row = cachedStmt('row_grid_of', 'SELECT grid_id FROM rows WHERE id = ?').get(id) as { grid_id: number } | undefined
+    if (row) byList.set(row.grid_id, [...(byList.get(row.grid_id) ?? []), id])
+  }
+  for (const [gridId, ids] of byList) assignAutoNumbers(gridId, ids)
+}
+
 export function registerRowHandlers(): void {
   // The action's message names it and the list's use the workspace words, so they stay in the body
   define(IPC.ROW_BULK_ACTION, [z.custom<'archive' | 'unarchive' | 'delete' | 'restore'>(), z.custom<number[]>()], (action, rowIds) => {
@@ -336,9 +350,11 @@ export function registerRowHandlers(): void {
           UPDATE rows SET is_active = CASE WHEN archived_at IS NULL THEN 1 ELSE 0 END, deleted_at = NULL,
           updated_at = datetime('now') WHERE id = ? AND deleted_at IS NOT NULL
         `)
+        const back: number[] = []
         rowIds.forEach(id => {
-          if (stmt.run(id).changes > 0) { logStmt.run(id, `${recordWord(id)} restored from the Trash`); carryChanged([id], { kind: 'restore' }) }
+          if (stmt.run(id).changes > 0) { back.push(id); logStmt.run(id, `${recordWord(id)} restored from the Trash`); carryChanged([id], { kind: 'restore' }) }
         })
+        numberRestored(back)
       }
     })
     run()
@@ -422,6 +438,7 @@ export function registerRowHandlers(): void {
       if (cachedStmt('row_restore_v3', `UPDATE rows SET is_active = CASE WHEN archived_at IS NULL THEN 1 ELSE 0 END, deleted_at = NULL, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NOT NULL`).run(rowId).changes === 0) return false
       cachedStmt('row_sys_log', `INSERT INTO case_log (row_id, content, log_type, created_at, updated_at) VALUES (?, ?, 'system', datetime('now'), datetime('now'))`).run(rowId, `${recordWord(rowId)} restored from the Trash`)
       carryChanged([rowId], { kind: 'restore' })
+      numberRestored([rowId])
       return true
     })()
     // Removed for good meanwhile: say so, rather than a confusing database error

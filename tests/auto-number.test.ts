@@ -168,6 +168,21 @@ describe('auto-number columns', () => {
     expect(cell(other.rowIds[0]!, col)).toBe('002')
     expect(cell(other.rowIds[1]!, col)).toBeNull()
     expect(config(col).next).toBe(3)
+    // Back from the Trash, it gets the next number; the others keep theirs
+    await invoke(IPC.ROW_RESTORE_DELETED, other.rowIds[1])
+    expect(cell(other.rowIds[1]!, col)).toBe('003')
+    expect(cell(other.rowIds[2]!, col)).toBe('001')
+    expect(config(col).next).toBe(4)
+  })
+
+  it('records restored together from the Trash each get a number they were missing', async () => {
+    const other = seedGrid(testDb.db, { name: 'Old jobs', columnCount: 1, rowCount: 3 })
+    testDb.db.prepare("UPDATE rows SET deleted_at = datetime('now'), is_active = 0 WHERE id IN (?, ?)").run(other.rowIds[0], other.rowIds[1])
+    const col = await addAutoColumn(other.gridId, '', 3)
+    await invoke(IPC.COLUMN_NUMBER_EXISTING, col)
+    expect(cell(other.rowIds[2]!, col)).toBe('001')
+    await invoke(IPC.ROW_BULK_ACTION, 'restore', [other.rowIds[0], other.rowIds[1]])
+    expect([cell(other.rowIds[0]!, col), cell(other.rowIds[1]!, col)]).toEqual(['002', '003'])
   })
 
   it('a record copied or moved into the list gets the list\'s next number', async () => {
