@@ -58,8 +58,8 @@ interface LaunchpadNextStep {
 const GOAL_CARDS = [
   {
     id: 'customers-payments',
-    title: 'Track customers & payments',
-    description: 'Keep people in one {list} and payments in a linked {list} with automatic totals.',
+    title: 'Track charges, payments and who owes',
+    description: 'Keep people in one {list} and payments in a linked {list}; totals and what is still owed work themselves out.',
     topicId: 'start-blueprint-customers-payments',
   },
   {

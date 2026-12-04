@@ -447,7 +447,7 @@ describe('BuildPathsSection launchpad & goal picker', () => {
     expect(screen.getByText(/Step 1 of 7/)).toBeTruthy()
     expect(screen.getByText('Build by picking a goal')).toBeTruthy()
 
-    const payGoal = screen.getByRole('button', { name: /Track customers & payments/i })
+    const payGoal = screen.getByRole('button', { name: /Track charges, payments and who owes/i })
     expect(payGoal).toBeTruthy()
     expect(screen.getByRole('button', { name: /Track renewals & expirations/i })).toBeTruthy()
     expect(screen.getByRole('button', { name: /Schedule jobs on a board/i })).toBeTruthy()
