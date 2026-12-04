@@ -983,11 +983,17 @@ function updateUnderFileNames(db: Db, s: Starter, opts: UpdateOptions, take: Set
         warnings.push(`The report "${r.name}" wasn't updated. ${err instanceof ReportError ? err.message : "Its settings aren't valid."}`)
       }
     }
+    const letterNamed = db.prepare('SELECT 1 FROM letter_templates WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))')
     for (const d of of('letter')) {
       const act = doing(d)
       const l = d.item.entry as { name: string; content: string }
       if (act === 'add') {
-        ids.set(d, Number(db.prepare("INSERT INTO letter_templates (name, description, content, is_system, created_at) VALUES (?, NULL, ?, 0, datetime('now'))").run(l.name, l.content).lastInsertRowid))
+        // A letter here with that name (an older built-in one, or one spelled with other capitals) stays
+        // as it is; the template's is added as "Name 2", as applying a template does
+        let name = l.name
+        for (let n = 2; letterNamed.get(name); n++) name = `${l.name} ${n}`
+        if (name !== l.name) warnings.push(`You already have a letter called "${l.name}", so this file's was added as "${name}".`)
+        ids.set(d, Number(db.prepare("INSERT INTO letter_templates (name, description, content, is_system, created_at) VALUES (?, NULL, ?, 0, datetime('now'))").run(name, l.content).lastInsertRowid))
         added++
       } else if (act === 'change' && d.id !== null) { db.prepare('UPDATE letter_templates SET content = ? WHERE id = ?').run(l.content, d.id); changed++ }
       else if (act === 'copy' && d.copyName) {

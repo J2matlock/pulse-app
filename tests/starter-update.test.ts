@@ -290,6 +290,21 @@ describe('updating a tracked setup', () => {
     expect(allTables('setup')).toEqual(before)
   })
 
+  it('adds a new letter as "Name 2" when a letter with that name is already here, and says so', () => {
+    applyV1()
+    // An older built-in letter, and one spelled with other capitals: neither is the template's to update
+    db().prepare("INSERT INTO letter_templates (name, content, is_system) VALUES ('Show invitation', 'The old built-in one', 1)").run()
+    db().prepare("INSERT INTO letter_templates (name, content, is_system) VALUES ('show invitation 2', 'Mine', 0)").run()
+    expect(actionOf(planStarterUpdate(loadStarter(V2)), 'letter:show invitation')).toBe('add')
+    const out = applyStarterUpdate(loadStarter(V2), { take: [] })
+    expect(letter('Show invitation')).toBe('The old built-in one')
+    expect(letter('show invitation 2')).toBe('Mine')
+    expect(letter('Show invitation 3')).toMatch(/invited/)
+    expect(out.warnings).toContain('You already have a letter called "Show invitation", so this file\'s was added as "Show invitation 3".')
+    const claimed = db().prepare("SELECT item_id FROM template_items WHERE kind = 'letter' AND item_key = 'show invitation'").get() as { item_id: number }
+    expect(db().prepare('SELECT name FROM letter_templates WHERE id = ?').get(claimed.item_id)).toEqual({ name: 'Show invitation 3' })
+  })
+
   it("can't be undone once the customer changed something the update touched", () => {
     applyV1()
     const out = applyStarterUpdate(loadStarter(V2), { take: [] })
