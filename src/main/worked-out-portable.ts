@@ -136,7 +136,7 @@ export function resolveWorkedOutColumns(db: Db, gridId: number, listName: string
         cfg.summary = {
           link_type_id: lt.id, direction: fwd ? 'forward' : 'backward', show: s.show,
           ...(column !== undefined && s.show !== 'count' ? { column_id: column } : {}),
-          ...(s.show === 'last_value' && byCol !== undefined ? { by_column_id: byCol, value_as: as === 'number' || as === 'currency' || as === 'date' ? as : 'text' } : {}),
+          ...(s.show === 'last_value' && byCol !== undefined ? { by_column_id: byCol, value_as: as === 'number' || as === 'currency' || as === 'date' ? as : as === 'deadline' ? 'date' : 'text' } : {}),
           ...(s.where && whereCol !== undefined ? { where: { column_id: whereCol, op: s.where.op, values: s.where.values } } : {}),
           ...(s.and && andCol !== undefined ? { and: { column_id: andCol, op: s.and.op, values: s.and.values } } : {}),
           ...(s.within && withinCol !== undefined ? { within: { column_id: withinCol, period: s.within.period, ...(s.within.days !== undefined ? { days: s.within.days } : {}), ...b } } : {}),

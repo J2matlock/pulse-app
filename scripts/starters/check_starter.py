@@ -85,7 +85,7 @@ def check_worked_out(lists, label):
                     v = ocols.get(str(sm.get('column', '')).strip().lower())
                     if v is None: errors.append(f'{where}: summary column "{sm.get("column")}" is not on {o["key"]}')
                     elif sm.get('show') == 'total' and v['column_type'] not in ('number', 'currency', 'formula', 'summary', 'file_count'): errors.append(f'{where}: "{v["name"]}" can\'t be added up')
-                    elif sm.get('show') in ('earliest', 'latest') and v['column_type'] not in ('date', 'summary'): errors.append(f'{where}: "{v["name"]}" is not a date')
+                    elif sm.get('show') in ('earliest', 'latest') and v['column_type'] not in ('date', 'deadline', 'summary'): errors.append(f'{where}: "{v["name"]}" is not a date')
                     elif sm.get('show') == 'next_due' and not (json.loads(v['config']) if v.get('config') else {}).get('alert_rule_name'): errors.append(f'{where}: "{v["name"]}" has no deadline rule, so it has no next due date')
                     elif sm.get('show') == 'last_value':
                         if v['column_type'] == 'checkbox': errors.append(f'{where}: "{v["name"]}" can\'t be shown from another record')
@@ -117,7 +117,7 @@ def check_worked_out(lists, label):
                 for u in unknown: errors.append(f'{where}: formula names "{u}", which is not a column of {l["key"]}')
                 for u in used:
                     t = next(x for x in own if x['name'].strip().lower() == u.strip().lower())
-                    if t['column_type'] not in ('number', 'currency', 'date', 'summary', 'formula', 'file_count'): errors.append(f'{where}: formula uses "{u}", a {t["column_type"]} column')
+                    if t['column_type'] not in ('number', 'currency', 'date', 'deadline', 'summary', 'formula', 'file_count'): errors.append(f'{where}: formula uses "{u}", a {t["column_type"]} column')
                     if t['name'] == c['name']: errors.append(f'{where}: a calculation can\'t use itself')
                 if text.count('(') != text.count(')'): errors.append(f'{where}: brackets don\'t match')
 

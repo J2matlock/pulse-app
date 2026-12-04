@@ -480,7 +480,7 @@ export const COLUMN_TOPICS: HelpTopic[] = [
     ],
     sections: {
       options: [
-        { label: 'Work out', does: 'The calculation: names of number, money, date and summary columns, numbers, + − × ÷ and brackets.', when: 'Always.', not: 'It can\'t use itself, even through other calculations.' },
+        { label: 'Work out', does: 'The calculation: names of number, money, date, Deadline and summary columns, numbers, + − × ÷ and brackets. A Deadline column gives the day it was last done.', when: 'Always.', not: 'It can\'t use itself, even through other calculations.' },
         { label: 'Put in a column', does: 'Adds a column\'s name to the calculation for you.', when: 'So the name is spelled exactly right.' },
         { label: 'Show it as', does: 'A number (with how many decimal places) or money.', when: 'Money for amounts; a number otherwise.' },
         { label: 'Decimal places', does: 'How many digits after the point.', when: 'For a number shown as a number.' },

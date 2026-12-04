@@ -36,7 +36,7 @@ function parseConfig(raw: string | null | undefined): Record<string, unknown> {
 /** Kinds of column a summary can do each thing with */
 const WHERE_TYPES = new Set(['dropdown', 'status', 'checkbox'])
 /** Columns whose value "the most recent" can show: what people type, or a number Pulse works out */
-const LAST_VALUE_TYPES = new Set(['text', 'number', 'currency', 'date', 'dropdown', 'status', 'phone', 'email', 'url', 'address', 'notes', 'auto_number', 'summary', 'formula', 'file_count'])
+const LAST_VALUE_TYPES = new Set(['text', 'number', 'currency', 'date', 'dropdown', 'status', 'phone', 'email', 'url', 'address', 'notes', 'auto_number', 'summary', 'formula', 'file_count', 'deadline'])
 
 /**
  * The links from this list, each with the other list's columns: what the
@@ -120,7 +120,8 @@ function checkSummary(gridId: number, cfg: SummaryConfig): SummaryConfig {
       if (!bc || bc.column_type !== 'date') throw new WorkedOutError('Choose the date that says which is the most recent.')
       out.by_column_id = bc.id
       const as = actsAs(vc)
-      out.value_as = as === 'number' || as === 'currency' || as === 'date' ? as : 'text'
+      // A Deadline column's value is its date
+      out.value_as = as === 'number' || as === 'currency' || as === 'date' ? as : as === 'deadline' ? 'date' : 'text'
     }
   }
   const choice = (w: NonNullable<SummaryConfig['where']>) => {

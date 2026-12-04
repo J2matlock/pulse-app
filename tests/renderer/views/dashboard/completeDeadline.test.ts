@@ -6,7 +6,8 @@ Object.defineProperty(window, 'api', { value: { invoke: mockInvoke }, writable: 
 const pushWithToast = vi.fn()
 vi.mock('../../../../src/renderer/stores/undoStore', () => ({ useUndoStore: { getState: () => ({ pushWithToast }) } }))
 const setState = vi.fn()
-vi.mock('../../../../src/renderer/stores/gridStore', () => ({ useGridStore: { getState: () => ({ updateCell: vi.fn() }), setState: (...a: unknown[]) => setState(...a) } }))
+const refreshWorkedOut = vi.fn(() => Promise.resolve())
+vi.mock('../../../../src/renderer/stores/gridStore', () => ({ useGridStore: { getState: () => ({ updateCell: vi.fn(), refreshWorkedOut }), setState: (...a: unknown[]) => setState(...a) } }))
 
 import { completeDeadlines } from '../../../../src/renderer/views/dashboard/completeDeadline'
 import { localDateString } from '../../../../src/shared/dates'
@@ -16,7 +17,7 @@ const item = (rowId: number) => ({ rowId, columnId: 9, columnName: 'Annual Revie
 const snap = (over: object = {}) => ({ ok: true, data: { previous: '2025-09-01', newValue: localDateString(), finishedFor: null, sysLogId: 50, checklistItemIds: [], ...over } })
 
 describe('completeDeadlines', () => {
-  beforeEach(() => { mockInvoke.mockReset(); pushWithToast.mockReset(); setState.mockClear() })
+  beforeEach(() => { mockInvoke.mockReset(); pushWithToast.mockReset(); setState.mockClear(); refreshWorkedOut.mockClear() })
 
   it('completes several deadlines in main, each in one step, with one undo step (L-25)', async () => {
     mockInvoke.mockImplementation((channel: string) => Promise.resolve(channel === 'deadlines:mark-done' ? snap() : { ok: true, data: true }))
@@ -28,6 +29,16 @@ describe('completeDeadlines', () => {
     await pushWithToast.mock.calls[0]![0].undo()
     expect(mockInvoke.mock.calls.filter(c => c[0] === 'deadlines:mark-done-undo')).toHaveLength(3)
     expect(mockInvoke.mock.calls.filter(c => c[0] === 'case-log:void')).toHaveLength(3)
+  })
+
+  it('has the open list work out its calculations again after Done, Undo and Redo, since one can read the date', async () => {
+    mockInvoke.mockImplementation((channel: string) => Promise.resolve(channel === 'deadlines:mark-done' ? snap() : { ok: true, data: true }))
+    await completeDeadlines([item(1)])
+    expect(refreshWorkedOut).toHaveBeenCalledTimes(1)
+    await pushWithToast.mock.calls[0]![0].undo()
+    expect(refreshWorkedOut).toHaveBeenCalledTimes(2)
+    await pushWithToast.mock.calls[0]![0].redo()
+    expect(refreshWorkedOut).toHaveBeenCalledTimes(3)
   })
 
   it('skips items that fail and pushes no undo when nothing changed', async () => {

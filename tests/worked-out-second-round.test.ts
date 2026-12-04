@@ -104,6 +104,18 @@ describe('summaries of linked records', () => {
     expect(val(sites, a, lastNote)).toBe('power')
   })
 
+  it('reads a Deadline column of the linked records as its date: earliest, latest and most recent, and setup offers it', () => {
+    const served = col(readings, 'Serviced', 'deadline', { alert_rule_id: 1 })
+    const ids = (t.db.prepare('SELECT from_row_id AS id FROM record_links WHERE link_type_id = ? AND to_row_id = ? ORDER BY from_row_id').all(link, a) as Array<{ id: number }>).map(r => r.id)
+    set(ids[0]!, served, '2026-01-12'); set(ids[1]!, served, '2026-03-06'); set(ids[2]!, served, '2026-02-03')
+    expect(val(sites, a, summary({ show: 'earliest', column_id: served }))).toBe('2026-01-12')
+    expect(val(sites, a, summary({ show: 'latest', column_id: served }))).toBe('2026-03-06')
+    const config = JSON.parse(checkWorkedOutConfig(sites, null, 'summary', JSON.stringify({ summary: { link_type_id: link, direction: 'backward', show: 'last_value', column_id: served, by_column_id: readOn } })))
+    expect(config.summary).toMatchObject({ value_as: 'date', column_id: served })
+    expect(val(sites, a, col(sites, 'Last serviced', 'summary', config))).toBe('2026-03-06')
+    expect(JSON.parse(checkWorkedOutConfig(sites, null, 'summary', JSON.stringify({ summary: { link_type_id: link, direction: 'backward', show: 'latest', column_id: served } }))).summary).toMatchObject({ column_id: served })
+  })
+
   it('what a most recent value acts as, and how it reads', () => {
     const asText = { column_type: 'summary', config: JSON.stringify({ summary: { link_type_id: 1, direction: 'backward', show: 'last_value', column_id: 2, by_column_id: 3, value_as: 'text' } }) }
     const asNumber = { column_type: 'summary', config: JSON.stringify({ summary: { link_type_id: 1, direction: 'backward', show: 'last_value', column_id: 2, by_column_id: 3, value_as: 'currency' } }) }

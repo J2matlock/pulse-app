@@ -187,7 +187,8 @@ export class WorkedOutBuilder {
     if (!this.consumeExpansion()) return null
     switch (col.column_type) {
       case 'number': case 'currency': return { sql: numberSql(this.cell(col.id, alias)), kind: 'number' }
-      case 'date': return { sql: dateSql(this.cell(col.id, alias)), kind: 'date' }
+      // A Deadline column's cell is a date too (the day it was done), the one a letter prints
+      case 'date': case 'deadline': return { sql: dateSql(this.cell(col.id, alias)), kind: 'date' }
       case 'file_count': return { sql: fileCountSql(alias), kind: 'number' }
       case 'summary': case 'formula': {
         const kind = inputKind(col)
@@ -395,7 +396,7 @@ export class WorkedOutBuilder {
         if (!vc || !bc || bc.column_type !== 'date' || vc.column_type === 'link') return null
         const by = dateSql(this.cell(bc.id, t))
         let v: string | null
-        if (vc.column_type === 'summary' || vc.column_type === 'formula' || vc.column_type === 'file_count' || vc.column_type === 'number' || vc.column_type === 'currency' || vc.column_type === 'date') {
+        if (vc.column_type === 'summary' || vc.column_type === 'formula' || vc.column_type === 'file_count' || vc.column_type === 'number' || vc.column_type === 'currency' || vc.column_type === 'date' || vc.column_type === 'deadline') {
           const e = this.input(vc, t, depth + 1, visiting)
           if (!e) return null
           v = e.kind === 'date' ? e.sql : actsAs(vc) === 'currency' ? `printf('%.2f', ROUND(${e.sql}, 2) + 0.0)` : `printf('%.15g', ${e.sql} + 0.0)`

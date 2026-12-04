@@ -218,6 +218,21 @@ describe('calculated columns', () => {
     expect(val(g, a, nights)).toBe('14')
   })
 
+  it('reads a Deadline column as the date it holds, and a date difference in brackets after a number', () => {
+    const billed = col(g, 'Billed on', 'deadline', { alert_rule_id: 1 })
+    set(a, billed, '2026-03-11')
+    const fc: FormulaColumn[] = [{ id: billed, name: 'Billed on', kind: 'date' }, { id: inDate, name: 'Check in', kind: 'date' }, { id: rate, name: 'Rate', kind: 'number' }]
+    const make = (expr: string) => {
+      const p = parseFormula(expr, fc)
+      if (!p.ok) throw new Error(p.error)
+      return col(g, `F${pos}`, 'formula', { formula: { expr: p.canonical, result: 'number', decimals: 2 } })
+    }
+    expect(val(g, a, make('Billed on - Check in'))).toBe('10.00')
+    expect(val(g, a, make('Rate + (Billed on - Check in)'))).toBe('10.15')
+    set(a, billed, null)
+    expect(val(g, a, make('Billed on - Check in'))).toBeNull()
+  })
+
   it('uses another calculated column, and shows nothing when its input column was deleted', () => {
     const used = formula('Reading - Last reading', 'number', 0)
     const bill = formula(`[F${pos - 1}] * Rate`, 'currency')

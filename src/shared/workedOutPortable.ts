@@ -76,7 +76,8 @@ function configOf(c: FileColumn): Record<string, unknown> {
 function fileKind(c: FileColumn): 'number' | 'date' | null {
   switch (c.column_type) {
     case 'number': case 'currency': case 'formula': case 'file_count': return 'number'
-    case 'date': return 'date'
+    // A Deadline column holds a date (the day it was done), as on the computer it was saved on
+    case 'date': case 'deadline': return 'date'
     case 'summary': {
       const s = portableSummarySchema.safeParse(configOf(c).summary)
       // A most recent value is whatever its column is: a calculation can't count on it

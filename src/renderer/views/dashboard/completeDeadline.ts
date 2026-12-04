@@ -51,6 +51,11 @@ function patchCell(rowId: number, columnId: number, value: string | null): void 
   useGridStore.setState(s => ({ rows: s.rows.map(r => r.row_id === rowId ? { ...r, [key]: value } : r) }))
 }
 
+/** A calculation or summary can read the date a Done changed: the open list works them out again */
+function workOutAgain(): void {
+  void useGridStore.getState().refreshWorkedOut()
+}
+
 /**
  * A rule that counts from the date entered ("every 6 months") repeats; a plain
  * due date doesn't. Other kinds (relative, calendar, meter…) always keep the
@@ -155,6 +160,7 @@ export async function completeDeadlines(
     done.push({ ...item, sysLogId: res.data.sysLogId, newValue: res.data.newValue, checklistIds: [], snap: res.data })
   }
   if (done.length === 0) return []
+  workOutAgain()
 
   // Plain Done notes are voided in its own undo, since redo writes a fresh one
   const sideEffects: SideEffect[] = done.filter(d => d.sysLogId != null && !d.snap).map(d => ({ type: 'void_case_log', caseLogId: d.sysLogId! }))
@@ -188,6 +194,7 @@ export async function completeDeadlines(
         }
         await removeChecklistItems(d.checklistIds)
       }
+      workOutAgain()
       await opts.onUndone?.()
     },
     redo: async () => {
@@ -210,6 +217,7 @@ export async function completeDeadlines(
         }
         d.checklistIds = await addChecklist(d.rowId, d.checklistTemplateId)
       }
+      workOutAgain()
       await opts.onUndone?.()
     },
   })
