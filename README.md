@@ -15,7 +15,7 @@ Pulse started as a caseload tracker built by a care coordinator with 12+ years i
 - **Linked lists, one-step forms, letters & reports:** connect related lists (e.g., Customers → Jobs or Units → Payments), roll up totals and next-due dates automatically, fill forms that update linked records in one step, generate pre-filled letters with itemized tables, and print or export CSV/PDF/bookkeeper reports.
 - **Built-in offline guide (Pip):** ask "How do I…?" in plain English, run interactive on-screen "Show me" walk-throughs, and build your setup step by step with zero cloud AI or external requests.
 - **Four built-in themes:** Light, Dark, System, and a sleek, luminous **Bliss** theme—all with 15px+ readable text, 44px click targets, keyboard navigation, and high-contrast support.
-- **Private & offline by design:** no accounts, no cloud lock-in, and no telemetry. Your database is encrypted at rest with SQLCipher (`AES-256`) and memory-hard `scrypt`-wrapped keys (`AES-256-GCM`), auto-locks on inactivity or sleep, and supports automatic local backups plus optional encrypted off-site copies. The usual off-site route is a folder your own sync app (Google Drive for Desktop, OneDrive, Dropbox) already syncs: Pulse only writes the encrypted file there. On its own, Pulse makes no network connection except an optional read-only update check (which can be turned off in Settings → About). The one other is opt-in: IT teams with their own Google OAuth app can connect Pulse straight to Google Drive, and Pulse then uploads the encrypted backup file there about once a day while it's unlocked. Connections use Chromium's TLS 1.3, with hybrid post-quantum key exchange (`X25519MLKEM768`) when the server supports it. Record data never leaves your computer unencrypted.
+- **Private & offline by design:** no accounts, no cloud lock-in, and no telemetry. Your database is encrypted at rest with SQLCipher (`AES-256`) and memory-hard `scrypt`-wrapped keys (`AES-256-GCM`), auto-locks on inactivity or sleep, and supports automatic local backups plus optional encrypted off-site copies. The usual off-site route is a folder your own sync app (Google Drive for Desktop, OneDrive, Dropbox) already syncs: Pulse only writes the encrypted file there. On its own, Pulse makes no network connection except an optional read-only update check (which can be turned off in Settings → About). The one other is opt-in: IT teams with their own Google OAuth app can connect Pulse straight to Google Drive, and Pulse then uploads the encrypted backup file there about once a day while it's unlocked; turning that off signs Pulse out of Google Drive, and the copies already there stay until you delete them. Connections use Chromium's TLS 1.3, with hybrid post-quantum key exchange (`X25519MLKEM768`) when the server supports it. Record data never leaves your computer unencrypted.
 
 ## Why Offline Desktop?
 
@@ -23,7 +23,7 @@ Pulse started as a caseload tracker built by a care coordinator with 12+ years i
 - **No off-season or per-seat subscription bleed:** Seasonal operations (campgrounds, marinas, winter storage, chimney/dock crews, community programs) and small offices never pay monthly rent while closed for the season or adding a front-desk helper.
 - **Instant in metal barns, rural dead zones & outages:** Steel pole barns, waterfront sheds, field offices, and storm outages stall cloud apps; Pulse opens in under a second with zero internet signal.
 - **Works forever—zero vendor lock-in:** With no license server, no account phone-home, `GPL-3.0-only` source code, and 1-click CSV/PDF exports, your workspace keeps running on your hardware indefinitely—even decades from now.
-- **Staff-safe Everyday Mode:** Lock column definitions, formulas, and delete controls with one switch so front-desk staff, volunteers, or seasonal helpers can enter daily work and print notices without ever breaking your setup (backed by 100-step undo and soft-delete Trash).
+- **Everyday mode (hide setup tools):** One switch hides column definitions, formulas, rules, and other setup tools so front-desk staff, volunteers, or seasonal helpers can enter daily work and print notices without changing your setup by accident. It's a guard against slips, not a lock—anyone can switch it off again (and 100-step undo plus the soft-delete Trash still have your back).
 - **Domain vocabulary instead of corporate CRM jargon:** Rename every screen to match your domain (*Clients, Tenants, Units, Horses, Drivers, Grants, Vessels*) and switch off any unused modules so the interface stays calm.
 - **1-click bridge to physical paper & audit binders:** Go straight from a color-coded due item to a 100% pre-filled printable notice, itemized table letter, or complete PDF handoff packet with zero Word mail-merge setup.
 
@@ -62,10 +62,10 @@ Every capability below is unlocked in the free app and can be mixed, matched, or
 ### 5. Built-In Time, Mileage & Custom Activity Numbers
 - **Time, mileage & custom measures on notes:** Log billable minutes/units, miles driven, or custom quantities (labor hours, parts cost, gallons pumped) on activity entries and export clean period totals for your bookkeeper or CPA.
 
-### 6. Encrypted File Vault, Custom Vocabulary & Staff-Safe Mode
+### 6. Encrypted File Vault, Custom Vocabulary & Everyday Mode
 - **Encrypted in-app attachments:** Store PDFs, photos, scans, and Office/OpenDocument files inside the encrypted database (byte-sniffed for safety, auto-cleaned temp viewer).
 - **Chameleon vocabulary & 20 module switches:** Rename *Records, Lists, Notes, Contacts,* and *Priority* to match your domain (*Tenants, Horses, Drivers, Grants, Clients*) and toggle off any unused modules without losing data.
-- **Staff-safe Everyday Mode (`lock setup`):** Hide structural column, rule, and delete controls during front-desk use so helpers can enter daily work without breaking your setup.
+- **Everyday mode (hide setup tools):** Hide column, rule, template, and other setup controls during front-desk use so helpers can enter daily work without changing your setup by accident. It isn't a lock: anyone using Pulse can switch it off.
 - **Excel / CSV Import Wizard & `.pulse` updates:** Map spreadsheets cleanly, drag-and-drop `.pulse` setup files onto any window, and apply `.pulse` setup updates in place without losing live records.
 
 ### 7. Offline Pip Guide, Accessibility & Forgiving Undo
@@ -120,7 +120,7 @@ npm run test:e2e     # Playwright end-to-end tests against the built Electron ap
 
 Built with Electron 44, React 19, TypeScript 5.9 (strict mode), Tailwind CSS 4, Zustand 5, TanStack Table/Virtual, and SQLite (`better-sqlite3-multiple-ciphers`).
 
-- `src/main/` — Electron main process, SQLCipher database & migrations (`001–055`), auth/key wrapping, backups, exports, and typed IPC handlers (`src/main/ipc/`). The renderer never touches SQLite directly.
+- `src/main/` — Electron main process, SQLCipher database & migrations (`001–056`), auth/key wrapping, backups, exports, and typed IPC handlers (`src/main/ipc/`). The renderer never touches SQLite directly.
 - `src/preload/` — Context-isolated preload bridge exposing only allowlisted IPC channels.
 - `src/shared/` — Shared types, Zod schemas, deadline engine, `.pulse` v2.0 format validator, and offline help topics.
 - `src/renderer/` — React views, reusable accessible UI primitives (`src/renderer/components/ui/`), Zustand stores, and CSS themes (`src/renderer/styles/`).

@@ -1,6 +1,6 @@
 # Terms of use
 
-Last updated: December 2, 2026 · [Privacy](PRIVACY.md)
+Last updated: December 3, 2026 · [Privacy](PRIVACY.md)
 
 These terms cover Pulse, the free and open-source desktop app from BaringaSoft LLC ("we" or "us"). Pulse is free software: its license, the GNU General Public License, version 3 (`GPL-3.0-only`), is what lets you use, copy, modify, and share it. These terms add a few plain points about your data, deadline alerts, and optional template files.
 
@@ -17,11 +17,11 @@ The full license text is the one that counts. If anything on this page conflicts
 
 ## 2. Your data
 
-Your data is yours, and we never see it. Pulse stores everything on your computer in an encrypted database (SQLCipher, AES-256), and its backups are encrypted too. Nothing you enter is sent to BaringaSoft, and nothing you enter leaves your computer unencrypted. A backup goes to a cloud folder only if you choose one as the second place for backups, and then your sync service copies it, not Pulse. On its own, Pulse goes online only for an optional update check, and you can turn it off. If you connect Pulse directly to your own Google Drive (an advanced option that needs your own Google OAuth app), Pulse also uploads your encrypted backup file there, about once a day while it's unlocked, until you turn that off. See the [privacy page](PRIVACY.md) for details.
+Your data is yours, and we never see it. Pulse stores everything on your computer in an encrypted database (SQLCipher, AES-256), and its backups are encrypted too. Nothing you enter is sent to BaringaSoft, and nothing you enter leaves your computer unencrypted. A backup goes to a cloud folder only if you choose one as the second place for backups, and then your sync service copies it, not Pulse. On its own, Pulse goes online only for an optional update check, and you can turn it off. If you connect Pulse directly to your own Google Drive (an advanced option that needs your own Google OAuth app), Pulse also uploads your encrypted backup file there, about once a day while it's unlocked, until you turn that off. Turning it off, or erasing Pulse, ends Pulse's access, but copies already in your Google Drive stay there until you delete them. See the [privacy page](PRIVACY.md) for details.
 
 Because the data stays with you, you are responsible for it, including any information about other people, such as clients, students, tenants or employees. It's up to you to follow the laws and policies that apply to your work, such as HIPAA, state privacy laws or your employer's rules. Pulse is a tracking aid, not an official record system: keep official records where your agency, court or regulator requires them.
 
-You are also responsible for your backups. Pulse makes automatic backups and lets you save copies somewhere else, like a USB drive. We don't hold a copy of your data and can't recover it for you.
+You are also responsible for your backups. Pulse makes automatic backups and lets you save copies somewhere else, like a USB drive. We don't hold a copy of your data and can't recover it for you. Backups made by Pulse 4 can't be opened by Pulse 3, so use Pulse 4 on every computer that shares backups.
 
 ## 3. Password and recovery key
 
