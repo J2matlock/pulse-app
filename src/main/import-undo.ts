@@ -7,7 +7,7 @@
  */
 import { getDb, invalidateGridStmtCache } from './database'
 import { invalidateColumnCache } from './column-cache'
-import { trashColumn } from './list-trash'
+import { TrashError, restoreColumn, trashColumn } from './list-trash'
 import { keepSamplesUntouched } from './sample-marks'
 import { refreshDisplayNames } from './display-names'
 import { canNameRecords } from '../shared/types'
@@ -26,6 +26,8 @@ export interface ImportUndoRecord {
   displayFormat?: { before: string | null; after: string }
   /** Links the import's own replaced where a record holds only one, in the order it made them */
   replacedLinks?: Array<{ added: LinkRef; removed: LinkRef[] }>
+  /** An empty list's own name column the import set aside for one of its columns: its Trash entry, the column that took over and its width before */
+  nameColumn?: { deletedId: number; standInId: number; standInWidth: number | null }
 }
 
 export class ImportUndoError extends Error {}
@@ -70,6 +72,7 @@ export function undoImport(gridId: number, rowIds: number[], extra?: { createdCo
   let deletedColumns = 0
   let deletedLinkedRows = 0
   let linksPutBack = 0
+  let restoredNameColumn = false
   db.transaction(() => {
     const trash = db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND grid_id = ? AND deleted_at IS NULL")
     for (const id of rows) moved += trash.run(id, gridId).changes
@@ -88,6 +91,19 @@ export function undoImport(gridId: number, rowIds: number[], extra?: { createdCo
       linksPutBack += putBackLinks(r.removed.filter(l => !made.has(l.fromRowId) && !made.has(l.toRowId)))
     }
 
+    // The list's own name column the import set aside comes back first, with the same id (forms,
+    // letters and views point at it), and takes the name role back from the column that stood in
+    const aside = rec.nameColumn
+    if (aside && db.prepare('SELECT 1 FROM deleted_columns WHERE id = ? AND grid_id = ?').get(aside.deletedId, gridId)) {
+      try {
+        invalidateColumnCache(restoreColumn(aside.deletedId).columnId)
+        restoredNameColumn = true
+      } catch (err) {
+        if (!(err instanceof TrashError)) throw err
+      }
+      db.prepare('UPDATE columns SET width = ? WHERE id = ? AND is_name_column = 0').run(aside.standInWidth, aside.standInId)
+    }
+
     // Columns go to the column Trash with their values, as a deleted column does
     keepSamplesUntouched(db, gridId, () => {
       const colOf = db.prepare('SELECT id, is_name_column FROM columns WHERE id = ? AND grid_id = ?')
@@ -102,9 +118,10 @@ export function undoImport(gridId: number, rowIds: number[], extra?: { createdCo
           if (others.length === 0) {
             standInId = Number(db.prepare("INSERT INTO columns (grid_id, name, column_type, position, is_name_column, is_identifier, width) VALUES (?, 'Name', 'text', 0, 1, 1, 200)").run(gridId).lastInsertRowid)
           } else {
-            const other = others.find(c => canNameRecords(c.column_type)) ?? others[0]!
-            db.prepare('UPDATE columns SET is_name_column = 1 WHERE id = ?').run(other.id)
-            standInId = other.id
+            // As deleting a name column: one that can name a record takes over, never a checkbox or notes
+            const other = others.find(c => canNameRecords(c.column_type))
+            if (other) db.prepare('UPDATE columns SET is_name_column = 1 WHERE id = ?').run(other.id)
+            standInId = other?.id ?? null
           }
         }
         trashColumn(colId, { standInId })
@@ -122,10 +139,10 @@ export function undoImport(gridId: number, rowIds: number[], extra?: { createdCo
     if (rec.displayFormat) {
       db.prepare('UPDATE grids SET display_format = ? WHERE id = ? AND display_format = ?').run(rec.displayFormat.before, gridId, rec.displayFormat.after)
     }
-    if (deletedColumns > 0 || rec.displayFormat) refreshDisplayNames(gridId)
+    if (deletedColumns > 0 || restoredNameColumn || rec.displayFormat) refreshDisplayNames(gridId)
   })()
   lastImports.delete(gridId)
   for (const colId of [...colIds, ...rec.configs.map(c => c.columnId)]) invalidateColumnCache(colId)
-  if (deletedColumns > 0) invalidateGridStmtCache()
+  if (deletedColumns > 0 || restoredNameColumn) invalidateGridStmtCache()
   return { moved, ...(deletedColumns > 0 ? { deletedColumns } : {}), ...(deletedLinkedRows > 0 ? { deletedLinkedRows } : {}), ...(linksPutBack > 0 ? { linksPutBack } : {}) }
 }

@@ -34,6 +34,7 @@ import { columnTraits } from '../shared/columnTraits'
 import { MAX_STAGES, stageConfigOf } from '../shared/stages'
 import { rememberImport, type ImportUndoRecord } from './import-undo'
 import type { ColumnMapping, ImportOptions, ImportResult } from '../shared/ipc-contract'
+import { trashColumn } from './list-trash'
 
 const STATUS_COLORS = ['#22c55e', '#3b82f6', '#eab308', '#f97316', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899']
 
@@ -1218,6 +1219,7 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
   let nextPos = (maxPosRow.p ?? -1) + 1
 
   // --- Column creation + name column reassignment (small, fast — single transaction) ---
+  let setAsideName: ImportUndoRecord['nameColumn'] = undefined
   const setupColumns = () => {
     const existingGridCols = db.prepare('SELECT id, name, is_name_column FROM columns WHERE grid_id = ?').all(gridId) as Array<{ id: number; name: string; is_name_column: number }>
     const existingNameCol = existingGridCols.find(c => c.is_name_column === 1)
@@ -1271,25 +1273,26 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
 
     // --- Column reassignment safety net ---
     // If the name column was never consumed by any mapping (user overrode the
-    // auto-suggestion) and the grid has no rows yet (truly fresh), delete the orphaned empty
-    // Name column and promote the first imported column to is_name_column = 1.
+    // auto-suggestion) and the grid has no rows yet (truly fresh), the orphaned empty
+    // Name column goes to the column Trash (Undo this import brings it back, with what
+    // points at it) and the first imported column that can name a record takes over.
+    // When none can (a notes column, a checkbox), the list keeps its own.
     let nameColIdInner = (db.prepare('SELECT id FROM columns WHERE grid_id = ? AND is_name_column = 1 LIMIT 1').get(gridId) as { id: number } | undefined)?.id
     if (nameColIdInner) {
       const nameColMapped = [...colMap.values()].some(info => info.columnId === nameColIdInner)
-      if (!nameColMapped) {
+      const firstEntry = [...colMap.entries()].find(([, info]) => columnTraits(info.type).canName)
+      if (!nameColMapped && firstEntry) {
         const nameColCellCount = (db.prepare('SELECT COUNT(*) as c FROM cells WHERE column_id = ?').get(nameColIdInner) as { c: number }).c
         const gridRowCount = (db.prepare('SELECT COUNT(*) as c FROM rows WHERE grid_id = ?').get(gridId) as { c: number }).c
         if (nameColCellCount === 0 && gridRowCount === 0) {
+          const standIn = firstEntry[1].columnId
+          const widthBefore = (db.prepare('SELECT width FROM columns WHERE id = ?').get(standIn) as { width: number | null }).width
+          const deletedId = trashColumn(nameColIdInner, { standInId: standIn })
           db.prepare('DELETE FROM columns WHERE id = ?').run(nameColIdInner)
-          // A notes column or a checkbox can't name a record: the first one that can
-          const firstEntry = [...colMap.entries()].find(([, info]) => columnTraits(info.type).canName) ?? [...colMap.entries()][0]
-          if (firstEntry) {
-            const promotedWidth = startingWidth(firstEntry[1].type, undefined, undefined, { name: firstEntry[1].name, isName: true })
-            db.prepare('UPDATE columns SET is_name_column = 1, width = MAX(COALESCE(width, 0), ?) WHERE id = ?').run(promotedWidth, firstEntry[1].columnId)
-            nameColIdInner = firstEntry[1].columnId
-          } else {
-            nameColIdInner = undefined
-          }
+          const promotedWidth = startingWidth(firstEntry[1].type, undefined, undefined, { name: firstEntry[1].name, isName: true })
+          db.prepare('UPDATE columns SET is_name_column = 1, width = MAX(COALESCE(width, 0), ?) WHERE id = ?').run(promotedWidth, standIn)
+          setAsideName = { deletedId, standInId: standIn, standInWidth: widthBefore }
+          nameColIdInner = standIn
         }
       }
     }
@@ -1792,7 +1795,7 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
   db.exec('COMMIT')
   began = false
   rememberImport({ gridId, newRowIds, createdColumnIds, createdLinkedRowIds, configs: changedConfigs, ...(displayFormatChange ? { displayFormat: displayFormatChange } : {}),
-    ...(replacedLinks.length ? { replacedLinks } : {}) })
+    ...(replacedLinks.length ? { replacedLinks } : {}), ...(setAsideName ? { nameColumn: setAsideName } : {}) })
 
   for (const colId of new Set([...createdColumnIds, ...updatedConfigColIds])) {
     invalidateColumnCache(colId)

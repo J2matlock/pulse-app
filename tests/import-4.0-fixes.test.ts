@@ -725,6 +725,35 @@ describe('6. Full IMPORT_UNDO cleanup (created columns & created linked rows)', 
     expect(testDb.db.prepare('SELECT deleted_at FROM rows WHERE id = ?').get(jane)).toEqual({ deleted_at: expect.any(String) })
   })
 
+  it('an empty list\'s own name column, set aside for a new one, comes back as the name column on Undo; a checkbox never names the list', async () => {
+    const { gridId, columnIds } = makeGrid('Members', [{ name: 'Name', isName: true, width: 220 }, { name: 'Active', type: 'checkbox' }])
+    const [nameCol, activeCol] = columnIds as [number, number]
+    const csvPath = writeCsv('members.csv', 'Full name,Active\nAna Ruiz,yes\nBen Ode,no\n')
+    const preview = await parseImportFile(csvPath)
+    const result = await executeImport({
+      gridId, filePath: csvPath, cleanData: true, duplicateStrategy: 'none',
+      columnMappings: [{ sourceIndex: 0, action: 'create', newName: 'Full name', newType: 'text' }, { sourceIndex: 1, action: activeCol }],
+    }, preview)
+    const cols = () => testDb.db.prepare('SELECT id, name, column_type, is_name_column AS n, width FROM columns WHERE grid_id = ? ORDER BY position, id').all(gridId)
+    expect((cols() as Array<{ id: number }>).map(c => c.id)).not.toContain(nameCol)
+
+    const undoRes = await invokeIpc(IPC.IMPORT_UNDO, gridId, result.newRowIds, { createdColumnIds: result.createdColumnIds }) as { ok: boolean }
+    expect(undoRes.ok).toBe(true)
+    expect(cols()).toEqual([
+      { id: nameCol, name: 'Name', column_type: 'text', n: 1, width: 220 },
+      { id: activeCol, name: 'Active', column_type: 'checkbox', n: 0, width: 150 },
+    ])
+    expect(listDeletedColumns(gridId).map(c => c.name)).toEqual(['Full name'])
+  })
+
+  it('an import whose columns can\'t name anything keeps the list\'s own name column', async () => {
+    const { gridId, columnIds } = makeGrid('Members', [{ name: 'Name', isName: true }, { name: 'Active', type: 'checkbox' }])
+    const csvPath = writeCsv('flags.csv', 'Active\nyes\nno\n')
+    const preview = await parseImportFile(csvPath)
+    await executeImport({ gridId, filePath: csvPath, cleanData: true, duplicateStrategy: 'none', columnMappings: [{ sourceIndex: 0, action: columnIds[1]! }] }, preview)
+    expect(testDb.db.prepare('SELECT id FROM columns WHERE grid_id = ? AND is_name_column = 1').all(gridId)).toEqual([{ id: columnIds[0] }])
+  })
+
   it('takes back the choices and Board lanes it added to existing columns', async () => {
     const statusCfg = JSON.stringify({ options: [{ label: 'Open', color: '#22c55e' }], stage: { options: [{ value: 'Open' }] } })
     const dropCfg = JSON.stringify({ options: ['Housing'] })
