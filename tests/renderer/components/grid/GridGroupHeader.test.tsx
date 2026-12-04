@@ -41,6 +41,7 @@ vi.mock('react-hot-toast', () => ({
 
 import { GroupHeaderItem, CollapseExpandBar, GroupContextMenuOverlay } from '../../../../src/renderer/components/grid/GridGroupHeader'
 import { setWords } from '../../vocabFixture'
+import { useGridStore } from '../../../../src/renderer/stores/gridStore'
 
 beforeEach(() => { setWords() })
 
@@ -124,5 +125,17 @@ describe('GroupContextMenuOverlay', () => {
       <GroupContextMenuOverlay position={null} isGrouped={true} onCollapseAll={vi.fn()} onExpandAll={vi.fn()} onClose={vi.fn()} />
     )
     expect(container.firstChild).toBeNull()
+  })
+
+  it('"Remove grouping" clears a custom group as well as a column grouping', () => {
+    useGridStore.setState({ groupByColumnId: null, activeCustomGroupId: 'cg-1' })
+    const onClose = vi.fn()
+    render(
+      <GroupContextMenuOverlay position={{ x: 10, y: 10 }} isGrouped={true} onCollapseAll={vi.fn()} onExpandAll={vi.fn()} onClose={onClose} />
+    )
+    fireEvent.click(screen.getByText('Remove grouping'))
+    expect(useGridStore.getState().activeCustomGroupId).toBeNull()
+    expect(useGridStore.getState().groupByColumnId).toBeNull()
+    expect(onClose).toHaveBeenCalled()
   })
 })

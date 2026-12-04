@@ -140,7 +140,8 @@ export function GroupContextMenuOverlay({
             <button
               className="hit-44 flex items-center gap-2 w-full px-3 py-2 text-base text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30"
               style={{ minHeight: 36 }}
-              onClick={() => { useGridStore.getState().setGroupByColumnId(null); onClose() }}
+              // Both kinds of grouping, as the grouping bar's own "remove" clears them: a custom group isn't a column
+              onClick={() => { const st = useGridStore.getState(); st.setGroupByColumnId(null); st.setActiveCustomGroupId(null); onClose() }}
             >
               Remove grouping
             </button>
