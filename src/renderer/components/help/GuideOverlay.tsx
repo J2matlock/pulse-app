@@ -37,6 +37,7 @@ import { OPENS_BUILDER_ACTIONS, changesSetup, runQuickAction } from './quickActi
 const BUBBLE_W = 380
 /** Said when the step's target was pointed at and a dialog or menu now covers it: the person did the step */
 const OPENED_HINT = 'That\'s it open. Press Next when you\'re ready.'
+const OPENED_LAST_HINT = 'That\'s it open. Press Done when you\'re ready.'
 /** Said when the step's target has been scrolled out of sight */
 const OUT_OF_SIGHT_HINT = 'It is scrolled out of sight. Scroll back to it, or press Back and then Next and I will find it again.'
 /** Said when what the step points at is under a box that is open on top of it */
@@ -213,8 +214,8 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
     setArrived(false)
     setTarget(null)
     let cancelled = false
-    // Seen uncovered during this step: a dialog over it now is most likely what the step opened
-    let sawOwnTarget = false
+    // The person clicked what this step pointed at: a dialog over it now is what that click opened
+    let usedTarget = false
 
     const needs = inferredGridNeeds(topic, guide.steps, guide.index, f)
     const letterList = letterListFor(topic)
@@ -253,6 +254,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
     const nextStep = guide.index < guide.steps.length - 1 ? guide.steps[guide.index + 1] : undefined
     let userAction: { until: number; wasVisible: boolean; wasOnProfile: boolean } | null = null
     const recordUserAction = (evTarget: EventTarget | null) => {
+      if (activeEl && evTarget instanceof Node && activeEl.contains(evTarget)) usedTarget = true
       if (!nextStep) return
       if (evTarget instanceof Element && evTarget.closest('[data-help-layer]')) return
       const nextCtx: ResolveContext = {
@@ -369,12 +371,11 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
 
       // Never point at something a dialog or menu covers: the box would sit on whatever is over it
       const cover = el ? coveringLayer(el) : null
-      if (el && !cover && el === res.el) sawOwnTarget = true
       if (cover) {
         el = null
-        resolvedHint = sawOwnTarget ? OPENED_HINT : null
+        resolvedHint = usedTarget ? (nextStep ? OPENED_HINT : OPENED_LAST_HINT) : null
       }
-      setCovered(!!cover && !sawOwnTarget)
+      setCovered(!!cover && !usedTarget)
 
       if (el) {
         const clipped = visibleBoxOf(el)
@@ -407,7 +408,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
         elObserver?.disconnect()
         stopSettle()
         setTarget(null)
-        if (cover && sawOwnTarget) setMissing(false)
+        if (cover && usedTarget) setMissing(false)
         else if ((everydayMode && isEverydayLockedTarget(step.target, f)) || Date.now() - started > MISSING_AFTER_MS) setMissing(true)
       }
     }
@@ -718,6 +719,14 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
     }
     if (isNamed(step.target)) return { text: `I can't see ${namedWords(step.target)} on the screen yet. It may have been renamed or removed: press Next to carry on, or do the step before it first.` }
     const backAction = guide.index > 0 ? { label: `Go back to Step ${guide.index}`, run: () => back() } : undefined
+    // A first step has no step before it to point back to
+    if (guide.index === 0) {
+      return {
+        text: label
+          ? `I can't see "${label}" on this screen. It may have been renamed or removed${guide.steps.length > 1 ? ': press Next to carry on' : ''}.`
+          : `I can't see it on this screen. It may have been renamed or removed${guide.steps.length > 1 ? ': press Next to carry on' : ''}.`,
+      }
+    }
     return {
       text: label
         ? `I can't see "${label}" on the screen yet. Do the step before it first (press Back to see it), then press "Show this step again".`

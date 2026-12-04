@@ -23,7 +23,11 @@ export function ChecklistTemplateRow({ template, onEdit, onDelete, onExport }: C
     <tr className="border-b border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/30 transition-colors">
       <td className="px-4 py-3">
         <div className="flex items-center gap-2">
-          <span className="text-base font-medium text-slate-800 dark:text-slate-100">{template.name}</span>
+          {/* The name opens it too, as a letter's name does */}
+          <button type="button" onClick={() => onEdit(template)}
+            className="hit-44 text-left text-base font-medium text-slate-800 dark:text-slate-100 hover:underline rounded-lg focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500">
+            {template.name}
+          </button>
           {template.is_system === 1 && <Badge variant="blue">Built-in</Badge>}
         </div>
         {template.description && (
