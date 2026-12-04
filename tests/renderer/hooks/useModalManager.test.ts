@@ -4,10 +4,26 @@
 import { describe, it, expect } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useModalManager } from '../../../src/renderer/hooks/useModalManager'
+import { pulseEvents } from '../../../src/renderer/events'
 
 describe('useModalManager', () => {
   it('all modals default to closed/false/null', () => {
     const { result } = renderHook(() => useModalManager())
+    expect(result.current.commandPaletteOpen).toBe(false)
+    expect(result.current.shortcutsOpen).toBe(false)
+    expect(result.current.whatsNewOpen).toBe(false)
+    expect(result.current.globalTaskOpen).toBe(false)
+  })
+
+  it('a lock closes the palette, the shortcuts list, What\'s new and the task dialog, so they don\'t come back after unlocking', () => {
+    const { result } = renderHook(() => useModalManager())
+    act(() => {
+      result.current.setCommandPaletteOpen(true)
+      result.current.setShortcutsOpen(true)
+      result.current.setWhatsNewOpen(true)
+      result.current.setGlobalTaskOpen(true)
+    })
+    act(() => { pulseEvents.emit('app:locked') })
     expect(result.current.commandPaletteOpen).toBe(false)
     expect(result.current.shortcutsOpen).toBe(false)
     expect(result.current.whatsNewOpen).toBe(false)
