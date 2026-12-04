@@ -27,6 +27,8 @@ export function useShortcutSections(): ShortcutSection[] {
 export function KeyboardShortcutsModal({ open, onClose }: Props): React.ReactElement | null {
   const { t, f } = useVocab()
   const sections = useShortcutSections()
+  // With Snippets switched off "/" inserts nothing, so the tip is left out like the feature's shortcuts
+  const snippetsOn = useWorkspaceStore(st => isOn(st.features, 'snippets'))
 
   return (
     <Dialog open={open} onClose={onClose} title="Keyboard shortcuts" size="xl"
@@ -70,7 +72,7 @@ export function KeyboardShortcutsModal({ open, onClose }: Props): React.ReactEle
         <ul className="text-sm text-slate-500 dark:text-slate-400 space-y-1 list-disc list-inside">
           <li>Click column headers to sort</li>
           <li>Right-click {t('record', { article: true })} for options</li>
-          <li>Type <kbd className="px-1 py-0.5 rounded-sm border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 text-sm font-mono">/</kbd> in text fields for snippets</li>
+          {snippetsOn && <li>Type <kbd className="px-1 py-0.5 rounded-sm border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 text-sm font-mono">/</kbd> in text fields for snippets</li>}
         </ul>
       </div>
     </Dialog>

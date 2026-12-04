@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest'
 import React from 'react'
 import { render, screen, fireEvent } from '@testing-library/react'
 
@@ -27,6 +27,7 @@ vi.mock('../../../../src/renderer/hooks/useFocusTrap', () => ({
 }))
 
 import { KeyboardShortcutsModal, SECTIONS } from '../../../../src/renderer/components/shared/KeyboardShortcutsModal'
+import { useWorkspaceStore } from '../../../../src/renderer/stores/workspaceStore'
 
 describe('KeyboardShortcutsModal', () => {
   const onClose = vi.fn()
@@ -41,6 +42,17 @@ describe('KeyboardShortcutsModal', () => {
     expect(SECTIONS.length).toBeGreaterThan(3)
     expect(screen.getByText('Everywhere')).toBeDefined()
     expect(screen.getByText(/^In an? /)).toBeDefined()
+  })
+
+  it('leaves the snippet tip out while Snippets is switched off', () => {
+    useWorkspaceStore.setState({ features: {} })
+    const { unmount } = render(<KeyboardShortcutsModal open={true} onClose={onClose} />)
+    expect(screen.getByText(/for snippets/)).toBeDefined()
+    unmount()
+    useWorkspaceStore.setState({ features: { snippets: false } })
+    onTestFinished(() => useWorkspaceStore.setState({ features: {} }))
+    render(<KeyboardShortcutsModal open={true} onClose={onClose} />)
+    expect(screen.queryByText(/for snippets/)).toBeNull()
   })
 
   it('does not render content when closed', () => {
