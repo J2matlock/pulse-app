@@ -7,12 +7,13 @@ import { render, screen, fireEvent, act } from '@testing-library/react'
 vi.mock('lucide-react', async () => (await import('./lucideMock')).lucideMock)
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }))
 const file = (id: number, name: string, mime: string, extra: Record<string, unknown> = {}) => ({ id, row_id: 4, case_log_id: null, file_name: name, mime_type: mime, size_bytes: 245_760, sha256: 'x', description: null, created_at: '2026-10-01 10:00:00', deleted_at: null, ...extra })
-const invoke = vi.fn(async (channel: string, ..._args: unknown[]) => {
+const defaultInvoke = async (channel: string, ..._args: unknown[]) => {
   if (channel === 'attachments:list') return { ok: true, data: [file(1, 'court-order.pdf', 'application/pdf'), file(2, 'damage.png', 'image/png', { case_log_id: 9 })] }
   if (channel === 'attachments:preview') return { ok: true, data: { dataUrl: 'data:image/png;base64,AAAA' } }
   if (channel === 'attachments:add' || channel === 'attachments:add-paths') return { ok: true, data: { added: [file(3, 'new.pdf', 'application/pdf')], duplicates: [] } }
   return { ok: true, data: null }
-})
+}
+const invoke = vi.fn(defaultInvoke)
 Object.defineProperty(window, 'api', { value: { invoke, on: () => () => {}, pathForFile: (f: File) => `/home/me/${f.name}` }, writable: true, configurable: true })
 
 import { RecordFiles } from '../../src/renderer/components/profile/RecordFiles'
@@ -52,6 +53,47 @@ describe('profile files', () => {
     expect(invoke).toHaveBeenCalledWith('attachments:delete', 1)
     await act(async () => { await useUndoStore.getState().undo() })
     expect(invoke).toHaveBeenCalledWith('attachments:restore', 1)
+  })
+})
+
+describe('thumbnails of many pictures', () => {
+  it('are fetched only once on screen, and two at a time, so other requests aren\'t held up', async () => {
+    const watchers: Array<(entries: Array<{ isIntersecting: boolean }>) => void> = []
+    vi.stubGlobal('IntersectionObserver', class { constructor(cb: (e: Array<{ isIntersecting: boolean }>) => void) { watchers.push(cb) } observe() {} disconnect() {} })
+    const pending: Array<() => void> = []
+    let inFlight = 0
+    let most = 0
+    const photos = Array.from({ length: 6 }, (_, i) => file(10 + i, `photo-${i}.jpg`, 'image/jpeg'))
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'attachments:list') return { ok: true, data: photos }
+      if (channel === 'attachments:preview') {
+        inFlight++; most = Math.max(most, inFlight)
+        await new Promise<void>(r => pending.push(r))
+        inFlight--
+        return { ok: true, data: { dataUrl: 'data:image/jpeg;base64,AAAA' } }
+      }
+      return { ok: true, data: null }
+    })
+    try {
+      render(<RecordFiles rowId={4} />)
+      await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+      expect(watchers).toHaveLength(6)
+      // A closed section, or pictures scrolled out of sight: nothing fetched
+      expect(invoke).not.toHaveBeenCalledWith('attachments:preview', expect.anything())
+      await act(async () => { for (const w of watchers) w([{ isIntersecting: true }]) })
+      for (let i = 0; i < 6; i++) {
+        await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+        pending.shift()?.()
+      }
+      await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+      expect(invoke.mock.calls.filter(c => c[0] === 'attachments:preview')).toHaveLength(6)
+      expect(most).toBe(2)
+      expect(document.querySelectorAll('img')).toHaveLength(6)
+    } finally {
+      vi.unstubAllGlobals()
+      invoke.mockReset()
+      invoke.mockImplementation(defaultInvoke)
+    }
   })
 })
 

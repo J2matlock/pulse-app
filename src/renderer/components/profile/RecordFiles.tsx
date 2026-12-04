@@ -10,6 +10,7 @@ import { IPC } from '../../../shared/ipc-channels'
 import { formatBytes, isImage, PREVIEW_MAX_BYTES, type Attachment } from '../../../shared/attachments'
 import { parseDbTimestamp, shortDate } from '../../../shared/dates'
 import { safeInvoke } from '../../utils/safeInvoke'
+import { loadThumbnail } from '../../utils/thumbnails'
 import { addDroppedFiles, addFilesWithDialog, deleteAttachment, saveAttachmentCopy } from '../../utils/attachmentActions'
 import { friendlyError } from '../../utils/friendlyError'
 import { useVocab } from '../../hooks/useVocab'
@@ -20,15 +21,22 @@ const day = (ts: string) => shortDate(parseDbTimestamp(ts))
 
 function Thumb({ a }: { a: Attachment }): React.ReactElement {
   const [url, setUrl] = useState<string | null>(null)
+  const ref = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     if (!isImage(a.mime_type) || a.size_bytes > PREVIEW_MAX_BYTES) return
     let alive = true
-    void safeInvoke(IPC.ATTACHMENT_PREVIEW, a.id).then(r => { if (alive && r.ok && r.data) setUrl(r.data.dataUrl) })
-    return () => { alive = false }
+    const load = () => { void loadThumbnail(a.id, a.mime_type).then(u => { if (alive && u) setUrl(u) }) }
+    // Only once it is on screen: not for a closed Files section, nor for the 200th file before it is scrolled to
+    if (typeof IntersectionObserver === 'undefined' || !ref.current) { load(); return () => { alive = false } }
+    const seen = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) { seen.disconnect(); load() }
+    }, { rootMargin: '200px' })
+    seen.observe(ref.current)
+    return () => { alive = false; seen.disconnect() }
   }, [a.id, a.mime_type, a.size_bytes])
   if (url) return <img src={url} alt="" className="w-12 h-12 object-cover rounded-md border border-slate-200 dark:border-slate-600 flex-shrink-0" />
   const Icon = a.mime_type.startsWith('image/') ? ImageIcon : FileText
-  return <span className="w-12 h-12 flex items-center justify-center rounded-md bg-slate-100 dark:bg-slate-700 flex-shrink-0"><Icon className="w-6 h-6 text-slate-500" aria-hidden="true" /></span>
+  return <span ref={ref} className="w-12 h-12 flex items-center justify-center rounded-md bg-slate-100 dark:bg-slate-700 flex-shrink-0"><Icon className="w-6 h-6 text-slate-500" aria-hidden="true" /></span>
 }
 
 export function RecordFiles({ rowId, onCount }: { rowId: number; onCount?: (n: number) => void }): React.ReactElement {
