@@ -1650,9 +1650,9 @@ export function getBackupInfo(): BackupInfo {
  * The orphan can still be recovered later with a backup's key envelope.
  * Returns the new path, or null if there was nothing to move.
  */
-export function moveAsideExistingDatabase(dbPath: string): string | null {
+export function moveAsideExistingDatabase(dbPath: string, prefix = 'pulse-orphaned-'): string | null {
   if (!existsSync(dbPath) || statSync(dbPath).size === 0) return null
-  const dest = join(dirname(dbPath), `pulse-orphaned-${nowTimestamp()}.db`)
+  const dest = join(dirname(dbPath), `${prefix}${nowTimestamp()}.db`)
   renameSync(dbPath, dest)
   for (const suffix of ['-wal', '-shm']) {
     if (existsSync(dbPath + suffix)) {
@@ -1660,6 +1660,43 @@ export function moveAsideExistingDatabase(dbPath: string): string | null {
     }
   }
   return dest
+}
+
+/**
+ * A restore that brings its own sign-in (another Pulse's backup, or one
+ * restored on the lock screen) moves the previous database aside under this
+ * name until the new sign-in is written. Still there at a sign-in, it means
+ * the restore was cut short in between (Pulse killed, power lost).
+ */
+const MOVED_FOR_RESTORE = 'pulse-moved-for-restore-'
+
+/**
+ * The password was right but the data didn't open: if a restore was cut short
+ * after putting the backup in place and before writing its sign-in, the
+ * database it moved aside opens with this key. Put that back (the backup's
+ * file is kept beside it, moved aside) so the sign-in opens the data it
+ * belongs to, as if the restore hadn't started. Returns whether it did.
+ */
+export function putBackDatabaseARestoreMovedAside(hexKey: string): boolean {
+  const dbPath = resolveDatabasePath()
+  const dir = dirname(dbPath)
+  let names: string[]
+  try {
+    names = readdirSync(dir).filter(f => f.startsWith(MOVED_FOR_RESTORE) && f.endsWith('.db')).sort().reverse()
+  } catch { return false }
+  for (const name of names) {
+    const moved = join(dir, name)
+    try { readEncryptedDbInfo(moved, hexKey) } catch { continue }
+    const aside = moveAsideExistingDatabase(dbPath)
+    removeWalFiles(dbPath)
+    renameSync(moved, dbPath)
+    for (const suffix of ['-wal', '-shm']) {
+      if (existsSync(moved + suffix)) renameSync(moved + suffix, dbPath + suffix)
+    }
+    logger.warn('backup', `A restore was cut short before its sign-in was written; the data from before it is back in place${aside ? ` (the restored file is at ${aside})` : ''}`)
+    return true
+  }
+  return false
 }
 
 export const LOCKED_DURING_RESTORE = 'Pulse locked before the restore finished, so nothing was changed. Sign in and try the restore again.'
@@ -1755,7 +1792,8 @@ async function commitStagedBackup(staged: StagedBackupRestore, opts: {
   beforeCommit?: () => void
 }): Promise<string | null> {
   const dbPath = resolveDatabasePath()
-  const orphaned = moveAsideExistingDatabase(dbPath)
+  // Under a name that says "restore not finished" until the new sign-in is written (putBackDatabaseARestoreMovedAside)
+  const orphaned = moveAsideExistingDatabase(dbPath, MOVED_FOR_RESTORE)
   if (orphaned) logger.warn('backup', `Existing database moved aside before restore: ${orphaned}`)
   try {
     removeWalFiles(dbPath)
@@ -1778,19 +1816,21 @@ async function commitStagedBackup(staged: StagedBackupRestore, opts: {
     }
     throw err
   }
-  if (opts.dropOrphanIfSaved && orphaned) {
-    // Check, then delete: the original goes only while its safety copy is still there
-    if (!savedCopyExists(opts.dropOrphanIfSaved)) {
-      logger.warn('backup', `The safety copy is missing, so the previous database stays at ${orphaned}`)
-      return orphaned
-    }
+  if (!orphaned) return null
+  // Check, then delete: the original goes only while its safety copy is still there
+  if (opts.dropOrphanIfSaved && savedCopyExists(opts.dropOrphanIfSaved)) {
     try {
       if (existsSync(orphaned)) unlinkSync(orphaned)
       removeWalFiles(orphaned)
     } catch (err) { logNonFatal('backup', 'remove orphaned database after pre-restore safety backup', err) }
     return null
   }
-  return orphaned
+  if (opts.dropOrphanIfSaved) logger.warn('backup', 'The safety copy is missing, so the previous database is kept')
+  // The restore is finished: kept under the usual name, so it's never taken for one a cut-short restore left
+  try { return moveAsideExistingDatabase(orphaned) ?? orphaned } catch (err) {
+    logNonFatal('backup', 'rename the previous database after a restore', err)
+    return orphaned
+  }
 }
 
 function savedCopyExists(path: string): boolean {

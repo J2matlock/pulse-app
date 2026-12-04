@@ -499,6 +499,10 @@ app.on('before-quit', async (event) => {
   clearImportCache()
 
   try {
+    // A restore under way finishes first (up to a minute), like a lock: cut short
+    // between putting a backup in place and writing its sign-in, the data wouldn't open
+    await restoreDone()
+
     // Quitting while locked: the database is closed (and was backed up when it
     // locked). Trying again would only record a false "backup failed".
     if (!isUnlocked()) return

@@ -93,6 +93,7 @@ const mockRestoreOnNewInstall = vi.fn(async (_opts: unknown) => ({ schemaVersion
 const mockLockBackup = vi.fn()
 const mockCopyBeforeClosing = vi.fn()
 const mockRestoreDone = vi.fn(async () => {})
+const mockPutBack = vi.fn((_hexKey: string) => false)
 vi.mock('../src/main/backup', () => ({
   setDatabaseBridge: () => {},
   runPreMigrationBackup: () => {},
@@ -102,6 +103,7 @@ vi.mock('../src/main/backup', () => ({
   copyBeforeClosingIfSet: async (ms: number) => mockCopyBeforeClosing(ms),
   LOCK_COPY_MS: 5000,
   restoreDone: () => mockRestoreDone(),
+  putBackDatabaseARestoreMovedAside: (hexKey: string) => mockPutBack(hexKey),
 }))
 vi.mock('../src/main/auth', () => ({
   areCredentialsUnreadable: () => mockCredentialsUnreadable(),
@@ -115,6 +117,7 @@ vi.mock('../src/main/auth', () => ({
   generateRecoveryKey: () => mockGenerateRecoveryKey(),
   revokeRecoveryKey: () => mockRevokeRecoveryKey(),
   lockApp: () => mockLockApp(),
+  getDbKey: () => Buffer.alloc(32, 7),
   getPasswordHint: () => 'my pet name',
   hasRecoveryKey: () => true,
   recoveryKeyWasUsed: () => true,
@@ -592,6 +595,15 @@ describe('right password, but the data could not be opened (AUDIT-003)', () => {
     const r = await invoke(IPC.AUTH_VERIFY_PASSWORD, 'correct-password')
     expect(r).toEqual({ ok: false, error: `DB_OPEN_FAILED:${kind}` })
     expect(mockLockApp).toHaveBeenCalled()
+  })
+
+  it('a restore cut short before its sign-in was written: the data from before it goes back and opens', async () => {
+    mockOpenDatabase.mockImplementationOnce(() => { throw new DatabaseOpenError('unreadable', 'Incorrect password or database is corrupt') })
+    mockPutBack.mockReturnValueOnce(true)
+    const r = await invoke(IPC.AUTH_VERIFY_PASSWORD, 'correct-password')
+    expect(r.ok).toBe(true)
+    expect(mockPutBack).toHaveBeenCalledWith(Buffer.alloc(32, 7).toString('hex'))
+    expect(mockOpenDatabase).toHaveBeenCalledTimes(2)
   })
 
   it('does the same after a recovery-key unlock', async () => {

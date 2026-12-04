@@ -9,7 +9,7 @@ import { checkNewPassword } from '../../shared/passwordPolicy'
 import { openDatabase, closeDatabase, resolveDatabasePath, checkCloudSyncPath, getDb, DatabaseOpenError } from '../database'
 import { dbOpenFailedCode } from '../../shared/dbOpen'
 import { KEYRING_UNAVAILABLE, NEWER_SIGN_IN } from '../../shared/authErrors'
-import { moveAsideExistingDatabase, restoreBackupOnNewInstall, runAutoBackupOnLock, getBackupMadeInfo, copyBeforeClosingIfSet, LOCK_COPY_MS, restoreDone } from '../backup'
+import { moveAsideExistingDatabase, restoreBackupOnNewInstall, runAutoBackupOnLock, getBackupMadeInfo, copyBeforeClosingIfSet, LOCK_COPY_MS, restoreDone, putBackDatabaseARestoreMovedAside } from '../backup'
 import { recordRestore } from '../restore-history'
 import { describeRestoreError } from '../restore-errors'
 import { stopScheduledBackup, startScheduledBackup } from '../index'
@@ -27,6 +27,7 @@ import {
   generateRecoveryKey,
   revokeRecoveryKey,
   lockApp,
+  getDbKey,
   getPasswordHint,
   hasRecoveryKey,
   recoveryKeyWasUsed,
@@ -45,12 +46,28 @@ function databaseIsOpen(): boolean {
 let openFailedAfterUnlock = false
 
 /**
+ * Open the database; if it doesn't open with this key, a restore may have been
+ * cut short between putting a backup in place and writing its sign-in: then
+ * the data this sign-in belongs to goes back in place and opens instead.
+ */
+function openOrPutBack(): void {
+  try {
+    openDatabase()
+  } catch (err) {
+    let putBack = false
+    try { putBack = putBackDatabaseARestoreMovedAside(getDbKey().toString('hex')) } catch (putErr) { logNonFatal('ipc-auth', 'put back the data a cut-short restore moved aside', putErr) }
+    if (!putBack) throw err
+    openDatabase()
+  }
+}
+
+/**
  * Open the database after a successful unlock; on failure, lock again and say why.
  * Tries every key the password unwrapped and settles a re-encrypt a crash cut short (P-001).
  */
 function openAfterUnlock(): ReturnType<typeof fail> | null {
   try {
-    openWithUnlockKeys(openDatabase)
+    openWithUnlockKeys(openOrPutBack)
     openFailedAfterUnlock = false
     return null
   } catch (err) {

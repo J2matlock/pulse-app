@@ -426,7 +426,7 @@ describe('APP_FACTORY_RESET', () => {
     const fs = require('fs') as typeof import('fs')
     const dir = '/tmp/pulse-test-app'
     fs.mkdirSync(`${dir}/backups`, { recursive: true })
-    const leftovers = ['pulse-secure.backup.json', 'pulse-secure.corrupt-123.json', 'pulse-orphaned-20260930-120000.db']
+    const leftovers = ['pulse-secure.backup.json', 'pulse-secure.corrupt-123.json', 'pulse-orphaned-20260930-120000.db', 'pulse-moved-for-restore-20260930-120000.db']
     for (const f of leftovers) fs.writeFileSync(`${dir}/${f}`, 'x')
     fs.writeFileSync(`${dir}/backups/pulse-auto-20260930-120000.db`, 'x')
     fs.writeFileSync(`${dir}/unrelated.txt`, 'keep me')

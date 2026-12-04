@@ -250,7 +250,7 @@ export function registerAppHandlers(): void {
     // quarantined credential files, databases moved aside, and the local backups
     // folder (auto, pre-migration, pre-restore). Backups the user saved elsewhere
     // (USB, other folders) are theirs to keep and are not touched.
-    const leftovers = /^(pulse-secure\.backup\.json|pulse-secure\.corrupt-.*\.json|pulse-orphaned-.*\.db(-wal|-shm)?|restore-tmp-.*)$/
+    const leftovers = /^(pulse-secure\.backup\.json|pulse-secure\.corrupt-.*\.json|pulse-(orphaned|moved-for-restore)-.*\.db(-wal|-shm)?|restore-tmp-.*)$/
     try {
       for (const name of readdirSync(dataDir)) {
         if (leftovers.test(name)) {

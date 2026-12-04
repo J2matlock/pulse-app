@@ -4,7 +4,7 @@
  * Uses the real auth.ts + backup.ts with a real SQLCipher database.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, existsSync, rmSync, readdirSync, writeFileSync, copyFileSync, readFileSync, mkdirSync } from 'fs'
+import { mkdtempSync, existsSync, rmSync, readdirSync, writeFileSync, copyFileSync, readFileSync, mkdirSync, renameSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -62,7 +62,7 @@ import { allMigrations, seedGrid } from './helpers'
 import { createProdFormatDb, readZip, writeZip } from './backupTestUtils'
 import { seedWorkspace } from './seedWorkspace'
 import bcrypt from 'bcryptjs'
-import { runManualBackup, restoreBackupOnNewInstall, moveAsideExistingDatabase, withBackupDbFile, runScheduledBackupNow, setScheduledConfig, getScheduledConfig, describeBackupError, getBackupHealth, checkAndRunScheduled, runAutoBackupOnLock, setMaxBackupBytesForTests, MAX_BACKUP_BYTES, verifyBackup, restoreOtherPulseBackup, getBackupMadeInfo, LOCKED_DURING_RESTORE, openBackupWithSecret } from '../src/main/backup'
+import { runManualBackup, restoreBackupOnNewInstall, moveAsideExistingDatabase, withBackupDbFile, runScheduledBackupNow, setScheduledConfig, getScheduledConfig, describeBackupError, getBackupHealth, checkAndRunScheduled, runAutoBackupOnLock, setMaxBackupBytesForTests, MAX_BACKUP_BYTES, verifyBackup, restoreOtherPulseBackup, getBackupMadeInfo, LOCKED_DURING_RESTORE, openBackupWithSecret, putBackDatabaseARestoreMovedAside } from '../src/main/backup'
 
 function openWithKey(path: string, hex: string) {
   const db = new BetterSqlite3(path)
@@ -394,7 +394,7 @@ describe('Restoring another Pulse\'s backup from Settings', { timeout: 60_000 },
     const db = openWithKey(join(state.dir, 'pulse.db'), newKey)
     expect(personNames(db)).toEqual(['Sam New'])
     db.close()
-    expect(readdirSync(state.dir).filter(f => f.startsWith('pulse-orphaned-'))).toEqual([])
+    expect(readdirSync(state.dir).filter(f => /^pulse-(orphaned|moved-for-restore)-/.test(f))).toEqual([])
     lockApp()
     await verifyAndUnlock(NEW_PWD)
   })
@@ -411,7 +411,7 @@ describe('Restoring another Pulse\'s backup from Settings', { timeout: 60_000 },
     const db = openWithKey(join(state.dir, 'pulse.db'), newKey)
     expect(personNames(db)).toEqual(['Sam New'])
     db.close()
-    expect(readdirSync(state.dir).filter(f => f.startsWith('pulse-orphaned-'))).toEqual([])
+    expect(readdirSync(state.dir).filter(f => /^pulse-(orphaned|moved-for-restore)-/.test(f))).toEqual([])
     await verifyAndUnlock(NEW_PWD)
     expect(getDbKey().toString('hex')).toBe(newKey)
   })
@@ -423,16 +423,49 @@ describe('Restoring another Pulse\'s backup from Settings', { timeout: 60_000 },
     const restoring = restoreOtherPulseBackup({ backupPath, secret: PWD, newPassword: 'Chosen-After-Restore-1', hint: '' })
     const outcome = restoring.then(() => 'restored', (e: unknown) => (e as Error).message)
     // The previous database is moved aside just before the new password is hashed
-    while (!readdirSync(state.dir).some(f => f.startsWith('pulse-orphaned-'))) await new Promise(r => setTimeout(r, 1))
+    while (!readdirSync(state.dir).some(f => f.startsWith('pulse-moved-for-restore-'))) await new Promise(r => setTimeout(r, 1))
     lockApp()
     expect(await outcome).toBe(LOCKED_DURING_RESTORE)
     expect(() => getDbKey()).toThrow()
     const db = openWithKey(join(state.dir, 'pulse.db'), newKey)
     expect(personNames(db)).toEqual(['Sam New'])
     db.close()
-    expect(readdirSync(state.dir).filter(f => f.startsWith('pulse-orphaned-'))).toEqual([])
+    expect(readdirSync(state.dir).filter(f => /^pulse-(orphaned|moved-for-restore)-/.test(f))).toEqual([])
     await verifyAndUnlock(NEW_PWD)
     expect(getDbKey().toString('hex')).toBe(newKey)
+  })
+
+  it('a restore cut short before its sign-in was written: the next sign-in puts the previous data back', async () => {
+    const { backupPath } = await makeBackupOnOldComputer()
+    wipeToFreshInstall()
+    const newKey = await setUpNewComputerWithData()
+    // What a kill between putting the backup in place and writing its sign-in leaves:
+    // the backup's database in place, the previous one moved aside, the sign-in unchanged
+    const dbPath = join(state.dir, 'pulse.db')
+    const moved = join(state.dir, 'pulse-moved-for-restore-20261203-101500.db')
+    renameSync(dbPath, moved)
+    await withBackupDbFile(backupPath, (dbFile) => { copyFileSync(dbFile, dbPath) })
+    lockApp()
+
+    await verifyAndUnlock(NEW_PWD)
+    expect(() => openWithKey(dbPath, newKey).prepare('SELECT 1 FROM app_meta').get()).toThrow()
+    expect(putBackDatabaseARestoreMovedAside(newKey)).toBe(true)
+    const db = openWithKey(dbPath, newKey)
+    expect(personNames(db)).toEqual(['Sam New'])
+    db.close()
+    expect(existsSync(moved)).toBe(false)
+    // The backup's file is kept, not deleted
+    expect(readdirSync(state.dir).filter(f => f.startsWith('pulse-orphaned-'))).toHaveLength(1)
+    // Nothing to put back the next time
+    expect(putBackDatabaseARestoreMovedAside(newKey)).toBe(false)
+  })
+
+  it('a finished restore leaves no file that looks cut short', async () => {
+    const { backupPath } = await makeBackupOnOldComputer()
+    // The data already here is moved aside and kept under the usual name
+    await restoreBackupOnNewInstall({ backupPath, secret: PWD, newPassword: 'Chosen-After-Restore-1', hint: '' })
+    expect(readdirSync(state.dir).filter(f => f.startsWith('pulse-moved-for-restore-'))).toEqual([])
+    expect(readdirSync(state.dir).filter(f => /^pulse-orphaned-.*\.db$/.test(f))).toHaveLength(1)
   })
 
   it('changes nothing when the password is wrong', async () => {
@@ -445,7 +478,7 @@ describe('Restoring another Pulse\'s backup from Settings', { timeout: 60_000 },
     const db = openWithKey(join(state.dir, 'pulse.db'), newKey)
     expect(personNames(db)).toEqual(['Sam New'])
     db.close()
-    expect(readdirSync(state.dir).filter(f => f.startsWith('pulse-orphaned-'))).toEqual([])
+    expect(readdirSync(state.dir).filter(f => /^pulse-(orphaned|moved-for-restore)-/.test(f))).toEqual([])
     lockApp()
     await verifyAndUnlock(NEW_PWD)
   })
