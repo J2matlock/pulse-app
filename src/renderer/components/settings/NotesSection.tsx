@@ -12,6 +12,7 @@ import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { ActivityTypesEditor } from './ActivityTypesEditor'
 import { MeasuresEditor } from './MeasuresEditor'
 import { useEverydayMode } from '../../stores/everydayModeStore'
+import { EverydayReadOnlyNote } from '../help/everydayModeHelp'
 
 /** Settings → Case notes: kinds of notes, time and mileage tracking, note formats. */
 export function NotesSection(): React.ReactElement {
@@ -77,7 +78,7 @@ export function NotesSection(): React.ReactElement {
         {timeOn && (
           <label className="flex items-center gap-2 pl-8 text-base text-slate-700 dark:text-slate-200">
             One unit is
-            <select className="input w-auto" value={t.unitMinutes}
+            <select className="input w-auto" value={t.unitMinutes} disabled={everyday}
               onChange={e => void save('unit_minutes', e.target.value, { unitMinutes: Number(e.target.value) })}>
               {[15, 30, 60].map(n => <option key={n} value={n}>{n} minutes</option>)}
             </select>
@@ -88,7 +89,7 @@ export function NotesSection(): React.ReactElement {
         {mileageOn && (
           <label className="flex items-center gap-2 pl-8 text-base text-slate-700 dark:text-slate-200">
             Rate per mile $
-            <input className="input w-28" inputMode="decimal" placeholder="e.g. 0.70" value={rateText}
+            <input className="input w-28" inputMode="decimal" placeholder="e.g. 0.70" value={rateText} disabled={everyday}
               onChange={e => setRateText(e.target.value)}
               onBlur={() => {
                 const n = Number(rateText)
@@ -99,6 +100,8 @@ export function NotesSection(): React.ReactElement {
             <span className="text-sm text-slate-600 dark:text-slate-300">(optional; adds amounts to the export)</span>
           </label>
         )}
+        {/* The unit and the rate change every total and claim worked out from them: setup, not everyday filling in */}
+        {everyday && <EverydayReadOnlyNote />}
       </section>
       )}
 

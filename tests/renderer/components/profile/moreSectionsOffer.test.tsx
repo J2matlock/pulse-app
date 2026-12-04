@@ -12,6 +12,7 @@ vi.mock('lucide-react', async () => (await import('../../lucideMock')).lucideMoc
 import { MoreSectionsOffer } from '../../../../src/renderer/components/profile/MoreSectionsOffer'
 import { IPC } from '../../../../src/shared/ipc-channels'
 import { setWords, EXISTING_FEATURES } from '../../vocabFixture'
+import { useEverydayModeStore } from '../../../../src/renderer/stores/everydayModeStore'
 
 function Where() { const l = useLocation(); return <output data-testid="where">{l.pathname}{l.search}</output> }
 
@@ -38,6 +39,18 @@ beforeEach(() => {
 })
 
 describe('MoreSectionsOffer', () => {
+  it('stays quiet in Everyday mode, where switching a feature on is hidden', async () => {
+    setWords(undefined, undefined, { ...EXISTING_FEATURES, attachments: false, letters: false })
+    useEverydayModeStore.setState({ everydayMode: true, isLoaded: true })
+    try {
+      const { container } = renderOffer()
+      await waitFor(() => expect(mockInvoke).toHaveBeenCalled())
+      expect(container.textContent).toBe('')
+    } finally {
+      useEverydayModeStore.setState({ everydayMode: false, isLoaded: true })
+    }
+  })
+
   it('names the sections that are off, in the workspace words, and opens Settings at the switch', async () => {
     setWords(undefined, undefined, { ...EXISTING_FEATURES, attachments: false, appointments: false, letters: true, contactsDirectory: false })
     renderOffer()

@@ -171,6 +171,19 @@ describe('GridContextMenu', () => {
     expect(props.onClose).toHaveBeenCalled()
   })
 
+  it('offers no color rules in Everyday mode, and keeps the cell\'s history', () => {
+    const rules = [{ id: 'r1', sourceType: 'same_row_column', operator: 'equals', value: 'x', bgColor: '#fff' }] as unknown as import('../../../../src/shared/types').CellFormatRule[]
+    useEverydayModeStore.setState({ everydayMode: true })
+    try {
+      render(<GridContextMenu {...makeProps({ cellFormats: new Map([['1_1', rules]]) })} />)
+      expect(screen.getByText('View history of this cell')).toBeTruthy()
+      expect(screen.queryByText('Color rules for this cell…')).toBeNull()
+      expect(screen.queryByText('Copy color rules')).toBeNull()
+    } finally {
+      useEverydayModeStore.setState({ everydayMode: false })
+    }
+  })
+
   it('"More…" starts open when the cell already has color rules', () => {
     const rules = [{ id: 'r1', sourceType: 'same_row_column', operator: 'equals', value: 'x', bgColor: '#fff' }] as unknown as import('../../../../src/shared/types').CellFormatRule[]
     render(<GridContextMenu {...makeProps({ cellFormats: new Map([['1_1', rules]]) })} />)

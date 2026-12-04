@@ -9,12 +9,16 @@ import { friendlyError } from '../../utils/friendlyError'
 import { useUndoStore } from '../../stores/undoStore'
 import { MoreSettings } from './MoreSettings'
 import { ConfirmDialog } from '../shared/ConfirmDialog'
+import { useEverydayMode } from '../../stores/everydayModeStore'
+import { EverydayReadOnlyNote } from '../help/everydayModeHelp'
 
 export function FilesStorageSection(): React.ReactElement {
   const [usage, setUsage] = useState<{ count: number; bytes: number; limitBytes: number } | null>(null)
   const [limit, setLimit] = useState('')
   // Deleting for good can't be undone, so it asks first, as the Trash page does
   const [confirmEmpty, setConfirmEmpty] = useState(false)
+  // How much room files may take is setup; emptying the Trash stays, as on the Trash page
+  const everyday = useEverydayMode()
   const load = useCallback(async () => {
     const r = await safeInvoke(IPC.ATTACHMENT_USAGE)
     if (r.ok) { setUsage(r.data); setLimit(String(Math.round(r.data.limitBytes / (1024 * 1024)))) }
@@ -52,11 +56,12 @@ export function FilesStorageSection(): React.ReactElement {
         <div className="flex flex-wrap items-end gap-2">
           <label className="block text-base text-slate-700 dark:text-slate-200">
             Room for files (MB)
-            <input type="number" min={LIMIT_MB_RANGE.min} max={LIMIT_MB_RANGE.max} className="input w-32 mt-1 block" value={limit} onChange={e => setLimit(e.target.value)} />
+            <input type="number" min={LIMIT_MB_RANGE.min} max={LIMIT_MB_RANGE.max} className="input w-32 mt-1 block" value={limit} disabled={everyday} onChange={e => setLimit(e.target.value)} />
           </label>
-          <button type="button" className="btn-secondary" onClick={() => void saveLimit()}>Save</button>
+          {!everyday && <button type="button" className="btn-secondary" onClick={() => void saveLimit()}>Save</button>}
           <button type="button" className="btn-secondary" onClick={() => setConfirmEmpty(true)}>Remove files in the Trash now</button>
         </div>
+        {everyday && <EverydayReadOnlyNote />}
       </MoreSettings>
       <ConfirmDialog
         open={confirmEmpty}

@@ -6,6 +6,7 @@ import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { isOn } from '../../../shared/features'
 import { useVocab } from '../../hooks/useVocab'
 import { useOfferDismissed } from '../shared/FeatureOffer'
+import { useEverydayMode } from '../../stores/everydayModeStore'
 
 /** The record-page sections that a switched-off feature hides, with the words for each */
 const SECTION_FEATURES: ReadonlyArray<{ key: FeatureKey; label: string }> = [
@@ -36,8 +37,10 @@ export function MoreSectionsOffer(): React.ReactElement | null {
   const navigate = useNavigate()
   const off = useHiddenSections()
   const { dismissed, dismiss } = useOfferDismissed('profileSections')
+  // Switching a feature on is setup: Everyday mode hides the offer, like FeatureOffer and the page's "Add more sections…"
+  const everyday = useEverydayMode()
 
-  if (off.length === 0 || dismissed !== false) return null
+  if (everyday || off.length === 0 || dismissed !== false) return null
 
   const link = 'hit-44 text-blue-700 dark:text-blue-300 hover:underline rounded-sm focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500'
   return (

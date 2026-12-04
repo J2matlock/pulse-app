@@ -378,4 +378,25 @@ describe('builder defaults and safety', () => {
       useEverydayModeStore.setState({ everydayMode: false })
     }
   })
+
+  it('in Everyday mode a saved report can\'t be saved over, and a change to it isn\'t called unsaved; a new report still saves', async () => {
+    useEverydayModeStore.setState({ everydayMode: true })
+    try {
+      const onDirtyChange = vi.fn()
+      const { unmount } = render(<ReportBuilder initial={saved as never} onSaved={vi.fn()} onDeleted={vi.fn()} onDirtyChange={onDirtyChange} />)
+      await wait()
+      expect(screen.queryByRole('button', { name: /^Save changes$/ })).toBeNull()
+      fireEvent.change(screen.getByLabelText('Report name'), { target: { value: 'Jobs by make' } })
+      expect(screen.getByTestId('report-everyday-unsaved').textContent).toMatch(/Everyday mode/)
+      expect(screen.queryByText(/aren't saved yet/)).toBeNull()
+      expect(onDirtyChange).not.toHaveBeenCalledWith(true)
+      unmount()
+      forgetReportDraft('r5')
+      render(<ReportBuilder initial={null} onSaved={vi.fn()} onDeleted={vi.fn()} />)
+      await wait()
+      expect(screen.getByRole('button', { name: /^Save$/ })).toBeTruthy()
+    } finally {
+      useEverydayModeStore.setState({ everydayMode: false })
+    }
+  })
 })

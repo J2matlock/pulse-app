@@ -55,11 +55,12 @@ const SETUP_LOCKED_LABELS = new Set([
 /**
  * Topics about Words & features and template files, which Everyday mode hides as a whole, and
  * about Settings it shows read-only or hides then (note kinds, note formats and own numbers,
- * requirements, days off, Start over) and the sidebar's list order
+ * requirements, days off, Start over), the sidebar's list order and color rules
  */
 const SETUP_TOPIC_IDS = new Set([
   'set-words', 'set-features', 'tpl-update', 'tpl-file-only', 'tpl-sample-data',
   'note-kinds', 'note-formats', 'note-measures', 'note-time', 'note-mileage', 'req-setup', 'dl-days-off', 'set-erase', 'list-reorder',
+  'list-color-rules', 'list-copy-color-rules',
 ])
 
 /** Whether a single guide target points at a setup control hidden when Everyday mode is on */

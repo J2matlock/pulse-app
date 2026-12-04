@@ -32,6 +32,7 @@ import { DaysOffSection } from '../../src/renderer/components/settings/DaysOffSe
 import { ContactRequirementsSettings } from '../../src/renderer/components/contact-req/ContactRequirementsSettings'
 import { useActivityTypeStore } from '../../src/renderer/stores/activityTypeStore'
 import { useWorkspaceStore } from '../../src/renderer/stores/workspaceStore'
+import { FilesStorageSection } from '../../src/renderer/components/settings/FilesStorageSection'
 
 beforeEach(() => {
   invoke.mockClear()
@@ -142,6 +143,29 @@ describe('Everyday mode (hide setup tools)', () => {
     await act(async () => { render(<ContactRequirementsSettings />) })
     expect(screen.getByText('Jobs')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Set up…|Change…/ })).toBeNull()
+  })
+
+  it('shows the unit, the rate per mile and the room for files without a way to change them', async () => {
+    setWords(undefined, {}, { ...EXISTING_FEATURES, timeTracking: true, mileage: true })
+    useEverydayModeStore.setState({ everydayMode: true, isLoaded: true })
+    await act(async () => { render(<NotesSection />) })
+    expect((screen.getByLabelText(/One unit is/) as HTMLSelectElement).disabled).toBe(true)
+    expect((screen.getByLabelText(/Rate per mile/) as HTMLInputElement).disabled).toBe(true)
+    cleanup()
+
+    invoke.mockImplementationOnce(async () => ({ ok: true, data: { count: 2, bytes: 1024, limitBytes: 500 * 1024 * 1024 } }) as never)
+    await act(async () => { render(<FilesStorageSection />) })
+    expect((await screen.findByLabelText(/Room for files/) as HTMLInputElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    // Emptying the Trash is not setup: it stays, as on the Trash page
+    expect(screen.getByRole('button', { name: 'Remove files in the Trash now' })).toBeTruthy()
+    cleanup()
+
+    // With Everyday mode off, all three can be changed
+    useEverydayModeStore.setState({ everydayMode: false, isLoaded: true })
+    await act(async () => { render(<NotesSection />) })
+    expect((screen.getByLabelText(/One unit is/) as HTMLSelectElement).disabled).toBe(false)
+    expect((screen.getByLabelText(/Rate per mile/) as HTMLInputElement).disabled).toBe(false)
   })
 
   it('hides the dashboard\'s Customize and a pinned report\'s Unpin, as the report page hides its pin', async () => {

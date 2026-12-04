@@ -402,8 +402,8 @@ export const SETTINGS_TOPICS: HelpTopic[] = [
     ],
     sections: {
       fits: [
-        'Besides columns, {list:many}, rules, forms, templates, words and features, it hides: the dashboard\'s "Customize" and a pinned report\'s Unpin, a report\'s Delete and its pin, suggestions to turn on a feature, "Remove sample data", "Start over" and "Delete all history…" in Settings > "Data", and the ways to change {activity} kinds, {activity} formats and your own numbers, {requirement:many} and days off (those show read-only).',
-        'Entering and changing {record:many}, writing {activity:many}, ticking checklists, running and saving reports, printing, backups and restoring stay as they are. "Take the tour" skips the steps about making {a list} and adding a column.',
+        'Besides columns, {list:many}, rules, forms, templates, words and features, it hides: the dashboard\'s "Customize" and a pinned report\'s Unpin, a report\'s Delete and its pin, saving over a saved report, color rules in a cell\'s menu, suggestions to turn on a feature, "Remove sample data", "Start over" and "Delete all history…" in Settings > "Data", and the ways to change {activity} kinds, {activity} formats and your own numbers, the unit and the rate that totals are worked out with, the room for files, {requirement:many} and days off (those show read-only).',
+        'Entering and changing {record:many}, writing {activity:many}, ticking checklists, running reports and saving new ones, printing, backups and restoring stay as they are. "Take the tour" skips the steps about making {a list} and adding a column.',
         'Help still answers every question. A topic about something Everyday mode hides says so at the top, with "Turn off Everyday mode".',
       ],
       not: ['It isn\'t a lock or a password, and it isn\'t per person: it is the same for everyone using Pulse on this computer, and anyone can switch it off.'],

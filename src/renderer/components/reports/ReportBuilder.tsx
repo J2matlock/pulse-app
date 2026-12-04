@@ -221,7 +221,10 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
   // What was last saved (or the blank start), to tell when there are unsaved changes
   const [baseline, setBaseline] = useState(() => JSON.stringify({ g: initial?.grid_id ?? activeGridId ?? grids[0]?.id ?? null, c: initial?.config ?? EMPTY_CONFIG, n: initial?.name ?? '' }))
   const dirty = JSON.stringify({ g: gridId, c: config, n: name }) !== baseline
-  useEffect(() => { onDirtyChange?.(dirty) }, [dirty, onDirtyChange])
+  // A saved report can't be written over in Everyday mode (its settings are setup), so there is
+  // nothing to ask "leave without saving?" about; a new report can still be saved
+  const saveHidden = everydayMode && !!initial
+  useEffect(() => { onDirtyChange?.(dirty && !saveHidden) }, [dirty, saveHidden, onDirtyChange])
 
   // Keep unsaved changes if this builder goes away without a save or a "Leave without saving"
   const latest = useRef({ dirty, g: gridId, c: config, n: name })
@@ -653,9 +656,10 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
               <label htmlFor={ids.name} className="block text-base text-slate-700 dark:text-slate-200">Report name</label>
               <input id={ids.name} className="input w-full mt-1" value={name} maxLength={100} placeholder={suggested || 'Name this report'} onChange={e => setName(e.target.value)} />
             </div>
-            <button type="button" className="btn-primary" onClick={() => void save()}><Save className="w-4 h-4" />{initial ? 'Save changes' : 'Save'}</button>
+            {!saveHidden && <button type="button" className="btn-primary" onClick={() => void save()}><Save className="w-4 h-4" />{initial ? 'Save changes' : 'Save'}</button>}
           </div>
-          {dirty && initial && <p className="text-sm text-amber-700 dark:text-amber-300" role="status">You have changes that aren't saved yet.</p>}
+          {dirty && initial && !saveHidden && <p className="text-sm text-amber-700 dark:text-amber-300" role="status">You have changes that aren't saved yet.</p>}
+          {dirty && saveHidden && <p className="text-base text-slate-600 dark:text-slate-300" role="status" data-testid="report-everyday-unsaved">Changes to a saved report aren't kept while Everyday mode is on. You can still print or save what you see.</p>}
           <div className="flex flex-wrap gap-2">
             {/* Say what each makes, in the app's words (UX D-45) */}
             <SecondaryButton

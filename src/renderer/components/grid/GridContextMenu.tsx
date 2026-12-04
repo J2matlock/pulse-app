@@ -259,6 +259,8 @@ export function GridContextMenu({
           </button>
         )}
 
+        {/* Color rules change how the list looks for everyone who uses it: setup, which Everyday mode hides */}
+        {!everydayMode && (<>
         <ContextMenuColorRules
           contextMenu={contextMenu}
           columns={columns}
@@ -326,6 +328,7 @@ export function GridContextMenu({
             Paste color rules{selectedRowIds.size > 1 ? ` (${selectedRowIds.size} ${t('record', { many: true })})` : ''}
           </button>
         )}
+        </>)}
         </>)}
 
         <hr className="my-1 border-slate-200 dark:border-slate-700" />
