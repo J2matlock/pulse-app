@@ -45,6 +45,8 @@ export async function launchApp(options?: {
     env: {
       ...process.env,
       PULSE_DATA_DIR: dataDir,
+      // Copies of attached files opened for viewing: kept with the test's own data, never the computer's temp folder
+      PULSE_TMP_OPEN_DIR: join(dataDir, 'opened-copies'),
       NODE_ENV: 'test',
       ...options?.env,
     },

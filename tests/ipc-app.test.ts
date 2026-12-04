@@ -451,9 +451,18 @@ describe('APP_FACTORY_RESET', () => {
     // Documents Pulse 1.x kept as plain copies (security sweep M2)
     fs.mkdirSync(`${dir}/pulse-files/documents/12_Intake`, { recursive: true })
     fs.writeFileSync(`${dir}/pulse-files/documents/12_Intake/scan.pdf`, 'not encrypted')
+    // Opened copies: in the system's temp folder, and in the data folder where earlier builds put them
+    const { openedFilesDir, dataFolderOpenedFilesDir } = await import('../src/main/attachment-files')
+    for (const d of [openedFilesDir(), dataFolderOpenedFilesDir()]) {
+      fs.mkdirSync(d, { recursive: true })
+      fs.writeFileSync(`${d}/0123456789abcdef01234567.pdf`, 'not encrypted')
+    }
 
     const r = await invoke(IPC.APP_FACTORY_RESET, 'correct-password') as any
     expect(r.ok).toBe(true)
+    expect(r.data.leftBehind).toEqual([])
+    expect(fs.existsSync(openedFilesDir())).toBe(false)
+    expect(fs.existsSync(dataFolderOpenedFilesDir())).toBe(false)
     for (const f of leftovers) expect(fs.existsSync(`${dir}/${f}`)).toBe(false)
     expect(fs.existsSync(`${dir}/backups`)).toBe(false)
     expect(fs.existsSync(`${dir}/pulse-files`)).toBe(false)

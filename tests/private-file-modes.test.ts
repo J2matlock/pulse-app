@@ -5,7 +5,7 @@
  * backup and database stores over the real electron-store; only Electron is faked.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
-import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync, existsSync, readFileSync } from 'fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync, existsSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -28,6 +28,16 @@ vi.mock('electron', () => ({
 
 vi.mock('../src/main/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}))
+
+// Opened copies: only the stored file's kind and bytes are needed (nothing else here imports attachments)
+vi.mock('../src/main/attachments', () => ({
+  getAttachment: () => ({ id: 1, mime_type: 'application/pdf', deleted_at: null }),
+  attachmentBytes: () => Buffer.from('%PDF-1.7 opened copy'),
+  AttachmentError: class extends Error {},
+  cleanFileName: (s: string) => s,
+  keepExtension: (s: string) => s,
+  isKeptExtension: () => true,
 }))
 
 const posix = process.platform !== 'win32'
@@ -83,6 +93,20 @@ describe.runIf(posix)('Files Pulse keeps outside the database are owner-only', (
     const database = await import('../src/main/database')
     database.clearMigrationFailureFlag()
     expect(mode(join(dir, 'pulse-migration-status.json'))).toBe(0o600)
+  })
+
+  it('copies of files opened for viewing go to an owner-only folder (0700) as owner-only files (0600)', async () => {
+    const files = await import('../src/main/attachment-files')
+    const folder = files.openedFilesDir()
+    // An earlier run left the folder open to other accounts
+    mkdirSync(folder, { recursive: true })
+    chmodSync(folder, 0o755)
+    const copy = files.writeOpenedCopy(1)
+    expect(copy.startsWith(folder)).toBe(true)
+    expect(mode(folder)).toBe(0o700)
+    expect(mode(copy)).toBe(0o600)
+    files.wipeOpenedFiles()
+    expect(existsSync(copy)).toBe(false)
   })
 
   it('the helpers tighten a folder and file an older version left open', async () => {

@@ -24,6 +24,9 @@ describe('help about files', () => {
 
   it('says edits in an opened copy stay outside Pulse, and that files are in backups but never in a template file', () => {
     expect(faq('files-safety')).toMatch(/aren't saved back into Pulse/)
+    // Opened copies go to the computer's temporary files folder, not the data folder
+    expect(faq('files-safety')).toMatch(/temporary files folder \(not with your Pulse data/)
+    expect(topicText('file-open')).toMatch(/temporary files folder/)
     expect(faq('files-safety')).toMatch(/never holds files/)
     expect(faq('gs-workspace-share')).toMatch(/the files kept on them/)
     expect(topicText('tpl-share-setup')).toMatch(/the files kept on them/)

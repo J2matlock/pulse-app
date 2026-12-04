@@ -235,7 +235,7 @@ export const FILE_TOPICS: HelpTopic[] = [
     id: 'file-open',
     area: 'files',
     title: 'Open, rename or save a copy of a file',
-    intro: 'Click a file to open it; Pulse puts a temporary copy on your computer that is deleted after a few minutes. "Save a copy" saves one that is not encrypted.',
+    intro: 'Click a file to open it; Pulse puts a temporary copy in your computer\'s temporary files folder that is deleted after a few minutes. "Save a copy" saves one that is not encrypted.',
     steps: ['Click the file to open it.', 'Use the buttons beside it to save a copy, rename it or give it a description, or remove it (Undo on the message brings it back).', 'Changes made in the program that opened it aren\'t saved back into Pulse: save them as a new file and add that.'],
     asks: ['open an attached file', 'rename a file', 'save a copy of a file', 'remove a file'],
     words: ['open', 'rename', 'save copy', 'remove', 'download'],

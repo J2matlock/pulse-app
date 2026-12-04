@@ -25,6 +25,7 @@ import { stopScheduledBackup } from '../index'
 import { isLicenseDoc, licenseFilePath } from '../license-files'
 import { isAppLink } from '../external-links'
 import { legacyFilesDir } from '../leftover-documents'
+import { eraseOpenedFiles, openedFilesLeftBehind } from '../attachment-files'
 import { liveGrid } from '../../shared/liveRecords'
 import { getSkippedUpdateVersion, setSkippedUpdateVersion, isValidVersion } from '../prefs'
 
@@ -36,6 +37,8 @@ export const ERASE_DB_IN_USE = "Pulse couldn't remove your data because another 
 /** What an erase meant to remove and is still there */
 function whatEraseLeftBehind(dbPath: string, dataDir: string, leftovers: RegExp): string[] {
   const left = [dbPath, dbPath + '-wal', dbPath + '-shm', join(dataDir, 'backups'), legacyFilesDir(dataDir)].filter(p => existsSync(p))
+  // Opened copies: the private folder in the system's temp folder, and the data folder's old one
+  left.push(...openedFilesLeftBehind())
   try {
     for (const name of readdirSync(dataDir)) if (leftovers.test(name)) left.push(join(dataDir, name))
   } catch { /* the folder itself is gone */ }
@@ -282,8 +285,9 @@ export function registerAppHandlers(): void {
       }
     } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET list data dir', err) }
     try { rmSync(join(dataDir, 'logs'), { recursive: true, force: true }) } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET delete logs', err) }
-    // Copies of attached files opened for viewing (normally already wiped by the close hook)
-    try { rmSync(join(dataDir, 'tmp-open'), { recursive: true, force: true }) } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET delete opened files', err) }
+    // Copies of attached files opened for viewing (normally already wiped by the close hook),
+    // in the system's temp folder and where earlier builds put them
+    try { eraseOpenedFiles() } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET delete opened files', err) }
     try { rmSync(join(dataDir, 'tmp-cloud-backup'), { recursive: true, force: true }) } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET delete cloud backup temp files', err) }
     try { rmSync(join(dataDir, 'backups'), { recursive: true, force: true }) } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET delete local backups', err) }
     // Documents Pulse 1.x kept as plain, unencrypted copies (security sweep M2)

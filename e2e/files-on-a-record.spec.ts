@@ -2,21 +2,24 @@
  * Files on a record, in the built app: a list made with "Start blank" and
  * Files switched on. A text file with a made-up marker is added from the
  * record's page; the list's Files column counts it; it is renamed, opened (the
- * copy in <data>/tmp-open has a random name, owner-only, the same bytes),
+ * copy goes to a private folder in the computer's own temp folder, not the
+ * data folder: a random name, owner-only, the same bytes; a lock removes it
+ * even while a viewer still holds it),
  * saved as a copy (the same bytes), removed and brought back by the toast's
  * Undo (same id, same bytes), sent to the Trash with its record and restored,
  * kept across a lock and a quit. The marker and the file's names are never in
  * plain text anywhere in the data folder, open or closed. A second test kills
- * Pulse while a file is open and checks the copy is gone before the next sign-in.
+ * Pulse while a file is open and checks the copy, and an old <data>/tmp-open an
+ * earlier build left, are gone before the next sign-in.
  *
  * Run after `npm run build`:
  *   env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 npx playwright test e2e/files-on-a-record.spec.ts --workers=1
  */
 import { test, expect, type Page } from '@playwright/test'
 import { createHash } from 'crypto'
-import { mkdtempSync, writeFileSync, readFileSync, readdirSync, statSync, existsSync, rmSync } from 'fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync, existsSync, rmSync, openSync, readSync, closeSync } from 'fs'
 import { tmpdir } from 'os'
-import { join, basename } from 'path'
+import { join, basename, dirname } from 'path'
 import { launchApp, setupPassword, startSetup, startBlank, unlockApp, mockFileDialog, mockSaveDialog, cleanup, type AppContext } from './helpers'
 
 const PASSWORD = 'FilesOnARecord123!'
@@ -141,18 +144,26 @@ async function dropFiles(page: Page, paths: string[]): Promise<void> {
 
 let ctx: AppContext | undefined
 let scratch: string
+/** The opened-copies folder a test used in the computer's real temp folder, removed afterwards */
+let realTempFolder: string | undefined
 test.beforeEach(() => { scratch = mkdtempSync(join(tmpdir(), 'pulse-files-e2e-')) })
 test.afterEach(async () => {
   if (ctx) await cleanup(ctx)
   ctx = undefined
   rmSync(scratch, { recursive: true, force: true })
+  if (realTempFolder) rmSync(realTempFolder, { recursive: true, force: true })
+  realTempFolder = undefined
 })
+
+/** No override: Pulse's own choice, `<temp>/pulse-open-<hash of this test's data folder>` (its own folder, so a real Pulse's copies are never touched) */
+const SYSTEM_TEMP = { PULSE_TMP_OPEN_DIR: '' }
 
 test('a file on a record: add, count, rename, open, save a copy, Undo, Trash, lock, relaunch; never readable on disk', async () => {
   test.setTimeout(240_000)
-  ctx = await launchApp()
+  ctx = await launchApp({ env: SYSTEM_TEMP })
   const page = ctx.window
   const { rowId, gridId } = await toRecordWithFilesOn(ctx)
+  const systemTemp = await ctx.electronApp.evaluate(({ app }) => app.getPath('temp'))
   const source = join(scratch, FILE_NAME)
   writeFileSync(source, CONTENT)
 
@@ -181,15 +192,23 @@ test('a file on a record: add, count, rename, open, save a copy, Undo, Trash, lo
   await expect(page.getByRole('button', { name: `Open ${shown}` })).toBeVisible({ timeout: 5000 })
   await expect(page.getByRole('button', { name: `Rename or describe ${shown}` })).toBeFocused()
 
-  // Open: a copy with a random name in <data>/tmp-open, owner-only, the same bytes
+  // Open: a copy with a random name in Pulse's own folder in the computer's temp folder
+  // (tmpfs on many Linux systems, often another filesystem than the data folder), owner-only, the same bytes
   await stubOpen(ctx)
   await page.getByRole('button', { name: `Open ${shown}` }).click()
   await expect(page.getByText(/Opened a copy outside Pulse/)).toBeVisible({ timeout: 5000 })
   const [opened] = await openedPaths(ctx)
-  expect(opened!.startsWith(join(ctx.dataDir, 'tmp-open'))).toBe(true)
+  const openedFolder = dirname(opened!)
+  realTempFolder = openedFolder
+  expect(dirname(openedFolder)).toBe(systemTemp)
+  expect(basename(openedFolder)).toMatch(/^pulse-open-[0-9a-f]{16}$/)
+  expect(existsSync(join(ctx.dataDir, 'tmp-open'))).toBe(false)
   expect(basename(opened!)).toMatch(/^[0-9a-f]{24}\.txt$/)
   expect(readFileSync(opened!).equals(CONTENT)).toBe(true)
-  if (process.platform !== 'win32') expect(statSync(opened!).mode & 0o777).toBe(0o600)
+  if (process.platform !== 'win32') {
+    expect(statSync(opened!).mode & 0o777).toBe(0o600)
+    expect(statSync(openedFolder).mode & 0o777).toBe(0o700)
+  }
 
   // Save a copy: where the person chose, the same bytes, and nothing else written there
   const copyPath = join(scratch, 'saved', 'copy.txt')
@@ -213,7 +232,7 @@ test('a file on a record: add, count, rename, open, save a copy, Undo, Trash, lo
 
   // With Pulse open, the database and its write-ahead log hold nothing readable
   const needles = [MARKER, 'home-visit-summary-zq', 'Visit summary zq']
-  expect(plaintextIn(ctx.dataDir, needles, p => p.startsWith(join(ctx!.dataDir, 'tmp-open')))).toEqual([])
+  expect(plaintextIn(ctx.dataDir, needles)).toEqual([])
 
   // The record to the Trash and back: its file comes with it
   await invoke(page, 'row:delete', rowId)
@@ -226,11 +245,20 @@ test('a file on a record: add, count, rename, open, save a copy, Undo, Trash, lo
   await page.evaluate(() => { window.location.hash = '#/grid' })
   await expect(page.locator('[role="grid"]').getByText('1 file', { exact: true })).toBeVisible({ timeout: 10000 })
 
-  // Lock: the opened copy is removed; unlock and the file is still there
+  // Lock while a viewer still has the copy open: the copy is removed (on Linux and macOS the
+  // viewer keeps what it already opened; on Windows the delete waits for the next lock, quit or start)
+  const viewer = openSync(opened!, 'r')
   // "Lock", or "Lock app (Ctrl+L)" when the sidebar is narrow
   await page.getByRole('button', { name: /^Lock( app \(Ctrl\+L\))?$/ }).click()
   await expect(page.locator('input[type="password"]')).toBeVisible({ timeout: 10000 })
-  expect(existsSync(opened!)).toBe(false)
+  if (process.platform !== 'win32') {
+    expect(existsSync(opened!)).toBe(false)
+    const held = Buffer.alloc(CONTENT.length)
+    expect(readSync(viewer, held, 0, held.length, 0)).toBe(CONTENT.length)
+    expect(held.equals(CONTENT)).toBe(true)
+  }
+  closeSync(viewer)
+  expect(readdirSync(openedFolder)).toEqual(process.platform === 'win32' ? [basename(opened!)] : [])
   await unlockApp(page, PASSWORD)
   expect((await invoke<FileRow[]>(page, 'attachments:list', rowId)).map(f => f.id)).toEqual([added!.id])
 
@@ -239,9 +267,10 @@ test('a file on a record: add, count, rename, open, save a copy, Undo, Trash, lo
   await ctx.electronApp.close()
   // Closed: nothing readable anywhere in the data folder, and no opened copies left
   expect(plaintextIn(dataDir, needles)).toEqual([])
-  expect(existsSync(join(dataDir, 'tmp-open')) ? readdirSync(join(dataDir, 'tmp-open')) : []).toEqual([])
+  expect(existsSync(join(dataDir, 'tmp-open'))).toBe(false)
+  expect(readdirSync(openedFolder)).toEqual([])
 
-  ctx = await launchApp({ dataDir })
+  ctx = await launchApp({ dataDir, env: SYSTEM_TEMP })
   const again = ctx.window
   await unlockApp(again, PASSWORD)
   const [kept] = await invoke<FileRow[]>(again, 'attachments:list', rowId)
@@ -256,9 +285,11 @@ test('a file on a record: add, count, rename, open, save a copy, Undo, Trash, lo
   void gridId
 })
 
-test('a copy opened when Pulse is killed is removed at the next start, before anyone signs in', async () => {
+test('a copy opened when Pulse is killed, and an earlier build\'s <data>/tmp-open, are removed at the next start, before anyone signs in', async () => {
   test.setTimeout(180_000)
-  ctx = await launchApp()
+  // The opened-copies folder named for the test, outside the data folder
+  const openedCopies = join(scratch, 'temp', 'pulse-open-test')
+  ctx = await launchApp({ env: { PULSE_TMP_OPEN_DIR: openedCopies } })
   const page = ctx.window
   const { rowId } = await toRecordWithFilesOn(ctx)
   const source = join(scratch, FILE_NAME)
@@ -285,6 +316,7 @@ test('a copy opened when Pulse is killed is removed at the next start, before an
   await page.keyboard.press('Enter')
   await expect.poll(async () => (await openedPaths(ctx!)).length).toBe(1)
   const [opened] = await openedPaths(ctx)
+  expect(dirname(opened!)).toBe(openedCopies)
   expect(readFileSync(opened!).equals(CONTENT)).toBe(true)
 
   // No lock, no quit: the process is killed
@@ -292,11 +324,16 @@ test('a copy opened when Pulse is killed is removed at the next start, before an
   ctx.electronApp.process().kill('SIGKILL')
   await new Promise(r => setTimeout(r, 1500))
   expect(existsSync(opened!)).toBe(true)
+  // A copy an earlier build left in the data folder
+  const legacy = join(dataDir, 'tmp-open')
+  mkdirSync(legacy, { recursive: true })
+  writeFileSync(join(legacy, '0123456789abcdef01234567.txt'), CONTENT)
 
-  ctx = await launchApp({ dataDir })
+  ctx = await launchApp({ dataDir, env: { PULSE_TMP_OPEN_DIR: openedCopies } })
   await expect(ctx.window.locator('input[type="password"]')).toBeVisible({ timeout: 15000 })
   expect(existsSync(opened!)).toBe(false)
-  expect(readdirSync(join(dataDir, 'tmp-open'))).toEqual([])
+  expect(readdirSync(openedCopies)).toEqual([])
+  expect(existsSync(legacy)).toBe(false)
   // And the database itself came through the kill with the file in it
   await unlockApp(ctx.window, PASSWORD)
   expect((await invoke<FileRow[]>(ctx.window, 'attachments:list', rowId)).map(f => f.file_name).sort()).toEqual(['Court_order scan.pdf', FILE_NAME])
