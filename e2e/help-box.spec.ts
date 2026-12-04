@@ -13,6 +13,9 @@ const TEST_PASSWORD = 'TestPassword123!';
 
 test.describe('How do I…?', () => {
   let ctx: AppContext;
+  // About 40 clicks, drags and waits (3 s of them on purpose): with the window behind others or
+  // the display asleep, frames come slowly and the first test ran 59.7 s of the usual 60
+  test.describe.configure({ timeout: 120_000 });
 
   test.afterEach(async () => {
     if (ctx) await cleanup(ctx);

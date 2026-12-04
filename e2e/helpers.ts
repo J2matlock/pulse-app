@@ -55,6 +55,14 @@ export async function launchApp(options?: {
   // Wait for the first BrowserWindow to open
   const window = await electronApp.firstWindow();
   await window.waitForLoadState('domcontentloaded');
+  // With the display asleep or unplugged the screen reads 0×0 and the window opens at its
+  // smallest, 900×600; the specs' layouts are those of the usual 1280×800 window
+  await electronApp.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (!win) return;
+    const [w, h] = win.getSize();
+    if (w < 1280 || h < 800) win.setSize(Math.max(w, 1280), Math.max(h, 800));
+  });
 
   return { electronApp, window, dataDir };
 }
