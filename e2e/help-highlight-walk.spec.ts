@@ -8,17 +8,18 @@
  *     open", or what is missing).
  * A box over a dialog, or a box and no reason, is a mismatch.
  *
- * Default run (about 2 minutes):
+ * Default run (about 3 minutes):
  *   1. the kiln fixture (tests/fixtures/templates/kiln-studio-guide.pulse):
  *      every step of every guide in This setup, then the box follows its
  *      control through a resize, a zoom, the sidebar closing and a scroll;
  *   2. the library fixture with a made-up help note whose second step starts
  *      a form from a book's Linked block: each click is made, and once the
  *      form is open the box is not drawn over it;
- *   3. the first step of every built-in guide, and the tour.
- * PULSE_PIP_WALK=1 walks every step of every built-in guide instead of the
- * first (about 6 minutes). Mismatches are written to
- * test-results/pip-walk/*.json.
+ *   3. every sixth built-in guide and the tour, every step with Next; then 17
+ *      guides that open menus and boxes, walked again clicking each box.
+ * PULSE_PIP_WALK=1 does 3 for every built-in guide, both ways (about 17
+ * minutes); PULSE_PIP_ONLY=<regex> limits 3 to the topics it matches. Results
+ * are written to test-results/pip-walk/*.json.
  *
  * Run with `npm run build` first, then on this machine
  * `env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 npx playwright test e2e/help-highlight-walk.spec.ts --workers=1`.
@@ -193,6 +194,11 @@ async function showMe(page: Page, id: string): Promise<boolean> {
   const show = help.getByRole('button', { name: 'Show me', exact: true })
   if (!(await show.isVisible().catch(() => false))) return false
   await show.click(FAST)
+  // A forced click lands on whatever is on top at that spot; if the guide didn't start, click it properly
+  if (!(await page.locator('[data-help-bubble]').waitFor({ state: 'visible', timeout: 3000 }).then(() => true, () => false))) {
+    await page.screenshot({ path: join(OUT, `not-started-${id.replace(/\W/g, '_')}.png`) }).catch(() => {})
+    await show.click({ timeout: 5000 }).catch(() => {})
+  }
   return true
 }
 
@@ -230,7 +236,8 @@ async function clickWalk(page: Page, guide: string): Promise<StepCheck[]> {
         const el = document.elementsFromPoint(x + w / 2, y + h / 2).find(e => !e.closest(own)) as HTMLElement | undefined
         if (!el) return null
         if (el.closest('input, textarea, select, [contenteditable="true"], [role="gridcell"]')) return null
-        if (/delete|trash|erase|remove|archive|empty|unlink|reset|start over|lock/i.test(`${el.textContent ?? ''} ${el.getAttribute('aria-label') ?? ''}`)) return null
+        // Nothing that deletes, locks or goes online (Check for updates)
+        if (/delete|trash|erase|remove|archive|empty|unlink|reset|start over|lock|update/i.test(`${el.textContent ?? ''} ${el.getAttribute('aria-label') ?? ''}`)) return null
         return { x: x + w / 2, y: y + h / 2 }
       })
       if (what) {
@@ -397,7 +404,8 @@ test('built-in guides and the tour: every box on its control, or a reason', asyn
   const t0 = Date.now()
   const name = FULL ? 'built-in-full' : 'built-in-sample'
   // The default run takes every sixth topic, first step to last; the full run takes them all
-  const pick = FULL ? ids : ids.filter((_, i) => i % 6 === 0)
+  const only = process.env.PULSE_PIP_ONLY ? new RegExp(process.env.PULSE_PIP_ONLY) : null
+  const pick = only ? ids.filter(id => only.test(id)) : FULL ? ids : ids.filter((_, i) => i % 6 === 0)
   for (const [i, id] of pick.entries()) {
     await dismissAll(page)
     if (!(await showMe(page, id).catch(() => false))) continue
@@ -412,7 +420,10 @@ test('built-in guides and the tour: every box on its control, or a reason', asyn
 
   // Then with clicks, so menus and dialogs open over what the steps pointed at
   const clicked: StepCheck[] = []
-  for (const [i, id] of (FULL ? ids : CLICK_GUIDES).entries()) {
+  // Clicking through these would change the app for every guide after them: text size zooms
+  // the page, and Everyday mode makes setup guides answer with a refusal instead of starting
+  const changesEverything = new Set(['set-text-size', 'set-everyday-mode'])
+  for (const [i, id] of (only ? pick : FULL ? ids : CLICK_GUIDES).filter(x => !changesEverything.has(x)).entries()) {
     await dismissAll(page)
     if (!(await showMe(page, id).catch(() => false))) continue
     clicked.push(...await clickWalk(page, `${id} (clicked)`))
@@ -422,6 +433,6 @@ test('built-in guides and the tour: every box on its control, or a reason', asyn
   const all = [...steps, ...clicked]
   const guides = new Set(steps.map(s => s.guide)).size
   save(name, { guides, clickedGuides: new Set(clicked.map(s => s.guide)).size, seconds: Math.round((Date.now() - t0) / 1000), steps: all })
-  expect(guides).toBeGreaterThan(FULL ? 200 : 30)
+  expect(guides).toBeGreaterThan(only ? 0 : FULL ? 200 : 30)
   expect(bad(all), JSON.stringify(bad(all), null, 2)).toEqual([])
 })
