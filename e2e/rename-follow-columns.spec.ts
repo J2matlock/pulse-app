@@ -160,7 +160,8 @@ test('c. a description and a starting value, seen on a new unit', async () => {
   const name = header('Unit status').getByRole('button', { name: 'Unit status', exact: true })
   await expect(name).toHaveAccessibleDescription(/Whether someone rents it now\./)
 
-  await page.getByRole('button', { name: 'Add unit' }).click()
+  // The toolbar's Add button (the list has records, so there's another under the grid)
+  await page.getByRole('button', { name: 'Add unit' }).first().click()
   const nameBox = page.getByRole('textbox', { name: 'Name' })
   await nameBox.fill('Unit 2')
   await nameBox.press('Enter')
@@ -171,7 +172,8 @@ test('c. a description and a starting value, seen on a new unit', async () => {
   await snap('c-new-unit')
   const unit2 = ((await call('grid:get-full', unitsId)) as { rows: Array<Record<string, unknown>> }).rows.find(r => r[`col_${unitNameCol}`] === 'Unit 2')!.row_id as number
   await page.evaluate(h => { window.location.hash = h }, `#/profile/${unit2}?gridId=${unitsId}`)
-  await page.getByRole('button', { name: /Unit details/ }).click()
+  // Unit details starts open: the new unit already has a value (its starting status)
+  await expect(page.getByRole('button', { name: /Unit details/ })).toHaveAttribute('aria-expanded', 'true')
   await expect(page.getByTestId('field-description').filter({ hasText: 'Whether someone rents it now.' })).toBeVisible({ timeout: 10_000 })
   await snap('c-record-page')
 })

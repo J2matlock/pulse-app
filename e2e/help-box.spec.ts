@@ -50,13 +50,14 @@ test.describe('How do I…?', () => {
     await bubble.getByRole('button', { name: 'Back' }).click();
     await expect(bubble).toContainText('Step 1 of 3');
 
-    // Drag it by its text: it moves and stays put
+    // Drag it by its text: it moves and stays put. Well clear of the toolbar: step 2 points at
+    // "Add column" again ("First: …"), and a bubble dropped over a step's target moves off it
     const before = (await bubble.boundingBox())!;
     const grip = bubble.getByText('Step 1 of 3');
     const g = (await grip.boundingBox())!;
     await window.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
     await window.mouse.down();
-    await window.mouse.move(g.x + g.width / 2 - 120, g.y + g.height / 2 + 80, { steps: 8 });
+    await window.mouse.move(g.x + g.width / 2 - 120, g.y + g.height / 2 + 160, { steps: 8 });
     await window.mouse.up();
     const moved = (await bubble.boundingBox())!;
     expect(Math.abs(moved.x - before.x) + Math.abs(moved.y - before.y)).toBeGreaterThan(60);

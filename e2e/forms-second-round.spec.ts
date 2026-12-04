@@ -137,7 +137,8 @@ test('c. check done on a saved bike moves it the first time, only when passed, a
   const red = await record('Bikes', 'Red 2')
   expect(red.cells.Status).toBe('Needs a check')
   await go(`#/profile/${red.id}`)
-  await page.getByRole('button', { name: /^Record details/ }).click()
+  // Record details starts open (it has filled-in values and the list's forms), with the form buttons in it
+  await expect(page.getByRole('button', { name: /^Record details/ })).toHaveAttribute('aria-expanded', 'true')
   await page.getByRole('button', { name: 'Check done', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Check done' })
   await expect(dialog.getByTestId('form-move-text')).toHaveText(/Also moves this .* to Docked when it is now in Needs a check, only when Passed is ticked \(only the first time this form is saved on it\)\./)

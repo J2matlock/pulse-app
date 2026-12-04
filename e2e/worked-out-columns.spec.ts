@@ -6,7 +6,8 @@
  *      explained in plain words), shown as money;
  *   b. a "Summary of linked …" column: the total of the unpaid charges;
  *   c. an input edited in the list: the calculation follows;
- *   d. a linked record edited, archived, and a link removed: the summary follows;
+ *   d. a linked record edited, archived (still counted by a total), trashed,
+ *      and a link removed: the summary follows;
  *   e. a report and a letter read the same values;
  *   f. "How it's worked out…" from the cell's menu, and the header's warning
  *      when a column it uses is deleted (and Undo).
@@ -174,11 +175,16 @@ test('d. editing, archiving and unlinking linked charges: the summary follows', 
   await call('cell:update', rowId(charges, 'Locker'), colId(charges, 'Paid'), 'false', null)
   await openList('Members')
   await expect(await cell('Members', 'Ann Example', 'Unpaid')).toHaveText('$40.00')
-  // An archived charge doesn't count; unarchived it does again
+  // A total counts archived charges by default ("Also count archived", so archiving an old
+  // charge doesn't change a balance); only the Trash takes one out, and restoring puts it back
   await call('row:archive', rowId(charges, 'Locker'))
   await openList('Members')
-  await expect(await cell('Members', 'Ann Example', 'Unpaid')).toHaveText('$0.00')
+  await expect(await cell('Members', 'Ann Example', 'Unpaid')).toHaveText('$40.00')
   await call('row:unarchive', rowId(charges, 'Locker'))
+  await call('row:delete', rowId(charges, 'Locker'))
+  await openList('Members')
+  await expect(await cell('Members', 'Ann Example', 'Unpaid')).toHaveText('$0.00')
+  await call('row:restore-deleted', rowId(charges, 'Locker'))
   await openList('Members')
   await expect(await cell('Members', 'Ann Example', 'Unpaid')).toHaveText('$40.00')
   // Ben's guest pass unlinked from his page: his total drops at once

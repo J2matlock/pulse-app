@@ -41,7 +41,8 @@ test.describe('Three ways to start', () => {
 
     await applyTemplateInSetup(electronApp, window, TEMPLATE_FIXTURES.library);
     await window.getByRole('button', { name: 'Books', exact: true }).first().click();
-    await expect(window.getByRole('button', { name: 'Add book', exact: true })).toBeVisible({ timeout: 10000 });
+    // The toolbar's Add button; a list with records has another under the grid
+    await expect(window.getByRole('button', { name: 'Add book', exact: true }).first()).toBeVisible({ timeout: 10000 });
     expect(await window.locator('body').innerText()).not.toMatch(OLD_WORDS);
   });
 
@@ -81,7 +82,7 @@ test.describe('Three ways to start', () => {
     await window.evaluate(() => { window.location.hash = '#/grid' })
 
     await expect(window.getByText('Vehicles').first()).toBeVisible();
-    await expect(window.getByRole('button', { name: 'Add vehicle', exact: true })).toBeVisible();
+    await expect(window.getByRole('button', { name: 'Add vehicle', exact: true }).first()).toBeVisible();
     expect(await window.locator('body').innerText()).not.toMatch(OLD_WORDS);
   });
 
@@ -112,7 +113,7 @@ test.describe('Three ways to start', () => {
     await window.evaluate(() => { window.location.hash = '#/grid' })
 
     await expect(window.getByText('Alice').first()).toBeVisible({ timeout: 10000 });
-    await expect(window.getByRole('button', { name: 'Add member', exact: true })).toBeVisible();
+    await expect(window.getByRole('button', { name: 'Add member', exact: true }).first()).toBeVisible();
   });
 });
 
