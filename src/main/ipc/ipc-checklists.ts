@@ -14,7 +14,8 @@ import { getDb } from '../database'
 import type { ChecklistItem, ChecklistTemplate, ChecklistGroup } from '../../shared/types'
 import { applyChecklistTemplate, ChecklistApplyError } from '../checklist-apply'
 import { parseRepeatRule, nextRepeatDate, withAnchorDay, withoutAnchorDay } from '../../shared/recurrence'
-import { localDateString } from '../../shared/dates'
+import { localDateString, localDateFromToday } from '../../shared/dates'
+import { NEXT_DAYS } from '../../shared/deadlineTiles'
 import { LIVE_GRID, LIVE_ROW, NOT_TRASHED_ROW } from '../../shared/liveRecords'
 import { deleteKeepingCopy } from '../library-restore'
 
@@ -187,21 +188,32 @@ export function registerChecklistHandlers(): void {
     return ok(items)
   })
 
+  /**
+   * Every open dated item that is late or due in the next 30 days, with no
+   * cap: the dashboard's Overdue / Next 7 days / Next 30 days tiles count
+   * these, and the briefing and "Print what's due" count all of them too. Items
+   * due later than that only fill out "What's due", so the soonest few hundred
+   * of those are enough.
+   */
   define(IPC.CHECKLIST_GET_DUE, [], () => {
+    const horizon = localDateFromToday(NEXT_DAYS.next30)
+    const open = `FROM checklist_items ci
+      JOIN rows r ON r.id = ci.row_id AND ${LIVE_ROW}
+      JOIN grids g ON g.id = r.grid_id AND ${LIVE_GRID}
+      WHERE ci.due_date IS NOT NULL
+        AND ci.is_completed = 0
+        AND ci.is_archived = 0`
     const items = getDb().prepare(`
       SELECT ci.*,
              g.id AS grid_id,
              g.name AS grid_name,
              r.display_name AS client_name
-      FROM checklist_items ci
-      JOIN rows r ON r.id = ci.row_id AND ${LIVE_ROW}
-      JOIN grids g ON g.id = r.grid_id AND ${LIVE_GRID}
-      WHERE ci.due_date IS NOT NULL
-        AND ci.is_completed = 0
-        AND ci.is_archived = 0
-      ORDER BY ci.due_date ASC
-      LIMIT 200
-    `).all()
+      ${open}
+        AND (substr(ci.due_date, 1, 10) <= ? OR ci.id IN (
+          SELECT ci.id ${open} AND substr(ci.due_date, 1, 10) > ? ORDER BY ci.due_date ASC, ci.id ASC LIMIT ${QUERY_LIMITS.CHECKLIST_DUE_LATER}
+        ))
+      ORDER BY ci.due_date ASC, ci.id ASC
+    `).all(horizon, horizon)
     return ok(items)
   })
 

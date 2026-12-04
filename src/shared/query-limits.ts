@@ -16,4 +16,6 @@ export const QUERY_LIMITS = {
   SAVED_FILTERS_PER_GRID: 20,
   CHECKLIST_ITEMS: 500,
   CHECKLIST_URGENT: 200,
+  /** Dated checklist items due after the dashboard's next 30 days (every one before that is sent) */
+  CHECKLIST_DUE_LATER: 200,
 } as const

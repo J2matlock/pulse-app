@@ -5,7 +5,8 @@ import { describe, it, expect, beforeEach, afterEach, vi, beforeAll } from 'vite
 import type { Database } from 'better-sqlite3-multiple-ciphers'
 import { createTestDb, cleanupTestDb, seedGrid, type TestDb } from './helpers'
 import { IPC } from '../src/shared/ipc-channels'
-import { localDateString } from '../src/shared/dates'
+import { localDateString, localDateFromToday } from '../src/shared/dates'
+import { QUERY_LIMITS } from '../src/shared/query-limits'
 import { addRepeats } from '../src/shared/recurrence'
 
 const handlers = new Map<string, (...args: unknown[]) => unknown>()
@@ -400,6 +401,28 @@ describe('CHECKLIST_GET_URGENT', () => {
     const r = await invoke(IPC.CHECKLIST_GET_URGENT) as any
     expect(r.ok).toBe(true)
     expect(r.data).toHaveLength(0)
+  })
+})
+
+describe('CHECKLIST_GET_DUE', () => {
+  const insert = (due: string) => testDb.db.prepare("INSERT INTO checklist_items (row_id, title, due_date, position, created_at) VALUES (?, 'Home visit', ?, 0, datetime('now'))").run(rowId, due)
+
+  it('sends every item the dashboard counts (late or due in the next 30 days), however many there are', async () => {
+    for (let i = 0; i < 250; i++) insert(localDateFromToday(i % 31))
+    for (let i = 0; i < 20; i++) insert(localDateFromToday(-1 - i))
+    insert(`${localDateFromToday(30)}T09:00`)
+    const r = await invoke(IPC.CHECKLIST_GET_DUE) as { ok: true; data: Array<{ due_date: string }> }
+    expect(r.data).toHaveLength(271)
+    expect(r.data.map(i => i.due_date)).toEqual([...r.data.map(i => i.due_date)].sort())
+  })
+
+  it('adds at most a few hundred later ones, soonest first', async () => {
+    insert(localDateFromToday(3))
+    for (let i = 0; i < 260; i++) insert(localDateFromToday(40 + i))
+    const r = await invoke(IPC.CHECKLIST_GET_DUE) as { ok: true; data: Array<{ due_date: string }> }
+    expect(r.data).toHaveLength(1 + QUERY_LIMITS.CHECKLIST_DUE_LATER)
+    expect(r.data[0]!.due_date).toBe(localDateFromToday(3))
+    expect(r.data.at(-1)!.due_date).toBe(localDateFromToday(40 + QUERY_LIMITS.CHECKLIST_DUE_LATER - 1))
   })
 })
 
