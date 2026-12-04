@@ -111,8 +111,8 @@ const UndoItemButton = React.memo(function UndoItemButton({ item, onClick, title
 
 export function UndoHistoryPanel({ anchorRef, onClose }: Props): React.ReactElement {
   const { t } = useVocab(null)
-  const { undoStack, redoStack, undo, redo, undoTo, clear } = useUndoStore(useShallow(s => ({
-    undoStack: s.undoStack, redoStack: s.redoStack, undo: s.undo, redo: s.redo, undoTo: s.undoTo, clear: s.clear,
+  const { undoStack, redoStack, undo, redo, undoTo, redoTo, clear } = useUndoStore(useShallow(s => ({
+    undoStack: s.undoStack, redoStack: s.redoStack, undo: s.undo, redo: s.redo, undoTo: s.undoTo, redoTo: s.redoTo, clear: s.clear,
   })))
   const panelRef = useRef<HTMLDivElement>(null)
   const [confirmUndoTo, setConfirmUndoTo] = useState<string | null>(null)
@@ -255,12 +255,13 @@ export function UndoHistoryPanel({ anchorRef, onClose }: Props): React.ReactElem
               )}
 
               {/* Redoable items */}
-              {redoItems.map(item => (
+              {/* The first is the next to redo; clicking a later one redoes everything up to it */}
+              {redoItems.map((item, i) => (
                 <UndoItemButton
                   key={item.id}
                   item={item}
-                  onClick={() => { void redo(); onClose() }}
-                  title="Redo this action"
+                  onClick={() => { void redoTo(item.id).then(onClose) }}
+                  title={i === 0 ? 'Redo this action' : `Redo to here (${i + 1} actions)`}
                   variant="redo"
                 />
               ))}

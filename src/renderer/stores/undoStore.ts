@@ -96,6 +96,8 @@ interface UndoState {
   undo: () => Promise<void>
   redo: () => Promise<void>
   undoTo: (itemId: string) => Promise<void>
+  /** Redo everything from the next step to redo up to and including this one, in order */
+  redoTo: (itemId: string) => Promise<void>
   /** The toast's Undo button: undoes the step the toast names, and nothing else */
   undoFromToast: () => Promise<void>
   dismissToast: () => void
@@ -370,6 +372,48 @@ export const useUndoStore = create<UndoState>((set, get) => {
             set(s => ({ undoStack: reinsert(s.undoStack, item, idsBefore), redoStack: s.redoStack.filter(i => i.id !== item.id) }))
             const top = get().undoStack[get().undoStack.length - 1]
             showToast(failureText('Undo', err), top === item ? item.id : undefined)
+            return
+          }
+        }
+      } finally {
+        _undoMutex = false
+        set({ isUndoing: false })
+      }
+    },
+
+    async redoTo(itemId: string) {
+      if (_undoMutex) return
+      const { redoStack } = get()
+      const targetIdx = redoStack.findIndex(i => i.id === itemId)
+      if (targetIdx === -1) return
+
+      _undoMutex = true
+      try {
+        // The redo stack's top is the next step to redo: redo from there down to itemId, oldest
+        // change first, exactly the steps there now. A new step made meanwhile ends redo, so stop
+        const ids = redoStack.slice(targetIdx).map(i => i.id).reverse()
+        for (const id of ids) {
+          const { redoStack: currentStack } = get()
+          const item = currentStack[currentStack.length - 1]
+          if (!item || item.id !== id) break
+          const idsBefore = new Set(get().undoStack.map(i => i.id))
+          set(s => ({
+            redoStack: s.redoStack.filter(i => i !== item),
+            undoStack: [...s.undoStack, item],
+            isUndoing: true,
+          }))
+          try {
+            await item.redo()
+            await applySideEffects(item.sideEffects, 'redo')
+          } catch (err) {
+            // Earlier steps really were redone; this one goes back to be redone, as redo() does
+            rlog.error('UndoStore', 'redoTo partial failure:', err)
+            set(s => {
+              const undoStack = s.undoStack.filter(i => i !== item)
+              const changedSince = undoStack.some(i => !idsBefore.has(i.id))
+              return { undoStack, redoStack: changedSince ? s.redoStack : [...s.redoStack, item] }
+            })
+            showToast(failureText('Redo', err))
             return
           }
         }

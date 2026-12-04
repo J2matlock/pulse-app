@@ -105,6 +105,31 @@ describe('undoStore', () => {
     })
   })
 
+  describe('redoTo', () => {
+    it('redoes from the next step up to the one picked, oldest change first', async () => {
+      const order: string[] = []
+      const items = ['a', 'b', 'c'].map(id => makeItem({ id, redo: vi.fn(async () => { order.push(id) }) }))
+      for (const item of items) useUndoStore.getState().push(item)
+      await useUndoStore.getState().undoTo('a')
+      expect(useUndoStore.getState().redoStack.map(i => i.id)).toEqual(['c', 'b', 'a'])
+      await useUndoStore.getState().redoTo('b')
+      expect(order).toEqual(['a', 'b'])
+      expect(useUndoStore.getState().undoStack.map(i => i.id)).toEqual(['a', 'b'])
+      expect(useUndoStore.getState().redoStack.map(i => i.id)).toEqual(['c'])
+    })
+
+    it('a failed step stays to be redone, and the ones before it stay redone', async () => {
+      const b = makeItem({ id: 'b', redo: vi.fn(async () => { throw new Error('SQLITE_BUSY') }) })
+      const c = makeItem({ id: 'c' })
+      for (const item of [makeItem({ id: 'a' }), b, c]) useUndoStore.getState().push(item)
+      await useUndoStore.getState().undoTo('a')
+      await useUndoStore.getState().redoTo('c')
+      expect(c.redo).not.toHaveBeenCalled()
+      expect(useUndoStore.getState().undoStack.map(i => i.id)).toEqual(['a'])
+      expect(useUndoStore.getState().redoStack.map(i => i.id)).toEqual(['c', 'b'])
+    })
+  })
+
   describe('undoTo', () => {
     it('undoes all items from top down to target (inclusive)', async () => {
       const undoFns = [vi.fn().mockResolvedValue(undefined), vi.fn().mockResolvedValue(undefined), vi.fn().mockResolvedValue(undefined)]
