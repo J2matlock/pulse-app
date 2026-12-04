@@ -98,6 +98,15 @@ describe('file types', () => {
     expect(sniffType(storedZip([['notes/word/document.xml', 'x'], ['big.bin', picture], ['old/[Content_Types].xml', 'x']]), 'x.docx')).toBeNull()
   })
 
+  it('know Windows "Unicode" text files (UTF-16) as text, and still refuse web pages saved that way', () => {
+    const le = (t: string) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(t, 'utf16le')])
+    const be = (t: string) => Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(t, 'utf16le').swap16()])
+    expect(sniffType(le('Visit notes\r\nAll well'), 'notes.txt')).toBe('text/plain')
+    expect(sniffType(be('a,b\r\n1,2'), 'data.csv')).toBe('text/csv')
+    expect(sniffType(le('<html><script>x</script>'), 'page.txt')).toBeNull()
+    expect(sniffType(le('a\u0000b'), 'odd.txt')).toBeNull()
+  })
+
   it('clean names', () => {
     expect(cleanFileName('/x/y/court:order?.pdf')).toBe('court_order_.pdf')
     expect(cleanFileName(`/x/${'a'.repeat(300)}.pdf`)).toHaveLength(200)

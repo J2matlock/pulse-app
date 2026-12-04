@@ -75,8 +75,18 @@ export function sniffType(b: Buffer, fileName: string): string | null {
   const ext = fileName.toLowerCase().split('.').pop()
   if (ext === 'txt' || ext === 'csv') {
     const sample = b.subarray(0, 64 * 1024)
-    if (sample.includes(0)) return null
-    const text = sample.toString('utf8').trimStart().toLowerCase()
+    // Windows "Unicode" text (UTF-16, with its byte-order mark) has a zero byte in every other place
+    const utf16 = startsWith(b, [0xff, 0xfe]) ? 'utf16le' : startsWith(b, [0xfe, 0xff]) ? 'utf16be' : null
+    let text: string
+    if (utf16) {
+      const units = sample.subarray(2, 2 + Math.floor((sample.length - 2) / 2) * 2)
+      text = (utf16 === 'utf16le' ? units : Buffer.from(units).swap16()).toString('utf16le')
+      if (text.includes('\0')) return null
+    } else {
+      if (sample.includes(0)) return null
+      text = sample.toString('utf8')
+    }
+    text = text.trimStart().toLowerCase()
     if (text.startsWith('<!doctype') || text.startsWith('<html') || text.startsWith('<svg') || text.includes('<script')) return null
     return ext === 'csv' ? 'text/csv' : 'text/plain'
   }
