@@ -35,6 +35,7 @@ vi.mock('../../../src/renderer/stores/settingsStore', () => ({
 }))
 
 import toast from 'react-hot-toast'
+import { NEWER_SIGN_IN } from '../../../src/shared/authErrors'
 import { LockScreenView } from '../../../src/renderer/views/LockScreenView'
 
 describe('LockScreenView', () => {
@@ -134,6 +135,79 @@ describe('LockScreenView', () => {
     fireEvent.submit(key.closest('form')!)
     expect((await screen.findByRole('alert')).textContent).toMatch(/Check each group of 4/)
     expect(key.value).toBe('ABCD-1234-EFGH-5678-IJKL-9012-MNOP')
+  })
+
+  it('during a lockout, the recovery form shows the countdown and never says the key didn\'t match', async () => {
+    let locked = false
+    mockInvoke.mockImplementation((channel: string) => {
+      if (channel === 'auth:has-recovery-key') return Promise.resolve({ ok: true, data: true })
+      if (channel === 'auth:verify-recovery-key') { locked = true; return Promise.resolve({ ok: false, error: 'Too many failed attempts. Try again in 27 seconds.' }) }
+      if (channel === 'auth:lockout-remaining') return Promise.resolve({ ok: true, data: locked ? 27 : 0 })
+      if (channel === 'auth:get-hint') return Promise.resolve({ ok: true, data: '' })
+      return Promise.resolve({ ok: false })
+    })
+    render(<LockScreenView />)
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('auth:has-recovery-key'))
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' }))
+    const key = screen.getByLabelText('Recovery key') as HTMLInputElement
+    fireEvent.change(key, { target: { value: 'ABCD1234EFGH5678IJKL9012MNOP' } })
+    fireEvent.submit(key.closest('form')!)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/try again in 27 seconds/)
+    expect(screen.queryByText(/didn't match/)).toBeNull()
+    expect(screen.getByRole('button', { name: /Wait 27s/ }).hasAttribute('disabled')).toBe(true)
+    expect(key.value).toBe('ABCD-1234-EFGH-5678-IJKL-9012-MNOP')
+  })
+
+  it('a lockout already running shows on the recovery form before a key is typed', async () => {
+    mockInvoke.mockImplementation((channel: string) => {
+      if (channel === 'auth:has-recovery-key') return Promise.resolve({ ok: true, data: true })
+      if (channel === 'auth:lockout-remaining') return Promise.resolve({ ok: true, data: 20 })
+      if (channel === 'auth:get-hint') return Promise.resolve({ ok: true, data: '' })
+      return Promise.resolve({ ok: false })
+    })
+    render(<LockScreenView />)
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('auth:lockout-remaining'))
+    await waitFor(() => expect(screen.getByRole('button', { name: /Wait 20s/ })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' }))
+    const key = screen.getByLabelText('Recovery key') as HTMLInputElement
+    fireEvent.change(key, { target: { value: 'ABCD1234EFGH5678IJKL9012MNOP' } })
+    expect(screen.getByRole('button', { name: /Wait \d+s/ }).hasAttribute('disabled')).toBe(true)
+    fireEvent.submit(key.closest('form')!)
+    expect(mockInvoke).not.toHaveBeenCalledWith('auth:verify-recovery-key', expect.anything())
+  })
+
+  it('a sign-in from a newer Pulse is said as such on the recovery form, not "didn\'t match"', async () => {
+    mockInvoke.mockImplementation((channel: string) => {
+      if (channel === 'auth:has-recovery-key') return Promise.resolve({ ok: true, data: true })
+      if (channel === 'auth:verify-recovery-key') return Promise.resolve({ ok: false, error: NEWER_SIGN_IN })
+      if (channel === 'auth:get-hint') return Promise.resolve({ ok: true, data: '' })
+      return Promise.resolve({ ok: false })
+    })
+    render(<LockScreenView />)
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('auth:has-recovery-key'))
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' }))
+    const key = screen.getByLabelText('Recovery key') as HTMLInputElement
+    fireEvent.change(key, { target: { value: 'ABCD1234EFGH5678IJKL9012MNOP' } })
+    fireEvent.submit(key.closest('form')!)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/newer version of Pulse/)
+  })
+
+  it('a wrong recovery key checks for the lockout it may have started', async () => {
+    mockInvoke.mockImplementation((channel: string) => {
+      if (channel === 'auth:has-recovery-key') return Promise.resolve({ ok: true, data: true })
+      if (channel === 'auth:verify-recovery-key') return Promise.resolve({ ok: false, error: 'Incorrect recovery key' })
+      if (channel === 'auth:get-hint') return Promise.resolve({ ok: true, data: '' })
+      return Promise.resolve({ ok: false })
+    })
+    render(<LockScreenView />)
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('auth:has-recovery-key'))
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' }))
+    const key = screen.getByLabelText('Recovery key') as HTMLInputElement
+    fireEvent.change(key, { target: { value: 'ABCD1234EFGH5678IJKL9012MNOP' } })
+    mockInvoke.mockClear()
+    fireEvent.submit(key.closest('form')!)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Check each group of 4/)
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('auth:lockout-remaining'))
   })
 
   it('says a part of a key is too short, rather than "didn\'t match", and doesn\'t say "during setup" (persona study #19)', async () => {

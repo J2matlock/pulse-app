@@ -77,7 +77,7 @@ export function LockScreenView(): React.ReactElement {
     if (lockoutLeft <= 0) return
     const t = setTimeout(() => setLockoutLeft(s => {
       const next = s - 1
-      if (next <= 0) { setError(null); setLockoutOver(true); setTimeout(() => inputRef.current?.focus(), 0) }
+      if (next <= 0) { setError(null); setLockoutOver(true); setTimeout(() => (inputRef.current ?? keyRef.current)?.focus(), 0) }
       return next
     }), 1000)
     return () => clearTimeout(t)
@@ -154,7 +154,7 @@ export function LockScreenView(): React.ReactElement {
 
   async function handleRecoveryUnlock(e: React.FormEvent) {
     e.preventDefault()
-    if (!recoveryKey || isSubmitting) return
+    if (!recoveryKey || isSubmitting || lockoutLeft > 0) return
     // A part of a key can't match, and "didn't match" would send them hunting for a typo
     if (recoveryKey.replace(/[^A-Za-z0-9]/g, '').length < RECOVERY_KEY_LENGTH) {
       setKeyError(RECOVERY_KEY_TOO_SHORT)
@@ -163,6 +163,8 @@ export function LockScreenView(): React.ReactElement {
     }
 
     setIsSubmitting(true)
+    setKeyError(null)
+    setLockoutOver(false)
     try {
       const result = await safeInvoke(IPC.AUTH_VERIFY_RECOVERY_KEY, recoveryKey)
       const openKind = result.ok ? null : parseDbOpenFailure(result.error)
@@ -175,10 +177,18 @@ export function LockScreenView(): React.ReactElement {
         showOpenFailure(openKind, 'recovery key')
       } else if (!result.ok && result.error === KEYRING_UNAVAILABLE) {
         setKeyError(keyringUnavailableText(platform))
-      } else {
+      } else if (result.ok || result.error === 'Incorrect recovery key') {
         // Keep what was typed: one typo shouldn't mean retyping 28 characters
         setKeyError("That key didn't match. Check each group of 4.")
+        // A wrong key counts toward the same lockout as a wrong password
+        await checkLockout()
         setTimeout(() => { keyRef.current?.focus(); keyRef.current?.select() }, 0)
+      } else {
+        // The key wasn't checked (a lockout, or a sign-in from a newer Pulse): "didn't
+        // match" would tell someone holding the right key that it's wrong
+        setKeyError(result.error.startsWith('Too many failed attempts') ? null : friendlyError(result.error, "We couldn't check the key just now — try again"))
+        await checkLockout()
+        setTimeout(() => keyRef.current?.focus(), 0)
       }
     } catch {
       setKeyError("We couldn't check the key just now — try again")
@@ -186,6 +196,14 @@ export function LockScreenView(): React.ReactElement {
       setIsSubmitting(false)
     }
   }
+
+  // One countdown for both forms: a wrong recovery key counts toward the same lockout
+  const lockoutNotice = (
+    <>
+      <p role="alert" className="sr-only">Too many tries. You can try again in {lockoutTotal} second{lockoutTotal === 1 ? '' : 's'}.</p>
+      <p aria-hidden="true" className="text-base text-red-700 dark:text-red-300 mt-2">Too many tries. You can try again in {lockoutLeft} second{lockoutLeft === 1 ? '' : 's'}.</p>
+    </>
+  )
 
   return (
     <div data-bliss-welcome="" className="flex h-screen overflow-y-auto items-center-safe justify-center-safe py-8 bg-slate-50 dark:bg-slate-900">
@@ -304,10 +322,7 @@ export function LockScreenView(): React.ReactElement {
                   <div id="unlock-feedback">
                     {capsLock && <p className="text-base text-amber-700 dark:text-amber-300 mt-2">Caps Lock is on</p>}
                     {lockoutLeft > 0
-                      ? <>
-                          <p role="alert" className="sr-only">Too many tries. You can try again in {lockoutTotal} second{lockoutTotal === 1 ? '' : 's'}.</p>
-                          <p aria-hidden="true" className="text-base text-red-700 dark:text-red-300 mt-2">Too many tries. You can try again in {lockoutLeft} second{lockoutLeft === 1 ? '' : 's'}.</p>
-                        </>
+                      ? lockoutNotice
                       : error && <p role="alert" className="text-base text-red-700 dark:text-red-300 mt-2">{error}</p>}
                     <p role="status" className="sr-only">{lockoutOver ? 'You can try again now.' : ''}</p>
                   </div>
@@ -372,14 +387,17 @@ export function LockScreenView(): React.ReactElement {
                   autoComplete="off"
                   spellCheck={false}
                 />
-                {keyError && <p role="alert" className="text-base text-red-700 dark:text-red-300">{keyError}</p>}
+                {lockoutLeft > 0
+                  ? <div>{lockoutNotice}</div>
+                  : keyError && <p role="alert" className="text-base text-red-700 dark:text-red-300">{keyError}</p>}
+                <p role="status" className="sr-only">{lockoutOver ? 'You can try again now.' : ''}</p>
 
                 <button
                   type="submit"
                   className="btn-primary w-full"
-                  disabled={!recoveryKey || isSubmitting}
+                  disabled={!recoveryKey || isSubmitting || lockoutLeft > 0}
                 >
-                  {isSubmitting ? 'Verifying…' : 'Unlock with recovery key'}
+                  {isSubmitting ? 'Verifying…' : lockoutLeft > 0 ? `Wait ${lockoutLeft}s` : 'Unlock with recovery key'}
                 </button>
               </form>
 
