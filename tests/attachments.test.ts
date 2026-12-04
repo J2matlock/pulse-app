@@ -18,6 +18,32 @@ let dir: string
 let g: { gridId: number; rowIds: number[] }
 const file = (name: string, data: Buffer | string) => { const p = join(dir, name); writeFileSync(p, data); return p }
 
+/** A zip with its entries stored (not compressed) in this order, and the central directory at the end */
+function storedZip(entries: Array<[string, Buffer | string]>): Buffer {
+  const locals: Buffer[] = []
+  const centrals: Buffer[] = []
+  let offset = 0
+  for (const [name, content] of entries) {
+    const data = Buffer.isBuffer(content) ? content : Buffer.from(content)
+    const n = Buffer.from(name)
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4)
+    local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(n.length, 26)
+    const central = Buffer.alloc(46)
+    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6)
+    central.writeUInt32LE(data.length, 20); central.writeUInt32LE(data.length, 24); central.writeUInt16LE(n.length, 28)
+    central.writeUInt32LE(offset, 42)
+    locals.push(local, n, data)
+    centrals.push(central, n)
+    offset += 30 + n.length + data.length
+  }
+  const cd = Buffer.concat(centrals)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10)
+  end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16)
+  return Buffer.concat([...locals, cd, end])
+}
+
 beforeEach(() => { t = createTestDb(); dir = mkdtempSync(join(tmpdir(), 'pulse-attach-')); g = seedGrid(t.db, { rowCount: 2, columnCount: 1 }) })
 afterEach(() => { cleanupTestDb(t); rmSync(dir, { recursive: true, force: true }) })
 
@@ -55,6 +81,21 @@ describe('file types', () => {
     expect(sniffType(Buffer.from('#!/bin/sh\nrm -rf'), 'run.sh')).toBeNull()
     expect(sniffType(Buffer.from('a,b\n1,2'), 'data.csv')).toBe('text/csv')
     expect(sniffType(Buffer.from('a\0b'), 'data.txt')).toBeNull()
+  })
+
+  it('know Word, Excel and PowerPoint files whose parts list comes last, as LibreOffice writes them', () => {
+    // A picture of 300 KB before "[Content_Types].xml" puts its name past the first 256 KB
+    const picture = Buffer.alloc(300 * 1024, 0x41)
+    const docx = storedZip([['_rels/.rels', '<Relationships/>'], ['word/document.xml', '<w:document/>'], ['word/media/image1.png', picture], ['[Content_Types].xml', '<Types/>']])
+    const xlsx = storedZip([['xl/workbook.xml', '<workbook/>'], ['xl/media/image1.png', picture], ['[Content_Types].xml', '<Types/>']])
+    const pptx = storedZip([['ppt/presentation.xml', '<p:presentation/>'], ['ppt/media/image1.png', picture], ['[Content_Types].xml', '<Types/>']])
+    expect(sniffType(docx, 'report.docx')).toBe('application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+    expect(sniffType(xlsx, 'budget.xlsx')).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    expect(sniffType(pptx, 'slides.pptx')).toBe('application/vnd.openxmlformats-officedocument.presentationml.presentation')
+    // An archive with the same names but no parts list is still an archive
+    expect(sniffType(storedZip([['word/document.xml', '<w:document/>'], ['word/media/image1.png', picture]]), 'x.docx')).toBeNull()
+    // A file named like a document inside a zip doesn't make the zip one
+    expect(sniffType(storedZip([['notes/word/document.xml', 'x'], ['big.bin', picture], ['old/[Content_Types].xml', 'x']]), 'x.docx')).toBeNull()
   })
 
   it('clean names', () => {

@@ -18,6 +18,31 @@ export class AttachmentError extends Error {}
 const startsWith = (b: Buffer, bytes: number[], at = 0) => bytes.every((x, i) => b[at + i] === x)
 
 /**
+ * The names in a zip's central directory (the list at its end), or null when
+ * there isn't a readable one (cut short, or a zip64 file).
+ */
+function zipEntryNames(b: Buffer): string[] | null {
+  // The end record is the last 22 bytes, plus a comment of up to 64 KB
+  const from = Math.max(0, b.length - 22 - 0xffff)
+  let end = -1
+  for (let i = b.length - 22; i >= from; i--) {
+    if (b.readUInt32LE(i) === 0x06054b50) { end = i; break }
+  }
+  if (end < 0) return null
+  const count = b.readUInt16LE(end + 10)
+  let at = b.readUInt32LE(end + 16)
+  if (at === 0xffffffff || at + b.readUInt32LE(end + 12) > end) return null
+  const names: string[] = []
+  for (let i = 0; i < count; i++) {
+    if (at + 46 > end || b.readUInt32LE(at) !== 0x02014b50) return null
+    const nameLen = b.readUInt16LE(at + 28)
+    names.push(b.subarray(at + 46, at + 46 + nameLen).toString('utf8'))
+    at += 46 + nameLen + b.readUInt16LE(at + 30) + b.readUInt16LE(at + 32)
+  }
+  return names
+}
+
+/**
  * The MIME type from a file's first bytes, or null when it isn't a kind
  * Pulse keeps. Text files are recognized only with a .txt/.csv name and no
  * binary bytes or web-page markup.
@@ -33,12 +58,17 @@ export function sniffType(b: Buffer, fileName: string): string | null {
   if (startsWith(b, [0x50, 0x4b, 0x03, 0x04])) {
     // Office and OpenDocument files are zips; other zips (archives) aren't allowed
     const head = b.subarray(0, Math.min(b.length, 256 * 1024)).toString('latin1')
+    // OpenDocument's "mimetype" entry is always first and uncompressed
     if (head.includes('mimetypeapplication/vnd.oasis.opendocument.text')) return 'application/vnd.oasis.opendocument.text'
     if (head.includes('mimetypeapplication/vnd.oasis.opendocument.spreadsheet')) return 'application/vnd.oasis.opendocument.spreadsheet'
-    if (head.includes('[Content_Types].xml')) {
-      if (head.includes('word/')) return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-      if (head.includes('xl/')) return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      if (head.includes('ppt/')) return 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+    // Office files have no fixed order: LibreOffice writes "[Content_Types].xml" last,
+    // after any pictures, so the zip's own list of names (at its end) is what tells
+    const names = zipEntryNames(b)
+    const has = names ? (part: string) => names.some(n => n.startsWith(part)) : (part: string) => head.includes(part)
+    if (names ? names.includes('[Content_Types].xml') : head.includes('[Content_Types].xml')) {
+      if (has('word/')) return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      if (has('xl/')) return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      if (has('ppt/')) return 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
     }
     return null
   }
