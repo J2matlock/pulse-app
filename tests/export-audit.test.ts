@@ -76,6 +76,16 @@ describe('audit trail', () => {
     expect(a!.events[5]!.details).toContain('Reason: Undone')
   })
 
+  it('lists a checklist tick once: the note Pulse wrote for it, not a second line from the item', () => {
+    const db = testDb.db
+    db.prepare("INSERT INTO checklist_items (row_id, title, position, is_completed, completed_at, created_at) VALUES (?, 'Call doctor', 1, 1, '2027-03-06T15:00:00.000Z', datetime('now'))").run(rowA)
+    db.prepare("INSERT INTO case_log (row_id, content, log_type, created_at, updated_at) VALUES (?, 'Completed checklist item: Call doctor', 'system', '2027-03-06 15:00:01', '2027-03-06 15:00:01')").run(rowA)
+    const events = loadAuditTrail({ rowId: rowA })[0]!.events.filter(e => e.details.includes('Call doctor'))
+    expect(events.map(e => e.what)).toEqual(['Recorded by Pulse'])
+    // A tick from before Pulse wrote such notes still shows
+    expect(loadAuditTrail({ rowId: rowA })[0]!.events.filter(e => e.details === 'Sign plan').map(e => e.what)).toEqual(['Checklist item done'])
+  })
+
   it('orders a checklist tick stored as ISO among notes by time, not by text (S5)', () => {
     testDb.db.prepare("INSERT INTO checklist_items (row_id, title, position, is_completed, completed_at, created_at) VALUES (?, 'Early tick', 1, 1, '2027-03-05T13:00:00.000Z', datetime('now'))").run(rowA)
     testDb.db.prepare("INSERT INTO case_log (row_id, content, log_type, created_at, updated_at) VALUES (?, 'Later note', 'note', '2027-03-05 15:00:00', '2027-03-05 15:00:00')").run(rowA)

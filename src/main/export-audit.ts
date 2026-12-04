@@ -76,6 +76,10 @@ function fmtValue(v: string | null, type: string): string {
   return `"${cellText(type, v)}"`
 }
 
+/** The note CHECKLIST_UPDATE_ITEM writes on every tick, and how far apart that note and the item's own time stamp can be */
+const TICK_NOTE = 'Completed checklist item: '
+const TICK_NOTE_WINDOW_MS = 2 * 60_000
+
 export function loadAuditTrail(scope: AuditScope): AuditClient[] {
   const db = getDb()
   const where: string[] = []
@@ -130,6 +134,9 @@ export function loadAuditTrail(scope: AuditScope): AuditClient[] {
     return (!scope.from || d >= scope.from) && (!scope.to || d <= scope.to)
   }
 
+  // Checklist ticks are stored as ISO ("…T13:00:00.000Z"), the rest as datetime('now') ("… 15:00:00"); compare instants, not text
+  const instant = (at: string) => { const t = parseDbTimestamp(at).getTime(); return Number.isNaN(t) ? 0 : t }
+
   return clients.map(c => {
     const Note = word('activity', { cap: true }, c.grid_id)
     const events: AuditEvent[] = []
@@ -143,7 +150,13 @@ export function loadAuditTrail(scope: AuditScope): AuditClient[] {
 
     const edits = editStmt.all(c.id, ...range) as Array<{ case_log_id: number; content: string; occurred_at: string | null; replaced_at: string }>
     const localDay = (ts: string | null): string | null => ts ? (dayOf.get(ts) as { d: string | null }).d : null
+    /** When Pulse wrote "Completed checklist item: …" notes, by item title: that note is the tick's record */
+    const tickNotes = new Map<string, number[]>()
     for (const n of noteStmt.all(c.id) as Array<{ id: number; created_at: string; occurred_at: string | null; log_type: string; content: string; follow_up_date: string | null; voided_at: string | null; voided_reason: string | null }>) {
+      if (n.log_type === 'system' && n.content.startsWith(TICK_NOTE)) {
+        const title = n.content.slice(TICK_NOTE.length)
+        tickNotes.set(title, [...(tickNotes.get(title) ?? []), instant(n.created_at)])
+      }
       const text = stripHtml(n.content)
       const happened = localDay(n.occurred_at)
       if (within(n.created_at)) {
@@ -169,11 +182,12 @@ export function loadAuditTrail(scope: AuditScope): AuditClient[] {
     }
 
     for (const ci of checklistStmt.all(c.id, ...range) as Array<{ title: string; completed_at: string }>) {
+      // Listed once: a tick with Pulse's own note is already there (only ticks from before those notes come from the item)
+      const at = instant(ci.completed_at)
+      if ((tickNotes.get(ci.title) ?? []).some(t => Math.abs(t - at) <= TICK_NOTE_WINDOW_MS)) continue
       events.push({ at: ci.completed_at, what: 'Checklist item done', details: ci.title })
     }
 
-    // Checklist ticks are stored as ISO ("…T13:00:00.000Z"), the rest as datetime('now') ("… 15:00:00"); compare instants, not text
-    const instant = (at: string) => { const t = parseDbTimestamp(at).getTime(); return Number.isNaN(t) ? 0 : t }
     events.sort((a, b) => instant(a.at) - instant(b.at) || a.at.localeCompare(b.at))
     // A record trashed before the range, or one of a list in the Trash, must not read as live
     const trashNotes: string[] = []
