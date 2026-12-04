@@ -81,4 +81,22 @@ describe('Windows launcher', () => {
     expect(iss).toContain('[InstallDelete]')
     expect(iss).toContain('Type: filesandordirs; Name: "{app}\\resources"')
   })
+
+  it("names the app, its version and publisher in the exe's details, not an installer", () => {
+    const iss = read('scripts/pulse-launcher.iss')
+    for (const line of ['VersionInfoVersion={#AppNumericVersion}', 'VersionInfoCompany={#AppPublisher}', 'VersionInfoCopyright={#AppCopyright}', 'VersionInfoDescription={#AppProductName}', 'AppPublisher={#AppPublisher}']) {
+      expect(iss).toContain(line)
+    }
+    const build = read('scripts/build-win.js')
+    expect(build).toContain('/DAppNumericVersion=${numericWindowsVersion(pkg.version)}')
+    expect(build).toContain('AppCopyright: pkg.build?.copyright')
+  })
+
+  it('writes the version resource as four numbers, dropping a pre-release part', () => {
+    const { numericWindowsVersion } = createRequire(import.meta.url)('../scripts/win-version.js') as { numericWindowsVersion: (v: string) => string }
+    expect(numericWindowsVersion('4.0.0')).toBe('4.0.0.0')
+    expect(numericWindowsVersion('4.0.1-beta.1')).toBe('4.0.1.0')
+    expect(numericWindowsVersion('4.1.0+build.7')).toBe('4.1.0.0')
+    expect(numericWindowsVersion('4.2')).toBe('4.2.0.0')
+  })
 })

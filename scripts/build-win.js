@@ -30,6 +30,7 @@ const fs = require('fs')
 const path = require('path')
 const { updateSha256Sums: updateReleaseSums, windowsSigningMismatch } = require('./release-sums')
 const { writeStagingPackage, STAGING_INSTALL_CMD, assertStagedDepsMatchLock } = require('./staging-deps')
+const { numericWindowsVersion } = require('./win-version')
 
 const ROOT = path.resolve(__dirname, '..')
 const STAGING = path.join(ROOT, '.build-staging')
@@ -296,8 +297,22 @@ if (!isccCmd) {
 console.log(`[build-win] Using ISCC: ${isccCmd}`)
 
 const issScript = path.join(ROOT, 'scripts', 'pulse-launcher.iss')
+// What Explorer shows under PULSE.exe → Properties → Details (no shell quotes allowed in them)
+const launcherDetails = {
+  AppProductName: pkg.build?.productName || 'Pulse by BaringaSoft',
+  AppPublisher: (typeof pkg.author === 'object' ? pkg.author?.name : pkg.author) || 'BaringaSoft',
+  AppCopyright: pkg.build?.copyright || '',
+}
+for (const [name, value] of Object.entries(launcherDetails)) {
+  if (/["%]/.test(value)) {
+    console.error(`[build-win] ERROR: ${name} can't contain " or %: ${value}`)
+    process.exit(1)
+  }
+}
 const defines = [
   `/DAppVersion=${pkg.version}`,
+  `/DAppNumericVersion=${numericWindowsVersion(pkg.version)}`,
+  ...Object.entries(launcherDetails).map(([name, value]) => `/D${name}="${value}"`),
   `/DSourcePath="${winPath(winUnpacked)}"`,
   `/DOutputDir="${winPath(DIST)}"`,
   `/DIconPath="${winPath(path.join(ROOT, 'build', 'icon.ico'))}"`,

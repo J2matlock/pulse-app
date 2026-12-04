@@ -25,11 +25,31 @@
   #define IconPath "..\build\icon.ico"
 #endif
 
+; Windows' version resource takes only numbers (a.b.c.d); build-win.js passes
+; one made from AppVersion without any pre-release part
+#ifndef AppNumericVersion
+  #define AppNumericVersion "1.0.0.0"
+#endif
+
+#ifndef AppProductName
+  #define AppProductName "Pulse by BaringaSoft"
+#endif
+
+#ifndef AppPublisher
+  #define AppPublisher "BaringaSoft"
+#endif
+
+#ifndef AppCopyright
+  #define AppCopyright ""
+#endif
+
 ; ── Setup configuration ──────────────────────────────────────────────────────
 
 [Setup]
-AppName=Pulse by BaringaSoft
+AppName={#AppProductName}
 AppVersion={#AppVersion}
+AppPublisher={#AppPublisher}
+AppCopyright={#AppCopyright}
 DefaultDirName={src}\.pulse-app
 PrivilegesRequired=lowest
 
@@ -47,6 +67,18 @@ DisableFinishedPage=yes
 ; Branding
 WizardStyle=modern
 SetupIconFile={#IconPath}
+
+; What Explorer shows under PULSE.exe → Properties → Details. It is the app's
+; portable launcher, not an installer, so the description doesn't say "Setup".
+VersionInfoVersion={#AppNumericVersion}
+VersionInfoTextVersion={#AppVersion}
+VersionInfoProductName={#AppProductName}
+VersionInfoProductVersion={#AppNumericVersion}
+VersionInfoProductTextVersion={#AppVersion}
+VersionInfoCompany={#AppPublisher}
+VersionInfoCopyright={#AppCopyright}
+VersionInfoDescription={#AppProductName}
+VersionInfoOriginalFileName=PULSE.exe
 
 ; Output
 OutputBaseFilename=PULSE
