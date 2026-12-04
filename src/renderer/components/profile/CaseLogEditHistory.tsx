@@ -16,17 +16,19 @@ interface Props {
 export function CaseLogEditHistory({ entryId, editedAt, originalContent }: Props): React.ReactElement {
   const [versions, setVersions] = useState<Array<{ content: string; occurred_at?: string | null; replaced_at: string }> | null>(null)
 
-  // A second toggle before the first answer is back (a quick close and open) must not ask twice
-  const asking = useRef(false)
+  // Asked once for as long as this block lives (another edit remounts it): a ref, because a
+  // second toggle can arrive after the answer is back but before the render that holds it
+  const asked = useRef(false)
 
   async function load() {
-    if (versions || asking.current) return
-    asking.current = true
+    if (asked.current) return
+    asked.current = true
     try {
       const res = await safeInvoke(IPC.CASE_LOG_GET_EDITS, entryId)
       setVersions(res.ok ? res.data : [])
-    } finally {
-      asking.current = false
+    } catch {
+      // Nothing came back: opening it again may ask again
+      asked.current = false
     }
   }
 

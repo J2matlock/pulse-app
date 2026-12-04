@@ -85,7 +85,7 @@ test('take a payment, trash it: the balance comes back, with a note saying why',
   await invoke('row:delete', payment.id)
   await expect.poll(async () => Number((await record('Units', 'Unit 1')).cells['Balance owed'])).toBe(2000)
   await go(`#/profile/${unit.id}`)
-  await page.getByRole('combobox', { name: 'What to show' }).selectOption({ label: 'Notes and column changes' })
+  await page.getByRole('combobox', { name: 'What to show' }).selectOption('everything')
   await expect(page.getByText(/Balance owed went back up by \$105\.00: .*R-1042 was moved to the Trash/).first()).toBeVisible({ timeout: 15000 })
   await page.screenshot({ path: join(SHOTS, 'note.png') })
 })
