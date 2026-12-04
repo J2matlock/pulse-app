@@ -145,6 +145,23 @@ describe('IPC Onboarding — ONBOARDING_COMPLETE', () => {
     testDb.db.exec('DROP TRIGGER fail_briefing')
   })
 
+  it('turns the one-time hints on at the end of a first run, so closing on the done card still gets them', async () => {
+    const hints = () => (testDb.db.prepare("SELECT value FROM settings WHERE key = 'onboarding_hints_seen'").get() as { value: string } | undefined)?.value
+    await invoke(IPC.ONBOARDING_COMPLETE)
+    expect(hints()).toBe('[]')
+    // Already there (some seen, or "all" from an e2e run): left as it is
+    testDb.db.prepare("UPDATE settings SET value = '[\"first-look\"]' WHERE key = 'onboarding_hints_seen'").run()
+    testDb.db.prepare("UPDATE app_meta SET value = '0' WHERE key = 'onboarding_complete'").run()
+    await invoke(IPC.ONBOARDING_COMPLETE)
+    expect(hints()).toBe('["first-look"]')
+  })
+
+  it('setup shown again to someone who finished it before turns no hints on', async () => {
+    testDb.db.prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('onboarding_complete', '1')").run()
+    await invoke(IPC.ONBOARDING_COMPLETE)
+    expect(testDb.db.prepare("SELECT 1 FROM settings WHERE key = 'onboarding_hints_seen'").get()).toBeUndefined()
+  })
+
   it('leaves the words to the path chosen in setup', async () => {
     await invoke(IPC.ONBOARDING_COMPLETE)
     expect(testDb.db.prepare("SELECT 1 FROM settings WHERE key = 'workspace_vocab'").get()).toBeUndefined()

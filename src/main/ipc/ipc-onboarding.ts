@@ -134,6 +134,11 @@ export function registerOnboardingHandlers(): void {
     const db = getDb()
     // All or nothing, so setup is never marked done with its other steps missing
     db.transaction(() => {
+      // A true first run (setup never finished here) turns the one-time hints and the first look
+      // on now, not on the done card's "Open my list": closing or locking there must not lose them.
+      // Setup shown again after the last list went keeps whatever is stored (absent = all seen).
+      const before = (db.prepare("SELECT value FROM app_meta WHERE key = 'onboarding_complete'").get() as { value: string } | undefined)?.value
+      if (before !== '1') db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('onboarding_hints_seen', '[]')").run()
       db.prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('onboarding_complete', '1')").run()
       db.prepare("DELETE FROM app_meta WHERE key = 'setup_progress'").run()
       // New workspaces get the "Getting started" card on the dashboard (existing installs never set this)

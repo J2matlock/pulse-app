@@ -9,7 +9,8 @@ import { safeInvoke } from '../utils/safeInvoke'
  *   existed, so people who already use Pulse are never taught it again;
  * - "all": every hint seen (the e2e helpers write this);
  * - a JSON array of ids: those are seen.
- * "[]" is written only at the end of a true first run (`startHintsForNewUser`).
+ * "[]" is written only at the end of a true first run (main's ONBOARDING_COMPLETE,
+ * and `startHintsForNewUser` for "Open my list").
  */
 export const HINTS_SEEN_KEY = 'onboarding_hints_seen'
 
