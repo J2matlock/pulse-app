@@ -34,7 +34,7 @@ vi.mock('../src/main/logger', () => ({ logger: { info: () => {}, warn: () => {},
 
 import { applyStarter } from '../src/main/starters'
 import { listForms, submitForm, undoFormSubmit, redoFormSubmit } from '../src/main/forms'
-import { addLink } from '../src/main/links'
+import { addLink, removeLink } from '../src/main/links'
 import { readCarryMemo } from '../src/main/form-carry'
 import { trashList, restoreList, purgeList } from '../src/main/list-trash'
 import type { FormChange } from '../src/shared/forms'
@@ -264,5 +264,146 @@ describe('the invariant', () => {
       }
     }
     expect([...seen].sort()).toEqual(['charge', 'edit', 'payment', 'redo', 'refill', 'relink', 'restore', 'trash', 'undo'])
+  })
+})
+
+/**
+ * Every way a link or a record's list can change, walked in sequences: after
+ * each step every unit's balance is its opening 2000 less the form-made
+ * payments that are live, on the payments list and linked to it now, and what
+ * the payments remember agrees with what the units hold.
+ */
+describe('moves, copies and list changes keep the balance true', () => {
+  type Step =
+    | ['pay', string, number, string]
+    | ['edit', string, string]
+    | ['relink', string, number]
+    | ['unlink', string]
+    | ['trash' | 'restore' | 'purge', string]
+    | ['move', string, string]
+    | ['undoMove' | 'redoMove', string]
+    | ['copy', string, string]
+    | ['trashList' | 'restoreList', 'units' | 'payments']
+
+  const sequences: Array<[string, Step[]]> = [
+    ['unit moved away, the payment edited while away, the move undone', [
+      ['pay', 'p', 0, '100'], ['move', 'u0', 'Under repair'], ['edit', 'p', '60'], ['edit', 'p', '100'], ['undoMove', 'u0'], ['edit', 'p', '40']]],
+    ['unit moved away, the payment re-linked while away: one payment never counts on two units', [
+      ['pay', 'p', 0, '100'], ['move', 'u0', 'Under repair'], ['relink', 'p', 1], ['undoMove', 'u0'], ['relink', 'p', 0], ['relink', 'p', 2]]],
+    ['unit moved to a list with its own balance column and back, redone and undone again', [
+      ['pay', 'p', 0, '100'], ['move', 'u0', 'Repair bay'], ['edit', 'p', '30'], ['undoMove', 'u0'], ['redoMove', 'u0'], ['undoMove', 'u0']]],
+    ['unit moved away, the payment trashed and deleted for good while away, the move undone', [
+      ['pay', 'p', 0, '100'], ['pay', 'q', 0, '25'], ['move', 'u0', 'Under repair'], ['trash', 'p'], ['purge', 'p'], ['undoMove', 'u0']]],
+    ['payment moved to another list, trashed and restored there, the move undone and redone', [
+      ['pay', 'p', 0, '100'], ['move', 'p', 'Former payments'], ['trash', 'p'], ['restore', 'p'], ['undoMove', 'p'], ['redoMove', 'p'], ['undoMove', 'p']]],
+    ['payment moved to a list without its amount column and back, then edited', [
+      ['pay', 'p', 1, '70'], ['move', 'p', 'Old receipts'], ['undoMove', 'p'], ['edit', 'p', '20']]],
+    ['payment unlinked, moved and moved back: the missing link stays missing', [
+      ['pay', 'p', 0, '50'], ['unlink', 'p'], ['move', 'p', 'Former payments'], ['undoMove', 'p'], ['relink', 'p', 1]]],
+    ['payment copied to another list: the copy carries nothing', [
+      ['pay', 'p', 0, '100'], ['copy', 'p', 'Former payments'], ['edit', 'p', '10']]],
+    ['the units list to the Trash and back, with a payment edited meanwhile', [
+      ['pay', 'p', 0, '100'], ['pay', 'q', 1, '30'], ['trashList', 'units'], ['edit', 'p', '80'], ['restoreList', 'units'], ['edit', 'q', '5']]],
+    ['the payments list to the Trash and back', [
+      ['pay', 'p', 0, '100'], ['trashList', 'payments'], ['restoreList', 'payments'], ['relink', 'p', 2]]],
+    ['a moved unit\'s payment trashed, the unit moved back by hand, the payment restored and re-linked', [
+      ['pay', 'p', 0, '100'], ['move', 'u0', 'Under repair'], ['trash', 'p'], ['move', 'u0', 'Units'], ['restore', 'p'], ['relink', 'p', 0]]],
+  ]
+
+  const tick = () => new Promise(r => setImmediate(r))
+
+  it.each(sequences)('%s', async (_name, steps) => {
+    const unitsGrid = (t.db.prepare('SELECT grid_id FROM rows WHERE id = ?').get(units[0]!) as { grid_id: number }).grid_id
+    const grids: Record<string, number> = { Units: unitsGrid, Payments: payments }
+    const addGrid = (name: string, cols: Array<[string, string]>) => {
+      const id = Number(t.db.prepare("INSERT INTO grids (name, created_at, updated_at) VALUES (?, datetime('now'), datetime('now'))").run(name).lastInsertRowid)
+      cols.forEach(([n, type], i) => t.db.prepare("INSERT INTO columns (grid_id, name, column_type, position, is_name_column, created_at) VALUES (?, ?, ?, ?, ?, datetime('now'))").run(id, n, type, i, i === 0 ? 1 : 0))
+      grids[name] = id
+    }
+    addGrid('Under repair', [['Unit', 'text']])
+    addGrid('Repair bay', [['Unit', 'text'], ['Balance owed', 'currency']])
+    addGrid('Former payments', [['Receipt', 'text'], ['Amount', 'currency']])
+    addGrid('Old receipts', [['Receipt', 'text']])
+
+    const rec: Record<string, number> = {}
+    units.forEach((u, i) => { rec[`u${i}`] = u })
+    // As the window's moveWithUndo: each move hands on what the one before took away
+    const away: Record<string, { links: unknown[]; acuityLevelId: number | null } | undefined> = {}
+    const moved: Record<string, { from: number; to: number }> = {}
+    const gridOf = (id: number) => (t.db.prepare('SELECT grid_id FROM rows WHERE id = ?').get(id) as { grid_id: number } | undefined)?.grid_id
+    const move = async (key: string, target: number) => {
+      const was = away[key]
+      const res = await invoke(IPC.ROW_MOVE_TO_GRID, rec[key], target, was ? { links: was.links, acuityLevelId: was.acuityLevelId } : undefined)
+      expect(res.ok).toBe(true)
+      away[key] = res.data as { links: unknown[]; acuityLevelId: number | null }
+    }
+
+    /** A unit's balance wherever it is now: its list's "Balance owed", or kept aside for a move back */
+    const balanceNow = (u: number): number => {
+      const col = t.db.prepare("SELECT id FROM columns WHERE grid_id = ? AND name = 'Balance owed'").get(gridOf(u)) as { id: number } | undefined
+      if (col) return Number(cell(u, col.id) ?? 0)
+      return Number((t.db.prepare('SELECT value FROM parked_cells WHERE row_id = ? AND column_id = ?').get(u, C.balance) as { value: string } | undefined)?.value ?? 0)
+    }
+    const payLink = linkTypeOf(payments)
+    /** 2000 less the form-made payments live on the payments list and linked to this unit now */
+    const expectedNow = (u: number): number => 2000 - (t.db.prepare(`SELECT COALESCE(SUM(CAST(c.value AS REAL)), 0) AS s FROM rows r
+        JOIN grids g ON g.id = r.grid_id AND g.deleted_at IS NULL
+        JOIN record_links l ON l.from_row_id = r.id AND l.to_row_id = ? AND l.link_type_id = ?
+        JOIN cells c ON c.row_id = r.id AND c.column_id = ?
+        JOIN settings s ON s.key = 'form_carry:' || r.id
+        WHERE r.grid_id = ? AND r.deleted_at IS NULL AND CAST(c.value AS REAL) > 0`).get(u, payLink, C.payAmount, payments) as { s: number }).s
+    /** What every payment remembers taking off this unit */
+    const remembered = (u: number): number => {
+      let sum = 0
+      for (const { key } of t.db.prepare("SELECT key FROM settings WHERE key LIKE 'form_carry:%'").all() as Array<{ key: string }>) {
+        for (const e of readCarryMemo(Number(key.slice('form_carry:'.length)))?.entries ?? []) sum += e.applied[String(u)] ?? 0
+      }
+      return sum
+    }
+
+    for (const [i, step] of steps.entries()) {
+      const op = step[0]
+      switch (step[0]) {
+        case 'pay': rec[step[1]] = submitForm(payForm().id, null, { [C.payName!]: step[1], [C.payUnit!]: [units[step[2]]!], [C.payAmount!]: step[3] }).rowId; break
+        case 'edit': expect((await invoke(IPC.CELL_UPDATE, rec[step[1]], C.payAmount, step[2])).ok).toBe(true); break
+        case 'relink': addLink(payLink, rec[step[1]]!, units[step[2]]!); break
+        case 'unlink': { const u = unitOf(rec[step[1]]!); if (u !== null) removeLink(payLink, rec[step[1]]!, u); break }
+        case 'trash': expect((await invoke(IPC.ROW_DELETE, rec[step[1]])).ok).toBe(true); break
+        case 'restore': expect((await invoke(IPC.ROW_RESTORE_DELETED, rec[step[1]])).ok).toBe(true); break
+        case 'purge': expect((await invoke(IPC.ROW_PURGE, rec[step[1]])).ok).toBe(true); break
+        case 'move': moved[step[1]] = { from: gridOf(rec[step[1]]!)!, to: grids[step[2]]! }; await move(step[1], grids[step[2]]!); break
+        case 'undoMove': await move(step[1], moved[step[1]]!.from); break
+        case 'redoMove': await move(step[1], moved[step[1]]!.to); break
+        case 'copy': expect((await invoke(IPC.ROW_COPY_TO_GRID, rec[step[1]], grids[step[2]])).ok).toBe(true); break
+        case 'trashList': trashList(step[1] === 'units' ? unitsGrid : payments); break
+        case 'restoreList': restoreList(step[1] === 'units' ? unitsGrid : payments); break
+      }
+      await tick()
+      for (const u of units) {
+        expect([i, op, u, balanceNow(u)]).toEqual([i, op, u, expectedNow(u)])
+        expect([i, op, u, 'remembered', remembered(u)]).toEqual([i, op, u, 'remembered', gridOf(u) === unitsGrid ? balanceNow(u) - 2000 : 0])
+      }
+    }
+  })
+
+  it('a move that gives an amount back tells the window once, after the change, and Undo of the move takes it off again', async () => {
+    const [u] = units as [number]
+    const p = submitForm(payForm().id, null, { [C.payName!]: 'R-5', [C.payUnit!]: [u], [C.payAmount!]: '100' }).rowId
+    const other = Number(t.db.prepare("INSERT INTO grids (name, created_at, updated_at) VALUES ('Former', datetime('now'), datetime('now'))").run().lastInsertRowid)
+    t.db.prepare("INSERT INTO columns (grid_id, name, column_type, position, is_name_column, created_at) VALUES (?, 'Receipt', 'text', 0, 1, datetime('now'))").run(other)
+    await tick()
+    sent.length = 0
+    const res = await invoke(IPC.ROW_MOVE_TO_GRID, p, other)
+    expect(sent.filter(([ch]) => ch === IPC.CARRIED_WRITTEN)).toEqual([])
+    await tick()
+    expect(sent.filter(([ch]) => ch === IPC.CARRIED_WRITTEN)).toEqual([[IPC.CARRIED_WRITTEN, [u]]])
+    expect(balance(u)).toBe(2000)
+    const note = t.db.prepare("SELECT content FROM case_log WHERE row_id = ? AND log_type = 'system' ORDER BY id DESC LIMIT 1").get(u) as { content: string }
+    expect(note.content).toMatch(/^Balance owed went back up by \$100\.00: .*R-5 is no longer linked to this/)
+    sent.length = 0
+    await invoke(IPC.ROW_MOVE_TO_GRID, p, payments, res.data)
+    await tick()
+    expect(sent.filter(([ch]) => ch === IPC.CARRIED_WRITTEN)).toEqual([[IPC.CARRIED_WRITTEN, [u]]])
+    expect(balance(u)).toBe(1900)
   })
 })

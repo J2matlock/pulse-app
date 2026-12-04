@@ -101,8 +101,12 @@ export function deleteLinkType(id: number): { removedLinks: number; removedColum
   const db = getDb()
   return db.transaction(() => {
     if (!getLinkType(id)) throw new LinkError('That link no longer exists.')
+    const ends = db.prepare('SELECT from_row_id AS a, to_row_id AS b FROM record_links WHERE link_type_id = ?').all(id) as Array<{ a: number; b: number }>
     const removedLinks = db.prepare(`INSERT INTO record_link_history (link_type_id, from_row_id, to_row_id, action)
       SELECT link_type_id, from_row_id, to_row_id, 'remove' FROM record_links WHERE link_type_id = ?`).run(id).changes
+    db.prepare('DELETE FROM record_links WHERE link_type_id = ?').run(id)
+    // Amounts a form carried over these links go back while the link columns still say where they went
+    carryChanged([...new Set(ends.flatMap(e => [e.a, e.b]))], { kind: 'link' })
     const cols = linkColumnsFor(id).map(c => c.id)
     for (const c of cols) db.prepare('DELETE FROM columns WHERE id = ?').run(c)
     db.prepare('DELETE FROM link_types WHERE id = ?').run(id)
@@ -376,11 +380,16 @@ export function linksThatWontFit(rowId: number, targetGridId: number): string[] 
   return misfits(rowId, targetGridId, true).map(m => `${m.label}: ${m.name}`)
 }
 
-/** Remove the links that don't fit the record's new list (call before moving it); returns them, so Undo can put them back. */
+/**
+ * Remove the links that don't fit the record's new list; returns them, so Undo can put them back.
+ * Call before anything else of the move, while the record and its values are still in its list:
+ * an amount a form carried over one of these links goes back then, as for any removed link.
+ */
 export function dropLinksThatWontFit(rowId: number, targetGridId: number): LinkRef[] {
   const del = getDb().prepare('DELETE FROM record_links WHERE link_type_id = ? AND from_row_id = ? AND to_row_id = ?')
   const list = misfits(rowId, targetGridId)
   for (const m of list) { del.run(m.typeId, m.fromRowId, m.toRowId); history(m, 'remove') }
+  carryChanged([...new Set(list.flatMap(m => [m.fromRowId, m.toRowId]))], { kind: 'link' })
   return list.map(m => ({ typeId: m.typeId, fromRowId: m.fromRowId, toRowId: m.toRowId }))
 }
 
@@ -406,7 +415,8 @@ export function putBackLinks(links: readonly LinkRef[]): number {
     history(l, 'add')
     n++
   }
-  if (n > 0) carryChanged([...new Set(links.flatMap(l => [l.fromRowId, l.toRowId]))], { kind: 'link' })
+  // Brought to what the links say now even when none came back (one taken meanwhile, or the record moved back by hand)
+  carryChanged([...new Set(links.flatMap(l => [l.fromRowId, l.toRowId]))], { kind: 'link' })
   return n
 }
 

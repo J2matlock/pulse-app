@@ -288,12 +288,13 @@ export function trashList(gridId: number): void {
     const recordLinks = typeIds.size
       ? db.prepare(`SELECT * FROM record_links WHERE link_type_id IN (${[...typeIds].map(() => '?').join(',')})`).all(...typeIds) as Row[]
       : []
-    deleteLinksForGrid(gridId)
     const snapshot: ListSnapshot = { linkTypes, linkColumns, recordLinks }
     db.prepare("UPDATE grids SET is_active = 0, deleted_at = datetime('now'), deleted_snapshot = ?, updated_at = datetime('now') WHERE id = ?")
       .run(JSON.stringify(snapshot), gridId)
     // What its records' form answers added on or took off elsewhere is taken back, as for a record moved to the Trash (form-carry.ts)
     carryChanged(rowsOf(gridId), { kind: 'trash' })
+    // Then its links go: what records on other lists carried over them goes back too (links.ts), and restoring puts it on again
+    deleteLinksForGrid(gridId)
   })()
 }
 

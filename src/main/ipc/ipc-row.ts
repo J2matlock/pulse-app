@@ -564,6 +564,10 @@ export function registerRowHandlers(): void {
     const maxPos = (cachedStmt('row_next_position', 'SELECT COALESCE(MAX(position)+1, 0) as p FROM rows WHERE grid_id = ?').get(targetGridId) as { p: number }).p
 
     const run = db.transaction(() => {
+      // 0. Links whose type doesn't connect the target list go (the move dialog warned); Undo puts them back.
+      // First, so amounts a form carried over them go back while every value is still in its own list
+      const links = dropLinksThatWontFit(rowId, targetGridId)
+
       // 1. Re-map cells and cell_history to target column IDs by matching column names
       remapCellsForMove(rowId, mapping)
 
@@ -578,9 +582,6 @@ export function registerRowHandlers(): void {
 
       // 6. Clear acuity_level_id — acuity levels are grid-specific, old ID is invalid in target grid
       cachedStmt('row_move_clear_acuity', 'UPDATE rows SET acuity_level_id = NULL WHERE id = ?').run(rowId)
-
-      // 6b. Links whose type doesn't connect the target list go (the move dialog warned); Undo puts them back
-      const links = dropLinksThatWontFit(rowId, targetGridId)
 
       // 7. Move the row itself — preserves row_id so all profile data stays
       cachedStmt('row_move_grid', 'UPDATE rows SET grid_id = ?, position = ?, updated_at = datetime(\'now\') WHERE id = ?').run(targetGridId, maxPos, rowId)

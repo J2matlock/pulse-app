@@ -10,7 +10,8 @@
  *
  * Whenever that record changes in a way that moves the money (its amount is
  * edited by any path, it goes to the Trash or comes back, its link is moved
- * to another record) the targets are brought to what the record says now:
+ * to another record or taken away, it or a target moves to another list and
+ * back) the targets are brought to what the record says now:
  * each by the difference, through the normal edit path (history, change note,
  * deadlines), with a short system note on the target saying why, inside the
  * change's own transaction. Undo of that change is another change, so it puts
@@ -255,7 +256,8 @@ function syncRecord(rowId: number, reason: CarryReason): void {
     // The column it went to was removed: nothing to keep in step
     if (!toCol) continue
     let targets: number[]
-    if (row.deleted_at !== null || !row.list_live) targets = []
+    // Nor does one moved to another list than its form's: moving it back carries again
+    if (row.deleted_at !== null || !row.list_live || (fromCol && fromCol.grid_id !== row.grid_id)) targets = []
     else if (e.link === undefined) targets = [rowId]
     else {
       const link = colOf.get(e.link) as Col | undefined
@@ -274,8 +276,11 @@ function syncRecord(rowId: number, reason: CarryReason): void {
       let delta = desired - have
       if (Math.abs(delta) < 1e-9) continue
       const tr = targetRow.get(t) as { grid_id: number } | undefined
-      // Deleted for good, or now on another list: forget it
-      if (!tr || tr.grid_id !== toCol.grid_id) { delete e.applied[key]; continue }
+      // Deleted for good: forget it
+      if (!tr) { delete e.applied[key]; continue }
+      // On another list for now (a move gives amounts back first, so only one it couldn't): the
+      // amount is still in its value, so keep remembering it for when it comes back
+      if (tr.grid_id !== toCol.grid_id) continue
       const currentRaw = (cell.get(t, e.to) as { value: string | null } | undefined)?.value ?? null
       const current = currentRaw === null || currentRaw.trim() === '' ? 0 : parseAmount(currentRaw)
       // A number that isn't one now: leave it, keep remembering what's owed
@@ -326,8 +331,9 @@ function syncDates(rowId: number, memo: CarryMemo, reason: { kind: 'trash' | 're
     for (const [key, s] of Object.entries(d.set)) {
       const t = Number(key)
       const tr = targetRow.get(t) as { grid_id: number } | undefined
-      // Deleted for good, or now on another list: forget it
-      if (!tr || tr.grid_id !== toCol.grid_id) { delete d.set[key]; continue }
+      // Deleted for good: forget it. On another list for now: left for when it comes back
+      if (!tr) { delete d.set[key]; continue }
+      if (tr.grid_id !== toCol.grid_id) continue
       const current = (cell.get(t, d.to) as { value: string | null } | undefined)?.value ?? null
       const now = current === null || current.trim() === '' ? null : current
       if (reason.kind === 'trash') {
