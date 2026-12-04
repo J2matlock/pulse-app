@@ -7,6 +7,8 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { join } from 'path'
+import { mkdtempSync, writeFileSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
 import { createTestDb, cleanupTestDb, type TestDb } from './helpers'
 
 vi.mock('electron', () => ({
@@ -28,6 +30,7 @@ import { applyStarter, removeSampleData, sampleRowIds } from '../src/main/starte
 import { buildGridQuery } from '../src/main/database'
 import { gridWorkedOut } from '../src/main/worked-out'
 import { listReports, runReport } from '../src/main/report-builder'
+import { SAMPLE_HISTORY_TEXTS } from '../src/main/sample-history'
 import { localDateString } from '../src/shared/dates'
 import type { Column, GridRow } from '../src/shared/types'
 
@@ -83,5 +86,35 @@ describe('sample data with a made-up past', () => {
     // Still sample data, all of it removable in one step
     expect(sampleRowIds()).toHaveLength(8)
     expect(removeSampleData()).toEqual({ removed: 8, kept: 0, keptListName: null })
+  })
+
+  it('writes made-up notes only of kinds nothing counts: no requirement or note-counting column changes', () => {
+    const file = {
+      pulse_template: '2.0', type: 'workspace', id: 'notes-counted', name: 'Notes counted', description: 'Made up, for tests.', icon: 'users',
+      activityTypes: [{ key: 'call', label: 'Call' }, { key: 'visit', label: 'Visit' }],
+      lists: [{
+        key: 'members', name: 'Members', kind: 'person',
+        columns: [
+          { name: 'Name', column_type: 'text', position: 0, is_name_column: 1 },
+          { name: 'Notes this year', column_type: 'summary', position: 1, config: JSON.stringify({ summary: { notes: { types: ['note'] }, show: 'count', within: { period: 'this_year' } } }) },
+        ],
+        requirements: [{ label: 'Calls', note_types: ['call'], per_month: 12, period: 'year' }],
+      }],
+      sampleData: { records: { members: [{ Name: 'Ada Fern' }, { Name: 'Bo Reed' }, { Name: 'Cy Moss' }, { Name: 'Di Lark' }] } },
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'pulse-sample-history-'))
+    try {
+      const path = join(dir, 'notes-counted.pulse')
+      writeFileSync(path, JSON.stringify(file))
+      const res = applyStarter({ filePath: path }, { lists: ['members'], applyWords: false, applyFeatures: false, sampleData: true })
+      expect(res.warnings).toEqual([])
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+    const made = (testDb.db.prepare('SELECT log_type, content FROM case_log').all() as Array<{ log_type: string; content: string }>)
+      .filter(n => SAMPLE_HISTORY_TEXTS.includes(n.content))
+    expect(made.length).toBeGreaterThan(0)
+    const kinds = new Set(made.map(n => n.log_type))
+    expect(kinds).toContain('visit')
+    expect(kinds).not.toContain('call')
+    expect(kinds).not.toContain('note')
   })
 })

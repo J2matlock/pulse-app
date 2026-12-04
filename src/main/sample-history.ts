@@ -11,6 +11,7 @@
  */
 import { getDb } from './database'
 import { loadDeadlines } from './deadlines'
+import { summaryConfigOf } from '../shared/workedOut'
 
 /** A year back; notes stop 5 weeks short of today so the hand-written recent ones stay on top */
 const HISTORY_DAYS = 365
@@ -47,11 +48,21 @@ export function addSampleHistory(seed: string, rowsByGrid: Map<number, number[]>
   const rand = seeded(seed)
   const pick = <T,>(xs: T[]): T => xs[Math.floor(rand() * xs.length)]!
 
-  // Note types this workspace has that read as everyday contact, minus any a quota counts (authorizations stay as written)
+  // Note types this workspace has that read as everyday contact, minus any something counts: a quota
+  // (authorizations stay as written), a requirement or a column counting notes, so no count the file wrote changes
   const haveTypes = new Set((db.prepare('SELECT key FROM activity_types WHERE is_archived = 0').all() as Array<{ key: string }>).map(r => r.key))
   const quotaTypes = new Set<string>()
   for (const r of db.prepare("SELECT rule_config FROM alert_rules WHERE kind = 'quota'").all() as Array<{ rule_config: string | null }>) {
     try { for (const k of (JSON.parse(r.rule_config || '{}') as { activityTypes?: string[] }).activityTypes ?? []) quotaTypes.add(k) } catch { /* unreadable: ignore */ }
+  }
+  for (const r of db.prepare('SELECT note_types FROM contact_requirements').all() as Array<{ note_types: string | null }>) {
+    try {
+      const v = JSON.parse(r.note_types || '[]') as unknown
+      if (Array.isArray(v)) for (const k of v) if (typeof k === 'string') quotaTypes.add(k)
+    } catch { /* unreadable: ignore */ }
+  }
+  for (const c of db.prepare("SELECT column_type, config FROM columns WHERE column_type = 'summary'").all() as Array<{ column_type: string; config: string | null }>) {
+    for (const k of summaryConfigOf(c)?.notes?.types ?? []) quotaTypes.add(k)
   }
   const pools = EVERYDAY.flatMap(e => e.keys.filter(k => (haveTypes.has(k) || k === 'note') && !quotaTypes.has(k)).map(k => ({ key: k, texts: e.texts })))
   const notePools = pools.length ? pools : []
