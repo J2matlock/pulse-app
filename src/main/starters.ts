@@ -27,7 +27,7 @@ import {
 } from '../shared/starters/schema'
 import { getSampleGridId, markSampleRows } from './sample-data'
 import { addSampleHistory } from './sample-history'
-import { addStarterReports } from './starter-reports'
+import { addStarterReports, unchangedReadyMade } from './starter-reports'
 import { applyPortablePresets, portablePresets } from './bookkeeper-export'
 import { portableReports } from './report-portable'
 import { addTemplateTips, listTemplateTips, portableTip } from './template-tips'
@@ -270,7 +270,7 @@ export function exportWorkspaceStarter(leftOut: string[] = []): Starter {
   const lists = dropUnportableWorkedOut(listsAsMade)
   // Saved reports by column and list names; one using something the file doesn't carry stays behind
   const reportsLeft: string[] = []
-  const reports = portableReports(db, keyOf, new Map(lists.map(l => [l.key, l.columns as Array<{ name: string }>])), reportsLeft)
+  const reports = portableReports(db, keyOf, new Map(lists.map(l => [l.key, l.columns as Array<{ name: string }>])), reportsLeft, unchangedReadyMade([...keyOf.keys()]))
 
   // Checklists travel with the list that uses them; the rest ride on the first list
   const checklists = db.prepare('SELECT name, description, items, is_recurring, recurrence_days FROM checklist_templates WHERE is_system = 0 ORDER BY name').all() as

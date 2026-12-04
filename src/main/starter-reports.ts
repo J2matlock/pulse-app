@@ -6,7 +6,7 @@
  */
 import { getDb } from './database'
 import { word } from './vocab'
-import { saveReport, listReports, ReportError } from './report-builder'
+import { saveReport, listReports, ReportError, validateReportConfig } from './report-builder'
 import { stageColumnOf, stageConfigOf } from '../shared/stages'
 import type { ReportConfig } from '../shared/reports'
 import type { Starter } from '../shared/starters/schema'
@@ -70,6 +70,37 @@ function suggestedFor(gridId: number, isMain: boolean): Array<{ name: string; co
       about: `Everything past due in ${(db.prepare('SELECT name FROM grids WHERE id = ?').get(gridId) as { name: string }).name}, the longest overdue first.`,
     } })
   }
+  return out
+}
+
+/**
+ * The saved reports that are still exactly a ready-made one, as applying a
+ * file makes it again by itself for these lists (in the file's order: the
+ * first is the main list). "Save my setup" leaves them out, so the reports
+ * the person made, or changed, are the ones the file has room for.
+ */
+export function unchangedReadyMade(gridOrder: number[]): Set<number> {
+  const db = getDb()
+  const out = new Set<number>()
+  // Both sides go through the same check saving does, so equal settings are equal text
+  const settled = (gridId: number, config: unknown): string | null => {
+    try { return JSON.stringify(validateReportConfig(gridId, config).config) } catch { return null }
+  }
+  gridOrder.forEach((gridId, i) => {
+    const made = new Map<string, string>()
+    for (const r of suggestedFor(gridId, i === 0)) {
+      const s = settled(gridId, r.config)
+      if (s !== null) made.set(r.name, s)
+    }
+    if (made.size === 0) return
+    for (const r of db.prepare('SELECT id, name, config FROM report_definitions WHERE grid_id = ?').all(gridId) as Array<{ id: number; name: string; config: string }>) {
+      const want = made.get(r.name)
+      if (want === undefined) continue
+      let stored: unknown
+      try { stored = JSON.parse(r.config) } catch { continue }
+      if (settled(gridId, stored) === want) out.add(r.id)
+    }
+  })
   return out
 }
 

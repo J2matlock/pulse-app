@@ -6,7 +6,7 @@
  * them back the same. Fixture: tests/fixtures/templates/worked-out-columns.pulse.
  */
 import { describe, it, expect, beforeEach, afterEach, vi, beforeAll, afterAll } from 'vitest'
-import { mkdtempSync, writeFileSync, rmSync } from 'fs'
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { createTestDb, cleanupTestDb, type TestDb } from './helpers'
@@ -32,6 +32,7 @@ import { saveReport, listReports } from '../src/main/report-builder'
 
 const FIXTURE = join(__dirname, 'fixtures', 'templates', 'worked-out-columns.pulse')
 const LISTS = ['members', 'visits', 'charges', 'cards']
+const LIBRARY = join(__dirname, 'fixtures', 'templates', 'library.pulse')
 
 let dir: string
 beforeAll(() => { dir = mkdtempSync(join(tmpdir(), 'pulse-save-reports-')) })
@@ -120,5 +121,75 @@ describe('Save my setup: saved reports', () => {
     expect(names).toContain('Recent visits with their totals')
     const every = out.reports!.find(r => r.name === 'Every deadline')!
     expect(every.config.lists).toBeUndefined()
+  })
+})
+
+describe('Save my setup: ready-made reports and the 20-report limit', () => {
+  const LIB = { lists: ['books', 'members', 'desk-log'], applyWords: true, applyFeatures: true, sampleData: false }
+  /** Every report here as "list / report" → settings with columns and lists by name, so two computers compare */
+  function reportSet(): Record<string, unknown> {
+    const db = testDb.db
+    const colName = (id: string) => (db.prepare('SELECT name FROM columns WHERE id = ?').get(Number(id)) as { name: string }).name
+    const gridName = (id: number) => (db.prepare('SELECT name FROM grids WHERE id = ?').get(id) as { name: string }).name
+    const rows = db.prepare('SELECT name, grid_id, config FROM report_definitions ORDER BY grid_id, name').all() as Array<{ name: string; grid_id: number; config: string }>
+    return Object.fromEntries(rows.map(r => {
+      const cfg = JSON.parse(r.config.replace(/"lnk:(\d+):(\d+)"/g, (_m, a: string, b: string) => `"lnk:${colName(a)}:${colName(b)}"`)
+        .replace(/"col:(\d+)"/g, (_m, a: string) => `"col:${colName(a)}"`)) as Record<string, unknown>
+      if (Array.isArray(cfg.lists)) cfg.lists = (cfg.lists as number[]).map(gridName)
+      return [`${gridName(r.grid_id)} / ${r.name}`, cfg]
+    }))
+  }
+  const fileReports = () => (JSON.parse(readFileSync(LIBRARY, 'utf8')) as { reports: Array<{ name: string }> }).reports
+
+  it("writes the person's own and changed ones, leaves out the ones Pulse makes again, and the other computer ends with the same set", () => {
+    applyStarter({ filePath: LIBRARY }, LIB)
+    const readyMade = listReports(grid('Desk log')).find(r => / by Status$/.test(r.name))!
+    const perMonth = listReports(grid('Desk log')).find(r => / finished per month$/.test(r.name))!
+    expect(readyMade).toBeTruthy()
+    expect(perMonth).toBeTruthy()
+    // The person changes one ready-made report and makes enough of their own that the old order dropped some of theirs
+    saveReport({ id: perMonth.id, name: perMonth.name, gridId: grid('Desk log'), config: { ...perMonth.config, dateRange: { ...perMonth.config.dateRange!, preset: 'last_year' } } })
+    const room = 20 - fileReports().length - 1
+    for (let i = 1; i <= room; i++) {
+      saveReport({ name: `Members report ${i}`, gridId: grid('Members'), config: { source: 'records', filters: [], groupBy: [], values: [{ fn: 'count' }], columns: [`col:${col('Members', 'Name')}`] } })
+    }
+    const before = reportSet()
+    expect(Object.keys(before).length).toBeGreaterThan(20)
+
+    const leftOut: string[] = []
+    const out = exportWorkspaceStarter(leftOut)
+    expect(parseStarter(out)).toMatchObject({ ok: true })
+    const names = (out.reports ?? []).map(r => r.name)
+    expect(names).toHaveLength(20)
+    expect(leftOut.filter(l => l.startsWith('The report'))).toEqual([])
+    // Theirs, the file's and the changed ready-made one are in; the unchanged ready-made one isn't
+    for (let i = 1; i <= room; i++) expect(names).toContain(`Members report ${i}`)
+    for (const r of fileReports()) expect(names).toContain(r.name)
+    expect(names).toContain(perMonth.name)
+    expect(names).not.toContain(readyMade.name)
+
+    // The other computer: the same reports, with the same settings
+    cleanupTestDb(testDb); testDb = createTestDb()
+    const res = applyStarter({ filePath: write(out) }, { lists: (out.lists ?? []).map(l => l.key), applyWords: true, applyFeatures: true, sampleData: false })
+    expect(res.warnings).toEqual([])
+    expect(reportSet()).toEqual(before)
+  })
+
+  it("names every report that still doesn't fit instead of dropping it quietly", () => {
+    applyStarter({ filePath: LIBRARY }, LIB)
+    for (let i = 1; i <= 25; i++) {
+      saveReport({ name: `Members report ${i}`, gridId: grid('Members'), config: { source: 'records', filters: [], groupBy: [], values: [{ fn: 'count' }] } })
+    }
+    const leftOut: string[] = []
+    const out = exportWorkspaceStarter(leftOut)
+    const written = (out.reports ?? []).map(r => r.name)
+    expect(written).toHaveLength(20)
+    const dropped = leftOut.filter(l => l.includes('a template file holds at most 20 reports'))
+    expect(dropped.length).toBeGreaterThan(0)
+    // Every report of the person's is either in the file or named
+    for (let i = 1; i <= 25; i++) {
+      const name = `Members report ${i}`
+      expect(written.includes(name) || dropped.some(l => l.includes(`"${name}"`)), name).toBe(true)
+    }
   })
 })

@@ -12,7 +12,13 @@ import { linkColumnSpecs } from '../shared/links'
 type PortableReport = NonNullable<Starter['reports']>[number]
 interface Col { id: number; grid_id: number; name: string; column_type: string; config: string | null }
 
-/** At most this many reports travel in a file (the file format's limit); pinned ones first */
+/**
+ * At most this many reports travel in a file; pinned ones first. It is the
+ * file format's own limit (`reports` in shared/starters/schema.ts): a file
+ * with more is refused whole by every Pulse that reads this format, so it
+ * stays. Ready-made reports still as Pulse made them aren't written (applying
+ * makes them again), which leaves the room to the person's own.
+ */
 export const MAX_FILE_REPORTS = 20
 
 class Unportable extends Error {}
@@ -27,9 +33,11 @@ function pinnedIds(db: Database): Set<number> {
 
 /**
  * The reports of the lists in the file (list id → its key in the file), with
- * each list's column names as the file has them.
+ * each list's column names as the file has them. `remade` are ready-made
+ * reports applying the file makes again by itself: they're left out unless
+ * pinned (the pin has to travel).
  */
-export function portableReports(db: Database, keyOf: Map<number, string>, fileColumns: Map<string, Array<{ name: string }>>, leftOut: string[] = []): PortableReport[] {
+export function portableReports(db: Database, keyOf: Map<number, string>, fileColumns: Map<string, Array<{ name: string }>>, leftOut: string[] = [], remade: ReadonlySet<number> = new Set()): PortableReport[] {
   const cols = new Map((db.prepare('SELECT id, grid_id, name, column_type, config FROM columns').all() as Col[]).map(c => [c.id, c]))
   const types = new Map((db.prepare('SELECT id, from_grid_id, to_grid_id, label_forward, label_backward FROM link_types').all() as
     Array<{ id: number; from_grid_id: number; to_grid_id: number; label_forward: string; label_backward: string }>).map(t => [t.id, t]))
@@ -99,6 +107,7 @@ export function portableReports(db: Database, keyOf: Map<number, string>, fileCo
   for (const r of reports) {
     const list = keyOf.get(r.grid_id)
     if (list === undefined || r.name.trim() === '' || r.name.length > 100) continue
+    if (remade.has(r.id) && !pinned.has(r.id)) continue
     let cfg: Record<string, unknown>
     try {
       const v = JSON.parse(r.config) as unknown
