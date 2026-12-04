@@ -387,14 +387,25 @@ export function coveringLayer(el: Element): Element | null {
   return layer
 }
 
+/** On screen, with nothing over its middle: a control that can be seen and clicked as it is */
+function seenUncovered(el: Element): boolean {
+  const r = el.getBoundingClientRect()
+  const x = r.left + r.width / 2
+  const y = r.top + r.height / 2
+  if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return false
+  return !coveringLayer(el)
+}
+
 /**
- * The first element that matches, unless a dialog or menu covers it and another match isn't
- * covered: then that one. Only a covered first match costs a second look.
+ * The first element that matches, unless a dialog or menu covers it and another match is on
+ * screen and not covered: then that one. One off screen doesn't count, because it can't be
+ * known not to be covered until it is scrolled to, and the backdrop of a menu usually covers
+ * every other control as well. Only a covered first match costs a second look.
  */
 function uncoveredFirst<T extends Element>(list: T[], matches: (el: T) => boolean = () => true): T | undefined {
   const firstMatch = list.find(matches)
   if (!firstMatch || !coveringLayer(firstMatch)) return firstMatch
-  return list.find(el => el !== firstMatch && matches(el) && !coveringLayer(el)) ?? firstMatch
+  return list.find(el => el !== firstMatch && matches(el) && seenUncovered(el)) ?? firstMatch
 }
 
 /** Open dialogs and menus (not the help box's own), the top one first */

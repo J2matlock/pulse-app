@@ -299,7 +299,12 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
         if (!activeEl.isConnected) { settleRaf = 0; scheduleSync(); return }
         const r = activeEl.getBoundingClientRect()
         const now = `${r.left},${r.top},${r.width},${r.height},${window.innerWidth},${window.innerHeight}`
-        if (now !== last) { last = now; syncBox(activeEl) }
+        if (now !== last) {
+          last = now
+          // Moved under a dialog or menu: no box there; the next look says why
+          if (coveringLayer(activeEl)) { setTarget(null); settleRaf = 0; scheduleSync(); return }
+          syncBox(activeEl)
+        }
         settleRaf = requestAnimationFrame(tick)
       }
       settleRaf = requestAnimationFrame(tick)
@@ -387,7 +392,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
         if ((scrolledFor.current !== stepKey || settling) && needsScrollIntoView(el, clipped)) {
           scrolledFor.current = stepKey
           el.scrollIntoView?.({ block: 'center', inline: 'center' })
-          if (typeof requestAnimationFrame !== 'undefined') requestAnimationFrame(() => syncBox(el))
+          if (typeof requestAnimationFrame !== 'undefined') requestAnimationFrame(() => { if (!coveringLayer(el)) syncBox(el) })
         } else if (scrolledFor.current !== stepKey && !settling) {
           scrolledFor.current = stepKey
         }

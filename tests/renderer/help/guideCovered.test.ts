@@ -144,4 +144,19 @@ describe('which of two controls with the same name a step points at', () => {
     hitTestFrom([field, dlg, pageNew])
     expect(findTarget({ label: 'New' })).toBe(pageNew)
   })
+
+  it('one scrolled off screen is not taken for an uncovered one: a menu\'s backdrop covers it too once scrolled to', () => {
+    document.body.innerHTML = `
+      <button id="a">Column options</button><button id="far">Column options</button>
+      <div data-dialog-backdrop="" id="back"></div>`
+    const a = document.getElementById('a')!
+    const far = document.getElementById('far')!
+    const back = document.getElementById('back')!
+    place(a, { left: 500, top: 150, width: 24, height: 24 })
+    place(far, { left: window.innerWidth + 400, top: 150, width: 24, height: 24 })
+    place(back, { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight })
+    hitTestFrom([back, a, far])
+    expect(findTarget({ label: 'Column options' })).toBe(a)
+    expect(coveringLayer(a)).toBe(back)
+  })
 })
