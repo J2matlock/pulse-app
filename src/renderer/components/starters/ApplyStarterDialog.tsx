@@ -23,7 +23,8 @@ type Step = 'variant' | 'review' | 'done'
 
 interface Props {
   /**
-   * 'add' (Settings, existing workspace): words and features are off by default.
+   * 'add' (Settings, existing workspace): words are off by default; turning on the
+   * features it lists is on (main only ever turns features on here, never off).
    * 'setup' (first run): on by default, and after adding, setup takes over
    * (onApplied) instead of this dialog's own summary.
    */

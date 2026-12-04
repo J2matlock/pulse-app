@@ -162,7 +162,39 @@ describe('applying a starter', () => {
     expect(res.warnings.join(' ')).toMatch(/Mileage/)
 
     expect(JSON.parse(setting('workspace_vocab')!).record.one).toBe('customer')
+    // First-run setup (nothing here yet) takes the file's switches as they are, off ones included
     expect(JSON.parse(setting('workspace_features')!)).toMatchObject({ letters: true, tasks: false })
+  })
+
+  it('added to a workspace in use, it only turns on what the preview listed and never switches a feature off', async () => {
+    const { applyStarter, previewStarter } = await starters()
+    testDb.db.prepare("INSERT INTO app_meta (key, value) VALUES ('onboarding_complete', '1')").run()
+    testDb.db.prepare("INSERT INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify({ tasks: true, timeTracking: true }))
+    const src = fileSource({ ...shop, suggestedFeatures: { letters: true, tasks: false, timeTracking: false } })
+    expect(previewStarter(src).features.map(f => f.key)).toEqual(['letters'])
+    applyStarter(src, all)
+    expect(JSON.parse(setting('workspace_features')!)).toEqual({ tasks: true, timeTracking: true, letters: true })
+  })
+
+  it('a workspace that already has lists but no setup flag counts as in use', async () => {
+    const { applyStarter } = await starters()
+    seedGrid(testDb.db, { name: 'Mine' })
+    testDb.db.prepare("INSERT INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify({ tasks: true }))
+    applyStarter(fileSource(shop), all)
+    expect(JSON.parse(setting('workspace_features')!)).toEqual({ tasks: true, letters: true })
+  })
+
+  it('"Use its words" changes only the words the file names; the others stay', async () => {
+    const { applyStarter, previewStarter } = await starters()
+    testDb.db.prepare("INSERT INTO app_meta (key, value) VALUES ('onboarding_complete', '1')").run()
+    testDb.db.prepare("INSERT INTO settings (key, value) VALUES ('workspace_vocab', ?)").run(JSON.stringify({ activity: { one: 'visit', many: 'visits', article: 'a' }, contactDirectory: { one: 'Resources', many: 'Resources', article: 'a' } }))
+    const src = fileSource(shop)
+    expect(previewStarter(src).words.map(w => w.key)).toEqual(['record'])
+    applyStarter(src, all)
+    const stored = JSON.parse(setting('workspace_vocab')!)
+    expect(stored.record.one).toBe('customer')
+    expect(stored.activity.one).toBe('visit')
+    expect(stored.contactDirectory.one).toBe('Resources')
   })
 
   it('marks required columns, but never ones that can\'t be missing, and shares them again', async () => {

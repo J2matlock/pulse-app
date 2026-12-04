@@ -365,6 +365,16 @@ function yearStartPlan(db: Db, s: Starter): { file: number; here: number; willSe
   return { file: s.yearStartsIn, here, willSet: here === 1 && lists === 0 }
 }
 
+/**
+ * First-run setup isn't finished: the same rule as ONBOARDING_CHECK (a stored
+ * flag, or else no lists yet means a new install).
+ */
+function setupUnfinished(db: Db): boolean {
+  const flag = (db.prepare("SELECT value FROM app_meta WHERE key = 'onboarding_complete'").get() as { value: string } | undefined)?.value
+  if (flag !== undefined) return flag !== '1'
+  return !db.prepare(`SELECT 1 FROM grids WHERE ${liveGrid('')} LIMIT 1`).get()
+}
+
 export function previewStarter(src: StarterSource, variant?: string): StarterPreview {
   const s = loadStarter(src)
   const db = getDb()
@@ -604,6 +614,8 @@ export function applyStarter(src: StarterSource, opts: ApplyOptions): ApplyResul
     const before = highestIds(db)
     // Its year's first month, before its lists make this workspace no longer new
     const year = yearStartPlan(db, s)
+    // Before its lists exist: whether this is first-run setup or a workspace someone already uses
+    const firstRun = setupUnfinished(db)
     // 0. Note types and numbers first, so requirements can use them; the user's own are never changed
     if (s.activityTypes?.length && addMissingActivityTypes(s.activityTypes) > 0) result.activityTypesChanged = true
     // A full set of the template's own replaces the starting Phone/Meeting/Email/Visit in a fresh workspace
@@ -618,12 +630,19 @@ export function applyStarter(src: StarterSource, opts: ApplyOptions): ApplyResul
 
     // 7. Words and feature switches, only if chosen
     const saveSetting = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
+    // Only the words the file names change, as the preview lists them; the rest stay as they are
     if (opts.applyWords && s.vocab) {
-      saveSetting.run('workspace_vocab', JSON.stringify(s.vocab))
+      saveSetting.run('workspace_vocab', JSON.stringify({ ...workspaceVocab(), ...s.vocab }))
       result.workspaceChanged = true
     }
     if (opts.applyFeatures && s.suggestedFeatures) {
-      saveSetting.run('workspace_features', JSON.stringify({ ...workspaceFeatures(), ...s.suggestedFeatures }))
+      // A workspace in use only gains what the preview offered to turn on: a coworker's file
+      // must not hide someone's Tasks because the sender had them off. First-run setup takes
+      // the file's switches as they are.
+      const switches = firstRun
+        ? s.suggestedFeatures
+        : Object.fromEntries(FEATURES.filter(f => f.available && s.suggestedFeatures![f.key] === true).map(f => [f.key, true]))
+      saveSetting.run('workspace_features', JSON.stringify({ ...workspaceFeatures(), ...switches }))
       result.workspaceChanged = true
     }
     // Who the file was made for and its license terms stay with the workspace
