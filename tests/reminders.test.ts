@@ -6,6 +6,7 @@ let t: TestDb
 const shown: string[] = []
 const wins: unknown[] = []
 let dbClosed = false
+let appLocale = 'en-US'
 vi.mock('electron', () => ({
   Notification: class {
     static isSupported() { return true }
@@ -15,7 +16,7 @@ vi.mock('electron', () => ({
     show() { shown.push(this.body) }
   },
   BrowserWindow: { getAllWindows: () => wins },
-  app: { getPath: () => '/tmp', isPackaged: false },
+  app: { getPath: () => '/tmp', isPackaged: false, getLocale: () => appLocale },
 }))
 vi.mock('../src/main/database', () => ({ getDb: () => { if (dbClosed) throw new Error('Database is not open'); return t.db }, cachedStmt: (_k: string, sql: string) => t.db.prepare(sql) }))
 const prefStore: Record<string, unknown> = {}
@@ -181,6 +182,20 @@ describe('appointment reminders', () => {
       expect(sent[0]).toMatch(/^Appointment at .+ with J\.S\.$/)
       expect(reminderTick(now)).toEqual([])
       expect(shown).toHaveLength(1)
+    })
+
+    it('follow the computer\'s 12- or 24-hour clock until one is chosen, like the window', () => {
+      t.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify({ notifications: true }))
+      setReminderSettings({ apptLeadMinutes: 15 })
+      const day = localDateString(new Date(2026, 9, 2))
+      t.db.prepare("INSERT INTO appointments (title, start_at, status) VALUES ('Staff training', ?, 'scheduled')").run(`${day}T09:05`)
+      appLocale = 'en-GB'
+      expect(reminderTick(new Date(2026, 9, 2, 9, 0))).toEqual(['Event at 09:05'])
+      expect(snapshotForLock(new Date(2026, 9, 2, 9, 0))!.clock).toBe('24h')
+      // A clock chosen in Settings wins
+      t.db.prepare("INSERT INTO settings (key, value) VALUES ('clock_format', '12h')").run()
+      expect(snapshotForLock(new Date(2026, 9, 2, 9, 0))!.clock).toBe('12h')
+      appLocale = 'en-US'
     })
   })
 })

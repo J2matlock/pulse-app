@@ -38,6 +38,25 @@ export function monthGrid(date: string, weekStart: 'sunday' | 'monday'): string[
 
 export function sameMonth(a: string, b: string): boolean { return a.slice(0, 7) === b.slice(0, 7) }
 
+/**
+ * The 12- or 24-hour clock a locale uses (the computer's own when none is given).
+ * The window, reminders, "Print what's due" and letters all follow it until a
+ * clock is chosen in Settings; nothing is written until then (UX pass Q1c).
+ */
+export function localeClockFormat(locale?: string): '12h' | '24h' {
+  try {
+    const cycle = new Intl.DateTimeFormat(locale, { hour: 'numeric' }).resolvedOptions().hourCycle
+    return cycle === 'h23' || cycle === 'h24' ? '24h' : '12h'
+  } catch {
+    return '12h'
+  }
+}
+
+/** A clock chosen in Settings (`clock_format`), else the locale's */
+export function clockFormatFrom(stored: unknown, locale?: string): '12h' | '24h' {
+  return stored === '12h' || stored === '24h' ? stored : localeClockFormat(locale)
+}
+
 /** "3:00 pm" or "15:00" */
 export function formatTime(wall: string, clock: '12h' | '24h'): string {
   if (wall.length <= 10) return 'All day'

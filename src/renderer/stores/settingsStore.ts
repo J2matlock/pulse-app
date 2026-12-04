@@ -9,6 +9,7 @@ import { UI_SCALE_MIN, UI_SCALE_MAX } from '../utils/uiScale'
 import { pulseEvents } from '../events'
 import { normalizeAutoLockMinutes, AUTO_LOCK_DEFAULT_MINUTES } from '../../shared/constants'
 import { yearStartMonth, YEAR_START_KEY } from '../../shared/dates'
+import { localeClockFormat as computerClock } from '../../shared/calendar'
 
 /**
  * The computer's own clock (12- or 24-hour), used until one is chosen in
@@ -18,12 +19,8 @@ import { yearStartMonth, YEAR_START_KEY } from '../../shared/dates'
  * would make the calendar and those disagree.
  */
 export function localeClockFormat(): '12h' | '24h' {
-  try {
-    const cycle = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle
-    return cycle === 'h23' || cycle === 'h24' ? '24h' : '12h'
-  } catch {
-    return '12h'
-  }
+  // The same rule main uses for reminders, "Print what's due" and letters
+  return computerClock()
 }
 
 interface SettingsState {

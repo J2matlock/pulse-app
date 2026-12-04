@@ -41,6 +41,9 @@ describe("what's due from the first fixture", () => {
     // With no record it's an event, and says so
     expect(loadDueRows(6, { includeAppointments: true }).filter(r => r.kind === 'Appointment' || r.kind === 'Event'))
       .toEqual([{ due: day, daysUntil: 1, late: false, client: '', what: '8:30 am  Drop-off', kind: 'Event' }])
+    // A 24-hour clock chosen in Settings prints as it shows in the window
+    testDb.db.prepare("INSERT INTO settings (key, value) VALUES ('clock_format', '24h')").run()
+    expect(loadDueRows(6, { includeAppointments: true }).find(r => r.kind === 'Event')?.what).toBe('08:30  Drop-off')
   })
 
   it('lists events with the Appointments feature off, and appointments only with it on', () => {

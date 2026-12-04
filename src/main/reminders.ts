@@ -24,6 +24,7 @@ import { isOn } from '../shared/features'
 import { localDateString } from '../shared/dates'
 import { addDays, OPEN_RECORD_SQL } from '../shared/appointments'
 import { formatTime } from '../shared/calendar'
+import { clockFormatNow } from './clock-format'
 import { isPersonKind } from '../shared/types'
 import { IPC } from '../shared/ipc-channels'
 import type { ReminderSettings } from '../shared/ipc-contract'
@@ -177,9 +178,6 @@ function upcomingAppointments(now: Date, apptsOn: boolean): ApptForReminder[] {
 /** Appointment reminders already shown; in memory only, so nothing about them is written to disk */
 const sentAppts = new Set<string>()
 
-function clockFormat(): '12h' | '24h' {
-  return readSetting('clock_format') === '24h' ? '24h' : '12h'
-}
 
 // ── While locked in the tray (W11 §3) ─────────────────────────────────────────
 // The database is closed, so what reminders need is captured at lock time and
@@ -227,7 +225,7 @@ export function snapshotForLock(now = new Date()): LockedSnapshot | null {
       apptsOn,
       apptTimes: times(false),
       eventTimes: times(true),
-      clock: clockFormat(),
+      clock: clockFormatNow(),
       words: apptWords(),
     }
   } catch (err) {
@@ -388,7 +386,7 @@ export function reminderTick(now = new Date()): string[] {
       if (text) { show(text, '/dashboard'); out.push(text) }
     }
     if (settings.apptLeadMinutes > 0) {
-      const clock = clockFormat()
+      const clock = clockFormatNow()
       for (const a of apptRemindersDue(now, upcomingAppointments(now, isOn(features, 'appointments')), settings.apptLeadMinutes, sentAppts)) {
         sentAppts.add(apptKey(a))
         const text = apptReminderText(a, settings.showNames, clock)

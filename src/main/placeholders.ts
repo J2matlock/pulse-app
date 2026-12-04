@@ -20,6 +20,7 @@ import { listLinkTypes } from './links'
 import { holdsOne, linkValueText, linkColumnSpecs, linkSelectSql, type LinkType } from '../shared/links'
 import { formatDue } from '../shared/deadlineEngine'
 import { formatTime } from '../shared/calendar'
+import { clockFormatNow } from './clock-format'
 import { featureOn, word } from './vocab'
 import { tagText } from '../shared/tagValue'
 import { notTrashedRow } from '../shared/liveRecords'
@@ -457,7 +458,7 @@ export function resolvePlaceholders(content: string, rowId: number, gridId: numb
           const a = appointment()
           if (!a) return ''
           if (key === 'appointment.date') return longDate(a.start_at)
-          if (key === 'appointment.time') return a.all_day ? 'all day' : formatTime(a.start_at, '12h')
+          if (key === 'appointment.time') return a.all_day ? 'all day' : formatTime(a.start_at, clockFormatNow())
           return a.location ?? ''
         }
         return fixed[key] ?? ''

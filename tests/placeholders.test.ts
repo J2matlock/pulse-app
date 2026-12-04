@@ -174,5 +174,8 @@ describe('next appointment placeholders (W07 §7)', () => {
     t.db.prepare("INSERT INTO appointments (row_id, title, start_at, location) VALUES (?, 'Service', '2026-10-09T14:30', 'Main St shop')").run(vehicles.rowIds[0])
     t.db.prepare("INSERT INTO appointments (row_id, title, start_at) VALUES (?, 'Old', '2026-09-01T09:00')").run(vehicles.rowIds[0])
     expect(fill('{{appointment.date}} at {{appointment.time}}, {{appointment.location}}')).toEqual({ text: 'October 9, 2026 at 2:30 pm, Main St shop', unknown: [], empty: [] })
+    // A 24-hour clock chosen in Settings writes the time as the window shows it
+    t.db.prepare("INSERT INTO settings (key, value) VALUES ('clock_format', '24h')").run()
+    expect(fill('{{appointment.time}}').text).toBe('14:30')
   })
 })

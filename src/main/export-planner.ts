@@ -12,6 +12,7 @@ import { jsPDF, autoTable, atomicWriteFileAsync, stripHtml } from './export-shar
 import { loadDeadlines } from './deadlines'
 import { featureOn, word } from './vocab'
 import { formatTime } from '../shared/calendar'
+import { clockFormatNow } from './clock-format'
 import { OPEN_RECORD_SQL } from '../shared/appointments'
 import { addDays, daysBetween, toYmd } from '../shared/ymd'
 import { LIVE_GRID, LIVE_ROW } from '../shared/liveRecords'
@@ -120,11 +121,12 @@ export function loadDueRows(days: number, opts: WhatsDueOptions = {}): DueRow[] 
 
   // Events (no record) stay on with the Appointments feature off, as on the calendar
   if (opts.includeAppointments) {
+    const clock = clockFormatNow()
     const appts = db.prepare(`SELECT a.title, a.start_at, a.all_day, COALESCE(r.display_name, '') AS client, a.row_id IS NULL AS event FROM appointments a LEFT JOIN rows r ON r.id = a.row_id LEFT JOIN grids g ON g.id = r.grid_id
       WHERE a.status = 'scheduled' AND a.start_at >= ? AND a.start_at <= ? AND ${OPEN_RECORD_SQL} AND (a.row_id IS NULL OR ? = 1)`)
       .all(today, `${end}T99:99`, featureOn('appointments') ? 1 : 0) as Array<{ title: string; start_at: string; all_day: number; client: string; event: number }>
     for (const a of appts) {
-      keep({ ...dated(a.start_at.slice(0, 10)), client: a.client, what: a.all_day ? a.title : `${formatTime(a.start_at, '12h')}  ${a.title}`, kind: a.event ? 'Event' : word('appointment', { cap: true }) })
+      keep({ ...dated(a.start_at.slice(0, 10)), client: a.client, what: a.all_day ? a.title : `${formatTime(a.start_at, clock)}  ${a.title}`, kind: a.event ? 'Event' : word('appointment', { cap: true }) })
     }
   }
 
