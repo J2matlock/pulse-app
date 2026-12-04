@@ -116,6 +116,9 @@ describe('CaseLogEntry', () => {
       details.open = true
       await act(async () => { details.dispatchEvent(new Event('toggle')) })
       details.open = false
+      // jsdom queues its own toggle event when `open` changes; let it arrive now, while
+      // the block is closed (and so ignored), not during the next opening on a busy machine
+      await act(async () => { await new Promise(r => setTimeout(r, 0)) })
     }
     await open()
     rerender(<CaseLogEntry entry={{ ...first, content: 'v3', edited_at: '2026-01-03 10:00:00' }} {...handlers} />)
