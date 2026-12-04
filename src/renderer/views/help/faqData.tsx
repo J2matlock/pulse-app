@@ -27,7 +27,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'gs-import-excel',
     question: 'Can I import {record:many} from an Excel spreadsheet?',
-    answer: 'Yes! Click "More" in the toolbar, choose "Import from CSV or Excel…", and pick an Excel (.xlsx) or CSV file. Pulse matches the columns, puts first and last names together and guesses which dates come due again, then shows you a summary before anything is added. Click "Import" to bring them in; "Undo this import" takes it all back if something went wrong.',
+    answer: 'Yes! Click "More" in the toolbar, choose "Import from CSV or Excel…", and pick an Excel (.xlsx) or CSV file. Pulse matches the columns, puts first and last names together and guesses which dates come due again, then shows you a summary before anything is added. Click "Import" to bring them in; if something went wrong, "Undo this import" (before you click Done) moves what it added to the Trash.',
     keywords: ['spreadsheet', 'xlsx', 'csv', 'bring in'],
     category: 'getting-started',
     tourStepIds: ['import-btn'],
@@ -81,7 +81,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'gs-workspace-template-file',
     question: 'Someone gave me a template file. How do I use it?',
-    answer: 'A template file is a setup someone made for you; its name ends in .pulse. Go to Settings > Words & features and click "Open a template file\u2026" under "Add {list:many} from a template file" (it\'s also one of the ways to start on the first screen, and on Windows you can optionally turn on double-clicking .pulse files in Settings > Data). Pulse shows what is in it: choose which of its {list:many} you want, and review before adding. You get the columns, deadline rules and checklists; nothing you already have is changed. If it comes with sample data to try it out, you can remove that later in Settings > Data. A template file can say who it was made for: Pulse shows that when you open the file, and afterwards in Settings > About. Pulse doesn\'t come with templates of its own.',
+    answer: 'A template file is a setup someone made for you; its name ends in .pulse. Go to Settings > Words & features and click "Open a template file\u2026" under "Add {list:many} from a template file" (it\'s also one of the ways to start on the first screen, and on Windows you can optionally turn on double-clicking .pulse files in Settings > Data). Pulse shows what is in it: choose which of its {list:many} you want, and review before adding. You get the columns, deadline rules and checklists; it can also turn on the features it uses and, if you tick it, use its words. Nothing else you already have is changed, and a rule, checklist or letter that only shares a name with yours is added beside it. If it comes with sample data to try it out, you can remove that later in Settings > Data. A template file can say who it was made for: Pulse shows that when you open the file, and afterwards in Settings > About. Pulse doesn\'t come with templates of its own.',
     category: 'getting-started',
     keywords: ['.pulse', 'template file', 'setup file', 'ready-made', 'example'],
   },
@@ -169,7 +169,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'grid-archive',
     question: 'How do I archive {a record} instead of deleting it?',
-    answer: 'Click the \u22ef at the end of the {record}\'s line in the {list} (or right-click the {record}) and choose "Archive". Archived {record:many} are hidden from your {list} but not deleted. To see them, open the "Show" menu in the toolbar and tick "Show archived {record:many}"; you can unarchive any of them at any time. Archiving is different from deleting: archived {record:many} stay for good, while deleted {record:many} go to the Trash and are removed for good after 30 days.',
+    answer: 'Click the \u22ef at the left of the {record}\'s line in the {list} (or right-click the {record}) and choose "Archive". Archived {record:many} are hidden from your {list} but not deleted. To see them, open the "Show" menu in the toolbar and tick "Show archived {record:many}"; you can unarchive any of them at any time. Archiving is different from deleting: archived {record:many} stay for good, while deleted {record:many} go to the Trash and are removed for good after 30 days.',
     category: 'caseload-grid',
     tourStepIds: ['archived-toggle'],
     keywords: ['inactive', 'closed', 'hide', 'unarchive'],
@@ -177,7 +177,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'grid-trash',
     question: 'What happens when I delete {a record}?',
-    answer: 'Deleting {a record} moves it to the Trash \u2014 nothing is removed for good right away. You have 30 days to recover a deleted {record} from the Trash view (click "Trash" in the sidebar). After 30 days, {record:many} in the Trash are removed for good automatically. This gives you a safety net if you delete something by accident.',
+    answer: 'Deleting {a record} moves it to the Trash \u2014 nothing is removed for good right away. Deleted {list:many}, columns and files go there too. You have 30 days to recover a deleted {record} from the Trash view (click "Trash" in the sidebar). After 30 days, {record:many} in the Trash are removed for good automatically. This gives you a safety net if you delete something by accident.',
     category: 'caseload-grid',
   },
   {
@@ -189,14 +189,14 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'grid-trash-purge',
     question: 'How do I permanently delete {a record} from the trash?',
-    answer: 'In the Trash, click "Delete forever" next to {a record} and confirm to remove it and everything about it for good. To empty the whole Trash at once, click "Empty the Trash" at the top and type EMPTY to confirm. This can\'t be undone.',
+    answer: 'In the Trash, click "Delete forever" next to {a record} and confirm to remove it and everything about it for good. To empty the whole Trash at once, click "Empty the Trash" at the top and type EMPTY to confirm; that removes everything in it, deleted columns included. This can\'t be undone.',
     keywords: ['purge', 'erase', 'remove for good'],
     category: 'caseload-grid',
   },
   {
     id: 'grid-search',
     question: 'How do I search for a specific {record}?',
-    answer: 'Use the search box at the top of the {list} \u2014 just start typing a name and matching {record:many} appear instantly. Press Ctrl+K to open the search box that looks through all your {list:many} at once.',
+    answer: 'Use the search box at the top of the {list} \u2014 just start typing a name and matching {record:many} appear instantly. Press Ctrl+K to open the search box that looks through all your {list:many} at once. A phone number is found by its digits however it was typed, and an amount however it is written (1200, 1,200 or $1,200.00). When the only match is archived or in the Trash, the search says so.',
     keywords: ['find', 'look up'],
     category: 'caseload-grid',
     tourStepIds: ['search'],
@@ -205,7 +205,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'grid-duplicate',
     question: 'How do I duplicate {a record}?',
-    answer: 'Click the ⋯ at the end of the {record}\'s line in the {list} (or right-click the {record}) and choose "Duplicate {record}". A copy with "(copy)" after its name is made with the same details and opens so you can change what differs. This is handy when adding {a record} much like an existing one.',
+    answer: 'Click the ⋯ at the left of the {record}\'s line in the {list} (or right-click the {record}) and choose "Duplicate {record}". A copy with the same details appears in the {list} (with "(copy)" after a typed name), ready for you to change what differs; its {activity:many} aren\'t copied, and Undo on the message takes it away again. This is handy when adding {a record} much like an existing one.',
     keywords: ['copy', 'clone'],
     category: 'caseload-grid',
   },
@@ -232,7 +232,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'grid-cell-history',
     question: 'Can I see what a cell\'s previous value was?',
-    answer: 'Yes! Right-click the cell and choose "View history". Pulse keeps the last 50 changes to each cell: what the value was, when it changed, and what it became. Handy for checking when a status was last updated. Settings > Data > More settings says how long history is kept.',
+    answer: 'Yes! Right-click the cell and choose "View history". It shows the last 50 changes to the cell: what the value was, when it changed, and what it became. Handy for checking when a status was last updated. Settings > Data > More settings says how long history is kept.',
     category: 'caseload-grid',
     keywords: ['old value', 'who changed', 'when did it change', 'audit'],
   },
@@ -288,7 +288,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'profile-open',
     question: 'How do I open {a record}\'s page?',
-    answer: 'Click the small icon at the left edge of the {record}\'s line in the {list}, or press Enter on the name cell. The {record}\'s page opens with all the details, scratch notes, {activityLog}, deadlines, and more. Use the back arrow at the top to return to the {list}.',
+    answer: 'Click the small icon at the left edge of the {record}\'s line in the {list}, or press Ctrl+Enter in any of its cells. The {record}\'s page opens with all the details, scratch notes, {activityLog}, deadlines, and more. Use the back arrow at the top to return to the {list}.',
     category: 'client-profiles',
     tourStepIds: ['open-profile'],
     keywords: ['profile', 'details', 'open record'],
@@ -386,7 +386,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'dash-overview',
     question: 'What does the dashboard show me each day?',
-    answer: 'The Dashboard gives you a quick summary: what\'s overdue (in red) and due soon, your tasks, and cards you choose with "Customize". Use the tabs to switch between "What\'s due", "Overdue", "Next 7 days" and "Next 30 days" (counted from today; the Calendar shows calendar weeks and months). "Recently archived" is a card further down.',
+    answer: 'The Dashboard gives you a quick summary: how many {record:many} you have, what\'s overdue (in red) and due soon, and cards you choose with "Customize". Use the tabs to switch between "What\'s due", "Overdue", "Next 7 days" and "Next 30 days" (counted from today; the Calendar shows calendar weeks and months). "Recently archived" is a card further down.',
     category: 'dashboard-deadlines',
     tourStepIds: ['dashboard', 'dashboard-tabs'],
     keywords: ['today', 'home', 'overview', 'start of day'],
@@ -403,7 +403,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'dash-archived',
     question: 'How do I see recently archived {record:many}?',
-    answer: 'Open the Dashboard and click the "Recently archived" link below the tabs. It lists {record:many} you\'ve archived lately and which {list} each came from, and you can unarchive any of them there.',
+    answer: 'Open the Dashboard and scroll to "Recently archived", below the deadlines (turn it on with "Customize" if you hid it). It lists {record:many} you\'ve archived lately and which {list} each came from, and you can unarchive any of them there.',
     category: 'dashboard-deadlines',
     tourStepIds: ['dashboard-tabs'],
     keywords: ['unarchive', 'bring back', 'closed'],
@@ -464,7 +464,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'contacts-import-export',
     question: 'Can I bring in {contact:many} from another program, or send mine out?',
-    answer: 'Yes. In {ContactDirectory}, click "More" → "Import…", then "Choose a file…" and pick a vCard (.vcf) file; tick the ones you want and they\'re added. To send yours out, click "More" → "Export…", then "Export all {contact:many} as vCard". vCard is the standard format most address books and email programs use.',
+    answer: 'Yes. In {ContactDirectory}, click "More" → "Import…", then "Choose a file…" and pick a vCard (.vcf) file; tick the ones you want and they\'re added (ones that look like {contact:many} you already have start unticked). Undo on the message takes the whole import back. To send yours out, click "More" → "Export…", then "Export all {contact:many} as vCard". vCard is the standard format most address books and email programs use.',
     category: 'contacts',
     feature: 'contactsDirectory',
     keywords: ['vcard', 'vcf', 'outlook', 'address book', 'import contacts', 'export contacts'],
@@ -483,7 +483,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'ie-import-excel',
     question: 'How do I import from Excel or CSV?',
-    answer: 'In {a list}, click "More" → "Import from CSV or Excel…" in the toolbar and pick your Excel (.xlsx) or CSV file. Pulse reads it and shows one summary: how many {record:many}, the columns, and which dates come due again (click "Change these" to change them). Click "Import" to bring the data in; "Undo this import" takes it all back if something\'s wrong. To say where each column goes yourself, click "Match the columns myself instead" before choosing the file.',
+    answer: 'In {a list}, click "More" → "Import from CSV or Excel…" in the toolbar and pick your Excel (.xlsx) or CSV file. Pulse reads it and shows one summary: how many {record:many}, the columns, and which dates come due again (click "Change these" to change them). Click "Import" to bring the data in; if something\'s wrong, "Undo this import" (before you click Done) moves the {record:many} and columns it made to the Trash and puts back what it changed. To say where each column goes yourself, click "Match the columns myself instead" before choosing the file.',
     category: 'import-export',
     tourStepIds: ['import-btn'],
     demo: <DemoImportFlow />,
@@ -560,7 +560,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'sec-backups',
     question: 'How do backups work?',
-    answer: 'Pulse backs up your data on its own when you close it. You can also save one any time with "Back up now\u2026" in Settings > Backup, and turn on "Scheduled backups" there to copy to another drive or a network folder on a schedule. Backups are encrypted like your data, so they open only with your password or recovery key.',
+    answer: 'Pulse backs up your data on its own when you close it. You can also save one any time with "Back up now\u2026" in Settings > Backup, and turn on "Scheduled backups" there to copy to another drive or a network folder on a schedule. Backups are encrypted like your data, so they open only with your password or recovery key. To keep a copy off this computer, choose a second place there, like a USB drive or a folder your cloud service syncs.',
     category: 'security-backups',
     tourStepIds: ['settings', 'settings-backup-tab'],
     keywords: ['copy of my data', 'save a backup', 'scheduled', 'usb', 'network folder'],
@@ -568,7 +568,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'sec-restore',
     question: 'How do I restore from a backup?',
-    answer: 'Go to Settings > Backup. Under "Auto-backups" (and "Scheduled backups" if they\'re on) each backup has a date and a "Restore" button; for a backup saved somewhere else, click "Restore from file\u2026" and pick it. Type RESTORE to confirm. Pulse saves a copy of today\'s data first, then puts the backup in its place.',
+    answer: 'Go to Settings > Backup. Under "Auto-backups" (and "Scheduled backups" if they\'re on) each backup has a date and a "Restore" button; for a backup saved somewhere else, click "Restore from file\u2026" and pick it. Type RESTORE to confirm. Pulse saves a copy of today\'s data first (it says where when the restore is done), then puts the backup in its place. Locking or closing Pulse waits until a restore has finished. If you used your recovery key to open the backup, Settings > Security suggests making a new one.',
     category: 'security-backups',
     tourStepIds: ['settings', 'settings-backup-tab'],
     keywords: ['go back', 'recover', 'undo everything', 'yesterday'],
@@ -609,14 +609,14 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'tips-palette',
     question: 'Is there one place to search everything?',
-    answer: 'Yes. Press Ctrl+K anywhere (or, away from {a list}, click the search box at the top) to search every {list} at once. On {a list}, the box at the top searches only that {list}. Start typing a name to find {a record}, a page name like "dashboard" or "tasks" to go there, or an action like "new {record}" to do it. It\'s the fastest way around Pulse.',
+    answer: 'Yes. Press Ctrl+K anywhere (or, away from {a list}, click the search box at the top) to search every {list} at once. On {a list}, the box at the top searches only that {list}. Start typing a name to find {a record}, a page name like "dashboard" or "tasks" to go there, or an action like "new {record}" to do it. It finds only what your {list:many} show; when more match than it lists, the last line opens the {list} with every match, and when the only match is archived or in the Trash, it says so. It\'s the fastest way around Pulse.',
     category: 'tips-shortcuts',
     keywords: ['command palette', 'quick search', 'jump to', 'find anything'],
   },
   {
     id: 'tips-undo',
     question: 'How do I undo a mistake?',
-    answer: 'Click the Undo arrow at the top of the window (or press Ctrl+Z) to undo your last change. You can undo several times to go back further. Click the small arrow next to Undo to see the list of everything you did and jump back to any point. Press Ctrl+Y to redo.',
+    answer: 'Click the Undo arrow at the top of the window (or press Ctrl+Z) to undo your last change. You can undo several times to go back further. Click the small arrow next to Undo to see the list of everything you did and jump back to any point; clicking a step you undid there redoes everything up to it. Press Ctrl+Y to redo.',
     category: 'tips-shortcuts',
     tourStepIds: ['undo-redo'],
     demo: <DemoUndoRedo />,
@@ -634,7 +634,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'tips-focus-mode',
     question: 'Is there a way to see just what\'s due today?',
-    answer: 'Yes: focus mode. Click "Focus mode" in the sidebar (or press Ctrl+Shift+F) for a full-screen list of only what needs you today \u2014 anything late or due today (deadlines, tasks, follow-ups and checklist items) and deadlines whose warning color has started \u2014 with a Done button on each. Press Ctrl+Shift+F again or click "Exit focus mode" to go back.',
+    answer: 'Yes: focus mode. Click "Focus mode" in the sidebar (or press Ctrl+Shift+F) for a full-screen list of only what needs you today \u2014 anything late or due today (deadlines, tasks, follow-ups and checklist items) and deadlines whose warning color has started \u2014 with a Done button on each. Each part lists 20 at first, with a button to show all of them, and Not now puts one aside until you next open focus mode. Press Ctrl+Shift+F again or click "Exit focus mode" to go back.',
     category: 'tips-shortcuts',
     feature: 'focusMode',
     keywords: ['focus mode', 'distraction free', 'one at a time', 'work through'],
@@ -699,7 +699,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'dash-customize',
     question: 'Can I choose what the dashboard shows?',
-    answer: 'Yes. Click "Customize" at the top of the dashboard. Tick the cards you want and use the arrows to put them in order: summary counts, {requirement:many}, {stage:many}, missing information, due for service, running low on visits, and recent {activity:many}. Cards for features that are turned off aren\'t listed.',
+    answer: 'Yes. Click "Customize" at the top of the dashboard. Tick the cards you want and use the arrows to put them in order: summary counts, what\'s due, today on the calendar, {requirement:many}, {stage:many}, missing information, due for service, running low on visits, recent {activity:many} and recently archived {record:many}. Reports you show on the dashboard and cards a template file added are listed too. Cards for features that are turned off aren\'t listed.',
     category: 'dashboard-deadlines',
   },
   {
@@ -776,7 +776,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'reports-pin',
     question: 'Can a report show on my dashboard?',
-    answer: 'Yes. Click "Show on dashboard" on any report (a new one is saved first). The dashboard shows its first 10 lines as a card, with Open to see the whole report and Unpin to take it off. Deleting a report, which asks first, also takes it off the dashboard.',
+    answer: 'Yes. Click "Show on dashboard" on any report (a new one is saved first). The dashboard shows its first 10 lines as a card, with Open to see the whole report and Unpin to take it off. Deleting a report also takes it off the dashboard; Undo on the message puts the report back.',
     category: 'dashboard-deadlines',
   },
   {

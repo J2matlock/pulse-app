@@ -330,7 +330,7 @@ export const STEPS: TourStep[] = [
     title: 'Your daily overview',
     subtitle: 'Start each day here',
     description:
-      'The Dashboard shows what needs your attention right now: what is overdue, what comes due soon, and what was recently done. Click any {record} name to open that {record}\'s page.',
+      'The Dashboard shows what needs your attention right now: how many {record:many} you have, what is overdue and what comes due in the next 7 and 30 days. Click any {record} name to open that {record}\'s page.',
     icon: <LayoutDashboard className="w-6 h-6" />,
     position: 'right',
     route: '#/dashboard',
