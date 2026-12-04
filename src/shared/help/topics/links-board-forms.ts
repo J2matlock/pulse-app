@@ -111,6 +111,29 @@ export const LINK_TOPICS: HelpTopic[] = [
     needs: ['link', 'recordPage'],
     go: PROFILE,
     guide: [step(label('New'), 'In the "Linked" section, click "New".', 'It adds {a record} in the other {list}, already linked.', 'Type a name, or pick a form under "Or use a form".', PROFILE)],
+    related: ['link-page-long'],
+  },
+  {
+    id: 'link-page-long',
+    area: 'links',
+    title: "Close a linked {list} on {a record}'s page, or see all of a long one",
+    intro: 'Each linked {list} on {a record}\'s page has its name as a button: click it to close or open that {list}. A closed one still shows how many there are and how many have something due or late. A {list} of more than five shows five, anything late or due soon first; "Show all" lists the rest, and the order button switches between newest first and A to Z. Pulse remembers which are closed, and the order, on this computer.',
+    steps: ['Open the {record}\'s page and find "Linked".', 'Click a linked {list}\'s name to close or open it.', 'In a long one, click "Show all" to see every one, or the order button for newest first or A to Z.'],
+    asks: ['the list of payments is too long', 'hide a linked list', 'show the newest first', 'close a linked list on the page', 'see all the linked records', 'sort the linked records a to z', 'only five linked records show'],
+    words: ['too long', 'collapse', 'close', 'hide', 'show all', 'newest first', 'a to z', 'order', 'five'],
+    screens: ['profile'],
+    feature: 'links',
+    needs: ['link', 'recordPage'],
+    go: PROFILE,
+    guide: [step(label('New'), 'Each linked {list} in "Linked" has its name as a button on the same row as "New": click the name to close or open it.', 'A closed {list} still shows its count and what is due or late.', 'A long {list} shows five, with "Show all" and the order under them.', PROFILE)],
+    sections: {
+      options: [
+        { label: 'Show all', does: 'Lists every linked {record}, not just the first five.', when: 'To find an older one.', not: 'It lasts for this visit to the page; the next time it shows five again.' },
+        { label: 'Order: newest first', does: 'Shows the most recently added first, after anything late or due soon.', when: 'For payments, visits and other things added over time.', elsewhere: 'The choice is kept for that link on this computer.' },
+        { label: 'Order: A to Z', does: 'Shows them by name, after anything late or due soon.', when: 'For people and things you look up by name.' },
+      ],
+    },
+    related: ['link-page'],
   },
 ]
 
