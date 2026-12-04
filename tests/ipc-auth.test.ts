@@ -8,6 +8,7 @@ import { DatabaseOpenError } from '../src/main/database'
 
 // ── Handler capture ──────────────────────────────────────────────────────────
 const handlers = new Map<string, (...args: unknown[]) => unknown>()
+const mockMessageBox = vi.fn(async (_opts: { message?: string; detail?: string }) => ({ response: 0, checkboxChecked: false }))
 
 vi.mock('electron', () => ({
   app: {
@@ -28,8 +29,8 @@ vi.mock('electron', () => ({
     },
     on: () => {},
   },
-  BrowserWindow: class { static getAllWindows() { return [] } },
-  dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+  BrowserWindow: class { static getAllWindows() { return [] } static getFocusedWindow() { return null } },
+  dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }), showMessageBox: (opts: { message?: string; detail?: string }) => mockMessageBox(opts) },
   shell: { openPath: async () => '', openExternal: async () => {} },
   protocol: { registerSchemesAsPrivileged: () => {}, handle: () => {} },
   net: { fetch: async () => new Response() },
@@ -604,6 +605,29 @@ describe('right password, but the data could not be opened (AUDIT-003)', () => {
     expect(r.ok).toBe(true)
     expect(mockPutBack).toHaveBeenCalledWith(Buffer.alloc(32, 7).toString('hex'))
     expect(mockOpenDatabase).toHaveBeenCalledTimes(2)
+  })
+
+  it('says once that the restore didn\'t finish, so nobody takes the old data for the restored backup', async () => {
+    mockMessageBox.mockClear()
+    mockOpenDatabase.mockImplementationOnce(() => { throw new DatabaseOpenError('unreadable', 'Incorrect password or database is corrupt') })
+    mockPutBack.mockReturnValueOnce(true)
+    expect((await invoke(IPC.AUTH_VERIFY_PASSWORD, 'correct-password')).ok).toBe(true)
+    await vi.waitFor(() => expect(mockMessageBox).toHaveBeenCalledTimes(1))
+    const box = mockMessageBox.mock.calls[0]![0]
+    expect(box.message).toBe('The restore didn\'t finish')
+    expect(box.detail).toMatch(/nothing was changed/)
+    expect(box.detail).toMatch(/Settings → Backup/)
+    // An ordinary unlock afterwards says nothing
+    expect((await invoke(IPC.AUTH_VERIFY_PASSWORD, 'correct-password')).ok).toBe(true)
+    await Promise.resolve()
+    expect(mockMessageBox).toHaveBeenCalledTimes(1)
+  })
+
+  it('says nothing after an unlock that put nothing back', async () => {
+    mockMessageBox.mockClear()
+    expect((await invoke(IPC.AUTH_VERIFY_PASSWORD, 'correct-password')).ok).toBe(true)
+    await Promise.resolve()
+    expect(mockMessageBox).not.toHaveBeenCalled()
   })
 
   it('does the same after a recovery-key unlock', async () => {

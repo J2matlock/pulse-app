@@ -11,6 +11,7 @@ import { dbOpenFailedCode } from '../../shared/dbOpen'
 import { KEYRING_UNAVAILABLE, NEWER_SIGN_IN } from '../../shared/authErrors'
 import { moveAsideExistingDatabase, restoreBackupOnNewInstall, runAutoBackupOnLock, getBackupMadeInfo, copyBeforeClosingIfSet, LOCK_COPY_MS, restoreDone, putBackDatabaseARestoreMovedAside } from '../backup'
 import { recordRestore } from '../restore-history'
+import { askQuestion } from '../questions'
 import { describeRestoreError } from '../restore-errors'
 import { stopScheduledBackup, startScheduledBackup } from '../index'
 import { ensureMaterialized } from '../appointments'
@@ -58,7 +59,26 @@ function openOrPutBack(): void {
     try { putBack = putBackDatabaseARestoreMovedAside(getDbKey().toString('hex')) } catch (putErr) { logNonFatal('ipc-auth', 'put back the data a cut-short restore moved aside', putErr) }
     if (!putBack) throw err
     openDatabase()
+    restorePutBack = true
   }
+}
+
+// Set when a sign-in found a restore cut short and put the earlier data back.
+// The log said so and the person saw nothing: they could believe the restore
+// had worked. Told once, after the unlock that put it back.
+let restorePutBack = false
+
+export const RESTORE_NOT_FINISHED = {
+  message: 'The restore didn\'t finish',
+  detail: 'Pulse was closed or the computer shut down before the last restore was finished, so nothing was changed. Everything is as it was before the restore started. To restore that backup, go to Settings → Backup and start again.',
+}
+
+/** After an unlock: say once that a restore was cut short and undone. Never holds the unlock up. */
+function tellIfRestoreWasPutBack(): void {
+  if (!restorePutBack) return
+  restorePutBack = false
+  void askQuestion({ type: 'info', buttons: ['OK'], defaultId: 0, cancelId: 0, ...RESTORE_NOT_FINISHED })
+    .catch(err => logNonFatal('ipc-auth', 'say that a restore was cut short', err))
 }
 
 /**
@@ -143,6 +163,7 @@ export function registerAuthHandlers(): void {
       try { ensureMaterialized() } catch (err) { logger.warn('ipc-auth', 'appointment series not extended', err) }
       // Records whose date passed while Pulse was closed move along their board now (6b-3); never throws
       runAutoMovesNow()
+      tellIfRestoreWasPutBack()
       const cloudWarning = checkCloudSyncPath(resolveDatabasePath())
       return ok({ cloudWarning, failedAttempts })
     } catch (err) {
@@ -166,6 +187,7 @@ export function registerAuthHandlers(): void {
       if (openFailure) return openFailure
       startScheduledBackup()
       runAutoMovesNow()
+      tellIfRestoreWasPutBack()
       return ok(true)
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Recovery key verification failed'
