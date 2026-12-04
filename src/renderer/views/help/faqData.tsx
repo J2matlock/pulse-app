@@ -421,7 +421,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'tasks-snooze',
     question: 'How do I snooze a task for later?',
-    answer: 'On any task, click the snooze button (the bell). Choose "Tomorrow", "In 3 days" or "In a week", or pick a date. The task is hidden until then, and comes back as due.',
+    answer: 'Click the ⋯ next to the task and choose "Snooze…". Choose "Tomorrow", "In 3 days" or "In a week", or pick a date. The task is hidden until then, and comes back as due.',
     keywords: ['postpone', 'later', 'hide task', 'defer'],
     category: 'tasks',
   },

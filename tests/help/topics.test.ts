@@ -80,6 +80,25 @@ describe('help topics', () => {
   })
 })
 
+describe('help says what tasks, snippets and repeating checklists do', () => {
+  const text = (id: string) => { const t = helpTopic(id)!; return [t.intro, ...t.steps, ...t.guide.flatMap(g => [g.do, g.why, g.next])].join(' ') }
+
+  it('a snippet goes in with / and its trigger (a bare trigger and Tab only moves on)', () => {
+    expect(text('snippet-use')).toContain('type / and the trigger')
+    expect(text('snippet-use')).not.toMatch(/type the trigger\./i)
+  })
+
+  it('Repeat… and Snooze… are found in the task\'s ⋯ menu', () => {
+    expect(text('task-repeat')).toContain('⋯')
+    expect(text('task-snooze')).toContain('⋯')
+  })
+
+  it('a repeating checklist counts the next date from the last due date', () => {
+    expect(text('cl-recurring')).toContain('after the last due date')
+    expect(text('cl-recurring')).not.toContain('adds itself again')
+  })
+})
+
 describe('sections in the search', () => {
   const docs = topicDocs([
     { id: 'a', area: 'records', title: 'Add a thing', intro: 'Adds one.', steps: ['x'], asks: ['add a thing', 'new thing', 'make a thing'], go: { screen: 'grid' }, guide: [],

@@ -124,7 +124,7 @@ function SnippetEditor({ initial, onSave, onClose, takenTriggers }: EditorProps)
           </div>
           <FieldError fieldId="snippet-trigger" error={triggerError} className="text-sm text-red-600 dark:text-red-400 mt-1" />
           <p id="snippet-trigger-hint" className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Type /{trigger || 'lm'} in any {t('activity')} or in scratch notes to expand.
+            Type /{trigger || 'lm'} in {t('activity', { article: true })}, scratch notes, a form&apos;s written answer or a letter to put it in.
           </p>
         </div>
 
@@ -262,7 +262,7 @@ export default function SnippetsView(): React.ReactElement {
             New snippet
           </PrimaryButton>
         </div>
-        <PurposeLine>{f('Text you type often. Type / and its name in {a activity} or scratch notes to put it in.')}</PurposeLine>
+        <PurposeLine>{f('Text you type often. Type / and its name in {a activity}, scratch notes, a form\'s written answer or a letter to put it in.')}</PurposeLine>
       </div>
 
       {/* Search */}
