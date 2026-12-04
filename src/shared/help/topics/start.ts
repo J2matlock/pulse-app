@@ -112,8 +112,8 @@ export const START_TOPICS: HelpTopic[] = [
       'Put a deadline rule on each date that comes due, so it turns yellow, orange and red in time.',
       'Look at the dashboard each morning: it lists what is due.',
     ],
-    asks: ['where do I start', 'what should I do first', 'getting started', 'first steps with pulse', 'I just installed it now what'],
-    words: ['begin', 'beginner', 'first time', 'start'],
+    asks: ['where do I start', 'what should I do first', 'getting started', 'first steps with pulse', 'I just installed it now what', 'build my own setup without a template', 'set up from scratch', 'no template'],
+    words: ['begin', 'beginner', 'first time', 'start', 'without a template'],
     screens: ['grid', 'help'],
     go: GRID,
     needs: [],
@@ -181,7 +181,9 @@ export const START_TOPICS: HelpTopic[] = [
     go: GRID,
     needs: [],
     guide: [
-      step(tour('new-caseload'), 'First, create your main {list} (such as Members or Customers) with the + button.', 'Keeping people separate from payment history prevents overwriting old receipts.', 'Next you will add a second {list} for Payments and link them.', GRID),
+      step(tour('new-caseload'), 'First, create your main {list} (such as Members or Customers) with the + button.', 'Keeping people separate from payment history prevents overwriting old receipts.', 'A box opens asking what to call it.', GRID),
+      step(label('What does it hold?'), 'Say what the {list} holds, name it, and create it.', 'Pulse uses what it holds to suggest columns and words that fit.', 'The new {list} opens, empty.'),
+      step(label('Add column'), 'Make the payments {list} the same way, then on it click "Add column" and choose "Link to another {list}…" under "Type".', 'The link ties each payment to the one who paid.', 'Then ask Pip ‘count or add up the linked records’ for the total paid.'),
     ],
     related: ['list-new', 'link-setup', 'col-summary', 'col-calculated', 'form-make'],
     sections: {
@@ -219,7 +221,9 @@ export const START_TOPICS: HelpTopic[] = [
     go: GRID,
     needs: [],
     guide: [
-      step(tour('new-caseload'), 'Start by creating a {list} for the people or equipment whose dates you track.', 'Each line holds one {record}, such as a person, vehicle or asset, with its renewal dates.', 'After making the {list}, add your Date columns and deadline rules.', GRID),
+      step(tour('new-caseload'), 'Start by creating a {list} for the people or equipment whose dates you track.', 'Each line holds one {record}, such as a person, vehicle or asset, with its renewal dates.', 'A box opens asking what to call it.', GRID),
+      step(label('What does it hold?'), 'Say what the {list} holds, name it, and create it.', 'Pulse uses what it holds to suggest columns and words that fit.', 'The new {list} opens, empty.'),
+      step(label('Add column'), 'Click "Add column" and add a Date column for each thing that runs out.', 'Each date can get its own deadline rule.', 'Then click the date column\'s ⋯ and choose "Deadline rule…".'),
     ],
     related: ['col-date', 'dl-recipes', 'dl-only-when', 'dash-what'],
     sections: {
@@ -257,7 +261,9 @@ export const START_TOPICS: HelpTopic[] = [
     go: GRID,
     needs: [],
     guide: [
-      step(tour('new-caseload'), 'Create your Jobs or Bookings {list} with the + button first.', 'Once the {list} exists, add a Stage column to unlock the Board view.', 'You can switch between Table and Board views anytime.', GRID),
+      step(tour('new-caseload'), 'Create your Jobs or Bookings {list} with the + button first.', 'Once the {list} exists, add a Stage column to unlock the Board view.', 'A box opens asking what to call it.', GRID),
+      step(label('What does it hold?'), 'Say what the {list} holds, name it, and create it.', 'Pulse uses what it holds to suggest columns and words that fit.', 'The new {list} opens, empty.'),
+      step(label('Board'), 'Click "Board" in the toolbar.', 'If the {list} has no {stage:many} yet, it sets them up in one click.', 'Each {stage} becomes a lane; drag cards between them.'),
     ],
     related: ['col-status', 'stage-setup', 'stage-on-enter', 'cl-template', 'stage-board'],
     sections: {
@@ -283,7 +289,10 @@ export const START_TOPICS: HelpTopic[] = [
     go: GRID,
     needs: [],
     guide: [
-      step(tour('new-caseload'), 'Create a destination {list} (or open "More" → "Import from CSV or Excel…").', 'Matching Row 1 headers creates clean searchable columns inside Pulse.', 'Once imported, you can turn dates into live alerts in two clicks.', GRID),
+      step(tour('new-caseload'), 'Create a destination {list} (or open "More" → "Import from CSV or Excel…").', 'Matching Row 1 headers creates clean searchable columns inside Pulse.', 'A box opens asking what to call it.', GRID),
+      step(label('What does it hold?'), 'Say what the {list} holds, name it, and create it.', 'Pulse uses what it holds to suggest columns and words that fit.', 'The new {list} opens, empty.'),
+      step(tour('export-btn'), 'Click "More" in the toolbar.', 'Bringing a spreadsheet in starts here.', 'A menu opens.'),
+      step(label('Import from CSV or Excel…'), 'Choose "Import from CSV or Excel…" and pick the file.', 'Pulse reads it and shows what it guessed first: columns, and which dates repeat.', 'Check the summary, then click "Import".'),
     ],
     related: ['import-spreadsheet', 'col-settings', 'dl-add-rule'],
     sections: {

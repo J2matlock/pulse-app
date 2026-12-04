@@ -1,6 +1,6 @@
 /** Reports, the dashboard, the calendar and appointments */
 import type { HelpTopic, GuideStep, OptionHelp } from '../types'
-import { CALENDAR, DASHBOARD, GRID, PROFILE, REPORTS, label, step, tabStep, tour } from './helpers'
+import { CALENDAR, DASHBOARD, GRID, PROFILE, REPORTS, css, label, step, tabStep, tour } from './helpers'
 
 const newReport: GuideStep = step(label('New report'), 'Click "New report".', 'A report answers a question about your work.', 'The report builder opens, with common reports at the top.', REPORTS)
 const gridReports: GuideStep = step(label('Reports'), 'Click "Reports" in the {list}\'s toolbar.', 'The ready-made reports for this {list} are here.', 'A menu opens.', GRID)
@@ -27,8 +27,8 @@ export const REPORT_TOPICS: HelpTopic[] = [
     title: 'Make a report',
     intro: 'A report answers a question about your work, like how many are at each {stage}, how busy each month was, or what is overdue. Start from a common report or build your own in four steps.',
     steps: ['Click "Reports" in the sidebar, then "New report".', 'Pick a common report, or choose what to count.', 'Add filters, a grouping and the numbers to show if you need them.', 'Save it to keep it.'],
-    asks: ['make a report', 'how many records are at each stage', 'build my own report', 'count records by status', 'new report'],
-    words: ['report', 'count', 'statistics', 'numbers', 'how many', 'total'],
+    asks: ['make a report', 'how many records are at each stage', 'build my own report', 'count records by status', 'new report', 'report of who has not paid', 'who hasnt paid'],
+    words: ['report', 'count', 'statistics', 'numbers', 'how many', 'total', 'not paid', 'owes'],
     screens: ['reports'],
     go: REPORTS,
     needs: ['list'],
@@ -50,8 +50,8 @@ export const REPORT_TOPICS: HelpTopic[] = [
     title: 'Count only some {record:many} in a report',
     intro: 'Filters make a report count only the lines that match. With several, choose whether all must be true or any one.',
     steps: ['In the report builder, click "Add a filter".', 'Choose the column, the test and the value.', 'With two or more, pick "Match all of these" or "Match any of these".'],
-    asks: ['filter a report', 'report of only active records', 'match any of these', 'report where any date is blank'],
-    words: ['filter', 'only', 'match any', 'match all', 'where'],
+    asks: ['filter a report', 'report of only active records', 'match any of these', 'report where any date is blank', 'only show records where the balance is over 0', 'only those with more than', 'only the ones who owe money'],
+    words: ['filter', 'only', 'match any', 'match all', 'where', 'more than', 'greater than', 'less than'],
     screens: ['reports'],
     go: REPORTS,
     needs: ['list'],
@@ -63,8 +63,8 @@ export const REPORT_TOPICS: HelpTopic[] = [
     title: 'Set the dates a report covers',
     intro: 'A report can cover this month, last year, "Year to date", the next or last so many days (today counts), or any two dates. The year-based ones follow "Our year starts in" in Settings.',
     steps: ['In the report builder, find "Dates".', 'Pick the date to use and a range, like "Next 30 days", "Year to date" or "The next" and a number of days.'],
-    asks: ['report for last month', 'report for the next 60 days', 'date range of a report', 'what is due in the next 90 days', 'report for the year so far'],
-    words: ['date range', 'month', 'next days', 'last days', 'period'],
+    asks: ['report for last month', 'report for the next 60 days', 'date range of a report', 'what is due in the next 90 days', 'report for the year so far', 'report between two dates', 'report from one date to another', 'report for this year only'],
+    words: ['date range', 'month', 'next days', 'last days', 'period', 'between', 'from to'],
     screens: ['reports'],
     go: REPORTS,
     needs: ['list'],
@@ -76,8 +76,8 @@ export const REPORT_TOPICS: HelpTopic[] = [
     title: 'Split a report by {stage}, month or column',
     intro: 'A grouping splits the answer into a line for each {stage}, month, quarter, year or value of a column, and draws it as bars. When your year starts in another month, years and quarters start in that month.',
     steps: ['In the report builder, click "Add a grouping".', 'Pick what to split by; for dates, by month, quarter or year.'],
-    asks: ['split a report by month', 'count by stage', 'group a report', 'how many in each status'],
-    words: ['group', 'split', 'by month', 'breakdown', 'bars'],
+    asks: ['split a report by month', 'count by stage', 'group a report', 'how many in each status', 'payments by month', 'income per year', 'totals per month', 'income per month', 'how many at each stage', 'add up a column by month', 'group a report by the linked record'],
+    words: ['group', 'split', 'by month', 'breakdown', 'bars', 'per month', 'per year', 'by year', 'income'],
     screens: ['reports'],
     go: REPORTS,
     needs: ['list'],
@@ -152,8 +152,8 @@ export const REPORT_TOPICS: HelpTopic[] = [
     title: 'List each {record} in a report, with linked columns',
     intro: 'Instead of counting, a report can list each line with the columns you choose, including columns of a linked {record} when each has just one.',
     steps: ['In the report builder, choose "Or list each one with these columns".', 'Click "Add a column"; linked columns are under "Linked" and the link\'s name.'],
-    asks: ['list records in a report', 'report with the owner phone number', 'show a linked column in a report', 'report of names and dates'],
-    words: ['list', 'columns', 'linked', 'roster'],
+    asks: ['list records in a report', 'report with the owner phone number', 'show a linked column in a report', 'report of names and dates', 'a roster with columns', 'list of everyone with their balance', 'list of everyone with phone and balance', 'report with a phone number from the linked list'],
+    words: ['list', 'columns', 'linked', 'roster', 'rent roll', 'everyone'],
     screens: ['reports'],
     go: REPORTS,
     needs: ['list'],
@@ -320,7 +320,10 @@ export const DASHBOARD_TOPICS: HelpTopic[] = [
     screens: ['dashboard'],
     go: DASHBOARD,
     needs: [],
-    guide: [step(label('Customize'), 'Click "Customize".', 'It chooses which cards show, and their order.', 'A list of cards opens.', DASHBOARD)],
+    guide: [
+      step(label('Customize'), 'Click "Customize".', 'It chooses which cards show, and their order.', 'A list of cards opens.', DASHBOARD),
+      step(css('ol[aria-label="Dashboard cards"]'), 'Tick each card to show; the arrows move a card up or down.', 'Cards for features that are off aren\'t listed.', 'Click "Done" when it looks right.'),
+    ],
   },
   {
     id: 'dash-select-many',
@@ -328,7 +331,7 @@ export const DASHBOARD_TOPICS: HelpTopic[] = [
     title: 'Mark several deadlines done at once',
     intro: 'On the dashboard, select several items and mark them all done in one go.',
     steps: ['Click "Select several…".', 'Tick the items, then click "Mark done".'],
-    asks: ['mark several done at once', 'select many deadlines', 'bulk done'],
+    asks: ['mark several done at once', 'select many deadlines', 'bulk done', 'check off several at once'],
     words: ['several', 'bulk', 'select', 'many'],
     screens: ['dashboard'],
     go: DASHBOARD,

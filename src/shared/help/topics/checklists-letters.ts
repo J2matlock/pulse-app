@@ -32,7 +32,11 @@ export const CHECKLIST_TOPICS: HelpTopic[] = [
     go: TEMPLATES,
     needs: [],
     quickAction: { kind: 'open-new-checklist', summary: 'Turns on Checklists if needed and opens the new checklist template editor.' },
-    guide: [{ ...step(label('New checklist template'), 'Click "New checklist template".', 'A template is a list of steps you can add to any {record}.', 'A box opens for its name and items.', TEMPLATES), quickAction: { kind: 'open-new-checklist', summary: 'Opens the new checklist template editor.' } }],
+    guide: [
+      { ...step(label('New checklist template'), 'Click "New checklist template".', 'A template is a list of steps you can add to any {record}.', 'A box opens for its name and items.', TEMPLATES), quickAction: { kind: 'open-new-checklist', summary: 'Opens the new checklist template editor.' } },
+      step(label('Add item'), 'Name it, type the first item, and click "Add item" for each one after.', 'Each item becomes a box to tick on the {record}.', 'Drag the handle to put them in order.'),
+      step(label('Create template'), 'Click "Create template".', 'It is kept on the Templates page, ready to add to any {record}.', 'Add it from a {record}\'s Checklist with "Templates…".'),
+    ],
     related: ['cl-add', 'stage-on-enter', 'col-done-checklist'],
   },
   {
@@ -89,7 +93,10 @@ export const CHECKLIST_TOPICS: HelpTopic[] = [
     feature: 'checklists',
     go: TEMPLATES,
     needs: [],
-    guide: [step(label('New checklist template'), 'Make or edit a checklist template and tick "Items repeat".', 'A ticked-off item comes back, due the days you set after its last due date.', 'Save it, then add it to {a record}.', TEMPLATES)],
+    guide: [
+      step(label('New checklist template'), 'Click "New checklist template", or "Edit" on one you have.', 'Repeating is set on the template.', 'The template editor opens.', TEMPLATES),
+      step(label('Items repeat'), 'Tick "Items repeat", then say after how many days "Each comes back".', 'A ticked-off item comes back, due that many days after its last due date.', 'Save it, then add it to {a record}.'),
+    ],
   },
   {
     id: 'cl-share',
@@ -159,6 +166,21 @@ export const LETTER_TOPICS: HelpTopic[] = [
       ],
       fits: ['A snippet typed into a letter template becomes these placeholders, so its dates are worked out when each letter is made, not when the template was written.'],
     },
+  },
+  {
+    id: 'letter-dates',
+    area: 'letters',
+    title: 'Put a date some days from today, or the time, in a letter',
+    intro: 'A letter can say a date worked out on the day it is made: {{today+14}} is two weeks from that day, {{today-7}} a week before it, and {{now}} the time it was made, on the clock chosen in Settings. {{deadline:…}} gives when a deadline is next due.',
+    steps: ['Edit the letter template.', 'Where the date goes, type {{today+14}} (or any number of days), {{today-7}} for days before, or {{now}} for the time.', 'Or click "Insert a detail" and pick today\'s date or a deadline.'],
+    asks: ['pay by a date two weeks from today', 'date 10 days from today in a letter', 'put the time in a letter', 'reply by date in a letter', 'a date a month from now in the letter', 'put a deadline date in a letter'],
+    words: ['days from today', 'from now', 'reply by', 'pay by', 'time', 'today+', 'two weeks', 'deadline date'],
+    screens: ['letters'],
+    feature: 'letters',
+    go: LETTERS,
+    needs: [],
+    guide: [editTemplate, step(label('Insert a detail'), 'Click where the date goes and type {{today+14}} (or another number of days) or {{now}}; "Insert a detail" lists today\'s date and each deadline.', 'The date is worked out each time a letter is made, not when you write the template.', 'The preview beside it shows the date it gives today.')],
+    related: ['letter-placeholders', 'letter-make', 'snippet-use'],
   },
   {
     id: 'letter-used-left',
