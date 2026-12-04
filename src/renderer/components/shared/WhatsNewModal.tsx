@@ -33,6 +33,7 @@ export const RELEASES: ReleaseEntry[] = [
       'A second backup destination (a USB drive, or a folder Google Drive, OneDrive or Dropbox keeps in sync), memory-hard scrypt key wrapping, and immediate lock on sleep',
       'Everyday mode (hide setup tools) in Settings → Words & features keeps columns, rules and other setup out of the way for people who only fill things in; anyone can switch it off',
       'Undo reaches further: "Undo this import" takes back exactly what an import added, and deleting {a contact}, a category or one of the {priority:many} can be undone',
+      'The update check is now the only time Pulse goes online by itself: earlier versions also asked Google\'s servers for a spelling dictionary the first time they started on Windows and Linux, though nothing you entered in Pulse was sent, and this version no longer does',
       'Pulse 3 can\'t open backups made by Pulse 4, or a computer\'s sign-in once Pulse 4 has unlocked it, and says "Incorrect password" if you try: use Pulse 4 on every computer that shares backups',
     ],
   },
