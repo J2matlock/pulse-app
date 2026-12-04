@@ -39,7 +39,9 @@ const TECHNICAL: RegExp[] = [
 ]
 
 export function isTechnicalError(message: string): boolean {
-  const m = message.trim()
+  // Main puts names the person chose in quotes ("home_visit.pdf", a column "due_date"):
+  // they're judged without them, or such a name would hide a message meant for people
+  const m = message.trim().replace(/"[^"\n]*"|“[^”\n]*”/g, '""')
   return m.length === 0 || TECHNICAL.some(re => re.test(m))
 }
 

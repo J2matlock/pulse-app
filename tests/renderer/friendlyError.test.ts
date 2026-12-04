@@ -32,6 +32,19 @@ describe('friendlyError', () => {
     expect(friendlyError(undefined, 'Could not save.')).toBe('Could not save.')
   })
 
+  it('a name the person chose, in quotes, never turns a plain message into the fallback', () => {
+    // File names often have underscores or capitals in the middle ("home_visit.pdf", "scanDoc.pdf")
+    for (const plain of [
+      '"home_visit_2026.exe" isn\'t a kind of file Pulse keeps. You can attach PDF, pictures (PNG, JPEG, GIF, WebP, HEIC), Word, Excel and PowerPoint files, OpenDocument text and spreadsheets, plain text, CSV and RTF.',
+      '"scanDoc.pdf" is 16.2 MB; files can be up to 15 MB.',
+      '"null_report.txt" is empty.',
+      'There\'s already a column called "due_date". Give the new one a different name.',
+      '“config.json” couldn\'t be read.',
+    ]) expect(friendlyError(plain), plain).toBe(plain)
+    // Developer text stays hidden even with quotes in it
+    for (const raw of ['Unknown settings key: "foo_bar"', 'Invalid "due_date"', 'no such column: "x"']) expect(friendlyError(raw), raw).toBe(DEFAULT_ERROR)
+  })
+
   it('explains a read-only database', () => {
     expect(friendlyError('READ_ONLY')).toMatch(/can't be saved right now/)
   })
