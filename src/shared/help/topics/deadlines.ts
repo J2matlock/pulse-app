@@ -640,13 +640,20 @@ export const DEADLINE_TOPICS: HelpTopic[] = [
     title: 'Get a reminder each morning',
     intro: 'A desktop notification at a set time says how much is due, counted like the dashboard (deadlines, follow-ups, tasks and checklist items): "3 due today, 1 overdue". It never shows names, and times are written on the same 12- or 24-hour clock as the rest of Pulse.',
     steps: ['Go to Settings > "Deadlines & reminders".', 'Under "Reminders", turn on "Desktop notification at a set time" and choose a time.', 'Click "Send a test reminder" to check it works.'],
-    asks: ['remind me every morning', 'desktop notification', 'daily reminder of what is due', 'pop up reminder'],
-    words: ['notification', 'reminder', 'morning', 'alarm', 'popup'],
+    asks: ['remind me every morning', 'desktop notification', 'daily reminder of what is due', 'pop up reminder', 'my reminders are not showing up'],
+    words: ['notification', 'reminder', 'morning', 'alarm', 'popup', 'not showing'],
     screens: ['settings'],
     feature: 'notifications',
     go: settings('alerts'),
     needs: [],
     guide: [tabStep('alerts', 'Deadlines & reminders', 'Reminders are set here.'), step(label('Desktop notification at a set time'), 'Turn on "Desktop notification at a set time" and pick a time.', 'Each day at that time Pulse says how much is due.', 'Use "Send a test reminder" to check.', settings('alerts'))],
+    related: ['dl-background'],
+    sections: {
+      mistakes: [
+        'No reminder comes: check that Reminders is switched on in Settings > "Words & features", then click "Send a test reminder". If the test doesn\'t show either, the computer\'s own notification settings are holding Pulse\'s back.',
+        'Pulse has to be running at the reminder time. With the window closed it only keeps going when "Keep Pulse running in the background" is on; after the computer restarts it says to unlock first, and counts come once you have.',
+      ],
+    },
   },
   {
     id: 'dl-background',

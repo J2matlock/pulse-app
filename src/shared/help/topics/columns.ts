@@ -469,7 +469,7 @@ export const COLUMN_TOPICS: HelpTopic[] = [
       'In "Work out", type the calculation with column names, numbers, + − × ÷ and brackets. "Put in a column" adds a name for you.',
       'Choose "Show it as" a number or money, and add it.',
     ],
-    asks: ['calculate a number from other columns', 'add a formula column', 'price times quantity', 'work out a balance', 'subtract two columns'],
+    asks: ['calculate a number from other columns', 'add a formula column', 'price times quantity', 'work out a balance', 'subtract two columns', 'days since a deadline was last done'],
     words: ['formula', 'calculated', 'math', 'multiply', 'subtract', 'divide', 'balance'],
     screens: ['grid'],
     go: GRID,

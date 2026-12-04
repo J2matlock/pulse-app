@@ -79,7 +79,7 @@ export const START_TOPICS: HelpTopic[] = [
       'Choose which of its {list:many} you want. Tick "Use this template\'s words everywhere" to take its words, and "Turn on the features it uses" to switch those on.',
       'Review what will be added, then add it.',
     ],
-    asks: ['someone gave me a template file', 'open a .pulse template file', 'how do I use a template', 'load a ready made setup', 'install the template I bought'],
+    asks: ['someone gave me a template file', 'open a .pulse template file', 'how do I use a template', 'load a ready made setup', 'install the template I bought', 'will a template file change my words or features'],
     words: ['.pulse', 'template', 'starter', 'setup file', 'ready-made', 'bought'],
     screens: ['settings'],
     go: settings('workspace'),

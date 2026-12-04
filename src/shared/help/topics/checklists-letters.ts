@@ -83,7 +83,7 @@ export const CHECKLIST_TOPICS: HelpTopic[] = [
     title: 'Make a checklist that comes back',
     intro: 'A recurring checklist template makes items that come back once they\'re ticked off, due a number of days after the last due date, for a yearly walk-through or a monthly check.',
     steps: ['On the Templates page, edit the checklist template.', 'Tick "Items repeat" and say how many days apart they\'re due.', 'An item with no due date comes back that many days after it\'s ticked off.'],
-    asks: ['checklist that repeats', 'recurring checklist', 'monthly checklist', 'checklist every year'],
+    asks: ['checklist that repeats', 'recurring checklist', 'monthly checklist', 'checklist every year', 'when does a repeating checklist item come due again'],
     words: ['recurring', 'repeat', 'monthly', 'yearly', 'again'],
     screens: ['templates'],
     feature: 'checklists',
