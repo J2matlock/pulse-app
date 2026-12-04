@@ -120,6 +120,16 @@ describe('offline catalog topics', () => {
     expect(rankTopics(index, 'how do i put in a new client')[0]?.id).toBe('rec-add')
   })
 
+  it('gives no outline of a setup on sale: each points at Pip\'s own goals, the same for all', () => {
+    const sold = CATALOG_TOPICS.filter(t => EXPECTED_COMMERCIAL.some(id => t.id === `${CATALOG_PREFIX}${id}`))
+    const first = sold[0]!.steps
+    for (const t of sold) {
+      expect(t.steps, t.id).toEqual(first)
+      expect(t.related ?? [], t.id).not.toContain(undefined)
+    }
+    expect(first.join(' ')).toContain('Build it yourself')
+  })
+
   it('lists ready-made setups after the how-to answers, never in front of them', () => {
     const index = buildIndex([...topicDocs(HELP_TOPICS), ...topicDocs(CATALOG_TOPICS)])
     for (const query of ['how old is the horse', 'keep photos of the boat', 'i did the pump out how do i record it', 'boat yard setup']) {

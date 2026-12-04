@@ -13,12 +13,19 @@ interface CatalogSpec {
   name: string
   tier: 'commercial' | 'free'
   tracks: string
-  diySteps: string[]
+  /** Only the free setups keep a short, general outline; a ready-made one on sale points at Pip's own goals instead */
+  diySteps?: string[]
   asks: string[]
   words: string[]
   blueprint: string
   extraRelated?: string[]
 }
+
+/** How to build something like a ready-made setup yourself: Pip's goals and questions, not an outline of the setup */
+const BUILD_IT_YOURSELF = [
+  'To build your own, open Help and use "Build it yourself": follow "Build your own setup, step by step", or start from "Build by picking a goal".',
+  'Then ask Pip for each piece in your own words, like "link two lists", "remind me before a date runs out" or "a form that takes a payment"; "Show me" points at every step.',
+]
 
 function makeCatalogTopic(spec: CatalogSpec): HelpTopic {
   const pricing = spec.tier === 'commercial'
@@ -34,7 +41,7 @@ function makeCatalogTopic(spec: CatalogSpec): HelpTopic {
     title: `${spec.name}: ready-made setup or build your own`,
     intro: `${spec.tracks} You can build a simple version yourself right inside Pulse for free using lists, deadline rules, forms, letters and reports, ${pricing}`,
     steps: [
-      ...spec.diySteps,
+      ...(spec.diySteps ?? BUILD_IT_YOURSELF),
       'Or download the .pulse file from baringasoft.com and open it via Settings → Words & features → "Open a template file…".',
     ],
     asks: spec.asks,
@@ -68,11 +75,6 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
     name: 'Self-storage',
     tier: 'commercial',
     tracks: 'Tracks storage units, renters, monthly rent and balances, move-in/move-out checklists, late-rent reminders, payment forms, statements and occupancy reports.',
-    diySteps: [
-      'Build it yourself for free: create a Units list (Unit, Size, Rate, Status, Paid through) and a Renters list linked together.',
-      'Add a Payments list linked to Units, use a Summary column to total payments, and put a deadline rule on Paid through for late rent alerts.',
-      'Add a payment form and a late-notice letter template if you send written notices.',
-    ],
     asks: [
       'do you have something for self storage',
       'self storage setup',
@@ -80,7 +82,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
       'ready made self storage',
       'storage units and renters setup',
     ],
-    words: ['self-storage', 'storage unit', 'storage locker', 'mini storage', 'rent roll', 'gate code', 'move-out'],
+    words: ['self-storage', 'storage unit', 'storage locker', 'mini storage', 'rent roll', 'gate code'],
     blueprint: 'start-blueprint-customers-payments',
   },
   {
@@ -88,11 +90,6 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
     name: 'Boat storage and winterizing',
     tier: 'commercial',
     tracks: 'Tracks boats, owners, slip or yard spaces, winterizing and haul-out work stages, service checklists, seasonal billing, reminders and yard reports.',
-    diySteps: [
-      'Build it yourself for free: create a Boats list linked to Owners, with columns for Length, Space, Stage, and Haul-out / Launch dates.',
-      'Turn on the board for your winterizing and spring launch stages, and attach checklists for haul-out and commissioning.',
-      'Add a Charges or Payments list linked to Boats and put deadline rules on seasonal service dates.',
-    ],
     asks: [
       'do you have something for boat storage',
       'boat yard setup',
@@ -108,11 +105,6 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
     name: 'Dock install and removal',
     tier: 'commercial',
     tracks: 'Tracks waterfront customers, dock and lift jobs, spring install and fall removal schedules, work-order stages, crew checklists, invoices and seasonal reports.',
-    diySteps: [
-      'Build it yourself for free: create a Customers list and a Dock Jobs list with columns for Lake/Location, Dock sections, Stage, and Target date.',
-      'Use Board view to move jobs from Scheduled to Installed or Removed, with checklists for hardware and pins.',
-      'Link a Charges list for seasonal install/removal billing and add a summary report by stage.',
-    ],
     asks: [
       'do you have something for dock service',
       'dock install and removal setup',
@@ -127,11 +119,6 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
     name: 'Campground seasonal sites',
     tier: 'commercial',
     tracks: 'Tracks seasonal campsites, campers, vehicle/trailer details, seasonal rent and utility balances, site inspection checklists, renewal rules and occupancy reports.',
-    diySteps: [
-      'Build it yourself for free: create a Sites list and a Campers list linked together, plus a Payments list for seasonal deposits and balances.',
-      'Add columns for Site number, Season dates, Electric meter readings (with a Formula column for usage), and Status.',
-      'Put deadline rules on lease renewals and safety checks, and build a seasonal statement letter.',
-    ],
     asks: [
       'do you have something for campgrounds',
       'campground setup',
@@ -139,7 +126,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
       'rv park setup',
       'ready made campground setup',
     ],
-    words: ['campground', 'campsite', 'rv park', 'seasonal site', 'camper', 'trailer', 'meter reading'],
+    words: ['campground', 'campsite', 'rv park', 'seasonal site', 'camper', 'trailer'],
     blueprint: 'start-blueprint-customers-payments',
   },
   {
@@ -147,11 +134,6 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
     name: 'Rental properties',
     tier: 'commercial',
     tracks: 'Tracks properties, units, leases, rent payments, maintenance requests, lease-renewal and inspection reminders, checklists, notice letters and income reports.',
-    diySteps: [
-      'Build it yourself for free: create Properties, Units, and Leases lists linked together, with a Payments list for monthly rent.',
-      'Put deadline rules on Lease ends, Insurance renewal, and Safety inspections so upcoming dates appear on the dashboard.',
-      'Add a maintenance log or linked Repairs list with stages from Reported to Fixed.',
-    ],
     asks: [
       'do you have something for rental properties',
       'rental properties setup',
@@ -166,11 +148,6 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
     name: 'Caretaker and house watch',
     tier: 'commercial',
     tracks: 'Tracks client homes, scheduled property checks, visit logs, alarm/utility details, issue follow-ups, inspection checklists, owner summary letters and visit reports.',
-    diySteps: [
-      'Build it yourself for free: create a Homes list (Address, Owner, Key/Alarm notes, Visit frequency) and a Visits list or deadline rule for check-ins.',
-      'Add a checklist template for every walk-through (heat, water shutoff, locks, storm check).',
-      'Log issues on the home record and print owner visit reports or letters when needed.',
-    ],
     asks: [
       'do you have something for house watch',
       'caretaker and house watch setup',
@@ -186,11 +163,6 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
     name: 'Chimney sweep',
     tier: 'commercial',
     tracks: 'Tracks homeowners, chimneys and stoves, annual sweep and inspection reminders, service jobs on a board, safety checklists, inspection letters and service reports.',
-    diySteps: [
-      'Build it yourself for free: create a Customers list and a Sweeps/Jobs list with Stove type, Flue size, Last swept, and Next due date.',
-      'Put an annual deadline rule on Last swept so repeat customers surface before fall busy season.',
-      'Add a Level 1 / Level 2 safety checklist and a post-sweep summary letter.',
-    ],
     asks: [
       'do you have something for chimney sweeps',
       'chimney sweep setup',
@@ -205,11 +177,6 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
     name: 'Driver files and small fleet',
     tier: 'commercial',
     tracks: 'Tracks drivers, trucks/trailers, CDL and medical card expirations, drug/clearinghouse checks, vehicle inspections, driver qualification checklists and compliance reports.',
-    diySteps: [
-      'Build it yourself for free: create a Drivers list and a Vehicles list with date columns for CDL, Medical card, MVR, and Annual DOT inspection.',
-      'Attach 60/30/14-day deadline rules to every expiration date so upcoming renewals show on the morning dashboard.',
-      'Add an onboarding qualification checklist and a compliance summary report.',
-    ],
     asks: [
       'do you have something for driver files',
       'driver files and small fleet setup',
@@ -225,11 +192,6 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
     name: 'Grant tracking for small nonprofits',
     tier: 'commercial',
     tracks: 'Tracks funders, grant opportunities and awards, pipeline stages from prospect to awarded, reporting and renewal deadlines, deliverables checklists and award reports.',
-    diySteps: [
-      'Build it yourself for free: create a Funders list and a Grants list linked together, with Amount requested, Amount awarded, and Stage.',
-      'Turn on Board view for your grant pipeline and put deadline rules on Application due and Interim/Final report due.',
-      'Set your organization fiscal year in Settings → Appearance so grant reports count by your own year.',
-    ],
     asks: [
       'do you have something for grant tracking',
       'grant manager setup',
@@ -244,11 +206,6 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
     name: 'Horse boarding barn',
     tier: 'commercial',
     tracks: 'Tracks horses, boarders/owners, stalls/pastures, Coggins/vaccine/farrier/dental schedules, monthly board and extra charges, care checklists and barn reports.',
-    diySteps: [
-      'Build it yourself for free: create a Horses list linked to Owners, with Stall, Feed notes, Coggins date, Farrier due, and Vaccine due.',
-      'Put deadline rules on Coggins, Vaccines, and Farrier intervals so care due dates stay visible.',
-      'Link a Board & Charges list for monthly stalls and add-ons with a boarder statement letter.',
-    ],
     asks: [
       'do you have something for horse boarding',
       'horse barn setup',
@@ -263,11 +220,6 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
     name: 'Septic pumping and service',
     tier: 'commercial',
     tracks: 'Tracks properties, tank sizes and locations, 2–5 year pumping recall reminders, pumping jobs on a board, inspection checklists, service forms and route reports.',
-    diySteps: [
-      'Build it yourself for free: create a Properties list (Address, Tank size, Access notes, Pump interval, Last pumped) and a Jobs list.',
-      'Set an interval deadline rule reading each property\'s Pump every N years column so customers come due automatically.',
-      'Add a job completion form that copies Last pumped back to the property and moves the job stage to Done.',
-    ],
     asks: [
       'do you have something for septic service',
       'septic pumping',
@@ -283,18 +235,13 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
     name: 'Staff certifications and training',
     tier: 'commercial',
     tracks: 'Tracks staff members, licenses, CPR/first-aid and continuing-education renewals, onboarding checklists, expiration rules, reminder letters and compliance reports.',
-    diySteps: [
-      'Build it yourself for free: create a Staff list and a Credentials list linked together, or put key renewal date columns directly on Staff.',
-      'Attach deadline rules with 60-day and 30-day lead times and "Only when Status is Active" so former staff stay quiet.',
-      'Add a new-hire onboarding checklist and an expiring-credentials report pinned to the dashboard.',
-    ],
     asks: [
       'do you have something for staff certifications',
       'staff credentials and training setup',
       'employee license tracking setup',
       'ready made staff credentials',
     ],
-    words: ['certification', 'credential', 'training', 'cpr', 'ceu', 'onboarding', 'hr compliance', 'staff'],
+    words: ['certification', 'credential', 'cpr', 'ceu', 'onboarding', 'hr compliance'],
     blueprint: 'start-blueprint-renewals',
   },
   {
@@ -302,11 +249,6 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
     name: 'Subcontractor insurance and paperwork',
     tier: 'commercial',
     tracks: 'Tracks subcontractors, trade categories, COI/general liability/workers comp and W-9 expirations, compliance status, request letters and vendor compliance reports.',
-    diySteps: [
-      'Build it yourself for free: create a Subcontractors list with columns for Trade, W-9 on file, GL expires, Workers Comp expires, and Status.',
-      'Put deadline rules on every insurance expiration date and use a Formula or Rule filter to flag missing W-9s.',
-      'Build a COI renewal request letter and pin an expired-insurance report to the dashboard.',
-    ],
     asks: [
       'do you have something for subcontractor compliance',
       'subcontractor insurance tracking setup',
@@ -321,18 +263,13 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
     name: 'Volunteer fire company',
     tier: 'commercial',
     tracks: 'Tracks members, gear/SCBA/fit-test expirations, apparatus inspections, training hours, drill attendance, onboarding checklists and readiness reports.',
-    diySteps: [
-      'Build it yourself for free: create a Members list (Certifications, Physical due, Fit test due) and an Apparatus/Gear list.',
-      'Put deadline rules on annual physicals, SCBA fit tests, and truck pump/ladder inspections.',
-      'Track drill and call notes with time/attendance and build a readiness report for officers.',
-    ],
     asks: [
       'do you have something for volunteer fire companies',
       'volunteer fire company setup',
       'fire department member and gear setup',
       'ready made fire company setup',
     ],
-    words: ['fire company', 'fire department', 'firefighter', 'scba', 'apparatus', 'fit test', 'drill', 'turnout gear'],
+    words: ['fire company', 'fire department', 'firefighter', 'scba', 'apparatus', 'fit test', 'turnout gear'],
     blueprint: 'start-blueprint-renewals',
   },
   {
