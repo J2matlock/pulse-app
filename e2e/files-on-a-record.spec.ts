@@ -221,6 +221,10 @@ test('a file on a record: add, count, rename, open, save a copy, Undo, Trash, lo
   expect(readdirSync(join(scratch, 'saved'))).toEqual(['copy.txt'])
 
   // Remove, then the toast's Undo: the same file comes back (same id, same bytes)
+  // Toasts sit bottom right, over this file's buttons in the usual window, and stay while the
+  // pointer is on them: move off and let them go, as a person would
+  await page.mouse.move(5, 5)
+  await expect(page.getByText(/Saved a copy|Opened a copy outside Pulse/)).toHaveCount(0, { timeout: 20000 })
   await page.getByRole('button', { name: `Remove ${shown}` }).click()
   await expect(page.getByRole('button', { name: `Open ${shown}` })).toHaveCount(0, { timeout: 5000 })
   expect(await invoke<FileRow[]>(page, 'attachments:list', rowId)).toEqual([])
