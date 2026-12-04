@@ -233,6 +233,8 @@ async function clickWalk(page: Page, guide: string): Promise<StepCheck[]> {
       const what = await page.evaluate(() => {
         const [x, y, w, h] = (document.querySelector('[data-guide-box]')?.getAttribute('data-guide-box') ?? '').split(',').map(Number) as [number, number, number, number]
         const own = '[data-help-layer], [data-help-guide], [data-help-bubble], [data-help-window]'
+        // A control as big as the list has Pip's bubble over its middle; a click there would press the bubble
+        if (document.elementFromPoint(x + w / 2, y + h / 2)?.closest(own)) return null
         const el = document.elementsFromPoint(x + w / 2, y + h / 2).find(e => !e.closest(own)) as HTMLElement | undefined
         if (!el) return null
         if (el.closest('input, textarea, select, [contenteditable="true"], [role="gridcell"]')) return null
