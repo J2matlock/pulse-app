@@ -644,12 +644,13 @@ export const KEY_TOPICS: HelpTopic[] = [
     area: 'keyboard',
     title: 'Search everything at once',
     intro: 'Ctrl+K opens one search box for every {list}, page and action: type a name to find {a record}, a page name to go there, or an action to do it.',
-    steps: ['Press Ctrl+K (or click the search box at the top).', 'Type a name, a page or an action.'],
+    steps: ['Press Ctrl+K anywhere. Away from {a list}, the search box at the top opens it too (on {a list}, that box searches only the open {list}).', 'Type a name, a page or an action.'],
     asks: ['search everything', 'find anything quickly', 'command palette', 'jump to a page', 'search all lists'],
     words: ['palette', 'quick search', 'jump', 'everything', 'ctrl k'],
-    go: GRID,
+    // Off the list, where the box at the top is the one that searches everything
+    go: { screen: 'dashboard' },
     needs: [],
-    guide: [step(tour('search'), 'Press Ctrl+K, or click the search box at the top.', 'One box searches every {list}, page and action.', 'Type and pick from the list.', GRID)],
+    guide: [step(tour('search-all'), 'Press Ctrl+K, or click this search box.', 'One box searches every {list}, page and action. (On {a list}, the box at the top searches only that {list}.)', 'Type and pick from the list.', { screen: 'dashboard' })],
   },
   {
     id: 'key-undo',

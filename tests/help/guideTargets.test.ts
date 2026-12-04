@@ -51,6 +51,16 @@ describe('guide targets', () => {
     expect(missing).toEqual([])
   })
 
+  it('"Search everything at once" points at the box that searches every list, not the list\'s own search', () => {
+    const topic = HELP_TOPICS.find(t => t.id === 'key-palette')!
+    expect(topic.guide.map(g => g.target)).not.toContainEqual({ tour: 'search' })
+    expect(topic.guide[0]!.target).toEqual({ tour: 'search-all' })
+    expect(topic.guide[0]!.place?.screen).not.toBe('grid')
+    // The mark sits on the button that opens the palette
+    const topBar = readFileSync(join(RENDERER, 'components/layout/TopBar.tsx'), 'utf8')
+    expect(topBar).toMatch(/data-testid="topbar-global-search"\s+data-tour="search-all"/)
+  })
+
   it('every place is a screen the app has', () => {
     const bad = HELP_TOPICS.flatMap(t => [t.go, ...t.guide.flatMap(g => (g.place ? [g.place] : []))]
       .filter(p => !(HELP_SCREENS as readonly string[]).includes(p.screen) || (p.tab && !(SETTINGS_TABS as readonly string[]).includes(p.tab)))

@@ -198,6 +198,7 @@ export function TopBar(): React.ReactElement {
             type="button"
             onClick={() => pulseEvents.emit('palette:open')}
             data-testid="topbar-global-search"
+            data-tour="search-all"
             aria-label={`Search all ${t('list', { many: true })}`}
             className="hit-44 flex items-center gap-2 px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-600
                        bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100

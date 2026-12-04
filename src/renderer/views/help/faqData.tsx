@@ -609,7 +609,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'tips-palette',
     question: 'Is there one place to search everything?',
-    answer: 'Yes. Click the search box at the top (or press Ctrl+K) to search every {list} at once. Start typing a name to find {a record}, a page name like "dashboard" or "tasks" to go there, or an action like "new {record}" to do it. It\'s the fastest way around Pulse.',
+    answer: 'Yes. Press Ctrl+K anywhere (or, away from {a list}, click the search box at the top) to search every {list} at once. On {a list}, the box at the top searches only that {list}. Start typing a name to find {a record}, a page name like "dashboard" or "tasks" to go there, or an action like "new {record}" to do it. It\'s the fastest way around Pulse.',
     category: 'tips-shortcuts',
     keywords: ['command palette', 'quick search', 'jump to', 'find anything'],
   },
