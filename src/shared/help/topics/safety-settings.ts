@@ -155,6 +155,15 @@ export const BACKUP_TOPICS: HelpTopic[] = [
     go: settings('backup'),
     needs: [],
     guide: [tabStep('backup', 'Backup', 'Restoring is done here.'), step(label('Restore from file…'), 'Click "Restore" next to a backup, or "Restore from file…".', 'It puts that backup in place of today\'s data.', 'Pulse asks you to type RESTORE first.', settings('backup'))],
+    sections: {
+      fits: [
+        'Before anything is replaced, Pulse saves a safety copy of today\'s data; "Restore complete" says where it is, so a restore can be taken back by restoring that copy.',
+        'A backup made on another computer, or saved under an older password, opens with the password or recovery key it was made with. If you used the recovery key, the Security checkup then says "Your recovery key was used": make a new one.',
+        'Pulse waits for a restore to finish before it locks or quits, and only one restore runs at a time.',
+      ],
+      mistakes: ['Restored the wrong backup: restore the safety copy Pulse made just before, from "Restore from file…".'],
+      not: ['Undo can\'t take a restore back.', 'Pulse 3 can\'t open a backup made by Pulse 4 (it says "Incorrect password"); restore it with Pulse 4.'],
+    },
   },
   {
     id: 'backup-plan',
@@ -388,6 +397,14 @@ export const SETTINGS_TOPICS: HelpTopic[] = [
       tabStep('workspace', 'Words & features', 'Everyday mode is at the top of Workspace settings.'),
       step(label('Everyday mode (hide setup tools)'), 'Switch on "Everyday mode (hide setup tools)".', 'Daily entry, boards, forms and letters stay visible while setup tools stay out of the way.', 'Setup tools hide at once; anyone can switch it off again here.', settings('workspace')),
     ],
+    sections: {
+      fits: [
+        'Besides columns, {list:many}, rules, forms, templates, words and features, it hides: the dashboard\'s "Customize" and a pinned report\'s Unpin, a report\'s Delete and its pin, suggestions to turn on a feature, "Remove sample data", "Start over" and "Delete all history…" in Settings > "Data", and the ways to change {activity} kinds, {activity} formats and your own numbers, {requirement:many} and days off (those show read-only).',
+        'Entering and changing {record:many}, writing {activity:many}, ticking checklists, running and saving reports, printing, backups and restoring stay as they are. "Take the tour" skips the steps about making {a list} and adding a column.',
+        'Help still answers every question. A topic about something Everyday mode hides says so at the top, with "Turn off Everyday mode".',
+      ],
+      not: ['It isn\'t a lock or a password, and it isn\'t per person: it is the same for everyone using Pulse on this computer, and anyone can switch it off.'],
+    },
     related: ['set-features', 'set-words'],
   },
   {
@@ -407,8 +424,8 @@ export const SETTINGS_TOPICS: HelpTopic[] = [
     id: 'set-erase',
     area: 'settings',
     title: 'Erase everything and start over',
-    intro: '"Start over" erases all data and starts fresh. It can\'t be undone, so Pulse offers a backup first.',
-    steps: ['Go to Settings > "Data".', 'Under "Start over", follow the steps; save a backup first.'],
+    intro: '"Start over" erases everything Pulse keeps on this computer, including its own automatic backups, and starts fresh. It can\'t be undone, so save a backup first. Backups you saved somewhere else (a USB drive, your second place, a synced cloud folder) are not touched.',
+    steps: ['Go to Settings > "Data".', 'Under "Start over", click "Back up first…" if you may want anything back.', 'Type RESET EVERYTHING and your password, then click "Erase everything". Pulse restarts at the first screen; if a file couldn\'t be removed, it lists it first.'],
     asks: ['erase everything', 'start over', 'delete all my data', 'reset pulse'],
     words: ['erase', 'reset', 'wipe', 'start over', 'factory'],
     screens: ['settings'],
@@ -465,14 +482,20 @@ export const TEMPLATE_TOPICS: HelpTopic[] = [
     id: 'tpl-share-setup',
     area: 'templates',
     title: 'Share your whole setup as a template file',
-    intro: 'A template file holds your {list:many}, columns, deadline rules, checklists, forms, letters, saved reports, words, the month your year starts in and your template\'s help tips, never your {record:many} or {activity:many}.',
-    steps: ['Go to Settings > "Words & features".', 'Open "More settings" and click "Save my setup as a template file…".', 'Your coworker opens it with "Open a template file…".'],
+    intro: 'A template file holds your {list:many}, columns, deadline rules, checklists, forms, letters, saved reports, the dashboard\'s cards, words, feature switches, the month your year starts in, your template\'s help tips and your own help notes, never your {record:many} or {activity:many}.',
+    steps: ['Go to Settings > "Words & features".', 'Open "More settings" and click "Save my setup as a template file…".', 'Read the message that follows: "Not in the file" lists anything a template file has no place for.', 'Your coworker opens it with "Open a template file…".'],
     asks: ['share my setup', 'save my setup as a template', 'give a coworker my setup', 'copy my setup to another computer'],
     words: ['share', 'template', 'setup', 'coworker', 'export setup'],
     screens: ['settings'],
     go: settings('workspace'),
     needs: [],
     guide: [tabStep('workspace', 'Words & features', 'Sharing your setup is here.'), step(label('Save my setup as a template file…'), 'Open "More settings" and click "Save my setup as a template file…".', 'It saves your setup without any {record:many}.', 'Choose where to save it.', settings('workspace'))],
+    sections: {
+      not: [
+        'A template file has no place for color rules, saved views, filters and groups, snippets, {contact} categories and their extra details, or letter descriptions. Pulse names the ones you have under "Not in the file"; hidden columns go in the file and show on the other computer.',
+        'Anything typed into the setup itself goes with it, such as a name in a letter, a help note or a dropdown choice.',
+      ],
+    },
   },
   {
     id: 'tpl-update',
