@@ -83,6 +83,14 @@ export function sniffType(b: Buffer, fileName: string): string | null {
   return null
 }
 
+/** A file's size in MB with as many decimals as it takes not to read as the limit ("15.3 MB", not "15 MB") */
+function sizeAbove(size: number, limit: number): string {
+  const mb = (n: number, d: number) => (n / (1024 * 1024)).toFixed(d)
+  let d = 1
+  while (d < 6 && Number(mb(size, d)) <= limit / (1024 * 1024)) d++
+  return `${mb(size, d)} MB`
+}
+
 /** A safe display name: the last part of the path, no control characters, at most 200 characters */
 const EXTENSION = /\.[A-Za-z0-9]{1,8}$/
 
@@ -199,7 +207,7 @@ export function addAttachments(rowId: number, paths: string[], opts: { caseLogId
       throw new AttachmentError(`"${basename(path)}" couldn't be read.`)
     }
     const fileName = cleanFileName(path)
-    if (size > MAX_FILE_BYTES) throw new AttachmentError(`"${fileName}" is ${formatBytes(size)}; files can be up to ${formatBytes(MAX_FILE_BYTES)}.`)
+    if (size > MAX_FILE_BYTES) throw new AttachmentError(`"${fileName}" is ${sizeAbove(size, MAX_FILE_BYTES)}; files can be up to ${formatBytes(MAX_FILE_BYTES)}.`)
     if (size === 0) throw new AttachmentError(`"${fileName}" is empty.`)
     let data: Buffer
     try { data = readFileSync(path) } catch { throw new AttachmentError(`"${fileName}" couldn't be read.`) }
@@ -217,7 +225,8 @@ export function addAttachments(rowId: number, paths: string[], opts: { caseLogId
   const adding = toAdd.reduce((n, f) => n + f.data.length, 0)
   const usage = attachmentUsage()
   if (usage.bytes + adding > usage.limitBytes) {
-    throw new AttachmentError(`That would use ${formatBytes(usage.bytes + adding)} of the ${formatBytes(usage.limitBytes)} set aside for files. ${makeRoomText()}`)
+    // By how much: rounded, the total and the limit can read the same ("3.9 GB of the 3.9 GB")
+    throw new AttachmentError(`Adding ${toAdd.length === 1 ? 'this file' : 'these files'} would go ${formatBytes(usage.bytes + adding - usage.limitBytes)} over the ${formatBytes(usage.limitBytes)} set aside for files. ${makeRoomText()}`)
   }
   return db.transaction((): AddResult => {
     const ins = db.prepare('INSERT INTO attachments (row_id, case_log_id, file_name, mime_type, size_bytes, sha256, description) VALUES (?, ?, ?, ?, ?, ?, ?)')

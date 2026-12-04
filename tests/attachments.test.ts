@@ -134,6 +134,19 @@ describe('adding files', () => {
     expect(() => addAttachments(g.rowIds[0]!, [dir])).toThrow(/isn't a file/)
   })
 
+  it('sizes in a refusal are precise enough to tell apart ("15 MB; files can be up to 15 MB" says nothing)', () => {
+    const just = Buffer.concat([PDF, Buffer.alloc(15 * 1024 * 1024 + 300 * 1024)])
+    expect(() => addAttachments(g.rowIds[0]!, [file('scan.pdf', just)])).toThrow('"scan.pdf" is 15.3 MB; files can be up to 15 MB.')
+    // A file of exactly 15 MB is kept
+    expect(addAttachments(g.rowIds[0]!, [file('max.pdf', Buffer.concat([PDF, Buffer.alloc(15 * 1024 * 1024 - PDF.length)]))]).added).toHaveLength(1)
+    expect(() => addAttachments(g.rowIds[0]!, [file('over.pdf', Buffer.concat([PDF, Buffer.alloc(15 * 1024 * 1024 + 1 - PDF.length)]))])).toThrow('"over.pdf" is 15.000001 MB; files can be up to 15 MB.')
+    // The total: 4,000 MB set aside and 4,001 MB needed both read "3.9 GB" when rounded, so it says by how much
+    t.db.prepare("INSERT INTO settings (key, value) VALUES ('attachments_max_mb', '4000')").run()
+    t.db.prepare("INSERT INTO attachments (row_id, file_name, mime_type, size_bytes, sha256) VALUES (?, 'old', 'application/pdf', ?, 'x')").run(g.rowIds[1], 4000 * 1024 * 1024 - 15 * 1024 * 1024)
+    expect(() => addAttachments(g.rowIds[0]!, [file('order.pdf', Buffer.concat([PDF, Buffer.alloc(1024 * 1024 - PDF.length)]))]))
+      .toThrow(/^Adding this file would go 1\.0 MB over the 3\.9 GB set aside for files\. /)
+  })
+
   it('stays within the total limit', () => {
     t.db.prepare("INSERT INTO settings (key, value) VALUES ('attachments_max_mb', '100')").run()
     t.db.prepare("INSERT INTO attachments (row_id, file_name, mime_type, size_bytes, sha256) VALUES (?, 'old', 'application/pdf', ?, 'x')").run(g.rowIds[1], 100 * 1024 * 1024 - 5)
