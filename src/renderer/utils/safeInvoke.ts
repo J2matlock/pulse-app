@@ -5,8 +5,11 @@
  * uncaught transport-level errors (channel not found, renderer crash, etc.).
  * Business-level errors are still returned as `{ ok: false, error }`.
  *
- * For channels defined in IPCContract, argument types and return types
- * are checked at compile time. Untyped channels fall through to unknown.
+ * Every call is checked against the channel's IPCContract entry at compile
+ * time: its arguments and the type of its answer. There is no unchecked
+ * fallback: a call that named its own result type (`safeInvoke<Foo>(…)`) used
+ * to skip the check, which is how link setup sent COLUMN_CREATE one object
+ * instead of four arguments.
  */
 import type { IPCResult } from '../../shared/types'
 import type { IPCChannel } from '../../shared/ipc-channels'
@@ -17,33 +20,18 @@ import { IPC_READ_ONLY, PASSING_ERRORS } from '../../shared/constants'
 
 // ── safeInvoke — returns IPCResult<T>, never throws ─────────────────────
 
-/**
- * The untyped overloads below only take a call that names its result type
- * (`safeInvoke<Foo>(…)`). Without one, a call whose arguments don't fit the
- * channel's contract would otherwise slip through to them unchecked: that is
- * how link setup sent COLUMN_CREATE one object instead of four arguments.
- */
-declare const unspecified: unique symbol
-type Unspecified = typeof unspecified
-type NamedResultChannel<T> = [T] extends [Unspecified] ? never : string
-
-/** Overload 1: typed channels from IPCContract — args and return auto-inferred. */
+/** Arguments and result come from the channel's IPCContract entry. */
 export async function safeInvoke<C extends ContractChannel>(
   channel: C,
   ...args: IPCContract[C]['args']
 ): Promise<IPCResult<IPCContract[C]['return']>>
 
-/** Overload 2: fallback when the caller names the result type (arguments unchecked). */
-export async function safeInvoke<T = Unspecified>(
-  channel: NamedResultChannel<T>,
-  ...args: unknown[]
-): Promise<IPCResult<T>>
+export async function safeInvoke(channel: string, ...args: unknown[]): Promise<IPCResult<unknown>> {
+  return sendChecked(channel, args)
+}
 
-/** Implementation (unchanged logic). */
-export async function safeInvoke(
-  channel: string,
-  ...args: unknown[]
-): Promise<IPCResult<unknown>> {
+/** The call itself, for the checked signatures above; a transport error comes back as `{ ok: false }` */
+async function sendChecked(channel: string, args: unknown[]): Promise<IPCResult<unknown>> {
   try {
     return await window.api.invoke(channel as IPCChannel, ...args) as IPCResult<unknown>
   } catch (err) {
@@ -62,17 +50,11 @@ export class ReadOnlyError extends Error {
 /** Debounce read-only toasts (5 s cooldown). */
 let lastReadOnlyToast = 0
 
-/** Overload 1: typed channels from IPCContract — args and return auto-inferred. */
+/** Arguments and result come from the channel's IPCContract entry. */
 export async function storeInvoke<C extends ContractChannel>(
   channel: C,
   ...args: IPCContract[C]['args']
 ): Promise<IPCContract[C]['return']>
-
-/** Overload 2: fallback when the caller names the result type (arguments unchecked). */
-export async function storeInvoke<T = Unspecified>(
-  channel: NamedResultChannel<T>,
-  ...args: unknown[]
-): Promise<T>
 
 /**
  * Throw-on-error IPC wrapper for Zustand stores.
@@ -117,13 +99,8 @@ export async function mustInvoke<C extends ContractChannel>(
   ...args: IPCContract[C]['args']
 ): Promise<{ ok: true; data: IPCContract[C]['return'] }>
 
-export async function mustInvoke<T = Unspecified>(
-  channel: NamedResultChannel<T>,
-  ...args: unknown[]
-): Promise<{ ok: true; data: T }>
-
 export async function mustInvoke(channel: string, ...args: unknown[]): Promise<{ ok: true; data: unknown }> {
-  const res = await safeInvoke<unknown>(channel, ...args)
+  const res = await sendChecked(channel, args)
   if (!res.ok) throw new Error(res.error === IPC_READ_ONLY ? PASSING_ERRORS.cantSaveNow : res.error)
   return res
 }
