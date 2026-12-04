@@ -63,6 +63,18 @@ describe('filling in a form', () => {
     expect(invoke).toHaveBeenCalledWith('forms:undo', change)
   })
 
+  it('asks for a Deadline column\'s date with a date box, and sends it like any date', async () => {
+    const billed = { id: 9, grid_id: 3, name: 'Billed on', column_type: 'deadline', config: '{"alert_rule_id":4}' } as Column
+    const billForm: Form = { ...form, id: 8, name: 'Send the bill', log_activity_type: null, fields: [{ kind: 'column', columnId: 1 }, { kind: 'column', columnId: 9 }] }
+    render(<FillFormDialog form={billForm} columns={[...columns, billed]} onClose={vi.fn()} />)
+    const box = screen.getByLabelText(/Billed on/) as HTMLInputElement
+    expect(box.type).toBe('date')
+    fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Ada' } })
+    fireEvent.change(box, { target: { value: '2026-11-30' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Add / })) })
+    expect(invoke).toHaveBeenCalledWith('forms:submit', 8, null, { 1: 'Ada', 9: '2026-11-30' }, {}, null)
+  })
+
   it('starts a new record with a column\'s own default, and sends it when the person leaves it', async () => {
     const withDefault = columns.map(c => c.id === 3 ? { ...c, default_value: 'Active' } : c.id === 2 ? { ...c, default_value: '2020-01-01' } : c) as Column[]
     render(<FillFormDialog form={form} columns={withDefault} onClose={vi.fn()} />)

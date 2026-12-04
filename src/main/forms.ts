@@ -1145,7 +1145,7 @@ function startValue(source: Col, question: Col, value: string | null): string | 
   if (value === null || value.trim() === '') return null
   const as = actsAs(source)
   switch (question.column_type) {
-    case 'date': return ISO_DATE.test(value) ? value : null
+    case 'date': case 'deadline': return ISO_DATE.test(value) ? value : null
     case 'number': case 'currency': { const n = parseAmount(value); return Number.isFinite(n) ? plainNumber(n) : null }
     case 'dropdown': case 'status': return columnOptionLabels(question).find(o => o.trim().toLowerCase() === value.trim().toLowerCase()) ?? null
     case 'checkbox': return as === 'checkbox' ? (value === 'true' || value === '1' ? 'true' : 'false') : null

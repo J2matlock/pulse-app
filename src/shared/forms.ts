@@ -144,8 +144,9 @@ export function alsoFits(how: AlsoHow, from: string, to: string): boolean {
 export function startFits(from: string, to: string): boolean {
   if (to === 'link' || !columnTraits(to).formFillable) return false
   const f = from === 'deadline' ? 'date' : from
-  if ((f === 'dropdown' || f === 'status') && (to === 'dropdown' || to === 'status')) return true
-  return f === to || (isNumeric(f) && isNumeric(to)) || ((to === 'text' || to === 'notes') && f !== 'tag' && f !== 'checkbox' && f !== 'link')
+  const t = to === 'deadline' ? 'date' : to
+  if ((f === 'dropdown' || f === 'status') && (t === 'dropdown' || t === 'status')) return true
+  return f === t || (isNumeric(f) && isNumeric(t)) || ((t === 'text' || t === 'notes') && f !== 'tag' && f !== 'checkbox' && f !== 'link')
 }
 
 /**

@@ -523,7 +523,8 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
     const v = values[c.id] ?? ''
     const set = (nv: string) => setValues(s => ({ ...s, [c.id]: nv }))
     switch (c.column_type) {
-      case 'date': return <input id={id} type="date" className="input w-auto" value={v} onChange={e => set(e.target.value)} />
+      // A Deadline column's answer is the day it was done
+      case 'date': case 'deadline': return <input id={id} type="date" className="input w-auto" value={v} onChange={e => set(e.target.value)} />
       case 'number': case 'currency': return <input id={id} type="text" inputMode="decimal" className="input w-48" value={v} onChange={e => set(e.target.value)} />
       case 'checkbox': return <input id={id} type="checkbox" className="w-6 h-6" checked={v === 'true' || v === '1'} onChange={e => set(e.target.checked ? 'true' : 'false')} />
       case 'dropdown': case 'status': return (

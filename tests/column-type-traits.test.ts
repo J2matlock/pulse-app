@@ -38,7 +38,7 @@ describe('column type traits', () => {
         "checkbox": "import change",
         "currency": "name import change",
         "date": "name import rule change",
-        "deadline": "notTyped import rule notFillable",
+        "deadline": "notTyped import rule",
         "dropdown": "name import change",
         "email": "name import change",
         "file_count": "notTyped noCells notFillable",

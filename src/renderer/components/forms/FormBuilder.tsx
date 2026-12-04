@@ -324,7 +324,7 @@ export function FormBuilder({ gridId, form, onSwitchGrid, onSaved, onCancel }: {
                       </p>
                       {f.help && <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">{f.help}</p>}
                       <div className="h-10 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 flex items-center text-sm text-slate-500 dark:text-slate-400">
-                        {c?.column_type === 'checkbox' ? '☐ Yes / No' : c?.column_type === 'date' ? 'YYYY-MM-DD' : `Answer for ${fieldLabel}`}
+                        {c?.column_type === 'checkbox' ? '☐ Yes / No' : c?.column_type === 'date' || c?.column_type === 'deadline' ? 'YYYY-MM-DD' : `Answer for ${fieldLabel}`}
                       </div>
                     </div>
                   )

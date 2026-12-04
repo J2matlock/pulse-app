@@ -62,8 +62,8 @@ export const COLUMN_TRAITS: Record<ColumnType, ColumnTraits> = {
   calculated_days: { readOnly: T, typed: F, storesCells: T, canName: F, importable: F, takesRule: F, changeable: F, formFillable: F, numericText: T, requirable: F, linkDetail: F, inTemplates: T },
   // Imported numbers are kept and numbering carries on after the highest
   auto_number:     { readOnly: T, typed: F, storesCells: T, canName: T, importable: T, takesRule: F, changeable: F, formFillable: F, numericText: T, requirable: F, linkDetail: T, inTemplates: T },
-  // Its cell holds the date it was last done, which marking a deadline done writes
-  deadline:        { readOnly: F, typed: F, storesCells: T, canName: F, importable: T, takesRule: T, changeable: F, formFillable: F, numericText: F, requirable: F, linkDetail: F, inTemplates: T },
+  // Its cell holds the date it was last done, which marking a deadline done writes; a form can ask for that date
+  deadline:        { readOnly: F, typed: F, storesCells: T, canName: F, importable: T, takesRule: T, changeable: F, formFillable: T, numericText: F, requirable: F, linkDetail: F, inTemplates: T },
   link:            { readOnly: F, typed: F, storesCells: F, canName: F, importable: T, takesRule: F, changeable: F, formFillable: T, numericText: F, requirable: F, linkDetail: F, inTemplates: F },
   // Not a linked record's key detail: it has no cell to show there
   file_count:      { readOnly: F, typed: F, storesCells: F, canName: F, importable: F, takesRule: F, changeable: F, formFillable: F, numericText: T, requirable: F, linkDetail: F, inTemplates: T },

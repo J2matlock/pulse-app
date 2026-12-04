@@ -96,6 +96,7 @@ export function portableFormInput(db: Database, gridId: number, listName: string
   const otherCols = (gid: number) => new Map((db.prepare('SELECT id, name, column_type, config FROM columns WHERE grid_id = ?').all(gid) as Col[]).map(c => [c.name.trim().toLowerCase(), c]))
   const types = userTypeKeys(false)
   const missing: string[] = []
+  const filledByPulse: string[] = []
   const skipped: string[] = []
   const what = (thing: string) => `The form "${f.name}" in ${listName} won't ${thing}`
   const seen = new Set<number>()
@@ -105,7 +106,11 @@ export function portableFormInput(db: Database, gridId: number, listName: string
   const fields = f.fields.flatMap((x): FormField[] => {
     if (x.kind !== 'column') return [x]
     const c = byName(cols, x.column)
-    if (!c || (NOT_FILLABLE.has(c.column_type) && !formShowsOnly(c.column_type)) || seen.has(c.id)) { if (!c) missing.push(x.column); return [] }
+    if (!c || (NOT_FILLABLE.has(c.column_type) && !formShowsOnly(c.column_type)) || seen.has(c.id)) {
+      if (!c) missing.push(x.column)
+      else if (!seen.has(c.id)) filledByPulse.push(c.name)
+      return []
+    }
     seen.add(c.id)
     const { column: _name, also, start, fixed, offer, ...rest } = x
     // A summary or calculation is only shown: never required, never passed on
@@ -119,6 +124,8 @@ export function portableFormInput(db: Database, gridId: number, listName: string
     return [field]
   })
   if (missing.length) warnings.push(`The form "${f.name}" in ${listName} left out ${missing.join(', ')}, which ${missing.length === 1 ? "isn't a column" : "aren't columns"} there.`)
+  // Said, not dropped quietly: a column Pulse fills in by itself can't be a question
+  if (filledByPulse.length) warnings.push(`The form "${f.name}" in ${listName} left out ${filledByPulse.join(', ')}: Pulse fills ${filledByPulse.length === 1 ? 'that column' : 'those columns'} in by itself, so ${filledByPulse.length === 1 ? "it can't be a question" : "they can't be questions"}.`)
 
   /** A condition by names, as ids; the reason in words when its question isn't on this form */
   const whenIn = (w: FileWhen): FormWhen | string => {

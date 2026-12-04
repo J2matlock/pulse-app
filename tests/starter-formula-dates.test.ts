@@ -15,7 +15,9 @@ let testDb: TestDb
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir(), isPackaged: false, getVersion: () => '0.0.0' }, BrowserWindow: { getAllWindows: () => [] } }))
 vi.mock('../src/main/database', async () => {
   const actual = await vi.importActual<typeof import('../src/main/database')>('../src/main/database')
-  return { ...actual, getDb: () => testDb.db, cachedStmt: (_k: string, sql: string) => testDb.db.prepare(sql) }
+  return { ...actual, getDb: () => testDb.db, cachedStmt: (_k: string, sql: string) => testDb.db.prepare(sql),
+    upsertCell: (rowId: number, columnId: number, value: string | null) => testDb.db.prepare(`INSERT INTO cells (row_id, column_id, value, updated_at) VALUES (?, ?, ?, datetime('now'))
+      ON CONFLICT(row_id, column_id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).run(rowId, columnId, value) }
 })
 vi.mock('../src/main/logger', () => ({ logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } }))
 
@@ -24,6 +26,7 @@ import { planStarterUpdate } from '../src/main/starter-update'
 import { buildGridQuery } from '../src/main/database'
 import { gridWorkedOut } from '../src/main/worked-out'
 import { parseStarter } from '../src/shared/starters/schema'
+import { listForms, submitForm, undoFormSubmit } from '../src/main/forms'
 import { localDateString } from '../src/shared/dates'
 import { addDays } from '../src/shared/ymd'
 import type { Column, GridRow } from '../src/shared/types'
@@ -53,6 +56,7 @@ function kiteFile(version = 1) {
         rule_config: JSON.stringify({ kind: 'relative', anchorColumnId: { column: 'Opened on' }, offset: { days: 14, direction: 'after' } }),
       }],
       links: [{ to: 'customers', label_forward: 'Customer', label_backward: 'Repairs', cardinality: 'many_to_one' }],
+      forms: [{ name: 'Send the bill', fields: [{ kind: 'column', column: 'Charged' }, { kind: 'column', column: 'Billed on' }] }],
     }, {
       key: 'customers', name: 'Customers', kind: 'person',
       columns: [
@@ -133,5 +137,51 @@ describe('a calculation or a summary that reads a Deadline column', () => {
     const billed = (testDb.db.prepare("SELECT id FROM columns WHERE grid_id = ? AND name = 'Billed on'").get(repairs) as { id: number }).id
     testDb.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(rowId, billed, addDays(localDateString(), -4))
     expect(values(repairs)[0]).toMatchObject({ 'Days since billed': '4' })
+  })
+})
+
+describe('a form question on a Deadline column', () => {
+  const colId = (grid: number, name: string) => (testDb.db.prepare('SELECT id FROM columns WHERE grid_id = ? AND name = ?').get(grid, name) as { id: number }).id
+  const cell = (rowId: number, columnId: number) => (testDb.db.prepare('SELECT value FROM cells WHERE row_id = ? AND column_id = ?').get(rowId, columnId) as { value: string | null } | undefined)?.value ?? null
+
+  it('comes from the file, fills in the date with its history, and Undo puts the old date back', () => {
+    expect(applyStarter(write(kiteFile()), ALL).warnings).toEqual([])
+    const repairs = gridOf('Repairs')
+    const billed = colId(repairs, 'Billed on')
+    const [form] = listForms(repairs)
+    expect(form!.fields.flatMap(f => f.kind === 'column' ? [f.columnId] : [])).toContain(billed)
+
+    const rowId = (testDb.db.prepare('SELECT id FROM rows WHERE grid_id = ?').get(repairs) as { id: number }).id
+    const before = cell(rowId, billed)
+    const twoDaysAgo = addDays(localDateString(), -2)
+    const change = submitForm(form!.id, rowId, { [billed]: twoDaysAgo })
+    expect(cell(rowId, billed)).toBe(twoDaysAgo)
+    expect(testDb.db.prepare('SELECT old_value, new_value FROM cell_history WHERE row_id = ? AND column_id = ? ORDER BY id DESC').get(rowId, billed)).toEqual({ old_value: before, new_value: twoDaysAgo })
+    expect(values(repairs)[0]).toMatchObject({ 'Days since billed': '2' })
+    expect(() => submitForm(form!.id, rowId, { [billed]: 'next week' })).toThrow(/needs a date/)
+    undoFormSubmit(change)
+    expect(cell(rowId, billed)).toBe(before)
+
+    // A new record from the form keeps its date too
+    const added = submitForm(form!.id, null, { [colId(repairs, 'Charged')]: '50', [billed]: twoDaysAgo })
+    expect(cell(added.rowId, billed)).toBe(twoDaysAgo)
+  })
+
+  it('travels in "Save my setup"', () => {
+    applyStarter(write(kiteFile()), ALL)
+    const saved = exportWorkspaceStarter()
+    const forms = saved.lists!.find(l => l.name === 'Repairs')!.forms!
+    expect(forms[0]!.fields).toEqual([{ kind: 'column', column: 'Charged' }, { kind: 'column', column: 'Billed on' }])
+    cleanupTestDb(testDb); testDb = createTestDb()
+    expect(applyStarter(write(saved), { ...ALL, lists: saved.lists!.map(l => l.key), sampleData: false }).warnings).toEqual([])
+  })
+
+  it('a question on a column Pulse fills in by itself is left out, and applying says so', () => {
+    const f = kiteFile()
+    f.lists[0]!.columns.push({ name: 'Ticket', column_type: 'auto_number', position: 8 })
+    f.lists[0]!.forms!.push({ name: 'Check in', fields: [{ kind: 'column', column: 'Repair' }, { kind: 'column', column: 'Ticket' }] })
+    expect(applyStarter(write(f), ALL).warnings).toEqual([
+      'The form "Check in" in Repairs left out Ticket: Pulse fills that column in by itself, so it can\'t be a question.',
+    ])
   })
 })
