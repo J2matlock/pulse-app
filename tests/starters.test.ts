@@ -176,6 +176,38 @@ describe('applying a starter', () => {
     expect(JSON.parse(setting('workspace_features')!)).toEqual({ tasks: true, timeTracking: true, letters: true })
   })
 
+  it('offers to turn on what its contents need even when the file lists no switches', async () => {
+    const { applyStarter, previewStarter } = await starters()
+    testDb.db.prepare("INSERT INTO app_meta (key, value) VALUES ('onboarding_complete', '1')").run()
+    testDb.db.prepare("INSERT INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify({ tasks: true }))
+    const { suggestedFeatures: _switches, ...noSwitches } = shop
+    const linked = { ...noSwitches, lists: [shop.lists[0], { ...shop.lists[1], links: [{ to: 'customers', label_forward: 'Owner', label_backward: 'Vehicles' }] }] }
+    const src = fileSource(linked)
+    // Linked lists start off; Checklists (the Service checklist) are already on, so they aren't offered
+    expect(previewStarter(src).features.map(f => f.key)).toEqual(['links'])
+    applyStarter(src, all)
+    expect(JSON.parse(setting('workspace_features')!)).toEqual({ tasks: true, links: true })
+  })
+
+  it('leaves a feature off when the file says so, whatever its contents', async () => {
+    const { applyStarter, previewStarter } = await starters()
+    testDb.db.prepare("INSERT INTO app_meta (key, value) VALUES ('onboarding_complete', '1')").run()
+    const linked = { ...shop, suggestedFeatures: { links: false }, lists: [shop.lists[0], { ...shop.lists[1], links: [{ to: 'customers', label_forward: 'Owner', label_backward: 'Vehicles' }] }] }
+    const src = fileSource(linked)
+    expect(previewStarter(src).features).toEqual([])
+    applyStarter(src, all)
+    expect(JSON.parse(setting('workspace_features') ?? '{}').links).toBeUndefined()
+  })
+
+  it('without "Turn on the features it uses", nothing is switched on', async () => {
+    const { applyStarter } = await starters()
+    testDb.db.prepare("INSERT INTO app_meta (key, value) VALUES ('onboarding_complete', '1')").run()
+    const { suggestedFeatures: _switches, ...noSwitches } = shop
+    const linked = { ...noSwitches, lists: [shop.lists[0], { ...shop.lists[1], links: [{ to: 'customers', label_forward: 'Owner', label_backward: 'Vehicles' }] }] }
+    applyStarter(fileSource(linked), { ...all, applyFeatures: false })
+    expect(setting('workspace_features')).toBeUndefined()
+  })
+
   it('a workspace that already has lists but no setup flag counts as in use', async () => {
     const { applyStarter } = await starters()
     seedGrid(testDb.db, { name: 'Mine' })

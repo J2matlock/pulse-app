@@ -17,7 +17,7 @@ import { logger } from './logger'
 import { word, workspaceFeatures, workspaceVocab } from './vocab'
 import { localDateString, yearStartMonth, YEAR_START_KEY } from '../shared/dates'
 import { VALID_COLUMN_TYPES, type ColumnType } from '../shared/types'
-import { FEATURES, isOn } from '../shared/features'
+import { FEATURES, isOn, type FeatureKey } from '../shared/features'
 import { resolveVocab, term, type VocabKey } from '../shared/vocab'
 import { parseCustomFormats, MAX_CUSTOM_FORMATS } from '../shared/noteFormats'
 import {
@@ -377,6 +377,27 @@ function setupUnfinished(db: Db): boolean {
   return !db.prepare(`SELECT 1 FROM grids WHERE ${liveGrid('')} LIMIT 1`).get()
 }
 
+/**
+ * Features a file's contents can't be seen without, whether or not its switches
+ * name them: a board needs Stages, a link needs Linked lists, and so on. A
+ * hand-written file often leaves the switches out, and its board then arrived
+ * hidden. A switch the file sets to false is its author's choice and stays.
+ */
+function featuresContentsNeed(s: ReturnType<typeof loadStarter>, lists: ReturnType<typeof starterLists>): FeatureKey[] {
+  const need = new Set<FeatureKey>()
+  for (const l of lists) {
+    if (l.stage) need.add('stages')
+    if (l.links?.length) need.add('links')
+    if (l.forms?.length) need.add('forms')
+    if (l.checklists?.length) need.add('checklists')
+    if (l.requirements?.length) need.add('requirements')
+    if (l.columns.some(c => c.column_type === 'file_count')) need.add('attachments')
+  }
+  if (s.documentTemplates?.length) need.add('letters')
+  if (s.measures?.length) need.add('measures')
+  return [...need].filter(k => s.suggestedFeatures?.[k] !== false)
+}
+
 export function previewStarter(src: StarterSource, variant?: string): StarterPreview {
   const s = loadStarter(src)
   const db = getDb()
@@ -386,6 +407,7 @@ export function previewStarter(src: StarterSource, variant?: string): StarterPre
   const current = resolveVocab(workspaceVocab())
   const proposed = resolveVocab(s.vocab)
   const features = workspaceFeatures()
+  const needed = new Set(featuresContentsNeed(s, lists))
   return {
     summary: summarizeStarter(s),
     variant: s.variants ? (s.variants.find(v => v.key === variant) ?? s.variants[0]!).key : null,
@@ -401,9 +423,9 @@ export function previewStarter(src: StarterSource, variant?: string): StarterPre
         .map(k => ({ key: k, current: term(current, k, { many: true }), proposed: term(proposed, k, { many: true }) }))
         .filter(w => w.current !== w.proposed)
       : [],
-    features: s.suggestedFeatures
-      ? FEATURES.filter(f => f.available && s.suggestedFeatures![f.key] === true && !isOn(features, f.key)).map(f => ({ key: f.key, label: f.label }))
-      : [],
+    features: FEATURES
+      .filter(f => f.available && (s.suggestedFeatures?.[f.key] === true || needed.has(f.key)) && !isOn(features, f.key))
+      .map(f => ({ key: f.key, label: f.label })),
     hasSampleData: !!starterSampleData(s, variant),
     update: updateOffer(db, s, variant),
     ...(yearStart ? { yearStart } : {}),
@@ -637,13 +659,16 @@ export function applyStarter(src: StarterSource, opts: ApplyOptions): ApplyResul
       saveSetting.run('workspace_vocab', JSON.stringify({ ...workspaceVocab(), ...s.vocab }))
       result.workspaceChanged = true
     }
-    if (opts.applyFeatures && s.suggestedFeatures) {
+    // What the lists just added can't be seen without, and isn't on yet
+    const current = workspaceFeatures()
+    const needed = Object.fromEntries(featuresContentsNeed(s, chosen).filter(k => !isOn(current, k)).map(k => [k, true]))
+    if (opts.applyFeatures && (s.suggestedFeatures || Object.keys(needed).length)) {
       // A workspace in use only gains what the preview offered to turn on: a coworker's file
       // must not hide someone's Tasks because the sender had them off. First-run setup takes
       // the file's switches as they are.
       const switches = firstRun
-        ? s.suggestedFeatures
-        : Object.fromEntries(FEATURES.filter(f => f.available && s.suggestedFeatures![f.key] === true).map(f => [f.key, true]))
+        ? { ...needed, ...s.suggestedFeatures }
+        : { ...needed, ...Object.fromEntries(FEATURES.filter(f => f.available && s.suggestedFeatures?.[f.key] === true).map(f => [f.key, true])) }
       saveSetting.run('workspace_features', JSON.stringify({ ...workspaceFeatures(), ...switches }))
       result.workspaceChanged = true
     }
