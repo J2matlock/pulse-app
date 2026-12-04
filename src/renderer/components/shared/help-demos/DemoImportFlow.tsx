@@ -3,10 +3,10 @@ import { DemoWrapper } from './DemoWrapper'
 
 export function DemoImportFlow() {
   const steps = [
-    { icon: '📄', label: 'Select file' },
-    { icon: '🔗', label: 'Map columns' },
-    { icon: '⏳', label: 'Importing…' },
-    { icon: '✅', label: 'Done!' },
+    { icon: '📄', label: 'Choose a file' },
+    { icon: '📋', label: 'Summary' },
+    { icon: '⏳', label: 'Import' },
+    { icon: '✅', label: 'Done' },
   ]
   return (
     <DemoWrapper>
@@ -27,7 +27,7 @@ export function DemoImportFlow() {
           80%, 100% { opacity: 0; }
         }
       `}</style>
-      <div className="text-sm font-medium text-slate-500 dark:text-slate-400 mb-3">Import wizard flow</div>
+      <div className="text-sm font-medium text-slate-500 dark:text-slate-400 mb-3">Bringing in a spreadsheet</div>
       <div className="flex items-center justify-between gap-1 mb-4">
         {steps.map((s, i) => (
           <React.Fragment key={i}>

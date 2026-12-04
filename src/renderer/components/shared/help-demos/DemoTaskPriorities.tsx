@@ -2,10 +2,10 @@ import { DemoWrapper } from './DemoWrapper'
 
 export function DemoTaskPriorities() {
   const tasks = [
-    { title: 'Follow up with housing', priority: 'Urgent', color: 'border-l-red-500', badge: 'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400' },
-    { title: 'Update care plan', priority: 'High', color: 'border-l-orange-500', badge: 'bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-400' },
-    { title: 'Schedule appointment', priority: 'Medium', color: 'border-l-blue-500', badge: 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400' },
-    { title: 'File quarterly report', priority: 'Low', color: 'border-l-slate-400', badge: 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-400' },
+    { title: 'Order replacement blades', priority: 'Urgent', color: 'border-l-red-500', badge: 'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400' },
+    { title: 'Call about the overdue ladder', priority: 'High priority', color: 'border-l-orange-500', badge: 'bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-400' },
+    { title: 'Print new membership cards', priority: 'Normal priority', color: 'border-l-slate-400', badge: 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300' },
+    { title: 'Sort the donated tools', priority: 'Low priority', color: 'border-l-blue-500', badge: 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400' },
   ]
   return (
     <DemoWrapper>

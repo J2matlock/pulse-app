@@ -4,10 +4,10 @@ import { useVocab } from '../../../hooks/useVocab'
 export function DemoActivityTimeline() {
   const { t } = useVocab(null)
   const events = [
-    { time: '2:30 PM', icon: '✏️', text: 'Status changed to Active', type: 'edit' },
+    { time: '2:30 PM', icon: '✏️', text: 'Status changed to Checked out', type: 'edit' },
     { time: '1:15 PM', icon: '📝', text: `${t('activity', { cap: true })}: Phone follow-up`, type: 'log' },
-    { time: '11:00 AM', icon: '📎', text: 'Document attached', type: 'doc' },
-    { time: 'Yesterday', icon: '🔄', text: 'Referral sent to Dr. Rivera', type: 'ref' },
+    { time: '11:00 AM', icon: '📎', text: 'File added: receipt.pdf (84 KB)', type: 'doc' },
+    { time: 'Yesterday', icon: '☑️', text: 'Completed checklist item: Safety check', type: 'check' },
   ]
   return (
     <DemoWrapper>

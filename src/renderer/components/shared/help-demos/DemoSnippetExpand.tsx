@@ -32,18 +32,18 @@ export function DemoSnippetExpand() {
           className="inline-block overflow-hidden whitespace-nowrap text-[15px] text-blue-600 dark:text-blue-400 font-mono font-medium"
           style={{ animation: 'snTrigger 8s steps(3) infinite' }}
         >
-          /hw
+          /ok
         </span>
         {/* Expanded text */}
         <div
           className="text-[15px] text-slate-700 dark:text-slate-300 leading-relaxed overflow-hidden rounded-sm"
           style={{ animation: 'snExpand 8s ease infinite, snFlash 8s ease infinite' }}
         >
-          Reported stable housing with no concerns.
+          Returned on time, clean and in working order.
         </div>
       </div>
       <div className="mt-2 text-sm text-slate-500 dark:text-slate-400 text-center">
-        Type <code className="bg-slate-200 dark:bg-slate-700 px-1 rounded-sm">/hw</code> → expands to the full {t('activity')}
+        Type <code className="bg-slate-200 dark:bg-slate-700 px-1 rounded-sm">/ok</code> → expands to the full {t('activity')}
       </div>
     </DemoWrapper>
   )

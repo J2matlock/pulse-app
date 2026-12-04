@@ -4,11 +4,11 @@ import { useVocab } from '../../../hooks/useVocab'
 export function DemoContactCategories() {
   const { t } = useVocab(null)
   const cats = [
-    { name: 'Medical', color: '#ef4444', count: 8 },
-    { name: 'Housing', color: '#f59e0b', count: 5 },
-    { name: 'Legal', color: '#8b5cf6', count: 3 },
-    { name: 'Mental Health', color: '#22c55e', count: 6 },
-    { name: 'Transportation', color: '#3b82f6', count: 2 },
+    { name: 'Suppliers', color: '#ef4444', count: 8 },
+    { name: 'Repair shops', color: '#f59e0b', count: 5 },
+    { name: 'Insurance', color: '#8b5cf6', count: 3 },
+    { name: 'Donors', color: '#22c55e', count: 6 },
+    { name: 'Delivery', color: '#3b82f6', count: 2 },
   ]
   return (
     <DemoWrapper>
@@ -37,13 +37,13 @@ export function DemoContactCategories() {
             <span className="text-slate-500 dark:text-slate-400 text-xs">{c.count}</span>
           </div>
         ))}
-        {/* New custom category appearing */}
+        {/* A new category appearing */}
         <div
           className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-700 overflow-hidden"
           style={{ animation: 'ccCustom 8s ease infinite', fontSize: 15 }}
         >
           <span className="text-green-600 dark:text-green-400">+</span>
-          <span className="text-green-700 dark:text-green-300 font-medium whitespace-nowrap">Custom category</span>
+          <span className="text-green-700 dark:text-green-300 font-medium whitespace-nowrap">New category</span>
         </div>
       </div>
       <div className="text-sm text-slate-500 dark:text-slate-400 text-center">

@@ -3,7 +3,7 @@ import { useVocab } from '../../../hooks/useVocab'
 
 export function DemoMultipleCaseloads() {
   const { t } = useVocab(null)
-  const caseloads = ['Housing Team', 'Mental Health', 'Youth Services']
+  const lists = ['Tools', 'Members', 'Loans']
   return (
     <DemoWrapper>
       <style>{`
@@ -35,8 +35,8 @@ export function DemoMultipleCaseloads() {
             +
           </div>
         </div>
-        {/* Existing caseloads */}
-        {caseloads.map((name, i) => (
+        {/* The lists already there */}
+        {lists.map((name, i) => (
           <div
             key={name}
             className={`px-2 py-1.5 rounded-sm text-sm ${i === 0 ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 font-medium' : 'text-slate-600 dark:text-slate-400'}`}
@@ -45,7 +45,7 @@ export function DemoMultipleCaseloads() {
             {name}
           </div>
         ))}
-        {/* New caseload appearing */}
+        {/* A new list appearing */}
         <div
           className="px-2 py-1.5 rounded-sm text-sm text-green-600 dark:text-green-400 font-medium bg-green-50 dark:bg-green-900/20 overflow-hidden"
           style={{ animation: 'mcNewItem 8s ease infinite' }}

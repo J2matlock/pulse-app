@@ -57,7 +57,7 @@ export function DemoCaseLog() {
       <div className="mt-1 bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-700 rounded-lg px-3 py-2" style={{ fontSize: 15 }}>
         <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
           <span>📋</span>
-          <span>Home visit completed</span>
+          <span>Picked up the spare parts</span>
         </div>
         <div className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Yesterday · You</div>
       </div>

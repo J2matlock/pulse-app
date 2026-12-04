@@ -29,12 +29,12 @@ export function DemoContactLink() {
       `}</style>
       <div className="text-sm font-medium text-slate-500 dark:text-slate-400 mb-3">Two-way {t('record')}–{t('contact')} linking</div>
       <div className="flex items-center justify-between gap-2">
-        {/* Client card */}
+        {/* The record */}
         <div
           className="bg-blue-50 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-700 rounded-lg px-3 py-2 text-center flex-1"
           style={{ animation: 'clLeft 8s ease infinite', fontSize: 15 }}
         >
-          <div className="text-blue-700 dark:text-blue-300 font-medium">Maria Johnson</div>
+          <div className="text-blue-700 dark:text-blue-300 font-medium">Cordless drill</div>
           <div className="text-sm text-blue-500 dark:text-blue-400">{t('record', { cap: true })}</div>
         </div>
         {/* Connecting line with arrows */}
@@ -51,12 +51,12 @@ export function DemoContactLink() {
             <span>▶</span>
           </div>
         </div>
-        {/* Provider card */}
+        {/* The contact */}
         <div
           className="bg-green-50 dark:bg-green-900/30 border border-green-200 dark:border-green-700 rounded-lg px-3 py-2 text-center flex-1"
           style={{ animation: 'clRight 8s ease infinite', fontSize: 15 }}
         >
-          <div className="text-green-700 dark:text-green-300 font-medium">Dr. Rivera</div>
+          <div className="text-green-700 dark:text-green-300 font-medium">Sharp Edge Repair</div>
           <div className="text-sm text-green-500 dark:text-green-400">{t('contact', { cap: true })}</div>
         </div>
       </div>
