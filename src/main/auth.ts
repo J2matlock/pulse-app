@@ -898,22 +898,23 @@ export function isValidKeyEnvelope(x: unknown): x is KeyEnvelope {
  * Unwrap a backup's DB key with the user's old password or recovery key.
  * Tries each form of the password, then the recovery key. Throws 'Incorrect
  * password or recovery key' if nothing matches (GCM auth tag verifies).
+ * `opened` is told which one it was, so a restore can note a used recovery key.
  */
-export async function unwrapKeyEnvelope(env: KeyEnvelope, secret: string): Promise<Buffer> {
-  const attempts: Array<{ salt: string; wrapped: string; value: string }> = []
+export async function unwrapKeyEnvelope(env: KeyEnvelope, secret: string, opened?: (slot: 'password' | 'recovery') => void): Promise<Buffer> {
+  const attempts: Array<{ salt: string; wrapped: string; value: string; slot: 'password' | 'recovery' }> = []
   for (const c of passwordCandidates(secret)) {
-    attempts.push({ salt: env.salt_password, wrapped: env.wrapped_db_key_password, value: c.value })
+    attempts.push({ salt: env.salt_password, wrapped: env.wrapped_db_key_password, value: c.value, slot: 'password' })
   }
   if (env.salt_recovery && env.wrapped_db_key_recovery) {
     // Recovery keys are typed with or without dashes/lowercase
     const clean = secret.replace(/[^A-Za-z0-9]/g, '').toUpperCase()
     const formatted = clean.replace(/(.{4})(?=.)/g, '$1-')
-    attempts.push({ salt: env.salt_recovery, wrapped: env.wrapped_db_key_recovery, value: formatted })
+    attempts.push({ salt: env.salt_recovery, wrapped: env.wrapped_db_key_recovery, value: formatted, slot: 'recovery' })
   }
   for (const a of attempts) {
     try {
       const hex = await unwrapWithPassphrase(a.wrapped, a.value, Buffer.from(a.salt, 'hex'))
-      if (HEX64.test(hex)) return Buffer.from(hex, 'hex')
+      if (HEX64.test(hex)) { opened?.(a.slot); return Buffer.from(hex, 'hex') }
     } catch { /* wrong secret for this slot — try the next */ }
   }
   throw new Error('Incorrect password or recovery key')
@@ -924,10 +925,12 @@ export async function unwrapKeyEnvelope(env: KeyEnvelope, secret: string): Promi
  * new password and carry over the old recovery key (so the printed key keeps
  * working). Any existing, unreadable credential file is quarantined, not deleted.
  * `beforeCommit` runs after the slow work, just before anything is written, and
- * may throw to stop (a lock went ahead of a restore meanwhile).
+ * may throw to stop (a lock went ahead of a restore meanwhile). `recoveryUsed`:
+ * the backup was opened with the recovery key, which is then noted as used, as
+ * at the lock screen, so Settings suggests a new one.
  */
 export async function adoptRestoredDbKey(dbKey: Buffer, env: KeyEnvelope, newPassword: string, hint: string, dbPath: string,
-  opts: { beforeCommit?: () => void } = {}): Promise<void> {
+  opts: { beforeCommit?: () => void; recoveryUsed?: boolean } = {}): Promise<void> {
   assertNewPasswordOk(newPassword)
   const recovery = env.salt_recovery && env.wrapped_db_key_recovery && env.recovery_key_hash
     ? { salt: env.salt_recovery, wrapped: env.wrapped_db_key_recovery, hash: env.recovery_key_hash }
@@ -935,6 +938,8 @@ export async function adoptRestoredDbKey(dbKey: Buffer, env: KeyEnvelope, newPas
   // Everything that can fail runs before the working credentials are touched: the
   // restore puts the old database back on failure, and its password must still open it (A24-02)
   const values = await preparePasswordCredentials(dbKey, newPassword, hint, dbPath, recovery)
+  // Not a secret; written with the rest, so it is never left behind for a recovery key it doesn't belong to
+  if (recovery && opts.recoveryUsed) values.recovery_used_at = new Date().toISOString()
   opts.beforeCommit?.()
   if (isPasswordSetup()) {
     // Credentials unreadable, or Settings is restoring another Pulse's backup:

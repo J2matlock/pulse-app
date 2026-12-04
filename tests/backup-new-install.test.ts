@@ -57,7 +57,7 @@ vi.mock('../src/main/logger', () => ({
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const BetterSqlite3 = require('better-sqlite3-multiple-ciphers')
-import { setupPassword, generateRecoveryKey, getDbKey, lockApp, isPasswordSetup, verifyAndUnlock, changePassword } from '../src/main/auth'
+import { setupPassword, generateRecoveryKey, getDbKey, lockApp, isPasswordSetup, verifyAndUnlock, changePassword, recoveryKeyWasUsed } from '../src/main/auth'
 import { allMigrations, seedGrid } from './helpers'
 import { createProdFormatDb, readZip, writeZip } from './backupTestUtils'
 import { seedWorkspace } from './seedWorkspace'
@@ -135,6 +135,17 @@ describe('Restore on a new computer', { timeout: 60_000 }, () => {
     lockApp()
     await verifyAndUnlock('New-Computer-Pass')
     expect(getDbKey().toString('hex')).toBe(keyHex)
+  })
+
+  it('a recovery key typed to restore counts as used, so Settings suggests a new one; the password does not', async () => {
+    const { backupPath, recoveryKey } = await makeBackupOnOldComputer()
+    wipeToFreshInstall()
+    await restoreBackupOnNewInstall({ backupPath, secret: recoveryKey, newPassword: 'New-Computer-Pass', hint: '' })
+    expect(recoveryKeyWasUsed()).toBe(true)
+
+    wipeToFreshInstall()
+    await restoreBackupOnNewInstall({ backupPath, secret: PWD, newPassword: 'New-Computer-Pass', hint: '' })
+    expect(recoveryKeyWasUsed()).toBe(false)
   })
 
   it('opens a backup with the old password', async () => {
@@ -348,6 +359,14 @@ describe('Restoring another Pulse\'s backup from Settings', { timeout: 60_000 },
     wipeToFreshInstall()
     await restoreBackupOnNewInstall({ backupPath: usbCopy, secret: NEW_PWD, newPassword: 'Third-Password-123', hint: '' })
     expect(getDbKey().toString('hex')).toBe(newKey)
+  })
+
+  it('a recovery key typed to restore another Pulse\'s backup counts as used', async () => {
+    const { backupPath, recoveryKey } = await makeBackupOnOldComputer()
+    wipeToFreshInstall()
+    await setUpNewComputerWithData()
+    await restoreOtherPulseBackup({ backupPath, secret: recoveryKey, newPassword: 'Chosen-After-Restore-1', hint: '' })
+    expect(recoveryKeyWasUsed()).toBe(true)
   })
 
   it('keeps the safety copy it just made when older copies are dated a few hours ahead (the clock went back)', async () => {

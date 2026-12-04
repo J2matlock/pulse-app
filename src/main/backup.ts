@@ -1741,6 +1741,8 @@ interface StagedBackupRestore {
   dbKey: Buffer
   envelope: KeyEnvelope
   schemaVersion: number
+  /** Opened with the recovery key, not the password */
+  recoveryUsed: boolean
 }
 
 /**
@@ -1783,7 +1785,8 @@ async function stageBackupForNewInstall(opts: {
     if (isNewerKeyEnvelope(envelope)) throw new Error(NEWER_BACKUP)
     if (!isValidKeyEnvelope(envelope)) throw new Error('The backup\'s key information is damaged')
 
-    dbKey = await unwrapKeyEnvelope(envelope, secret)
+    let recoveryUsed = false
+    dbKey = await unwrapKeyEnvelope(envelope, secret, (slot) => { recoveryUsed = slot === 'recovery' })
 
     const extractedPath = join(tmpDir, dbEntry.entryName)
     assertPathWithin(extractedPath, tmpDir)
@@ -1806,7 +1809,7 @@ async function stageBackupForNewInstall(opts: {
     // Before anything is moved or the password changes: this Pulse can't open a newer one's data
     if (info.schemaVersion > latestSchemaVersion()) throw new Error(NEWER_BACKUP)
 
-    return { tmpDir, extractedPath, dbKey, envelope, schemaVersion: info.schemaVersion }
+    return { tmpDir, extractedPath, dbKey, envelope, schemaVersion: info.schemaVersion, recoveryUsed }
   } catch (err) {
     if (dbKey) dbKey.fill(0)
     try { rmSync(tmpDir, { recursive: true, force: true }) } catch (cleanupErr) { logNonFatal('backup', 'cleanup restore temp dir', cleanupErr) }
@@ -1834,7 +1837,7 @@ async function commitStagedBackup(staged: StagedBackupRestore, opts: {
     if (process.platform !== 'win32') {
       try { chmodSync(dbPath, 0o600) } catch (err) { logNonFatal('backup', 'chmod restored DB', err) }
     }
-    await adoptRestoredDbKey(staged.dbKey, staged.envelope, opts.newPassword, opts.hint, dbPath, { beforeCommit: opts.beforeCommit })
+    await adoptRestoredDbKey(staged.dbKey, staged.envelope, opts.newPassword, opts.hint, dbPath, { beforeCommit: opts.beforeCommit, recoveryUsed: staged.recoveryUsed })
   } catch (err) {
     // Put the database that was there back, so a failed restore changes nothing on disk
     if (orphaned) {
