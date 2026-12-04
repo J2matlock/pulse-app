@@ -39,6 +39,8 @@ export const VARIABLE_GROUPS: VariableGroup[] = [
     items: [
       { key: '{{today}}', desc: "Today's date, like Oct 2, 2026" },
       { key: '{{today:long}}', desc: "Today's date, like October 2, 2026" },
+      { key: '{{today+14}}', desc: 'A date that many days from today (or {{today-7}} for days before)' },
+      { key: '{{now}}', desc: 'The time the letter is made, like 2:05 pm' },
     ],
   },
 ]
