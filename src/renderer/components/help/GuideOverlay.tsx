@@ -618,7 +618,10 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
     }
     const needs = topic?.needs ?? []
     const onProfile = window.location.hash.startsWith('#/profile/')
-    if ((needs.includes('record') || needs.includes('recordPage')) && useGridStore.getState().rows.length === 0 && !onProfile) {
+    // Only a loaded list can be said to have no records: just after an unlock its records aren't read yet
+    const grid = useGridStore.getState()
+    const listLoaded = grid.activeGridId !== null && grid.loadedGridId === grid.activeGridId
+    if ((needs.includes('record') || needs.includes('recordPage')) && listLoaded && grid.rows.length === 0 && !onProfile) {
       return { text: `This ${t('list')} has no ${t('record', { many: true })} yet. Add one first.`, action: { label: `Show me how to add ${t('record', { article: true })}`, run: () => useHelpStore.getState().startGuide('rec-add', { then: [guide.topicId ?? '', ...(guide.then ?? [])].filter(Boolean) }) } }
     }
     if ((needs.includes('recordPage') || stepPlace?.screen === 'profile') && !onProfile) {

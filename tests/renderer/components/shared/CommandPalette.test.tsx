@@ -45,13 +45,14 @@ vi.mock('zustand/react/shallow', () => ({ useShallow: (fn: Function) => fn }))
 // Explicit icon mocks — do NOT use Proxy (causes vitest deadlock)
 vi.mock('lucide-react', async () => (await import('../../lucideMock')).lucideMock)
 
-const gridReads = vi.hoisted(() => ({ n: 0 }))
+const gridReads = vi.hoisted(() => ({ n: 0, loadedGridId: 1 as number | null }))
 vi.mock('../../../../src/renderer/stores/gridStore', () => ({
   useGridStore: Object.assign(
     (s: Function) => { gridReads.n++; return s({
       rows: [], columns: [],
       grids: [{ id: 1, name: 'Test Grid' }],
       activeGridId: 1,
+      loadedGridId: gridReads.loadedGridId,
       addRow: vi.fn(),
     }) },
     { getState: () => ({ loadGrid: vi.fn() }) },
@@ -128,6 +129,17 @@ describe('CommandPalette', () => {
     render(<CommandPalette open={true} onOpenChange={onOpenChange} />)
     fireEvent.change(screen.getByRole('dialog').querySelector('input')!, { target: { value: 'Ann' } })
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('SEARCH_CLIENTS_CROSS_GRID', 'Ann', 0, 1))
+  })
+
+  it('searches the open list through main too while its records aren\'t loaded (after an unlock elsewhere)', async () => {
+    gridReads.loadedGridId = null
+    try {
+      const invoke = vi.mocked(window.api.invoke)
+      render(<CommandPalette open={true} onOpenChange={onOpenChange} />)
+      fireEvent.change(screen.getByRole('dialog').querySelector('input')!, { target: { value: 'Ann' } })
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('SEARCH_CLIENTS_CROSS_GRID', 'Ann', 0, undefined))
+      expect(invoke).not.toHaveBeenCalledWith('SEARCH_CLIENTS_CROSS_GRID', 'Ann', 0, 1)
+    } finally { gridReads.loadedGridId = 1 }
   })
 
   it('does not render when closed', () => {

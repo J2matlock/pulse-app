@@ -54,6 +54,8 @@ vi.mock('../../../src/renderer/stores/linkStore', () => ({
 const gridState = {
   grids: [] as Array<{ id: number }>,
   activeGridId: null as number | null,
+  loadedGridId: null as number | null,
+  isLoading: false,
   loadGridList: vi.fn(async () => { gridState.grids = [{ id: 7 }, { id: 9 }] }),
   loadGrid: vi.fn(async (id: number) => { gridState.activeGridId = id }),
 }
@@ -204,6 +206,35 @@ describe('useAuthGating', () => {
     expect(gridState.loadGridList).toHaveBeenCalled()
     expect(gridState.loadGrid).toHaveBeenCalledWith(7)
     expect(result.current.authState).toBe('ready')
+  })
+
+  it('reads the open list again on unlock, so search, help and the tour see its records from any page', async () => {
+    mockSettingsState = { isLocked: false, isPasswordSetup: true, recoverySession: false }
+    gridState.activeGridId = 9
+    gridState.loadedGridId = null
+    mockInvoke.mockImplementation((channel: string) => {
+      if (channel === IPC.AUTH_IS_SETUP) return Promise.resolve({ ok: true, data: true })
+      if (channel === IPC.ONBOARDING_CHECK) return Promise.resolve({ ok: true, data: { complete: true } })
+      return Promise.resolve({ ok: false })
+    })
+    renderHook(() => useAuthGating())
+    await act(async () => {})
+    expect(gridState.loadGrid).toHaveBeenCalledWith(9)
+  })
+
+  it('leaves a list that is already loaded alone on unlock', async () => {
+    mockSettingsState = { isLocked: false, isPasswordSetup: true, recoverySession: false }
+    gridState.activeGridId = 9
+    gridState.loadedGridId = 9
+    mockInvoke.mockImplementation((channel: string) => {
+      if (channel === IPC.AUTH_IS_SETUP) return Promise.resolve({ ok: true, data: true })
+      if (channel === IPC.ONBOARDING_CHECK) return Promise.resolve({ ok: true, data: { complete: true } })
+      return Promise.resolve({ ok: false })
+    })
+    renderHook(() => useAuthGating())
+    await act(async () => {})
+    expect(gridState.loadGrid).not.toHaveBeenCalled()
+    gridState.loadedGridId = null
   })
 
   describe('one-time hints (UX pass Q7)', () => {

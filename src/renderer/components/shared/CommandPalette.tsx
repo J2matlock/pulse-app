@@ -68,8 +68,8 @@ function PaletteBody({ onOpenChange, onFocusMode }: Omit<CommandPaletteProps, 'o
   const { t, f } = useVocab(null)
   const { t: tActive } = useVocab()
   const navigate = useNavigate()
-  const { rows, columns, grids, activeGridId } = useGridStore(useShallow(s => ({
-    rows: s.rows, columns: s.columns, grids: s.grids, activeGridId: s.activeGridId,
+  const { rows, columns, grids, activeGridId, loadedGridId } = useGridStore(useShallow(s => ({
+    rows: s.rows, columns: s.columns, grids: s.grids, activeGridId: s.activeGridId, loadedGridId: s.loadedGridId,
   })))
   const { addRow } = useGridStore(useShallow(s => ({
     addRow: s.addRow,
@@ -79,9 +79,13 @@ function PaletteBody({ onOpenChange, onFocusMode }: Omit<CommandPaletteProps, 'o
   const [query, setQuery] = useState('')
 
   // Other lists' records, by name, a moment after typing stops; main leaves out the open
-  // list's, which are above already, so they can't take every place (the filter stays for a list switch)
-  const crossGridResults = useCrossListSearch(query, activeGridId)
-  const otherListResults = useMemo(() => crossGridResults.filter(r => r.gridId !== activeGridId), [crossGridResults, activeGridId])
+  // list's, which are above already, so they can't take every place (the filter stays for a list switch).
+  // While the open list's records aren't loaded (just after an unlock, mid-switch) main searches it too.
+  const openListLoaded = activeGridId !== null && loadedGridId === activeGridId
+  const crossGridResults = useCrossListSearch(query, openListLoaded ? activeGridId : null)
+  const otherListResults = useMemo(
+    () => openListLoaded ? crossGridResults.filter(r => r.gridId !== activeGridId) : crossGridResults,
+    [crossGridResults, activeGridId, openListLoaded])
 
 
   const dialogRef = useRef<HTMLDivElement>(null)

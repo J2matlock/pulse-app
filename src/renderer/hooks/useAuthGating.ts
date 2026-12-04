@@ -84,6 +84,10 @@ export function useAuthGating(): UseAuthGatingReturn {
         }
         if (cancelled) return
         loadRules()
+        // The lock dropped the open list's records; read them again here, not only when the list
+        // page next shows, or Ctrl+K, Help and the tour treat that list as empty meanwhile
+        const grid = useGridStore.getState()
+        if (grid.activeGridId !== null && grid.loadedGridId !== grid.activeGridId && !grid.isLoading) void grid.loadGrid(grid.activeGridId)
         // A failed data update is explained on the lock screen when it happens:
         // a failed update leaves the data unopenable, so there is no unlock to toast after (AUDIT-003)
         await checkBackupReminder()
