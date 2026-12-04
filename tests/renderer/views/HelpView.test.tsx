@@ -185,4 +185,37 @@ describe('the Help page', () => {
     expect(useHelpStore.getState().guide?.title).toBe('Start here: your first hour')
     expect(screen.queryByTestId('diy-goal-picker')).toBeNull()
   })
+
+  it('lets a launchpad step be skipped, so a setup without a board still reaches its first deadline rule', async () => {
+    window.localStorage.removeItem('pulse-launchpad-skipped')
+    mockInvoke.mockImplementation(async (channel: string) => {
+      if (channel === IPC.HELP_SETUP_SUMMARY) {
+        return {
+          ok: true,
+          data: {
+            lists: [{ name: 'Members', kind: 'person', one: 'member', many: 'members', description: null, columns: ['Name', 'Joined'], stage: null, rules: [], forms: [] }],
+            reports: [], checklists: [], letters: [],
+          },
+        }
+      }
+      return { ok: true, data: [] }
+    })
+    renderHelp()
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+
+    const pad = screen.getByTestId('diy-launchpad')
+    expect(pad.textContent).toContain('Step 3 of 7')
+    fireEvent.click(within(pad).getByRole('button', { name: 'I don\'t need this, skip it' }))
+    expect(pad.textContent).toContain('Step 4 of 7: Add your first deadline rule')
+    expect(window.localStorage.getItem('pulse-launchpad-skipped')).toBe('["stages"]')
+
+    fireEvent.click(within(pad).getByRole('button', { name: 'Show skipped steps again' }))
+    expect(pad.textContent).toContain('Step 3 of 7')
+
+    // Goals beyond the four starting ones
+    const goals = screen.getByTestId('diy-goal-picker')
+    for (const name of ['Work out totals and numbers', 'Keep a checklist of steps', 'Use your own words', 'Choose what the dashboard shows']) {
+      expect(within(goals).getByText(name)).toBeTruthy()
+    }
+  })
 })

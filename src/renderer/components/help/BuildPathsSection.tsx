@@ -26,7 +26,29 @@ interface Props {
   startOpen?: boolean
 }
 
+/** The launchpad's steps, in order; any after the first can be skipped */
+const LAUNCHPAD_STEPS = ['list', 'columns', 'stages', 'rule', 'link', 'form', 'output'] as const
+type LaunchpadStepId = (typeof LAUNCHPAD_STEPS)[number]
+
+/** Steps the person said they don't need, kept on this computer (cleared by "Erase everything" with the other pulse-* keys) */
+const SKIPPED_KEY = 'pulse-launchpad-skipped'
+
+function readSkipped(): Set<LaunchpadStepId> {
+  try {
+    const raw: unknown = JSON.parse(window.localStorage.getItem(SKIPPED_KEY) ?? '[]')
+    return new Set(Array.isArray(raw) ? LAUNCHPAD_STEPS.filter(id => raw.includes(id)) : [])
+  } catch {
+    return new Set()
+  }
+}
+
+function writeSkipped(skipped: ReadonlySet<LaunchpadStepId>): void {
+  try { window.localStorage.setItem(SKIPPED_KEY, JSON.stringify([...skipped])) } catch { /* private mode or full: the skip lasts this session */ }
+}
+
 interface LaunchpadNextStep {
+  /** null once every step is done or skipped */
+  id: LaunchpadStepId | null
   label: string
   description: string
   topicId: string
@@ -58,11 +80,41 @@ const GOAL_CARDS = [
     description: 'Bring in an existing spreadsheet and turn dates into renewal reminders.',
     topicId: 'start-blueprint-spreadsheet',
   },
+  {
+    id: 'worked-out',
+    title: 'Work out totals and numbers',
+    description: 'Let a column add, subtract or count for you: a balance, days since, a total of linked {record:many}.',
+    topicId: 'col-calculated',
+  },
+  {
+    id: 'letters',
+    title: 'Send letters filled in for each {record}',
+    description: 'Write a letter once and Pulse fills in names, dates and amounts every time.',
+    topicId: 'letter-template',
+  },
+  {
+    id: 'checklists',
+    title: 'Keep a checklist of steps',
+    description: 'A list of steps to tick off on each {record}, which can come back on a schedule.',
+    topicId: 'cl-template',
+  },
+  {
+    id: 'words',
+    title: 'Use your own words',
+    description: 'Call {record:many}, {list:many} and notes what you call them at work.',
+    topicId: 'set-words',
+  },
+  {
+    id: 'dashboard',
+    title: 'Choose what the dashboard shows',
+    description: 'Pick the cards you see first each morning, and their order.',
+    topicId: 'dash-customize',
+  },
 ] as const
 
 const LINK = 'hit-44 text-left text-base text-blue-700 dark:text-blue-300 underline hover:no-underline rounded-lg focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500'
 
-function nextLaunchpadStep(setup: SetupSummary, listCount: number): LaunchpadNextStep {
+function nextLaunchpadStep(setup: SetupSummary, listCount: number, skipped: ReadonlySet<LaunchpadStepId> = new Set()): LaunchpadNextStep {
   const totalLists = Math.max(listCount, setup.lists.length)
   const hasKeyColumns = setup.lists.some(l => l.columns.length >= 2)
   const hasStage = setup.lists.some(l => !!l.stage)
@@ -73,54 +125,61 @@ function nextLaunchpadStep(setup: SetupSummary, listCount: number): LaunchpadNex
 
   if (totalLists === 0) {
     return {
+      id: 'list',
       label: 'Step 1 of 7: Make your first {list}',
       description: 'Start with one {list} for the main people, things, or jobs you track.',
       topicId: 'list-new',
       quickAction: { kind: 'create-starter-list', summary: 'Create a starter {list} for you right now.' },
     }
   }
-  if (!hasKeyColumns) {
+  if (!hasKeyColumns && !skipped.has('columns')) {
     return {
+      id: 'columns',
       label: 'Step 2 of 7: Add your key columns',
       description: 'Add columns for dates, amounts, phone numbers, or other details you keep.',
       topicId: 'col-add',
       quickAction: { kind: 'add-date-column', summary: 'Add a Due date column to your {list}.' },
     }
   }
-  if (!hasStage) {
+  if (!hasStage && !skipped.has('stages')) {
     return {
+      id: 'stages',
       label: 'Step 3 of 7: Add status {stage:many} & a board',
       description: 'Track where each {record} stands (New, Waiting, Done) and view it as a board.',
       topicId: 'stage-setup',
       quickAction: { kind: 'add-stage-column', summary: 'Turn on Stages and board and add a starter Status column.' },
     }
   }
-  if (!hasRules) {
+  if (!hasRules && !skipped.has('rule')) {
     return {
+      id: 'rule',
       label: 'Step 4 of 7: Add your first deadline rule',
       description: 'Make due dates change color ahead of time and show up on your Dashboard.',
       topicId: 'dl-add-rule',
       quickAction: { kind: 'open-deadline-rule', summary: 'Open the deadline rule editor for a date column.' },
     }
   }
-  if (!hasLinks) {
+  if (!hasLinks && !skipped.has('link')) {
     return {
+      id: 'link',
       label: 'Step 5 of 7: Link a sub-{list}',
       description: 'Connect a second {list} (like payments, jobs, or inspections) to each {record}.',
       topicId: 'link-setup',
       quickAction: { kind: 'open-link-setup', summary: 'Turn on Linked lists and open Link setup.' },
     }
   }
-  if (!hasForms) {
+  if (!hasForms && !skipped.has('form')) {
     return {
+      id: 'form',
       label: 'Step 6 of 7: Make a one-step form',
       description: 'Create a clean form to add or update {a record} in one step.',
       topicId: 'form-make',
       quickAction: { kind: 'open-new-form', summary: 'Turn on Forms and open the new form builder.' },
     }
   }
-  if (!hasOutputs) {
+  if (!hasOutputs && !skipped.has('output')) {
     return {
+      id: 'output',
       label: 'Step 7 of 7: Add a letter or report',
       description: 'Turn your setup into printable letters or summary reports.',
       topicId: 'report-new',
@@ -128,8 +187,11 @@ function nextLaunchpadStep(setup: SetupSummary, listCount: number): LaunchpadNex
     }
   }
   return {
-    label: 'All 7 starter building blocks are in place',
-    description: 'You have lists, columns, stages, rules, links, forms, and outputs ready to refine.',
+    id: null,
+    label: skipped.size > 0 ? 'All 7 starter steps are done or skipped' : 'All 7 starter building blocks are in place',
+    description: skipped.size > 0
+      ? 'Pick a goal below, or ask Pip about anything else you want to add.'
+      : 'You have lists, columns, stages, rules, links, forms, and outputs ready to refine.',
     topicId: 'report-new',
     quickAction: null,
   }
@@ -148,6 +210,7 @@ export function BuildPathsSection({ compact = false, startOpen = false }: Props)
   const [open, setOpen] = useState(startOpen)
   const [quickBusy, setQuickBusy] = useState(false)
   const [quickDone, setQuickDone] = useState<string | null>(null)
+  const [skipped, setSkipped] = useState<Set<LaunchpadStepId>>(readSkipped)
 
   useEffect(() => {
     if (startOpen) setOpen(true)
@@ -157,7 +220,21 @@ export function BuildPathsSection({ compact = false, startOpen = false }: Props)
   const hasRules = setup.lists.some(l => l.rules.length > 0)
   const hasForms = setup.lists.some(l => l.forms.length > 0)
   const showLaunchpad = totalLists <= 1 || (!hasRules && !hasForms)
-  const nextStep = nextLaunchpadStep(setup, listCount)
+  const nextStep = nextLaunchpadStep(setup, listCount, skipped)
+
+  function skip(id: LaunchpadStepId | null) {
+    if (!id) return
+    const next = new Set(skipped).add(id)
+    setSkipped(next)
+    writeSkipped(next)
+    setQuickDone(null)
+  }
+
+  function unskip() {
+    const none = new Set<LaunchpadStepId>()
+    setSkipped(none)
+    writeSkipped(none)
+  }
 
   async function runLaunchpadQuick(action: GuideQuickAction) {
     setQuickBusy(true)
@@ -211,6 +288,17 @@ export function BuildPathsSection({ compact = false, startOpen = false }: Props)
             Do this step for me
           </SecondaryButton>
         )}
+        {nextStep.id && nextStep.id !== 'list' && (
+          // Not every setup needs a board, a link or a form: skipping moves on to the next step
+          <button type="button" className={LINK} onClick={() => skip(nextStep.id)}>
+            I don&apos;t need this, skip it
+          </button>
+        )}
+        {skipped.size > 0 && (
+          <button type="button" className={LINK} onClick={unskip}>
+            Show skipped steps again
+          </button>
+        )}
       </div>
     </div>
   )
@@ -229,7 +317,7 @@ export function BuildPathsSection({ compact = false, startOpen = false }: Props)
             onClick={() => openTopic(goal.topicId)}
             className="hit-44 w-full text-left rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-blue-500 dark:hover:border-blue-400 hover:bg-blue-50/50 dark:hover:bg-slate-700/70 p-3 space-y-1 transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500"
           >
-            <span className="block text-base font-semibold text-slate-900 dark:text-slate-50">{goal.title}</span>
+            <span className="block text-base font-semibold text-slate-900 dark:text-slate-50">{f(goal.title)}</span>
             <span className="block text-base text-slate-600 dark:text-slate-300">{f(goal.description)}</span>
           </button>
         ))}
