@@ -37,6 +37,12 @@ import { OPENS_BUILDER_ACTIONS, changesSetup, runQuickAction } from './quickActi
 const BUBBLE_W = 380
 /** How long a step waits for its target before saying what to do first */
 const MISSING_AFTER_MS = 1200
+/**
+ * After a step's target is first found, the page may still be filling in above it (the dashboard's
+ * counts, a list's records) and push it off the screen: for this long it is scrolled back into view
+ * whenever it is out of sight, and only then left where the person scrolls.
+ */
+const SCROLL_SETTLE_MS = 3000
 /** Shift+arrow moves the bubble this far */
 const MOVE_STEP = 24
 /** A press that moves less than this is a click, not a drag */
@@ -231,6 +237,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
     let rafId = 0
     let settleEnd = 0
     let settleRaf = 0
+    let foundAt = 0
 
     // Follow-through auto-advance: only when a real user click/Enter/Space causes the next step's target to appear
     const nextStep = guide.index < guide.steps.length - 1 ? guide.steps[guide.index + 1] : undefined
@@ -348,11 +355,13 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
       setHint(resolvedHint)
       if (el) {
         const clipped = visibleBoxOf(el)
-        if (scrolledFor.current !== stepKey && needsScrollIntoView(el, clipped)) {
+        if (activeEl !== el) foundAt = Date.now()
+        const settling = Date.now() - foundAt < SCROLL_SETTLE_MS
+        if ((scrolledFor.current !== stepKey || settling) && needsScrollIntoView(el, clipped)) {
           scrolledFor.current = stepKey
           el.scrollIntoView?.({ block: 'center', inline: 'center' })
           if (typeof requestAnimationFrame !== 'undefined') requestAnimationFrame(() => syncBox(el))
-        } else if (scrolledFor.current !== stepKey) {
+        } else if (scrolledFor.current !== stepKey && !settling) {
           scrolledFor.current = stepKey
         }
         if (activeEl !== el) {
