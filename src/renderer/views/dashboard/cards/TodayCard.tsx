@@ -11,6 +11,7 @@ import { safeInvoke } from '../../../utils/safeInvoke'
 import { AppointmentActions } from '../../../components/calendar/AppointmentActions'
 import { useSettingsStore } from '../../../stores/settingsStore'
 import { useVocab } from '../../../hooks/useVocab'
+import { useFeature } from '../../../hooks/useFeature'
 
 /** Same window as the briefing's count (main: OUTCOME_LOOKBACK_DAYS) */
 const OUTCOME_DAYS = 14
@@ -19,6 +20,7 @@ export function TodayCard(): React.ReactElement {
   const navigate = useNavigate()
   const clock = useSettingsStore(s => s.clockFormat)
   const { t } = useVocab(null)
+  const apptsOn = useFeature('appointments')
   const [appts, setAppts] = useState<Appointment[] | null>(null)
   // Past ones nobody said happened or not (S-09)
   const [pending, setPending] = useState<Appointment[]>([])
@@ -29,10 +31,14 @@ export function TodayCard(): React.ReactElement {
       safeInvoke(IPC.APPT_LIST, { from: localDateFromToday(-OUTCOME_DAYS), to: localDateFromToday(-1) }),
     ])
     setAppts(r.ok ? r.data.filter(a => a.status !== 'cancelled') : [])
-    setPending(past.ok ? past.data.filter(a => a.status === 'scheduled' && a.start_at.slice(0, 10) < today) : [])
+    // Only appointments with a record write a note when marked done; an event has nothing to record (as the briefing counts)
+    setPending(past.ok ? past.data.filter(a => a.row_id != null && a.status === 'scheduled' && a.start_at.slice(0, 10) < today) : [])
   }, [today])
   useEffect(() => { void load() }, [load])
   useEffect(() => window.api.on(IPC.APPOINTMENTS_CHANGED, () => { void load() }), [load])
+
+  // With the Appointments feature off only events show here; a day without any needs no card
+  if (!apptsOn && appts !== null && appts.length === 0 && pending.length === 0) return null
 
   return (
     <section aria-labelledby="today-card-title" className="mb-6 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4 space-y-2">

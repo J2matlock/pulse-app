@@ -57,7 +57,7 @@ describe('the card area', () => {
     const list = screen.getByRole('list', { name: 'Dashboard cards' })
     const labels = within(list).getAllByRole('checkbox').map(c => c.closest('label')!.textContent)
     // An unticked card says "(off)" so it reads as one you can add (UX D-46)
-    expect(labels).toEqual(['Summary counts', "What's due", 'Missing information', 'Due for service', expect.stringMatching(/^Recent .*\(off\)$/), 'Recently archived clients'])
+    expect(labels).toEqual(['Summary counts', "What's due", 'Today on the calendar', 'Missing information', 'Due for service', expect.stringMatching(/^Recent .*\(off\)$/), 'Recently archived clients'])
     expect(screen.getByText('SUMMARY TILES')).toBeTruthy()
     expect(screen.getByText('WHATS DUE')).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Due for service' })).toBeTruthy()
@@ -66,7 +66,7 @@ describe('the card area', () => {
     expect(screen.queryByText('SUMMARY TILES')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Move Due for service up' }))
     const saves = invoke.mock.calls.filter(c => c[0] === 'settings:update' && c[1] === 'dashboard_layout')
-    expect(JSON.parse(saves.at(-1)![2] as string)).toMatchObject({ order: ['summary', 'whatsDue', 'dueForService', 'missingInfo', 'recentActivity', 'recentlyArchived'], hidden: expect.arrayContaining(['summary', 'recentActivity']) })
+    expect(JSON.parse(saves.at(-1)![2] as string)).toMatchObject({ order: ['summary', 'whatsDue', 'today', 'dueForService', 'missingInfo', 'recentActivity', 'recentlyArchived'], hidden: expect.arrayContaining(['summary', 'recentActivity']) })
   })
 })
 
@@ -89,5 +89,58 @@ describe('cards that load their own deadlines', () => {
     // And at midnight, when due today and overdue move on (AUDIT-025)
     await act(async () => { pulseEvents.emit('day:changed', { date: '2026-10-12' }); await new Promise(r => setTimeout(r, 0)) })
     expect(loads()).toBe(4)
+  })
+})
+
+describe('the Today card', () => {
+  const appt = (id: number, title: string, start_at: string, row_id: number | null) => ({
+    id, row_id, series_id: null, title, start_at, end_at: null, all_day: 0, location: null, activity_type_key: null, status: 'scheduled',
+    case_log_id: null, notes: null, is_exception: 0, created_at: '', updated_at: '', record_name: row_id ? 'Jane Smith' : null, grid_id: row_id ? 1 : null, grid_name: null,
+  })
+  let todays: unknown[] = []
+  let earlier: unknown[] = []
+  beforeEach(() => {
+    setWords(); invoke.mockClear(); savedLayout = null
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'appointments:list') {
+        const range = args[0] as { from: string; to: string }
+        return { ok: true, data: range.from === range.to ? todays : earlier }
+      }
+      return { ok: true, data: [] }
+    })
+  })
+
+  it('asks what happened only about past appointments with a record, not events', async () => {
+    useWorkspaceStore.setState({ features: { appointments: true } } as never)
+    const { TodayCard } = await import('../../src/renderer/views/dashboard/cards/TodayCard')
+    const { localDateFromToday } = await import('../../src/shared/dates')
+    todays = []
+    earlier = [appt(1, 'Home visit', `${localDateFromToday(-2)}T10:00`, 5), appt(2, 'Staff training', `${localDateFromToday(-2)}T09:00`, null)]
+    render(<MemoryRouter><TodayCard /></MemoryRouter>)
+    await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+    const open = screen.getByRole('list', { name: 'Still open from earlier' })
+    expect(within(open).getByText(/Home visit/)).toBeTruthy()
+    expect(within(open).queryByText(/Staff training/)).toBeNull()
+  })
+
+  it('is offered with Appointments off, and lists today\'s events', async () => {
+    useWorkspaceStore.setState({ features: { appointments: false } } as never)
+    expect(CARD_DEFS.find(d => d.key === 'today')!.feature).toBeUndefined()
+    const { TodayCard } = await import('../../src/renderer/views/dashboard/cards/TodayCard')
+    const { localDateString } = await import('../../src/shared/dates')
+    todays = [appt(3, 'Staff training', `${localDateString()}T09:00`, null)]
+    earlier = []
+    render(<MemoryRouter><TodayCard /></MemoryRouter>)
+    await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+    expect(screen.getByText(/Staff training/)).toBeTruthy()
+  })
+
+  it('shows nothing with Appointments off on a day with no events', async () => {
+    useWorkspaceStore.setState({ features: { appointments: false } } as never)
+    const { TodayCard } = await import('../../src/renderer/views/dashboard/cards/TodayCard')
+    todays = []; earlier = []
+    const { container } = render(<MemoryRouter><TodayCard /></MemoryRouter>)
+    await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+    expect(container.textContent).toBe('')
   })
 })

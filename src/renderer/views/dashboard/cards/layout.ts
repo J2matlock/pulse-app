@@ -20,7 +20,8 @@ export interface CardDef {
 export const CARD_DEFS: CardDef[] = [
   { key: 'summary', title: 'Summary counts', defaultOn: true },
   { key: 'whatsDue', title: "What's due", defaultOn: true },
-  { key: 'today', title: "Today's {appointment:many}", feature: 'appointments', defaultOn: true },
+  // Events (no record) stay on the calendar with the Appointments feature off, so this card does too
+  { key: 'today', title: 'Today on the calendar', defaultOn: true },
   { key: 'requirements', title: '{Requirement:many} this period', feature: 'requirements', defaultOn: true },
   { key: 'stages', title: '{Stage:many}', feature: 'stages', defaultOn: true },
   { key: 'missingInfo', title: 'Missing information', defaultOn: true },
