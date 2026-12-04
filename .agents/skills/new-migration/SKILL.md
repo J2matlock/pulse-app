@@ -5,7 +5,7 @@ description: Add a SQLite schema migration to Pulse correctly — numbered file,
 
 # New migration — Pulse
 
-Current latest: check the last entry of `MIGRATIONS` in `src/main/migration-list.ts`. It was 050 as of 2026-10-12.
+Current latest: read the last entry of `MIGRATIONS` in `src/main/migration-list.ts` (and the highest-numbered file in `src/main/migrations/`); the new migration takes the next number. Don't trust a number written down anywhere else.
 
 1. Create `src/main/migrations/NNN_short_name.ts` (zero-padded, next number):
    ```ts
@@ -30,6 +30,7 @@ Current latest: check the last entry of `MIGRATIONS` in `src/main/migration-list
      - `rebuild` and `noTransaction` can't be combined. Rebuilding only child tables (like 014) doesn't need it.
    - Every statement must be safe to re-run: `IF NOT EXISTS`, table_info guards, and `INSERT OR IGNORE` backfills.
    - Never drop user data without a backfill path. `runPreMigrationBackup` runs before migrations, but restoring from it is a manual step for the user.
+   - Tables, indexes, triggers and views are made only here, never on open or in other modules: `tests/migration-guards.test.ts` fails on DDL elsewhere in `src/main` (TEMP tables and the runner's `app_meta` bootstrap aside).
 2. Register it in `src/main/migration-list.ts`: add the import and `{ version: NNN, up: migrationNNN }` (plus `rebuild: true` if it rebuilds a parent table).
 3. `tests/helpers.ts` reads the same list, so `allMigrations` and `LATEST_SCHEMA_VERSION` follow automatically.
 4. Add tests to `tests/migrations.test.ts`: fresh DB → latest; previous version → latest with data preserved; running twice is a no-op.

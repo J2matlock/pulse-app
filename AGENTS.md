@@ -35,7 +35,7 @@ The spec is the source of truth. It contains exact SQL schemas, exact file paths
 
 All planned upgrades complete. See `UPGRADE_PLAN.md` for history.
 
-## Project Structure (~690 source files under src/)
+## Project Structure (~820 source files under src/)
 ```
 src/
   main/                    # Electron main process
@@ -56,18 +56,22 @@ src/
     attachment-files.ts    # Opening (temp copy) and saving attachments
     templates.ts           # Checklist + letter templates
     import.ts              # Excel/CSV import
+    import-undo.ts         # "Undo this import": what each list's last import made (memory only, forgotten on close); undo trashes only that
+    kept-copies.ts         # Exact Undo for deletes outside the Trash (contact, category, contact detail, priority level): rows kept in memory under a token
+    key-format.ts          # Recognises key envelopes/slots written by a later Pulse ("made by a newer version"); no imports, so auth mocks keep it
+    questions.ts           # askQuestion(): native question boxes that answer Cancel and close when the database closes (lock, quit, restore)
     export.ts              # Export orchestrator
     export-csv.ts          # CSV export
     export-pdf.ts          # PDF + batch print
     export-supervisor.ts   # Supervisor report export
     ipc-handlers.ts        # IPC registration (delegates to ipc/ modules)
-    ipc/                   # 36 files: one ipc-<domain>.ts per domain (grid, row, cell, auth, caselog,
+    ipc/                   # 47 files: one ipc-<domain>.ts per domain (grid, row, cell, auth, caselog,
                            #   tasks, checklists, contacts, dashboard, deadlines, alerts, export, app,
                            #   settings, onboarding, appointments, attachments, forms, reports, links, …)
       ipc-define.ts        # defineHandler / handlersFor / idArg / textArg — the pattern for new handlers
       ipc-utils.ts         # secureWrap, ok/fail, enforceWritable, assertSafePath, validation helpers
       ipc-auth.ts, ipc-app.ts  # stay on plain secureWrap (state checks before arguments)
-    migrations/            # 55 sequential migrations (001–055, schema version 55)
+    migrations/            # 56 sequential migrations (001–056, schema version 56)
   renderer/                # React frontend
     App.tsx                # Root component, routing, auth gating
     main.tsx               # React entry point
@@ -88,21 +92,23 @@ src/
       LockScreenView.tsx   # Password entry on launch
       SetupView.tsx        # First-run setup (spreadsheet / blank / open a template file)
       HelpView.tsx         # Help/keyboard shortcuts
-    components/            # Reusable components (~210 files, 17 subdirectories)
-      grid/       (54)     # DataGrid, SortableRow, CellEditor, FilterBar, BulkActionBar, ImportWizard
-      shared/     (57)     # ConfirmDialog, CommandPalette, ErrorBoundary, UndoHistoryPanel, TourOverlay
-      profile/    (28)     # ScratchPad, CaseLog, Checklist, GridDataSummary
-      settings/   (19)     # AppearanceSection, SecuritySection, BackupSection
+    components/            # Reusable components (~290 files, 23 subdirectories)
+      grid/       (64)     # DataGrid, SortableRow, CellEditor, FilterBar, BulkActionBar, ImportWizard
+      shared/     (65)     # ConfirmDialog, CommandPalette, ErrorBoundary, UndoHistoryPanel, TourOverlay
+      profile/    (30)     # ScratchPad, CaseLog, Checklist, GridDataSummary
+      settings/   (23)     # AppearanceSection, SecuritySection, BackupSection
+      help/       (18)     # Help window, Pip, guides, quick actions, Everyday mode refusals
       contacts/   (10)     # ContactForm, ContactCard, ContactDetail, CategoryManager
-      alerts/ (9), reports/ (7), layout/ (6), calendar/ (5), forms/ (4), and 7 smaller folders
-    stores/                # Zustand stores and their slices (23 files)
+      calendar/ (12), forms/ (10), ui/ (10), alerts/ (9), reports/ (7), layout/ (6), and 11 smaller folders
+    stores/                # Zustand stores and their slices (27 files)
       gridStore.ts         # Grid state; slices gridRow/gridCellEdit/gridColumn/gridFilter/gridFormat/gridAcuity/gridCustomGroup (D-048: each slice owns its state)
       contactsStore.ts     # Provider directory (+ contactsActivitySlice, contactsUndo)
       profileStore.ts, taskStore.ts, settingsStore.ts, alertStore.ts, workspaceStore.ts, …
       undoStore.ts         # Undo/redo stack (100 items, side effects)
-      everydayModeStore.ts # Everyday mode ("lock setup"): hides column, rule and delete controls for day-to-day use
-    hooks/     (31)        # useGridSelection, useAutoLock, useGlobalKeyboard, useVocab, useFocusTrap, etc.
-    utils/     (33)        # deadlineCalc, snippetExpander, filterMatch, safeInvoke, dueTiers
+      everydayModeStore.ts # Everyday mode (hide setup tools): a guard against accidental setup changes, not a lock; setupHidden() for non-React code
+    hooks/     (38)        # useGridSelection, useAutoLock, useGlobalKeyboard, useVocab, useFocusTrap, etc.
+      useBackgroundWrites.ts # Refreshes the open list when main writes as a side effect (carry:written, attachments changed)
+    utils/     (47)        # deadlineCalc, snippetExpander, filterMatch, safeInvoke, dueTiers
   shared/                  # Types and constants shared between main and renderer
     ipc-channels.ts        # IPC channel name constants (single source of truth)
     ipc-contract.ts        # IPC request/response type definitions
@@ -112,6 +118,7 @@ src/
     dates.ts               # localDateString / parseDbTimestamp / shortDate — ALWAYS use for calendar dates and SQLite timestamps
     liveRecords.ts         # liveRow / notTrashedRow / archivedRow / liveGrid — the soft-delete SQL filters
     columnTraits.ts        # COLUMN_TYPES + COLUMN_TRAITS: what each column type can do
+    columnCarry.ts         # carryKind(): whether a value can go into a same-named column of another list on Move/Copy (main and the dialog share it)
     assertNever.ts         # assertNever / unhandledCase exhaustiveness helpers
     help/                  # Offline help (Pip): topics/, rank.ts + search.ts (local search), catalog.ts; see docs/help-topics.md
     deadlineEngine.ts      # Deadline states (the only place they're computed)
@@ -156,6 +163,8 @@ const res = await safeInvoke(IPC.TAG_CREATE, gridId, name, color)
 if (res.ok) { /* use res.data */ }
 ```
 
+`safeInvoke`, `storeInvoke` and `mustInvoke` check a call's arguments and result against the channel's contract entry. The unchecked fallback only takes a call that names its own result type (`safeInvoke<Foo>(IPC.X, …)`), so a call without one whose arguments don't fit the contract fails typecheck; leave the type argument off on new calls so the contract checks them (the ~300 older calls that name one are still unchecked).
+
 IPC handlers are split across `src/main/ipc/ipc-*.ts` files by domain and registered via `ipc-handlers.ts`. New handlers use `defineHandler` (helpers: `idArg`, `textArg(msg, { min, max, notBlank })`, `idListArg`, `schemaArg(schema, msg)`); checks that need the database or several arguments together stay in the body. Only ipc-auth, ipc-app, the three in `index.ts` and `BACKUP_RESTORE_OTHER` stay on plain `secureWrap` (D-044–D-047). Messages in schemas are scanned by `tests/renderer/friendlyError.test.ts` like `fail('…')` literals, and `tests/ipc-consistency.test.ts` checks every channel has a contract entry and exactly one handler.
 
 ### State Management
@@ -172,6 +181,8 @@ IPC handlers are split across `src/main/ipc/ipc-*.ts` files by domain and regist
 - IPC handlers use `secureWrap()` which validates sender frame origin and catches errors
 - Write operations guarded by `enforceWritable()` to prevent writes to locked/closed DB
 - `connect-src 'self'` CSP — renderer cannot make external network requests; the main process makes the update check and, once connected, the Google Drive backup (see Internet Connectivity)
+- Google Drive backup: packaged builds ignore the `PULSE_GOOGLE_*` endpoint overrides (test-only) and refuse any non-https URL, the resumable session URL included; turning it off, a one-off restore sign-in and "Erase everything" revoke Pulse's Google token (best effort); nothing uploads while locked
+- A key envelope or credential slot from a later Pulse (`v` > 1, or an `s2:`… prefix) says "made by a newer version of Pulse", never "Incorrect password" (`src/main/key-format.ts`). Pulse 4 keeps writing `v: 1` because Pulse 3 would call a `v: 2` envelope damaged; a later format change raises `v` or takes the next `sN:` prefix
 - All permissions denied (camera, mic, geolocation, etc.)
 - Passwords >72 bytes pre-hashed with SHA-256 before bcrypt (standard prehash pattern)
 - Account lockout after failed password attempts
@@ -211,11 +222,11 @@ Built sequentially. Each phase produced a working, testable build. See `plans/BU
 | 6 — Garden | REMOVED | Gamification layer — removed from scope |
 | 7 — Contacts | ~COMPLETE | Provider directory, categories, custom fields, interaction log, client linking, vCard import/export. Deferred: drag-to-reorder of contact categories and custom fields (`position` exists, no reorder channel or UI); right-click menus in Contacts (the grid has them) |
 
-**Current state:** Feature-complete. 55 migrations, schema version 55 (031 removed Reference Board and Documents; 032 case-note edit history; 033 calendar-month deadline rules; 034 monthly contact requirements; 035 time and mileage on notes; 036 workspace words and feature switches; 037 note types, custom measures column, requirement periods; 038 deadline engine v2; 039 linked records; 040 appointments; 041 forms; 042 attachments; 043 saved reports; 044 note occurred-at; 045 list Trash; 046 deadline done dates; 047 sample rows; 048 appointment note index; 049 foreign-key child indexes; 050 orphan appointment-series sweep; 051 the old built-in note formats become a human-services workspace's own; 052 template provenance for in-place updates; 053 template help tips stored per setup; 054 required column flag unified in column settings; 055 help tips upgraded to full help topics and app-written help notes). 7539 tests in 666 files passing (0 skipped) as of 2026-11-29. Remaining work is 4.0.0 release prep and Windows launch verification. Public 4.0.0 repo ($0 free open source under GPL-3.0-only; trial, license activation and the 15-record free limit are gone): https://github.com/J2matlock/pulse-app.
+**Current state:** Feature-complete. 56 migrations, schema version 56 (031 removed Reference Board and Documents; 032 case-note edit history; 033 calendar-month deadline rules; 034 monthly contact requirements; 035 time and mileage on notes; 036 workspace words and feature switches; 037 note types, custom measures column, requirement periods; 038 deadline engine v2; 039 linked records; 040 appointments; 041 forms; 042 attachments; 043 saved reports; 044 note occurred-at; 045 list Trash; 046 deadline done dates; 047 sample rows; 048 appointment note index; 049 foreign-key child indexes; 050 orphan appointment-series sweep; 051 the old built-in note formats become a human-services workspace's own; 052 template provenance for in-place updates; 053 template help tips stored per setup; 054 required column flag unified in column settings; 055 help tips upgraded to full help topics and app-written help notes; 056 the `cell_history(column_id, changed_at)` index moved into the ladder, where it used to be created on every open). 7976 tests in 696 files passing (0 skipped) as of 2026-12-03, after a 168-finding audit of 12 areas and its fix round. Remaining work is 4.0.0 release prep and Windows launch verification. Public 4.0.0 repo ($0 free open source under GPL-3.0-only; trial, license activation and the 15-record free limit are gone): https://github.com/J2matlock/pulse-app.
 
 **Content:** Pulse ships no content of its own: no examples, sample list, letters, snippets, checklist or list templates, contact categories or note formats; a setup comes from a template file (`.pulse`). Installs from before 4.0 keep what they have (`is_system` rows still list first). A new install uses the neutral words until someone picks others.
 
-**Quality gates (2026-10-12):** `npm run typecheck` = 0 errors and `npx eslint src --quiet` = 0 errors. `npx eslint src` shows 146 warnings, all from eslint-plugin-security (122 non-literal fs paths, 17 unsafe regex, 4 non-literal regexp, 3 timing). react-hooks/exhaustive-deps shows 0 warnings, but src has 37 inline `eslint-disable` comments, unchanged since before the 2026-10 sweep: 31 exhaustive-deps, 4 non-literal fs paths in templates.ts/starters.ts, 2 no-explicit-any in ipc-utils.ts's handler types. There is no `@ts-ignore`, `@ts-expect-error` or `as any` in src. Don't add any of these: fix the dependency list or the type instead, and keep new exhaustive-deps warnings at 0. Keep errors at zero — the build (esbuild) does NOT typecheck, so run `/verify`, and `npm run gate` (typecheck + eslint --quiet + full tests, `scripts/gate.sh`) before a commit.
+**Quality gates (2026-12-03):** `npm run typecheck` = 0 errors and `npx eslint src --quiet` = 0 errors. `npx eslint src` shows 218 warnings (on 2026-10-12 it was 146, all from eslint-plugin-security: 122 non-literal fs paths, 17 unsafe regex, 4 non-literal regexp, 3 timing; today's split by rule wasn't recounted). react-hooks/exhaustive-deps shows 0 warnings, but src has 34 inline `eslint-disable` comments: 28 exhaustive-deps, 4 non-literal fs paths in templates.ts/starters.ts, 2 no-explicit-any in ipc-utils.ts's handler types. There is no `@ts-ignore`, `@ts-expect-error` or `as any` in src. Don't add any of these: fix the dependency list or the type instead, and keep new exhaustive-deps warnings at 0. Keep errors at zero — the build (esbuild) does NOT typecheck, so run `/verify`, and `npm run gate` (typecheck + eslint --quiet + full tests, `scripts/gate.sh`) before a commit.
 
 ### Database Note
 Uses `better-sqlite3-multiple-ciphers` (NOT `@journeyapps/sqlcipher`). See Decision Log below for rationale. Since 13.x (2026-10-11) it is Node-API: the same bundled binary loads in system Node and in Electron, so `electron-rebuild` and the ABI steps in `scripts/run-tests.sh` are now no-ops (kept, harmless).
@@ -229,7 +240,7 @@ Uses `better-sqlite3-multiple-ciphers` (NOT `@journeyapps/sqlcipher`). See Decis
 
 ## Testing Approach
 - **ALWAYS run tests via `npm test`, NEVER vitest directly** (a hook in `scripts/hooks/` blocks it). `scripts/run-tests.sh` does the ABI dance: (1) `node-gyp rebuild` for system Node ABI, (2) vitest, (3) `electron-rebuild` back to Electron ABI (steps 1 and 3 are no-ops since the Node-API module, 2026-10-11). Args pass through: `npm test -- tests/auth.test.ts -t "lockout"`.
-- Test suite: 666 files, 7539 tests, ~120 s. Typecheck: `npm run typecheck`. Lint: `npm run lint`.
+- Test suite: 696 files, 7976 tests, ~120 s (2026-12-03). The runner skips `**/worktrees/**` (`vitest.config.ts`), so copies of the repo kept in local worktree folders aren't run twice. Typecheck: `npm run typecheck`. Lint: `npm run lint`.
 - `npm run gate` (`scripts/gate.sh`): typecheck + `eslint src --quiet` + full tests. Run it before every commit; it must be green.
 - `npm run test:tz`: the whole suite in UTC, America/Los_Angeles, Pacific/Auckland and Asia/Kolkata (`scripts/test-tz.sh`). Run it after any date/time change; tests that build "today" or timestamps must use local dates (local noon, not N × 24 hours), or they fail across a DST change.
 - `npm run perf`: main-process and DataGrid benchmarks on a seeded 5,000-record workspace (`vitest.perf.config.ts`, `tests/perf/`); not part of `npm test`. Use `seedWorkspace()` from `tests/seedWorkspace.ts` for large test data.
@@ -255,7 +266,7 @@ Uses `better-sqlite3-multiple-ciphers` (NOT `@journeyapps/sqlcipher`). See Decis
 - **Don't add network requests beyond the update check and the opt-in Google Drive backup.** This is an offline app.
 - **An appointment with no record is an event.** Events have their own Calendar layer and stay on (calendar, reminders, .ics) with the Appointments feature off; gate record appointments with `a.row_id IS NULL OR <feature on>`, not the whole table. Deadline due dates set from the Calendar go through `storedDateForDue()` (`src/shared/deadlineInverse.ts`), which checks itself against the engine.
 - **After `npm install` or dependency changes, rebuild native modules for Electron:** `npx electron-rebuild -f -w better-sqlite3-multiple-ciphers`. With the Node-API module (13.x) this is a no-op, but if the app launches and password setup/unlock silently fails, a native module built for the wrong ABI is still the first thing to check. `electron-rebuild` needs a `node-abi` that knows the Electron version; it's pinned under `overrides` in package.json, so bump it when bumping Electron.
-- **Every migration MUST update `schema_version`.** End every migration with `db.prepare("UPDATE app_meta SET value = '<N>' WHERE key = 'schema_version'").run()`. Without this, the migration re-runs on every launch, non-idempotent statements (like `ALTER TABLE ADD COLUMN`) fail, `openDatabase()` dies, and the app looks like it rejects the password. Guard `ALTER TABLE ADD COLUMN` with a `pragma_table_info` check since it has no `IF NOT EXISTS`. Register the migration in `src/main/migration-list.ts` (not `database.ts`); `tests/helpers.ts` derives `LATEST_SCHEMA_VERSION` from that list. Never edit a shipped migration — add a new one.
+- **Every migration MUST update `schema_version`.** End every migration with `db.prepare("UPDATE app_meta SET value = '<N>' WHERE key = 'schema_version'").run()`. Without this, the migration re-runs on every launch, non-idempotent statements (like `ALTER TABLE ADD COLUMN`) fail, `openDatabase()` dies, and the app looks like it rejects the password. Guard `ALTER TABLE ADD COLUMN` with a `pragma_table_info` check since it has no `IF NOT EXISTS`. Tables, indexes, triggers and views are made only in migrations: `tests/migration-guards.test.ts` fails on DDL anywhere else in `src/main` (TEMP tables and the runner's `app_meta` bootstrap aside). Register the migration in `src/main/migration-list.ts` (not `database.ts`); `tests/helpers.ts` derives `LATEST_SCHEMA_VERSION` from that list. Never edit a shipped migration — add a new one.
 
 ## Context Efficiency
 
@@ -337,6 +348,23 @@ When implementation deviates from the spec, document it here:
 | 2026-11-27 | A form answer can also update a linked record (`also` on a form's column field: copy, keep the later date, or take an amount off), and a record page's Linked block starts the other list's forms with links filled in ("Or use a form") | Built for the Self-storage "Take a payment" form, but general. Carried writes are ordinary edits (`writeCellEdit` in `src/main/cell-write.ts`, shared with CELL_UPDATE: history, change note, display names; date targets re-materialize appointments). On an update only answers that changed are carried; "take off" applies only the first time an amount is entered; stage columns can't be targets; the link back to the starting record is made inside the submit (`back` on FORM_SUBMIT). Undo and redo restore carried cells, their notes and any link the form replaced (`FormChange.carried` / `replacedLinks`). Portable files name the link and column (`also: { link, column, how }`). `e2e/linked-forms-letters.spec.ts` drives it in the built app. |
 | 2026-11-27 | Letters follow links: "Make a letter…" groups templates by whether they fit this record, something linked to it, or another list, and a letter written for a linked list is filled in from the linked record ("Which unit is it about?", linked records only; "Make it without a unit" is a separate tick box that says its details stay as placeholders) | Templates aren't tied to a list, so a unit's late notice made from a renter's page left its placeholders unfilled (owner's report). Fit is decided by the resolver's own `classify()` in `src/main/placeholders.ts` (`src/main/letter-fit.ts`, channels `letter-template:for-record` / `for-list`), so the picker and the filled letter can't disagree. The note goes on the record the letter is about and the one it was made from. The choice first read "Make this letter for" and offered this record too; a late notice is for the renter, so the owner picked the renter and got every unit placeholder left as typed (2026-11-27, same day). The window title always names the page's record, "Filled in from …" names the linked one, and a letter written for a list the record has no link into says so before it is filled in. |
 | 2026-11-27 | Terms and privacy are `TERMS.md` / `PRIVACY.md` in the public repo (bundled offline as `TERMS.txt` / `PRIVACY.txt`), and `isAppLink` allows `https://github.com/J2matlock/…` (baringasoft.com is active again for 4.0.0) | Moved off baringasoft.com on 2026-11-27 when the site was temporarily down so first-run links wouldn't 404; baringasoft.com is active again for 4.0.0 alongside the GitHub repo docs and offline bundled copies. A workspace made with "Start blank" has Letters off (`blankDefault: false`) until it is turned on in Settings → Words & features; `e2e/letters-own-lists.spec.ts` starts there. |
+| 2026-12-03 | Everyday mode is a guard against accidental setup changes, not a lock: labelled "Everyday mode (hide setup tools)", it says anyone can switch it off, and main never reads it. One shared refusal, `refuseInEverydayMode()` (`components/help/everydayModeHelp.tsx`, a toast with "Turn off Everyday mode"), sits on every event-driven way into setup (add column, import, link setup, rule editor, forms, a column's rule or "How it's worked out"); `setupHidden()` reads the flag outside React; Help's quick actions respect it through `changesSetup(kind)`, a `Record<QuickActionKind, boolean>`. Words, features, template files, template edit/delete and a report's Delete and dashboard pin are hidden; running and saving reports, Empty the Trash and restore stay | The old "lock setup" / "counter staff" wording promised a control the app doesn't enforce, and Help's "Do this step for me", Settings → Words & features, the cell menu and the template pages still reached setup. `tests/renderer/EverydayMode.test.tsx` fails if help pairs Everyday mode with lock wording. |
+| 2026-12-03 | "Undo this import" acts only on what main recorded the import made (`src/main/import-undo.ts`: new records, the columns it made, records "Add the missing ones" made, choices and the name format it changed), in memory and forgotten when the database closes; requested ids it didn't make are ignored. Everything goes to the Trash (records, made columns, made linked records), and changed column settings go back only if nothing changed them since | IMPORT_UNDO trusted ids from the renderer, deleted linked records for good and left the import's columns and choices behind. |
+| 2026-12-03 | Move/Copy between lists carries a value only into a column that can hold it (`carryKind()` in `src/shared/columnCarry.ts`, shared by main and the dialog): the same type goes across as is, another typed column takes only values that fit (converted, with a history line), and nothing goes into or out of an auto number, worked-out, link, Files or deadline column (deadline to deadline only). Values left behind come back on a move back. ROW_MOVE_TO_GRID returns `{ rowId, links, acuityLevelId }`, and Undo puts back the links it dropped (`putBackLinks`, never over a newer one-to-one link) and the priority | An auto number carried into a same-named text column overwrote that column's text on the way back, and Undo of a move lost links and priority. |
+| 2026-12-03 | Deleting a contact, a contact category, a contact detail or a priority level acts at once with an Undo toast; Undo is exact because main keeps its own copy (`src/main/kept-copies.ts`: every removed row in memory under a token, newest 200, cleared on lock, quit and restore). Rows go back under their own ids with no new notes; rows whose parents were purged meanwhile are skipped; values the delete cleared are set again only where still empty. A vCard import is one Undo step | The renderer's snapshots gave contacts new ids, lost interactions and links to archived or trashed records and wrote new "Linked contact" notes; the category delete also still asked first, against the 2026-10-15 Undo-toast policy. |
+| 2026-12-03 | Empty the Trash also removes trashed columns (ROW_PURGE_ALL deletes `deleted_columns` in the same transaction; the button shows when only columns are there) | The Trash page lists records, lists, columns and files, and Help says emptying removes everything in it. |
+| 2026-12-03 | A lock waits for a restore under way to finish: `lockNow`, `forceLock` and AUTH_LOCK await `restoreDone()`, and the Settings restores run inside `whileRestoring()` (`src/main/backup.ts`). If the key is gone anyway, the restore neither rolls back nor commits credentials and asks the person to sign in | A lock during extraction left the restore half done. Trade-off: a sleep during a restore holds the key until it ends; the window shows only the restoring overlay. |
+| 2026-12-03 | A saved backup time more than a day in the future (`FUTURE_SLACK_MS`, `trustedPastMs()` in `backup-own-copies.ts`) counts as never, for schedules, health, the second place and Google Drive; future-stamped backup files rank oldest, and retention never prunes the backup just written | A clock that was ahead and then put right stopped backups until that date, and retention could remove the new file. |
+| 2026-12-03 | "Erase everything" also leaves background mode, stops the scheduled backup, clears the reminder snapshot and other in-memory leftovers and the window's local storage (`pulse-*` keys), and cancels Pulse's Google access (`forgetCloudBackupForErase()`, 5 s cap) | An erased install kept a tray icon with the old counts, cached words and Everyday mode, and a live Google token. |
+| 2026-12-03 | Google Drive backup: uploads are resumable 4 MiB chunks, each with a 3-minute limit and up to 6 retries that resume where Drive got to; downloads stream to disk with a 60 s no-progress limit; a restore-only sign-in stores nothing and revokes its token; uploads never run while locked, and a lock found mid-backup records no error; copies are named per install so two computers don't prune each other's; a failed upload shows on the dashboard with "Try Google Drive again" | A 60 s whole-request limit made large backups fail every day; a restore quietly switched on daily uploads; a lock showed as an internet problem. |
+| 2026-12-03 | Amounts and dates a form carried, kept in step outside a form (an edit, a relink, the Trash, a list's Trash, restore or purge), are pushed to the renderer with one `carry:written` event (record ids, batched after the transaction); `hooks/useBackgroundWrites.ts` refreshes the open list or its worked-out values, and does the same for Files counts on `attachments:changed`. A list in the Trash carries nothing, like each of its records in the Trash | A response field only helps callers that read it; undo, redo, bulk Trash, list Trash and the 30-day purge move balances too, and the grid showed old balances until reopened. |
+| 2026-12-03 | Conditions ("Only when…") on link and Files columns read the grid's own value everywhere: main's `columnValueSql` uses the pivot's SQL (`linkValueSql`, the file count), a link value is tested by its linked names, the grid reads a number as text, and compliance works out columns without cells as of now | "Renter is Bob" could never hold, and "Files is 0" read as blank, so the grid, dashboard, reminders and requirements disagreed. |
+| 2026-12-03 | Template files: report column references (every `field` at any depth, `anyOf` included, and `columns`) travel by column name, and on apply a reference that looks like a number is still looked up as a name (a report naming a missing column is refused with a warning). A rule, checklist or letter that only shares a name with one already here is added as "Name 2" with a note; an identical one is reused. "Save my setup" writes the dashboard cards (applied only where no layout is stored) and lists what the format can't hold | `anyOf` filters kept raw ids that pointed at other columns on another computer, and a layout file quietly borrowed a same-named rule with other settings. |
+| 2026-12-03 | `safeInvoke` / `storeInvoke` / `mustInvoke`: the unchecked fallback only takes a call that names its result type, so any other call is checked against the contract | Link setup sent COLUMN_CREATE one object instead of four arguments and the compiler never saw it. |
+| 2026-12-03 | Pulse 4 keeps writing key envelopes as `v: 1` and recognises later formats (`v` > 1, `s2:`… slots) as "made by a newer version of Pulse" (`src/main/key-format.ts`) | Pulse 3 checks `v === 1` first and would call a `v: 2` envelope damaged, which could make someone throw a good backup away. Pulse 3 can't open Pulse 4 backups or a sign-in Pulse 4 has re-wrapped (it says "Incorrect password"); What's new says so. |
+| 2026-12-03 | `plans/` in the public repo holds only six design documents (`BUILD_PLAN.md`, `Pulse_Complete_Spec.md`, `UPGRADE_PLAN.md`, `PERF_NOTES.md`, `SECURITY_ARCHITECTURE_BRIEF.md`, `security-review/security-at-a-glance.md`); everything else there is git-ignored, and `plans/progress.md` is a local untracked log. `tests/release-hygiene.test.ts` fails on any other tracked `plans/` file and scans every tracked file for personal addresses, home-folder paths, co-author trailers and tool names | Audit reports, studies and the progress log held private details that don't belong in a public repo. |
+| 2026-12-03 | Commits to this repo use the account's GitHub no-reply address (repo-local `user.email`) and carry no co-author trailers; `main`'s history was rewritten to that address | The repo is public, and commit metadata published a personal address. |
+| 2026-12-03 | The test runner skips `**/worktrees/**` (`vitest.config.ts`) | Copies of the repo kept in local worktree folders were collected and run as part of the suite. |
 
 Communication Style
 
@@ -348,6 +376,7 @@ Workflow Rules
 Plan when it's worth it. Small or clear tasks: just do them. Large or open-ended work (new features, audits, reviews, brainstorms): write a short plan to a file in plans/ first and check it with me before implementing — in the same session is fine.
 Stay in scope. If I say "do Phase 14 only" or "just this one thing", do NOT proceed to the next phase or expand scope. Stop and ask before moving on.
 Always close out. After implementation, ALWAYS commit, push, and add an entry to `plans/progress.md` before ending the session. `plans/progress.md` is a local log: it is git-ignored and never goes into the public repo. The commit/push/progress-update is part of every implementation task.
+Commits use the repo-local identity (the account's GitHub no-reply address, no co-author trailers), and pushes go to both remotes (`origin` and `private`).
 
 Tech Stack / Conventions
 
@@ -366,7 +395,7 @@ This is an offline-first app. On its own, Pulse makes one network call:
 1. **Update check** — GET to GitHub releases JSON (read-only, no data sent; can be turned off in Settings → About)
 
 One more is opt-in:
-2. **Direct Google Drive backup** (`src/main/cloud-backup.ts`, `ipc/ipc-cloud-backup.ts`) — off until the user connects it with their own Google OAuth client ID (none ships in the app; the usual route is a synced folder, where Pulse only writes a file and the sync app uploads it). Sign-in is OAuth PKCE in the system browser with a short-lived listener on 127.0.0.1; after that Pulse uploads the encrypted `.pulse-backup` file to the user's Drive about once a day while unlocked, keeps the newest 5 there, and downloads one for test or restore.
+2. **Direct Google Drive backup** (`src/main/cloud-backup.ts`, `ipc/ipc-cloud-backup.ts`) — off until the user connects it with their own Google OAuth client ID (none ships in the app; the usual route is a synced folder, where Pulse only writes a file and the sync app uploads it). Sign-in is OAuth PKCE in the system browser with a short-lived listener on 127.0.0.1 (`oauth2.googleapis.com` for tokens and revoke); after that Pulse uploads the encrypted `.pulse-backup` file (with its key envelope) to the user's Drive about once a day while unlocked, as resumable 4 MiB chunks with retries (`www.googleapis.com/upload/drive/v3`), never while locked. Copies are named per install: Pulse keeps this computer's newest 5 and never touches another computer's. It downloads one for test or restore (`www.googleapis.com/drive/v3`); a restore's "Download from Google Drive" without a Settings connection signs in for that download only, stores nothing and revokes the token afterwards. Turning it off and "Erase everything" revoke Pulse's token; copies already in Drive stay until the user deletes them there.
 
 Both use Chromium's `net.fetch`: TLS 1.3, with hybrid post-quantum X25519MLKEM768 when the server offers it (the server decides; Pulse doesn't enforce it).
 

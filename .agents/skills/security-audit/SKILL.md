@@ -7,7 +7,7 @@ argument-hint: "[area: ipc | keys | backup | import | network | deps] (optional)
 
 # Security Audit — Pulse
 
-Audit this app like a security researcher, not a pattern matcher: trace data end to end and reason about what an attacker, or a careless user, could actually do. The data is sensitive (client names, DOBs, Medicaid IDs, case notes). There is one local user, no server, and network access only for the update check and license activation.
+Audit this app like a security researcher, not a pattern matcher: trace data end to end and reason about what an attacker, or a careless user, could actually do. The data is sensitive (client names, DOBs, Medicaid IDs, case notes). There is one local user, no server, and network access only for the update check and, once the user connects it, the Google Drive backup.
 
 If `$ARGUMENTS` names an area, audit only that area. Before reporting, read `SUPER_AUDIT_REPORT.md` and `plans/SECURITY_ARCHITECTURE_BRIEF.md` so you don't re-report fixed items. Verify that a fix exists in the code; don't trust the documents.
 
@@ -50,7 +50,8 @@ If `$ARGUMENTS` names an area, audit only that area. Before reporting, read `SUP
 - DOMPurify config for tiptap HTML (letter templates, scratch pad).
 
 ## 6. Network surface
-- The update check (`ipc-app.ts`) is the only outbound request. Anything new that calls out is a finding.
+- The update check (`ipc-app.ts`) and, once connected, the Google Drive backup (`cloud-backup.ts`: Google's token and revoke endpoints, the Drive API, resumable uploads, a 127.0.0.1 sign-in listener) are the only outbound requests. Anything new that calls out is a finding.
+- Packaged builds must ignore the `PULSE_GOOGLE_*` endpoint overrides and refuse non-https URLs (the resumable session URL included); turning backup off and "Erase everything" revoke the token; nothing uploads while locked.
 - The update URL and the download URL prefix stay pinned to `J2matlock/pulse-releases`.
 
 ## 7. Supply chain
