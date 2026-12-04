@@ -8,6 +8,7 @@ import { IPC } from '../src/shared/ipc-channels'
 import { localDateString, localDateFromToday } from '../src/shared/dates'
 import { QUERY_LIMITS } from '../src/shared/query-limits'
 import { addRepeats } from '../src/shared/recurrence'
+import { checklistLogSql, isChecklistLogLine } from '../src/shared/checklistLog'
 
 const handlers = new Map<string, (...args: unknown[]) => unknown>()
 
@@ -180,6 +181,20 @@ describe('CHECKLIST_UPDATE_ITEM', () => {
     const r = await invoke(IPC.CHECKLIST_UPDATE_ITEM, item.data.id, { is_completed: 1 }) as any
     expect(r.ok).toBe(true)
     expect(r.data.sysLogId).toBeTypeOf('number')
+  })
+
+  it('the lines a tick and an un-tick write are the ones the log\'s "Checklist items only" finds', async () => {
+    const item = await createItem('50% of the forms_signed')
+    const done = await invoke(IPC.CHECKLIST_UPDATE_ITEM, item.data.id, { is_completed: 1 }) as any
+    const reopened = await invoke(IPC.CHECKLIST_UPDATE_ITEM, item.data.id, { is_completed: 0 }) as any
+    const line = (id: number) => testDb.db.prepare('SELECT log_type, content FROM case_log WHERE id = ?').get(id) as { log_type: string; content: string }
+    // The text is the same as before the lines had their own filter, so older entries still match
+    expect(line(done.data.sysLogId)).toEqual({ log_type: 'system', content: 'Completed checklist item: 50% of the forms_signed' })
+    expect(line(reopened.data.sysLogId)).toEqual({ log_type: 'system', content: 'Reopened checklist item: 50% of the forms_signed' })
+    expect(isChecklistLogLine(line(done.data.sysLogId))).toBe(true)
+    expect(isChecklistLogLine(line(reopened.data.sysLogId))).toBe(true)
+    const bySql = testDb.db.prepare(`SELECT id FROM case_log WHERE row_id = ? AND ${checklistLogSql()} ORDER BY id`).all(rowId) as Array<{ id: number }>
+    expect(bySql.map(r => r.id)).toEqual([done.data.sysLogId, reopened.data.sysLogId])
   })
 
   it('a repeating item ticked off logs it and comes back with its next due date (audit 1.26)', async () => {

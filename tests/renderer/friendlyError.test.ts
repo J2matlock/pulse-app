@@ -168,6 +168,7 @@ const PLAIN = new Set<string>([
   'That file is no longer available.',
   'That form no longer exists.',
   "That kind of ${word('activity')} isn't available any more. Pick another and try again.",
+  "That kind of ${word('activity')} isn't there any more. Choose another under Show.",
   'That link no longer exists.',
   "That ${word('list')} doesn't exist any more.",
   "That ${word('list')} isn't in the Trash.",

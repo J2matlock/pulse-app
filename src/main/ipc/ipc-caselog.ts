@@ -16,6 +16,7 @@ import { applyNoteDateUpdates, revertNoteDates, checkOccurredOn, occurredTimesta
 import { localDateString, ymdLocalDate } from '../../shared/dates'
 import { CASE_NOTE_DELETE_WINDOW_MINUTES } from '../../shared/constants'
 import { word } from '../vocab'
+import { checklistLogSql, LOG_FILTER_CHANGES, LOG_FILTER_CHECKLIST } from '../../shared/checklistLog'
 
 
 interface NoteMeasures { minutes?: number | null; miles?: number | null; extra?: Record<string, number | null> | null }
@@ -29,22 +30,39 @@ function validMeasures(m: NoteMeasures | undefined | null): { minutes: number | 
   return { minutes: minutes || null, miles: miles ? Math.round(miles * 10) / 10 : null }
 }
 
-/** The WHERE clause shared by the note list and its count, plus a cache key for its shape. */
-function caseLogFilter(rowId: number, includeSystem?: boolean, includeVoided?: boolean, opts?: CaseLogQuery): { where: string; params: unknown[]; key: string } {
+/** The log's checklist lines, in SQL (the same test the renderer and the Change history PDF use) */
+const CHECKLIST_LINE = checklistLogSql()
+
+/**
+ * The WHERE clause shared by the note list and its count, plus a cache key for its shape;
+ * null when the kind filter is neither a special value nor a kind of note this workspace has.
+ * Every filter goes through here, so a page, the next page and the count always agree.
+ */
+function caseLogFilter(rowId: number, includeSystem?: boolean, includeVoided?: boolean, opts?: CaseLogQuery): { where: string; params: unknown[]; key: string } | null {
   const parts = ['row_id = ?']
   const params: unknown[] = [rowId]
-  if (!includeSystem) parts.push("log_type != 'system'")
+  const logType = typeof opts?.logType === 'string' ? opts.logType : ''
+  // Checklist lines alone, or the app's other lines without them: both are app-written lines, so they include them
+  const special = logType === LOG_FILTER_CHECKLIST ? CHECKLIST_LINE
+    : logType === LOG_FILTER_CHANGES ? `log_type = 'system' AND NOT ${CHECKLIST_LINE}`
+    : null
+  if (logType && !special && (logType.length > 100 || !isValidLogType(logType, { allowArchived: true }))) return null
+  if (!includeSystem && !special) parts.push("log_type != 'system'")
   if (!includeVoided) parts.push('voided_at IS NULL')
-  const logType = typeof opts?.logType === 'string' && opts.logType.length <= 100 ? opts.logType : ''
-  if (logType) { parts.push('log_type = ?'); params.push(logType) }
+  if (special) parts.push(special)
+  else if (logType) { parts.push('log_type = ?'); params.push(logType) }
   const query = typeof opts?.query === 'string' ? opts.query.trim().slice(0, 200) : ''
   if (query) {
     // Match the words literally: % and _ are ordinary characters in a search box
     parts.push("content LIKE ? ESCAPE '\\'")
     params.push(`%${query.replace(/[\\%_]/g, c => `\\${c}`)}%`)
   }
-  return { where: parts.join(' AND '), params, key: `${includeSystem ? 1 : 0}${includeVoided ? 1 : 0}${logType ? 't' : ''}${query ? 'q' : ''}` }
+  const kind = logType === LOG_FILTER_CHECKLIST ? 'c' : logType === LOG_FILTER_CHANGES ? 'x' : logType ? 't' : ''
+  return { where: parts.join(' AND '), params, key: `${includeSystem || special ? 1 : 0}${includeVoided ? 1 : 0}${kind}${query ? 'q' : ''}` }
 }
+
+/** The answer when the kind filter names no kind of note */
+const unknownKind = () => fail(`That kind of ${word('activity')} isn't there any more. Choose another under Show.`)
 
 /** Notes list in the order things happened; created_at stays the time each was written */
 const CASE_LOG_COLS = `id, row_id, content, log_type, created_at, updated_at, occurred_at,
@@ -66,6 +84,7 @@ export function registerCaseLogHandlers(): void {
     const safeLimit = Number.isInteger(limit) ? Math.min(Math.max(limit as number, 1), 1000) : 200
     const safeOffset = Number.isInteger(offset) ? Math.max(offset as number, 0) : 0
     const f = caseLogFilter(rowId, includeSystem, includeVoided, opts)
+    if (!f) return unknownKind()
     // Pinned first, then by the day it happened (then when it was written); searching and
     // "oldest first" happen here so they cover every note, not just the loaded page (1.31)
     const order = opts?.oldestFirst
@@ -78,20 +97,24 @@ export function registerCaseLogHandlers(): void {
 
   define(IPC.CASE_LOG_COUNT, [idArg(), z.custom<boolean | undefined>(), z.custom<boolean | undefined>(), z.custom<CaseLogQuery | undefined>()], (rowId, includeSystem, includeVoided, opts) => {
     const f = caseLogFilter(rowId, includeSystem, includeVoided, opts)
+    if (!f) return unknownKind()
     const r = cachedStmt(`case_log_count_${f.key}`, `SELECT COUNT(*) AS n FROM case_log WHERE ${f.where}`).get(...f.params) as { n: number }
     return ok(r.n)
   })
 
-  // The notes log asked CASE_LOG_COUNT four times on every load; this is the same four in one pass
+  // The notes log asked CASE_LOG_COUNT four times on every load; this is the same four in one pass.
+  // changes: every line Pulse wrote (what "Notes only" hides); checklist: how many of those are checklist lines
   define(IPC.CASE_LOG_COUNTS, [idArg(), z.custom<boolean | undefined>(), z.custom<boolean | undefined>(), z.custom<CaseLogQuery | undefined>()], (rowId, includeSystem, includeVoided, opts) => {
     const f = caseLogFilter(rowId, includeSystem, includeVoided, opts)
+    if (!f) return unknownKind()
     const r = cachedStmt(`case_log_counts_${f.key}`, `
       SELECT COUNT(CASE WHEN ${f.where} THEN 1 END) AS total,
              COUNT(CASE WHEN log_type = 'system' AND voided_at IS NULL THEN 1 END) AS changes,
+             COUNT(CASE WHEN ${CHECKLIST_LINE} AND voided_at IS NULL THEN 1 END) AS checklist,
              COUNT(CASE WHEN voided_at IS NOT NULL THEN 1 END) AS voided
       FROM case_log WHERE row_id = ?
     `).get(...f.params, rowId) as CaseLogCounts
-    return ok({ total: r.total, changes: r.changes, voided: r.voided })
+    return ok({ total: r.total, changes: r.changes, checklist: r.checklist, voided: r.voided })
   })
 
   // occurredOn: the day it happened when that isn't today (a visit written up the next morning)

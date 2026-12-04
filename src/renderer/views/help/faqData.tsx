@@ -354,7 +354,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'profile-activity',
     question: 'How do I see {a record}\'s full activity history?',
-    answer: 'Open the {record}\'s page \u2014 below the {activity} box, deadlines and details, the {activityLog} lists everything in date order. Set "Show" to "{Activity:many} and column changes" to include what the app recorded (edits, status changes and more), pick one kind to see only that, and tick "Show voided {activity:many}" to see voided ones as well.',
+    answer: 'Open the {record}\'s page \u2014 below the {activity} box, deadlines and details, the {activityLog} lists everything in date order. Set "Show" to "{Activity:many}, column changes and checklist items" to include what the app recorded (edits, status changes, ticked checklist items and more), pick one kind to see only that, and tick "Show voided {activity:many}" to see voided ones as well. "Column changes only" leaves checklist items out, and "Checklist items only" lists just the checklist items ticked off or reopened.',
     category: 'client-profiles',
     demo: <DemoActivityTimeline />,
   },

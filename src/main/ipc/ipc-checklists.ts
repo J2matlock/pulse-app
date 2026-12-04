@@ -18,6 +18,7 @@ import { localDateString, localDateFromToday } from '../../shared/dates'
 import { NEXT_DAYS } from '../../shared/deadlineTiles'
 import { LIVE_GRID, LIVE_ROW, NOT_TRASHED_ROW } from '../../shared/liveRecords'
 import { deleteKeepingCopy } from '../library-restore'
+import { checklistLogLine } from '../../shared/checklistLog'
 
 // ── IPC payload size limits ────────────────────────────────────────────────
 const MAX_REORDER_CHECKLIST = 500
@@ -122,7 +123,7 @@ export function registerChecklistHandlers(): void {
         const wasComplete = before.is_completed === 1
         const nowComplete = updates.is_completed === 1
         if (!wasComplete && nowComplete) {
-          const logResult = db.prepare(`INSERT INTO case_log (row_id, content, log_type, created_at, updated_at) VALUES (?, ?, 'system', datetime('now'), datetime('now'))`).run(before.row_id, `Completed checklist item: ${before.title}`)
+          const logResult = db.prepare(`INSERT INTO case_log (row_id, content, log_type, created_at, updated_at) VALUES (?, ?, 'system', datetime('now'), datetime('now'))`).run(before.row_id, checklistLogLine(true, before.title))
           sysLogId = logResult.lastInsertRowid as number
           rowIdForNotify = before.row_id
           const ruleJson = ruleNow
@@ -134,7 +135,7 @@ export function registerChecklistHandlers(): void {
             repeat = { previousDue: due ?? null, nextDue: next }
           }
         } else if (wasComplete && !nowComplete) {
-          const logResult = db.prepare(`INSERT INTO case_log (row_id, content, log_type, created_at, updated_at) VALUES (?, ?, 'system', datetime('now'), datetime('now'))`).run(before.row_id, `Reopened checklist item: ${before.title}`)
+          const logResult = db.prepare(`INSERT INTO case_log (row_id, content, log_type, created_at, updated_at) VALUES (?, ?, 'system', datetime('now'), datetime('now'))`).run(before.row_id, checklistLogLine(false, before.title))
           sysLogId = logResult.lastInsertRowid as number
           rowIdForNotify = before.row_id
         }

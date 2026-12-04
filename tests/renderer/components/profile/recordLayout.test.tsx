@@ -111,7 +111,7 @@ describe('one log', () => {
     render(<CaseLog rowId={10} />)
     await screen.findByText('Called about dues')
     await act(async () => { fireEvent.change(screen.getByLabelText('What to show'), { target: { value: 'changes' } }) })
-    expect(mockInvoke).toHaveBeenCalledWith('case-log:get', 10, true, false, 51, 0, { query: '', oldestFirst: false, logType: 'system' })
+    expect(mockInvoke).toHaveBeenCalledWith('case-log:get', 10, true, false, 51, 0, { query: '', oldestFirst: false, logType: 'changes-without-checklist' })
   })
 })
 

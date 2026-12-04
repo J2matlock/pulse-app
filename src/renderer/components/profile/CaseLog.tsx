@@ -37,6 +37,7 @@ import type { NoteSuggestion } from '../../utils/suggestedNote'
 import type { IPCResult } from '../../../shared/types'
 import type { CaseLogCounts } from '../../../shared/ipc-contract'
 import { EmptyState } from '../shared/EmptyState'
+import { LOG_FILTER_CHANGES, LOG_FILTER_CHECKLIST } from '../../../shared/checklistLog'
 import { ROW_FLASH_MS } from '../../utils/reducedMotion'
 import { DateField, DATE_FIELD_TEXT } from '../ui/DateField'
 
@@ -44,8 +45,18 @@ import { DateField, DATE_FIELD_TEXT } from '../ui/DateField'
 const SAVED_MESSAGE_MS = 5000
 
 /** What the notes filter hides, from a CASE_LOG_COUNTS answer (none when it failed) */
-function hiddenFrom(res: IPCResult<CaseLogCounts | null>): { changes: number; voided: number } {
-  return { changes: (res.ok && res.data?.changes) || 0, voided: (res.ok && res.data?.voided) || 0 }
+function hiddenFrom(res: IPCResult<CaseLogCounts | null>): { changes: number; checklist: number; voided: number } {
+  return { changes: (res.ok && res.data?.changes) || 0, checklist: (res.ok && res.data?.checklist) || 0, voided: (res.ok && res.data?.voided) || 0 }
+}
+
+/** "3 changes are hidden", "1 checklist item is hidden", "2 changes and 1 checklist item are hidden" */
+function hiddenLine(changes: number, checklist: number): string {
+  const other = Math.max(changes - checklist, 0)
+  const parts = [
+    ...(other > 0 ? [`${other} ${other === 1 ? 'change' : 'changes'}`] : []),
+    ...(checklist > 0 ? [`${checklist} checklist ${checklist === 1 ? 'item' : 'items'}`] : []),
+  ]
+  return `${parts.join(' and ')} ${changes === 1 ? 'is' : 'are'} hidden`
 }
 
 /** Show dates the main process changed (notes that update deadline columns) without a reload. */
@@ -291,11 +302,15 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
   // One log (3.4): notes by default; changes the app recorded, one kind, or voided notes on request
   const [show, setShow] = useState<string>('notes')
   const [showVoided, setShowVoided] = useState(false)
-  const includeSystem = show === 'everything' || show === 'changes'
-  const kindFilter = show === 'changes' ? 'system' : show === 'notes' || show === 'everything' ? undefined : show
+  // "Column changes only" leaves out checklist ticks, which have their own choice; both are lines Pulse wrote
+  const includeSystem = show === 'everything' || show === 'changes' || show === LOG_FILTER_CHECKLIST
+  const kindFilter = show === 'changes' ? LOG_FILTER_CHANGES : show === 'notes' || show === 'everything' ? undefined : show
   // What the current filter hides: change entries (C-01) and voided notes (C-26), so the
   // page can say "3 changes are hidden" and offer "Show voided" only when there's one
-  const [hidden, setHidden] = useState<{ changes: number; voided: number }>({ changes: 0, voided: 0 })
+  const [hidden, setHidden] = useState<{ changes: number; checklist: number; voided: number }>({ changes: 0, checklist: 0, voided: 0 })
+  // Checklist lines get their own choice while Checklists is on, or while this record has some (older ticks stay findable)
+  const checklistsOn = useFeature('checklists')
+  const offerChecklist = checklistsOn || hidden.checklist > 0 || show === LOG_FILTER_CHECKLIST
   // One call answers the filter's count and what it hides (CASE_LOG_COUNTS)
   const refreshHidden = useCallback(async () => {
     setHidden(hiddenFrom(await safeInvoke(IPC.CASE_LOG_COUNTS, rowId)))
@@ -884,8 +899,11 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
           <select className="input w-auto" value={show} onChange={e => setShow(e.target.value)} aria-label="What to show">
             <optgroup label="Show">
               <option value="notes">{t('activity', { many: true, cap: true })} only</option>
-              <option value="everything">{t('activity', { many: true, cap: true })} and column changes</option>
+              {offerChecklist
+                ? <option value="everything">{t('activity', { many: true, cap: true })}, column changes and checklist items</option>
+                : <option value="everything">{t('activity', { many: true, cap: true })} and column changes</option>}
               <option value="changes">Column changes only</option>
+              {offerChecklist && <option value={LOG_FILTER_CHECKLIST}>Checklist items only</option>}
             </optgroup>
             <optgroup label="Only one kind">
               {activity.all.map(k => <option key={k.key} value={k.key}>{k.label}{k.is_archived ? ' (archived)' : ''}</option>)}
@@ -903,7 +921,7 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
       {/* Changes a column keeps a history of are findable even when the filter hides them (C-01) */}
       {show === 'notes' && hidden.changes > 0 && (
         <div className="flex flex-wrap items-center gap-x-2 px-4 py-1 border-b border-slate-100 dark:border-slate-700/50 text-base text-slate-600 dark:text-slate-300" role="status">
-          <span>{hidden.changes} {hidden.changes === 1 ? 'change is' : 'changes are'} hidden —</span>
+          <span>{hiddenLine(hidden.changes, hidden.checklist)} —</span>
           <button type="button" onClick={() => setShow('everything')}
             className="hit-44 text-blue-700 dark:text-blue-300 hover:underline rounded-sm focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500">
             Show {hidden.changes === 1 ? 'it' : 'them'}

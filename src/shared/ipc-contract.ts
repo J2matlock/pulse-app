@@ -50,11 +50,17 @@ import type { LetterTable, TableScope, TablePreview } from './letterTable'
 import type { BookkeeperOptions, BookkeeperPreset, BookkeeperPreview, BookkeeperSpec } from './bookkeeper'
 import type { AutoMove, AutoMovedItem } from './autoMoves'
 
-/** Search and filter for a record's notes (CASE_LOG_GET / CASE_LOG_COUNT) */
+/**
+ * Search and filter for a record's notes (CASE_LOG_GET / CASE_LOG_COUNT). logType is a kind of
+ * note, 'system' (every line Pulse wrote), or LOG_FILTER_CHECKLIST / LOG_FILTER_CHANGES (checklistLog.ts)
+ */
 export interface CaseLogQuery { query?: string; oldestFirst?: boolean; logType?: string }
 
-/** CASE_LOG_COUNTS: notes matching the filter, and the change entries and voided notes a record has */
-export interface CaseLogCounts { total: number; changes: number; voided: number }
+/**
+ * CASE_LOG_COUNTS: notes matching the filter, the change entries (every line Pulse wrote, not voided)
+ * and how many of those are checklist lines, and the voided notes a record has
+ */
+export interface CaseLogCounts { total: number; changes: number; checklist: number; voided: number }
 
 /** What moving a record to another list took away (links that don't fit there, its priority), handed back to undo the move */
 export interface MovedAway {

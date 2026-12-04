@@ -17,6 +17,7 @@ import { CASE_NOTE_DELETE_WINDOW_MINUTES } from '../shared/constants'
 import { word } from './vocab'
 import { readRestoreHistory, type RestoreEntry } from './restore-history'
 import { cellText } from '../shared/cellText'
+import { CHECKLIST_DONE_PREFIX } from '../shared/checklistLog'
 
 export interface AuditScope {
   rowId?: number
@@ -77,7 +78,7 @@ function fmtValue(v: string | null, type: string): string {
 }
 
 /** The note CHECKLIST_UPDATE_ITEM writes on every tick, and how far apart that note and the item's own time stamp can be */
-const TICK_NOTE = 'Completed checklist item: '
+const TICK_NOTE = CHECKLIST_DONE_PREFIX
 const TICK_NOTE_WINDOW_MS = 2 * 60_000
 
 export function loadAuditTrail(scope: AuditScope): AuditClient[] {

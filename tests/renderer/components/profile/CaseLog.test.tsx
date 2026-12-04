@@ -41,7 +41,8 @@ vi.mock('../../../../src/renderer/utils/snippetExpander', async () => {
 
 import { CaseLog } from '../../../../src/renderer/components/profile/CaseLog'
 import type { CaseLogEntry } from '../../../../src/shared/types'
-import { setWords } from '../../vocabFixture'
+import { setWords, setFeatures, EXISTING_FEATURES } from '../../vocabFixture'
+import { checklistLogLine, isChecklistLogLine, LOG_FILTER_CHANGES, LOG_FILTER_CHECKLIST } from '../../../../src/shared/checklistLog'
 import { renderSettled } from '../../renderSettled'
 import { clearAllNoteDrafts, setNoteDraft } from '../../../../src/renderer/utils/noteDrafts'
 
@@ -269,7 +270,7 @@ describe('CaseLog', () => {
     mockInvoke.mockImplementation((channel: string, ...args: unknown[]) => {
       if (channel === 'case-log:get') {
         const opts = args[5] as { logType?: string } | undefined
-        return Promise.resolve({ ok: true, data: opts?.logType === 'system' ? [] : entries })
+        return Promise.resolve({ ok: true, data: opts?.logType === LOG_FILTER_CHANGES ? [] : entries })
       }
       if (channel === 'snippet:get-all') return Promise.resolve({ ok: true, data: [] })
       return Promise.resolve({ ok: true, data: null })
@@ -280,6 +281,83 @@ describe('CaseLog', () => {
     fireEvent.change(screen.getByLabelText('What to show'), { target: { value: 'changes' } })
     expect(await screen.findByText(/Nothing of this kind yet/)).toBeTruthy()
     expect(screen.queryByText('No case notes yet')).toBeNull()
+  })
+
+  describe('checklist items have their own "Show" choice', () => {
+    /** A log with a note, a column change and two checklist lines; main's filters answer like the real handler */
+    const log = [
+      makeEntry({ id: 1, content: 'Home visit went well', log_type: 'visit' }),
+      makeEntry({ id: 2, content: 'Status changed from Open to Active', log_type: 'system' }),
+      makeEntry({ id: 3, content: checklistLogLine(true, 'Call doctor'), log_type: 'system' }),
+      makeEntry({ id: 4, content: checklistLogLine(false, 'Call doctor'), log_type: 'system' }),
+    ]
+    const shown = (includeSystem: boolean, logType?: string) => log.filter(e =>
+      logType === LOG_FILTER_CHECKLIST ? isChecklistLogLine(e)
+        : logType === LOG_FILTER_CHANGES ? e.log_type === 'system' && !isChecklistLogLine(e)
+          : logType ? e.log_type === logType
+            : includeSystem || e.log_type !== 'system')
+    function answerLikeMain(checklistLines = 2) {
+      mockInvoke.mockImplementation((channel: string, ...args: unknown[]) => {
+        const opts = (channel === 'case-log:get' ? args[5] : args[3]) as { logType?: string } | undefined
+        if (channel === 'case-log:get') return Promise.resolve({ ok: true, data: shown(!!args[1], opts?.logType) })
+        if (channel === 'case-log:counts') {
+          return Promise.resolve({ ok: true, data: { total: shown(!!args[1], opts?.logType).length, changes: 1 + checklistLines, checklist: checklistLines, voided: 0 } })
+        }
+        if (channel === 'snippet:get-all') return Promise.resolve({ ok: true, data: [] })
+        return Promise.resolve({ ok: true, data: null })
+      })
+    }
+    const lastGetFilter = () => {
+      const calls = mockInvoke.mock.calls.filter(c => c[0] === 'case-log:get')
+      const last = calls[calls.length - 1]!
+      return { includeSystem: last[2], logType: (last[6] as { logType?: string }).logType }
+    }
+
+    it('lists them alone, keeps them out of "Column changes only", and shows all three together', async () => {
+      answerLikeMain()
+      await renderSettled(<CaseLog rowId={10} />)
+      await waitFor(() => expect(screen.getByText('Home visit went well')).toBeTruthy())
+      const select = screen.getByLabelText('What to show') as HTMLSelectElement
+      expect(within(select).getByRole('option', { name: 'Case notes, column changes and checklist items' })).toBeTruthy()
+      expect(within(select).getByRole('option', { name: 'Column changes only' })).toBeTruthy()
+      // "Notes only" says what it hides, by kind
+      expect(screen.getByText('1 change and 2 checklist items are hidden —')).toBeTruthy()
+
+      fireEvent.change(select, { target: { value: LOG_FILTER_CHECKLIST } })
+      await waitFor(() => expect(screen.getByText('Completed checklist item: Call doctor')).toBeTruthy())
+      expect(screen.getByText('Reopened checklist item: Call doctor')).toBeTruthy()
+      expect(screen.queryByText('Status changed from Open to Active')).toBeNull()
+      expect(screen.queryByText('Home visit went well')).toBeNull()
+      expect(lastGetFilter()).toEqual({ includeSystem: true, logType: LOG_FILTER_CHECKLIST })
+
+      fireEvent.change(select, { target: { value: 'changes' } })
+      await waitFor(() => expect(screen.getByText('Status changed from Open to Active')).toBeTruthy())
+      expect(screen.queryByText(/checklist item: Call doctor/)).toBeNull()
+      expect(lastGetFilter()).toEqual({ includeSystem: true, logType: LOG_FILTER_CHANGES })
+
+      fireEvent.change(select, { target: { value: 'everything' } })
+      await waitFor(() => expect(screen.getByText('Completed checklist item: Call doctor')).toBeTruthy())
+      expect(screen.getByText('Status changed from Open to Active')).toBeTruthy()
+      expect(screen.getByText('Home visit went well')).toBeTruthy()
+      expect(lastGetFilter()).toEqual({ includeSystem: true, logType: undefined })
+    })
+
+    it('with Checklists off, offers the choice only while the record has checklist lines', async () => {
+      setFeatures({ ...EXISTING_FEATURES, checklists: false })
+      answerLikeMain(0)
+      const { unmount } = await renderSettled(<CaseLog rowId={10} />)
+      let select = screen.getByLabelText('What to show') as HTMLSelectElement
+      await waitFor(() => expect(within(select).getByRole('option', { name: 'Case notes and column changes' })).toBeTruthy())
+      expect(within(select).queryByRole('option', { name: 'Checklist items only' })).toBeNull()
+      expect(screen.getByText('1 change is hidden —')).toBeTruthy()
+      unmount()
+
+      answerLikeMain(2)
+      await renderSettled(<CaseLog rowId={10} />)
+      select = screen.getByLabelText('What to show') as HTMLSelectElement
+      await waitFor(() => expect(within(select).getByRole('option', { name: 'Checklist items only' })).toBeTruthy())
+      expect(within(select).getByRole('option', { name: 'Case notes, column changes and checklist items' })).toBeTruthy()
+    })
   })
 
   it('shows pinned section when entries are pinned', async () => {
