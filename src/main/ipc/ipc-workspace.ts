@@ -13,6 +13,7 @@ import { handlersFor, idArg } from './ipc-define'
 import { getDb } from '../database'
 import { getWorkspaceState, word, workspaceFeatures } from '../vocab'
 import { refreshDisplayNames } from '../display-names'
+import { followRenames } from '../rename-follow'
 import { DISPLAY_FORMAT_MAX, normalizeDisplayFormat } from '../../shared/displayFormat'
 import { MAX_HOLIDAYS } from '../../shared/businessDays'
 import { toYmd } from '../../shared/ymd'
@@ -48,7 +49,10 @@ export function registerWorkspaceHandlers(): void {
     const db = getDb()
     if (!db.prepare('SELECT 1 FROM grids WHERE id = ?').get(gridId)) return fail(`That ${word('list')} doesn't exist any more.`)
     const { name, record_kind, vocab, display_format, acuity_enabled } = parsed.data
-    db.transaction(() => {
+    // A new name is followed by what names the list (report filters, help steps), as a rename from the sidebar is (GRID_UPDATE)
+    const before = name === undefined ? undefined : db.prepare('SELECT name FROM grids WHERE id = ?').get(gridId) as { name: string } | undefined
+    const renamed = before && name !== undefined && name !== before.name ? [{ kind: 'list' as const, gridId, from: before.name, to: name }] : []
+    followRenames(renamed, () => db.transaction(() => {
       if (name !== undefined) db.prepare("UPDATE grids SET name = ?, updated_at = datetime('now') WHERE id = ?").run(name, gridId)
       if (acuity_enabled !== undefined) db.prepare("UPDATE grids SET acuity_enabled = ?, updated_at = datetime('now') WHERE id = ?").run(acuity_enabled ? 1 : 0, gridId)
       if (record_kind) db.prepare("UPDATE grids SET record_kind = ?, updated_at = datetime('now') WHERE id = ?").run(record_kind, gridId)
@@ -57,7 +61,7 @@ export function registerWorkspaceHandlers(): void {
         db.prepare("UPDATE grids SET display_format = ?, updated_at = datetime('now') WHERE id = ?").run(normalizeDisplayFormat(display_format), gridId)
         refreshDisplayNames(gridId)
       }
-    })()
+    })())
     notifyWorkspaceChanged()
     return ok(getWorkspaceState())
   }, { write: true })

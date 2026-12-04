@@ -67,7 +67,8 @@ beforeAll(async () => {
   const { registerRenameHandlers } = await import('../src/main/ipc/ipc-rename')
   const { registerFormHandlers } = await import('../src/main/ipc/ipc-forms')
   const { registerReportHandlers } = await import('../src/main/ipc/ipc-reports')
-  registerGridHandlers(); registerLinkHandlers(); registerActivityTypeHandlers(); registerRenameHandlers(); registerFormHandlers(); registerReportHandlers()
+  const { registerWorkspaceHandlers } = await import('../src/main/ipc/ipc-workspace')
+  registerGridHandlers(); registerLinkHandlers(); registerActivityTypeHandlers(); registerRenameHandlers(); registerFormHandlers(); registerReportHandlers(); registerWorkspaceHandlers()
   realDb = await vi.importActual<DbModule>('../src/main/database')
 })
 
@@ -432,6 +433,16 @@ describe('a renamed list or note type', () => {
     expect(targets(tipIds.template).map(x => x.list)).toEqual(['Spaces', 'Spaces', 'Leases', 'Spaces', 'Spaces', 'Spaces', undefined])
     expect(reportRows().due!.length).toBe(1)
     await invoke(IPC.GRID_UPDATE, S.units, { name: 'Units' })
+    expect(stored()).toBe(bytes)
+  })
+
+  it('a rename in List settings is followed the same way as one from the sidebar', async () => {
+    const before = observed(), bytes = stored()
+    expect((await invoke(IPC.GRID_SETTINGS_UPDATE, S.units, { name: 'Spaces' })).ok).toBe(true)
+    expect(observed()).toEqual(before)
+    expect(tipGuide(tipIds.template).list).toBe('Spaces')
+    expect(reportRows().due!.length).toBe(1)
+    await invoke(IPC.GRID_SETTINGS_UPDATE, S.units, { name: 'Units' })
     expect(stored()).toBe(bytes)
   })
 
