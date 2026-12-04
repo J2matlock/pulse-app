@@ -36,11 +36,11 @@ import { OPENS_BUILDER_ACTIONS, changesSetup, runQuickAction } from './quickActi
 /** The bubble's width at its normal size */
 const BUBBLE_W = 380
 /** Said when the step's target was pointed at and a dialog or menu now covers it: the person did the step */
-const OPENED_HINT = 'That\'s it open. Press Next when you\'re ready.'
-const OPENED_LAST_HINT = 'That\'s it open. Press Done when you\'re ready.'
+const OPENED_HINT = 'That\'s it open. Press "Next" when you\'re ready.'
+const OPENED_LAST_HINT = 'That\'s it open. Press "Done" when you\'re ready.'
 /** Said when the step's target was clicked and has gone, or moved out of sight, as a result */
-const DONE_HINT = 'That\'s done. Press Next when you\'re ready.'
-const DONE_LAST_HINT = 'That\'s done. Press Done to finish.'
+const DONE_HINT = 'That\'s done. Press "Next" when you\'re ready.'
+const DONE_LAST_HINT = 'That\'s done. Press "Done" to finish.'
 /** Said when what is open (a menu, a box) doesn't have the step's target in it */
 const NOT_IN_OPEN_TEXT = 'I can\'t see it in what is open now. Close it, then open the one that has it.'
 /** Said when the step's target has been scrolled out of sight */
