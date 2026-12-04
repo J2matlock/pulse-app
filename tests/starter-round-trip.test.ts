@@ -99,6 +99,23 @@ describe('a setup saved, applied elsewhere and saved again', () => {
   })
 })
 
+describe('an auto-number column in "Save my setup"', () => {
+  it('leaves out the number this workspace has reached, so save, apply and save again come out the same', () => {
+    applyStarter(templateSource('library'), { lists: ['books', 'members', 'desk-log'], applyWords: true, applyFeatures: true, sampleData: true })
+    const copyNumber = () => JSON.parse((testDb.db.prepare("SELECT config FROM columns WHERE name = 'Copy number'").get() as { config: string }).config) as Record<string, unknown>
+    expect(Number(copyNumber().next)).toBeGreaterThan(1)
+    const first = exportWorkspaceStarter()
+    const saved = JSON.parse(first.lists!.find(l => l.name === 'Books')!.columns.find(c => c.name === 'Copy number')!.config!) as Record<string, unknown>
+    expect(saved).not.toHaveProperty('next')
+    expect(saved).toMatchObject({ prefix: copyNumber().prefix, pad: copyNumber().pad })
+
+    cleanupTestDb(testDb); testDb = createTestDb()
+    expect(applyStarter(fileSource(first), all(first)).warnings).toEqual([])
+    expect(copyNumber().next).toBe(1)
+    expect(comparable(exportWorkspaceStarter())).toEqual(comparable(first))
+  })
+})
+
 describe('reports that show or filter on a link column', () => {
   it('travel in "Save my setup" by the link\'s name and resolve on the other computer, "any of these" and shown columns too', () => {
     libraryWorkspace()

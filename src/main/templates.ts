@@ -256,6 +256,8 @@ export function exportGridAsPulse(gridId: number): PulseFile {
       let cfg = JSON.parse(config || '{}') as Record<string, unknown>
       // A summary or calculation names its links and columns (worked-out-portable.ts)
       if (col && (col.column_type === 'summary' || col.column_type === 'formula')) cfg = portableWorkedOutConfig(db, col, cfg)
+      // The number this workspace has reached isn't setup: a new list starts numbering from 1
+      if (col?.column_type === 'auto_number') delete cfg.next
       // Age and Days-until read another column; by name, since its id means nothing elsewhere
       if ('source_column_id' in cfg) {
         const source = typeof cfg.source_column_id === 'number' ? columnNameById.get(cfg.source_column_id) : undefined
