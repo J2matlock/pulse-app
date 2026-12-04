@@ -89,7 +89,7 @@ export const RECORD_TOPICS: HelpTopic[] = [
     id: 'rec-move-list',
     area: 'records',
     title: 'Move or copy {a record} to another {list}',
-    intro: '{A record} can move to another {list}, or be copied there. Columns with the same name carry their values across.',
+    intro: '{A record} can move to another {list}, or be copied there. Columns with the same name carry their values across when the column there can hold them: text that isn\'t a date doesn\'t go into a date column, for example. On a move, a value that doesn\'t fit stays with the {record} and comes back if you move it back.',
     steps: ['Open the {record}\'s menu.', 'Choose "Move / Copy to another {list}…".', 'Pick the {list} and choose Move or Copy.'],
     asks: ['move a record to another list', 'transfer a client to a different caseload', 'copy a record into another list'],
     words: ['move', 'transfer', 'copy', 'another list'],

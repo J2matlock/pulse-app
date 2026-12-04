@@ -94,7 +94,7 @@ export const COLUMN_TOPICS: HelpTopic[] = [
     id: 'rename-follow',
     area: 'columns',
     title: 'What happens to letters and reports when you rename something',
-    intro: 'When you rename a column, a link, {a list}, a choice, {a stage} or a type of {activity}, the letters, reports, deadline rules, forms, saved views, groupings, color rules, board moves and this setup\'s help topics that use the old name change with it, in the same step. Undo puts all of it back. If a letter could also mean another {list}\'s column with the same name, Pulse lists it and asks.',
+    intro: 'When you rename a column, a link, {a list}, a choice, {a stage} or a type of {activity}, the letters, reports, deadline rules, forms, saved views, groupings, color rules, board moves and this setup\'s help topics that use the old name change with it, in the same step. If you rename a choice but leave the {records} that hold it (those in the Trash too) on the old one, the rules, filters and color rules that use it keep the old one as well, so they still match those {records}. Undo puts all of it back. If a letter could also mean another {list}\'s column with the same name, Pulse lists it and asks.',
     steps: [
       'Rename the column, link, {list} or choice as usual.',
       'If Pulse says something may still mean the old name, choose "Fix them" to make it use the new one, or "Leave them" to keep it as it is.',

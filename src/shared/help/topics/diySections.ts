@@ -192,7 +192,7 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
   },
   'rec-move-list': {
     why: ['Shift someone from a Waiting List to Active Customers, or from Current Rentals to Past History, when they graduate between lists.'],
-    mistakes: ['Columns with matching names carry across cleanly; check whether list-specific columns differ before moving rows.'],
+    mistakes: ['Values carry across only into a column with the same name that can hold them (text that is not a date will not go into a date column); check whether list-specific columns differ before moving rows.'],
   },
   'rec-unarchive': {
     why: ['Bring back a seasonal camper or returning tenant next spring with all of their prior notes, vehicle info, and payment history intact.'],
