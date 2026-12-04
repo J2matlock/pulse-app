@@ -205,7 +205,7 @@ export default function SnippetsView(): React.ReactElement {
   async function load() {
     setLoading(true)
     try {
-      const res = await safeInvoke<Snippet[]>(IPC.SNIPPET_GET_ALL)
+      const res = await safeInvoke(IPC.SNIPPET_GET_ALL)
       if (res.ok) setSnippets(res.data)
     } catch {
       // IPC error — keep existing snippets, stop spinner
@@ -215,7 +215,7 @@ export default function SnippetsView(): React.ReactElement {
 
   async function handleSave(trigger: string, expansion: string, category: string): Promise<boolean> {
     if (editTarget) {
-      const res = await safeInvoke<boolean>(IPC.SNIPPET_UPDATE, editTarget.id, {
+      const res = await safeInvoke(IPC.SNIPPET_UPDATE, editTarget.id, {
         trigger_text: trigger, expansion, category: category || null
       })
       if (!res.ok) { toast.error('We couldn\'t save the snippet. Check that its trigger isn\'t already used, then try again.'); return false }
@@ -224,7 +224,7 @@ export default function SnippetsView(): React.ReactElement {
       ))
       return true
     }
-    const res = await safeInvoke<Snippet>(IPC.SNIPPET_CREATE, trigger, expansion, category || null)
+    const res = await safeInvoke(IPC.SNIPPET_CREATE, trigger, expansion, category || null)
     if (!res.ok) { toast.error('We couldn\'t save the snippet. Check that its trigger isn\'t already used, then try again.'); return false }
     setSnippets(prev => [...prev, res.data])
     return true

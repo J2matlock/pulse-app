@@ -2,7 +2,7 @@ import toast from 'react-hot-toast'
 import React, { useEffect, useRef, useState } from 'react'
 import { FileText, AlertTriangle, ChevronDown, Copy, Check, FileDown, Printer } from 'lucide-react'
 import { IPC } from '../../../shared/ipc-channels'
-import type { Column, Grid, GridRow } from '../../../shared/types'
+import type { Grid } from '../../../shared/types'
 import { getClientName } from '../../utils/clientName'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { printLetterText } from '../../utils/printLetter'
@@ -107,11 +107,7 @@ export function GenerateLetterModal({ template, grids, onClose }: GenerateModalP
     ;(async () => {
       setLoadingClients(true)
       try {
-        const res = await safeInvoke<{
-          columns: Column[]
-          hiddenColumns?: Column[]
-          rows: GridRow[]
-        }>(IPC.GRID_GET, Number(selectedGridId))
+        const res = await safeInvoke(IPC.GRID_GET, Number(selectedGridId))
         if (cancelled) return
         if (res.ok) {
           // The full name (display format, or first + last name) so two "Maria"s can be told apart
@@ -131,7 +127,7 @@ export function GenerateLetterModal({ template, grids, onClose }: GenerateModalP
   useEffect(() => {
     if (!/\{\{\s*(?:my|case_manager)_/.test(template.content)) { setMissingProfile([]); return }
     let cancelled = false
-    void safeInvoke<Record<string, string> | null>(IPC.SETTINGS_GET_ALL).then(res => {
+    void safeInvoke(IPC.SETTINGS_GET_ALL).then(res => {
       if (!cancelled) setMissingProfile(emptyProfileDetails(template.content, res.ok ? res.data : null))
     })
     return () => { cancelled = true }
@@ -154,7 +150,7 @@ export function GenerateLetterModal({ template, grids, onClose }: GenerateModalP
     setResult(null)
     rememberList(template.id, Number(selectedGridId))
     try {
-      const res = await safeInvoke<{ text: string; unknown: string[]; empty?: EmptyProfileField[]; tables?: LetterTable[]; problems?: PlaceholderProblem[] }>(
+      const res = await safeInvoke(
         IPC.LETTER_TEMPLATE_GENERATE, template.id, rowId, Number(selectedGridId)
       )
       if (!res.ok) {
@@ -325,7 +321,7 @@ export function GenerateLetterModal({ template, grids, onClose }: GenerateModalP
                 <button
                   onClick={async () => {
                     try {
-                      const res = await safeInvoke<string | null>(IPC.LETTER_TEMPLATE_EXPORT_PDF, { text: result, ...(tables.length ? { tables } : {}) })
+                      const res = await safeInvoke(IPC.LETTER_TEMPLATE_EXPORT_PDF, { text: result, ...(tables.length ? { tables } : {}) })
                       if (res.ok && res.data) {
                         resetCopied()
                         noteUnencryptedExport()

@@ -58,7 +58,7 @@ export default function TrashView() {
 
   const loadTrash = useCallback(async () => {
     try {
-      const [result, listRes, countRes] = await Promise.all([safeInvoke<DeletedRow[]>(IPC.ROW_GET_DELETED), safeInvoke(IPC.GRID_DELETED_LIST), safeInvoke(IPC.ROW_COUNT_DELETED)])
+      const [result, listRes, countRes] = await Promise.all([safeInvoke(IPC.ROW_GET_DELETED), safeInvoke(IPC.GRID_DELETED_LIST), safeInvoke(IPC.ROW_COUNT_DELETED)])
       if (result.ok) setRows(result.data)
       setRowTotal(countRes.ok && typeof countRes.data === 'number' ? countRes.data : 0)
       if (listRes.ok && Array.isArray(listRes.data)) setLists(listRes.data)

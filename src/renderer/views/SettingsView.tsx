@@ -93,7 +93,7 @@ export default function SettingsView(): React.ReactElement {
   // Load persisted settings on mount
   useEffect(() => {
     async function loadSettings() {
-      const res = await safeInvoke<Record<string, string>>(IPC.SETTINGS_GET_ALL)
+      const res = await safeInvoke(IPC.SETTINGS_GET_ALL)
       if (res.ok) {
         if (res.data.date_format) setDateFormatState(res.data.date_format)
         if (res.data.profile_name) setProfileName(res.data.profile_name)
@@ -108,7 +108,7 @@ export default function SettingsView(): React.ReactElement {
 
   async function saveSetting(key: string, value: string) {
     try {
-      const res = await safeInvoke<boolean>(IPC.SETTINGS_UPDATE, key, value)
+      const res = await safeInvoke(IPC.SETTINGS_UPDATE, key, value)
       if (!res.ok) toast.error("We couldn't save that setting — try again")
     } catch { toast.error("We couldn't save that setting — try again") }
   }

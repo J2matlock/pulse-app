@@ -18,7 +18,7 @@ export function SavedReportCard({ id, onUnpin }: { id: number; onUnpin: (id: num
   const version = useDeadlinesVersion()
   useEffect(() => {
     let alive = true
-    void safeInvoke<{ report: SavedReport; result: ReportResult; explanation?: string }>(IPC.REPORT_RUN_SAVED, id).then(r => {
+    void safeInvoke(IPC.REPORT_RUN_SAVED, id).then(r => {
       if (!alive) return
       if (r.ok) { setData(r.data); setError(null) } else setError(friendlyError(r.error, "We couldn't show this report — try again"))
     })

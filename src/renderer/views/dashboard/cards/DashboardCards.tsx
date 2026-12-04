@@ -40,14 +40,14 @@ export function DashboardCards({ summary, whatsDue, recentlyArchived, customizin
   const [reportNames, setReportNames] = useState<Record<number, string>>({})
   useEffect(() => {
     if (!customizing || pinned.length === 0) return
-    void safeInvoke<Array<{ id: number; name: string }>>(IPC.REPORT_LIST).then(r => {
+    void safeInvoke(IPC.REPORT_LIST).then(r => {
       if (r.ok && Array.isArray(r.data)) setReportNames(Object.fromEntries(r.data.map(x => [x.id, x.name])))
     })
   }, [customizing, pinned.length])
 
   useEffect(() => { if (!rulesLoaded) void useAlertStore.getState().loadRules() }, [rulesLoaded])
   useEffect(() => {
-    void safeInvoke<string | null>(IPC.SETTINGS_GET, 'dashboard_layout').then(r => setSaved(r.ok ? parseLayout(r.data) : null))
+    void safeInvoke(IPC.SETTINGS_GET, 'dashboard_layout').then(r => setSaved(r.ok ? parseLayout(r.data) : null))
     void loadPinnedReports().then(setPinned)
   }, [])
 

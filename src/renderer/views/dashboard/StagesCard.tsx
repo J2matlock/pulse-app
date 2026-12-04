@@ -26,7 +26,7 @@ export function StagesCard(): React.ReactElement | null {
   const [summary, setSummary] = useState<StageSummary[]>([])
 
   const load = useCallback(async () => {
-    const res = await safeInvoke<StageSummary[]>(IPC.STAGE_SUMMARY)
+    const res = await safeInvoke(IPC.STAGE_SUMMARY)
     if (res.ok) setSummary(res.data)
   }, [])
   useEffect(() => { void load() }, [load])

@@ -154,10 +154,10 @@ export default function CalendarView(): React.ReactElement {
   }, [datedOpen, openDate])
 
   useEffect(() => {
-    void safeInvoke<string | null>(IPC.SETTINGS_GET, 'calendar_layers').then(r => { if (r.ok && r.data) setLayers(readCalendarLayers(r.data)) })
+    void safeInvoke(IPC.SETTINGS_GET, 'calendar_layers').then(r => { if (r.ok && r.data) setLayers(readCalendarLayers(r.data)) })
     void readHiddenDeadlineColumns().then(setHiddenCols)
-    void safeInvoke<string | null>(IPC.SETTINGS_GET, 'calendar_list').then(r => { if (r.ok && r.data && Number(r.data) > 0) setListId(Number(r.data)) })
-    if (!datedOpen) void safeInvoke<string | null>(IPC.SETTINGS_GET, 'calendar_mode').then(r => { if (r.ok && MODES.includes(r.data as CalendarMode)) setMode(r.data as CalendarMode) })
+    void safeInvoke(IPC.SETTINGS_GET, 'calendar_list').then(r => { if (r.ok && r.data && Number(r.data) > 0) setListId(Number(r.data)) })
+    if (!datedOpen) void safeInvoke(IPC.SETTINGS_GET, 'calendar_mode').then(r => { if (r.ok && MODES.includes(r.data as CalendarMode)) setMode(r.data as CalendarMode) })
   }, []) // eslint-disable-line react-hooks/exhaustive-deps -- once on open; a dated open keeps the day view
 
   const weeks = useMemo(() => monthGrid(anchor, weekStart), [anchor, weekStart])
@@ -172,8 +172,8 @@ export default function CalendarView(): React.ReactElement {
   const load = useCallback(async () => {
     const [a, i] = await Promise.all([
       // With the Appointments feature off, main sends only events (no record); events belong to no list, so they show with one chosen
-      safeInvoke<Appointment[]>(IPC.APPT_LIST, range, shownList != null ? { gridId: shownList, withEvents: true } : undefined),
-      safeInvoke<CalendarItem[]>(IPC.CALENDAR_ITEMS, range.from, range.to, shownList ?? undefined),
+      safeInvoke(IPC.APPT_LIST, range, shownList != null ? { gridId: shownList, withEvents: true } : undefined),
+      safeInvoke(IPC.CALENDAR_ITEMS, range.from, range.to, shownList ?? undefined),
     ])
     if (a.ok) setAppts(a.data)
     if (i.ok) setItems(i.data)

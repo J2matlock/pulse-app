@@ -29,7 +29,7 @@ import { ProfileExportDialog, type ProfileSections } from '../components/profile
 import { RecordLetterDialog } from '../components/profile/RecordLetterDialog'
 import { MoveToGridModal } from '../components/grid/MoveToGridModal'
 import type { MoreMenuItem } from '../components/profile/ProfileMoreMenu'
-import { isPersonKind, type GridRow, type SaveDialogResult } from '../../shared/types'
+import { isPersonKind, type GridRow } from '../../shared/types'
 import type { RowLocation } from '../../shared/ipc-contract'
 import { Tooltip } from '../components/shared/Tooltip'
 import { clientFileName, noteUnencryptedExport } from '../utils/exportNotice'
@@ -122,7 +122,7 @@ export default function ProfileView(): React.ReactElement {
   // Hoist snippets so CaseLog + ScratchPad share one fetch instead of two
   const [snippets, setSnippets] = useState<import('../../shared/types').Snippet[]>([])
   useEffect(() => {
-    safeInvoke<import('../../shared/types').Snippet[]>(IPC.SNIPPET_GET_ALL).then(res => {
+    safeInvoke(IPC.SNIPPET_GET_ALL).then(res => {
       if (res.ok) setSnippets(res.data)
     })
   }, [])
@@ -170,7 +170,7 @@ export default function ProfileView(): React.ReactElement {
     if (rowId == null || rowInList || isLoading || lookup?.rowId === rowId) return
     let live = true
     void (async () => {
-      const res = await safeInvoke<RowLocation | null>(IPC.ROW_LOCATE, rowId)
+      const res = await safeInvoke(IPC.ROW_LOCATE, rowId)
       if (!live) return
       if (!res.ok || !res.data) { setLookup({ rowId, status: 'missing' }); return }
       const loc = res.data
@@ -186,7 +186,7 @@ export default function ProfileView(): React.ReactElement {
         if (!live || useGridStore.getState().rows.some(r => r.row_id === rowId)) return
       }
       if (loc.status === 'archived') {
-        const got = await safeInvoke<GridRow | null>(IPC.ROW_GET, loc.gridId, rowId)
+        const got = await safeInvoke(IPC.ROW_GET, loc.gridId, rowId)
         if (!live) return
         if (got.ok && got.data) { setLookup({ rowId, status: 'archived', archivedRow: got.data, archivedReason: loc.archivedReason }); return }
         setLookup({ rowId, status: 'missing' })
@@ -277,13 +277,13 @@ export default function ProfileView(): React.ReactElement {
   async function handleExportPdf(sections: ProfileSections) {
     setShowExportDialog(false)
     if (!rowId || !activeGridId) return
-    const saveRes = await safeInvoke<SaveDialogResult>(IPC.APP_SHOW_SAVE_DIALOG, {
+    const saveRes = await safeInvoke(IPC.APP_SHOW_SAVE_DIALOG, {
       title: 'Save as PDF',
       defaultPath: clientFileName(clientName, 'profile', 'pdf', recordKind),
       filters: [{ name: 'PDF Files', extensions: ['pdf'] }]
     })
     if (!saveRes.ok || saveRes.data.canceled || !saveRes.data.filePath) return
-    const result = await safeInvoke<boolean>(IPC.EXPORT_PDF_PROFILE, {
+    const result = await safeInvoke(IPC.EXPORT_PDF_PROFILE, {
       rowId,
       gridId: activeGridId,
       destPath: saveRes.data.filePath,

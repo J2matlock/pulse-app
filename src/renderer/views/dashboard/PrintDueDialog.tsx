@@ -35,7 +35,7 @@ export function PrintDueDialog({ onClose }: { onClose: () => void }): React.Reac
 
   useEffect(() => {
     let live = true
-    void safeInvoke<string | null>(IPC.SETTINGS_GET, SETTING).then(r => { if (live && r.ok) setDays(readDays(r.data)) })
+    void safeInvoke(IPC.SETTINGS_GET, SETTING).then(r => { if (live && r.ok) setDays(readDays(r.data)) })
     return () => { live = false }
   }, [])
 

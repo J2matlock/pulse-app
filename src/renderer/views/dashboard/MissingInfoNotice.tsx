@@ -3,7 +3,6 @@ import { FileWarning } from 'lucide-react'
 import { IPC } from '../../../shared/ipc-channels'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { MissingInfoDialog } from '../../components/reports/MissingInfoDialog'
-import type { MissingInfoGrid } from '../../../shared/types'
 import { useVocab } from '../../hooks/useVocab'
 
 /** Dashboard: a one-line nudge when clients are missing required information. */
@@ -12,7 +11,7 @@ export function MissingInfoNotice(): React.ReactElement | null {
   const [count, setCount] = useState(0)
   const [open, setOpen] = useState(false)
   const load = useCallback(async () => {
-    const res = await safeInvoke<MissingInfoGrid[]>(IPC.MISSING_INFO_GET)
+    const res = await safeInvoke(IPC.MISSING_INFO_GET)
     // Only required values here: dates Pulse can't read are listed in the report, not counted on the dashboard (AUDIT-026)
     if (res.ok) setCount(res.data.reduce((n, g) => n + g.clients.filter(c => c.missing.length > 0).length, 0))
   }, [])

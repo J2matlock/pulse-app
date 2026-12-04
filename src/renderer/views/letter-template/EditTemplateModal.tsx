@@ -43,7 +43,7 @@ export function EditTemplateModal({ template, onSave, onClose }: EditModalProps)
   const [fieldGroups, setFieldGroups] = useState<VariableGroup[]>([])
   useEffect(() => {
     if (!fieldGridId) { setFieldGroups([]); return }
-    void safeInvoke<VariableGroup[]>(IPC.PLACEHOLDER_FIELDS, fieldGridId).then(r => { if (r.ok) setFieldGroups(r.data) })
+    void safeInvoke(IPC.PLACEHOLDER_FIELDS, fieldGridId).then(r => { if (r.ok) setFieldGroups(r.data) })
   }, [fieldGridId])
   // Plain names for the preview's chips: "{{my_name}}" shows as "Your name" (E-26)
   const previewLabels = useMemo(() => Object.fromEntries([...VARIABLE_GROUPS, ...fieldGroups]

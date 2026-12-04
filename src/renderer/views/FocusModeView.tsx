@@ -10,7 +10,7 @@ import { useNavigate } from 'react-router-dom'
 import { useFocusTrap } from '../hooks/useFocusTrap'
 import { hasLayerAbove } from '../components/ui/layerStack'
 import { IPC } from '../../shared/ipc-channels'
-import type { CaseloadTask, ChecklistDueItem } from '../../shared/types'
+import type { ChecklistDueItem } from '../../shared/types'
 import { MS_PER_DAY } from '../../shared/constants'
 import { safeInvoke, mustInvoke } from '../utils/safeInvoke'
 import { useGridStore } from '../stores/gridStore'
@@ -19,7 +19,7 @@ import { useUndoStore } from '../stores/undoStore'
 import { pulseEvents } from '../events'
 import { useToday } from '../hooks/useToday'
 import { tickChecklistItem } from '../utils/checklistTick'
-import type { RawDeadlineRow, FocusItem, FocusTask, FocusFollowUp, UrgentChecklistItem } from './focus-mode/types'
+import type { FocusItem, FocusTask, FocusFollowUp, UrgentChecklistItem } from './focus-mode/types'
 import { FocusSection } from './focus-mode/FocusSection'
 import { ClientFocusItem } from './focus-mode/ClientFocusItem'
 import { ChecklistFocusItem } from './focus-mode/ChecklistFocusItem'
@@ -99,14 +99,11 @@ export default function FocusModeView({ onClose }: Props): React.ReactElement {
     async function load() {
       try {
         const [deadlinesResult, tasksResult, checklistsResult, clDueResult, followUpsResult] = await Promise.all([
-          safeInvoke<RawDeadlineRow[]>(IPC.DASHBOARD_GET_DEADLINES),
-          safeInvoke<CaseloadTask[]>(IPC.TASK_GET_DUE),
-          safeInvoke<UrgentChecklistItem[]>(IPC.CHECKLIST_GET_URGENT),
-          safeInvoke<ChecklistDueItem[]>(IPC.CHECKLIST_GET_DUE),
-          safeInvoke<Array<{
-            id: number; row_id: number; content: string; follow_up_date: string
-            grid_name: string; client_name: string | null
-          }>>(IPC.DASHBOARD_GET_FOLLOWUPS),
+          safeInvoke(IPC.DASHBOARD_GET_DEADLINES),
+          safeInvoke(IPC.TASK_GET_DUE),
+          safeInvoke(IPC.CHECKLIST_GET_URGENT),
+          safeInvoke(IPC.CHECKLIST_GET_DUE),
+          safeInvoke(IPC.DASHBOARD_GET_FOLLOWUPS),
         ])
 
         // safeInvoke doesn't throw: without this a failed load showed "all clear"
@@ -170,7 +167,7 @@ export default function FocusModeView({ onClose }: Props): React.ReactElement {
   }, [today])
 
   const reloadClientItems = useCallback(async () => {
-    const res = await safeInvoke<RawDeadlineRow[]>(IPC.DASHBOARD_GET_DEADLINES)
+    const res = await safeInvoke(IPC.DASHBOARD_GET_DEADLINES)
     if (res.ok) { setClientItems(focusDeadlineItems(res.data)); setDismissed(new Set()) }
   }, [])
 
@@ -228,10 +225,7 @@ export default function FocusModeView({ onClose }: Props): React.ReactElement {
   }, [onClose, navigate])
 
   const reloadFollowUps = useCallback(async () => {
-    const res = await safeInvoke<Array<{
-      id: number; row_id: number; content: string; follow_up_date: string
-      grid_name: string; client_name: string | null
-    }>>(IPC.DASHBOARD_GET_FOLLOWUPS)
+    const res = await safeInvoke(IPC.DASHBOARD_GET_FOLLOWUPS)
     if (res.ok) {
       const today = new Date(); today.setHours(0, 0, 0, 0)
       const items: FocusFollowUp[] = res.data.slice(0, 20).map(f => {
@@ -247,7 +241,7 @@ export default function FocusModeView({ onClose }: Props): React.ReactElement {
   }, [])
 
   const reloadUrgentChecklists = useCallback(async () => {
-    const res = await safeInvoke<UrgentChecklistItem[]>(IPC.CHECKLIST_GET_URGENT)
+    const res = await safeInvoke(IPC.CHECKLIST_GET_URGENT)
     if (res.ok) setUrgentChecklists(res.data.slice(0, 20))
   }, [])
 
@@ -266,7 +260,7 @@ export default function FocusModeView({ onClose }: Props): React.ReactElement {
     const key = `followup-${followUp.id}`
     setCelebratingId(key)
     try {
-      const res = await safeInvoke<{ sysLogId: number | null }>(IPC.CASE_LOG_COMPLETE_FOLLOWUP, followUp.id)
+      const res = await safeInvoke(IPC.CASE_LOG_COMPLETE_FOLLOWUP, followUp.id)
       if (res.ok) {
         const sysLogId = res.data.sysLogId
         useUndoStore.getState().pushWithToast({

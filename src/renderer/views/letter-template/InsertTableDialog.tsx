@@ -65,7 +65,7 @@ export function InsertTableDialog({ gridId, onInsert, onClose }: Props): React.R
 
   useEffect(() => {
     let cancelled = false
-    void safeInvoke<TableScope>(IPC.LETTER_TABLE_OPTIONS, gridId).then(r => {
+    void safeInvoke(IPC.LETTER_TABLE_OPTIONS, gridId).then(r => {
       if (cancelled || !r.ok) return
       setScope(r.data)
       if (r.data.links[0]) setLinkLabel(r.data.links[0].label)
@@ -115,7 +115,7 @@ export function InsertTableDialog({ gridId, onInsert, onClose }: Props): React.R
     if (!placeholder) { setPreview(null); return }
     let cancelled = false
     const timer = setTimeout(() => {
-      void safeInvoke<TablePreview>(IPC.LETTER_TABLE_PREVIEW, gridId, placeholder, null).then(r => { if (!cancelled && r.ok) setPreview(r.data) })
+      void safeInvoke(IPC.LETTER_TABLE_PREVIEW, gridId, placeholder, null).then(r => { if (!cancelled && r.ok) setPreview(r.data) })
     }, 250)
     return () => { cancelled = true; clearTimeout(timer) }
   }, [placeholder, gridId])

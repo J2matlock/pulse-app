@@ -80,7 +80,7 @@ export default function TasksView(): React.ReactElement {
   // The notes pane folds away and stays folded (UX D-32)
   const [notesOpen, setNotesOpenState] = useState(true)
   useEffect(() => {
-    void safeInvoke<string | null>(IPC.SETTINGS_GET, NOTES_OPEN_KEY).then(r => { if (r.ok && r.data === '0') setNotesOpenState(false) })
+    void safeInvoke(IPC.SETTINGS_GET, NOTES_OPEN_KEY).then(r => { if (r.ok && r.data === '0') setNotesOpenState(false) })
   }, [])
   const setNotesOpen = async (open: boolean) => {
     setNotesOpenState(open)
@@ -115,7 +115,7 @@ export default function TasksView(): React.ReactElement {
 
   const loadUrgentItems = useCallback(async () => {
     try {
-      const res = await safeInvoke<UrgentChecklistItem[]>(IPC.CHECKLIST_GET_URGENT)
+      const res = await safeInvoke(IPC.CHECKLIST_GET_URGENT)
       if (res.ok) { setUrgentItems(res.data); return true }
       rlog.error('Tasks', 'CHECKLIST_GET_URGENT failed:', res.error)
     } catch (err) {
@@ -125,7 +125,7 @@ export default function TasksView(): React.ReactElement {
   }, [])
 
   const loadTaskGroups = useCallback(async () => {
-    const res = await safeInvoke<TaskGroupType[]>(IPC.TASK_GROUP_GET_ALL)
+    const res = await safeInvoke(IPC.TASK_GROUP_GET_ALL)
     if (res.ok) {
       setTaskGroups(res.data)
       setCollapsedGroups(new Set(res.data.filter(g => g.is_collapsed === 1).map(g => g.id)))
@@ -262,7 +262,7 @@ export default function TasksView(): React.ReactElement {
   const handleAddGroup = useCallback(async () => {
     // Groups only show in "My order"
     if (useTaskStore.getState().sortMode !== 'manual') setSortMode('manual')
-    const res = await safeInvoke<TaskGroupType>(IPC.TASK_GROUP_CREATE, 'New group')
+    const res = await safeInvoke(IPC.TASK_GROUP_CREATE, 'New group')
     if (res.ok) {
       const created = res.data
       setTaskGroups(prev => [...prev, created])
@@ -280,7 +280,7 @@ export default function TasksView(): React.ReactElement {
           await loadTaskGroups()
         },
         redo: async () => {
-          const again = await mustInvoke<TaskGroupType>(IPC.TASK_GROUP_CREATE, created.name)
+          const again = await mustInvoke(IPC.TASK_GROUP_CREATE, created.name)
           groupId = again.data.id
           await loadTaskGroups()
         },
@@ -330,7 +330,7 @@ export default function TasksView(): React.ReactElement {
         icon: 'trash',
         undo: async () => {
           // The group comes back under a new id; redo must delete that one
-          const res = await mustInvoke<TaskGroupType>(IPC.TASK_GROUP_CREATE, deletedGroup.name)
+          const res = await mustInvoke(IPC.TASK_GROUP_CREATE, deletedGroup.name)
           currentId = res.data.id
           for (const t of affectedTasks) {
             await mustInvoke(IPC.TASK_MOVE_TO_GROUP, t.id, currentId)
@@ -492,7 +492,7 @@ export default function TasksView(): React.ReactElement {
 
   /** createdGroupName: the template went into a group made just for it, which undo removes and redo makes again */
   const applyTaskTemplate = useCallback(async (templateId: number, groupId: number | null, createdGroupName?: string) => {
-    const result = await safeInvoke<{ createdIds: number[] }>(IPC.TASK_APPLY_TEMPLATE, templateId, groupId)
+    const result = await safeInvoke(IPC.TASK_APPLY_TEMPLATE, templateId, groupId)
     if (result.ok) {
       // Redo creates new tasks (and a new group), so undo and redo track the current ids
       let createdIds = result.data.createdIds
@@ -513,10 +513,10 @@ export default function TasksView(): React.ReactElement {
           },
           redo: async () => {
             if (createdGroupName !== undefined) {
-              const group = await mustInvoke<TaskGroupType>(IPC.TASK_GROUP_CREATE, createdGroupName)
+              const group = await mustInvoke(IPC.TASK_GROUP_CREATE, createdGroupName)
               targetGroupId = group.data.id
             }
-            const again = await mustInvoke<{ createdIds: number[] }>(IPC.TASK_APPLY_TEMPLATE, templateId, targetGroupId)
+            const again = await mustInvoke(IPC.TASK_APPLY_TEMPLATE, templateId, targetGroupId)
             createdIds = again.data.createdIds
             await loadTasks()
             await loadTaskGroups()
@@ -947,7 +947,7 @@ export default function TasksView(): React.ReactElement {
               void applyTaskTemplate(tid, groupId)
             }}
             onCreateAndSelect={async (name) => {
-              const res = await safeInvoke<TaskGroupType>(IPC.TASK_GROUP_CREATE, name)
+              const res = await safeInvoke(IPC.TASK_GROUP_CREATE, name)
               if (res.ok) {
                 setTaskGroups(prev => [...prev, res.data])
                 const tid = pendingTemplateId

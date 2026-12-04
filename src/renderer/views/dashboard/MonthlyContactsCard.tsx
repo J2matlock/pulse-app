@@ -70,7 +70,7 @@ function behindFirst(g: ContactStatusGrid): Array<{ client: ContactStatusClient;
 // Both load the same status when the dashboard opens: one request between them
 let inflight: Promise<ContactStatusGrid[] | null> | null = null
 function fetchStatus(): Promise<ContactStatusGrid[] | null> {
-  inflight ??= safeInvoke<ContactStatusGrid[]>(IPC.CONTACT_REQ_STATUS)
+  inflight ??= safeInvoke(IPC.CONTACT_REQ_STATUS)
     .then(r => (r.ok ? r.data : null))
     .finally(() => { inflight = null })
   return inflight

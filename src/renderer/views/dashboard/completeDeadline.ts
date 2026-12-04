@@ -131,7 +131,7 @@ export async function completeDeadlines(
     if (item.ruleKind === 'missing') continue
     if (item.ruleKind === 'sequence') {
       if (item.step === undefined) continue
-      const res = await safeInvoke<{ sysLogId: number }>(IPC.DEADLINE_STEP_DONE, item.rowId, item.columnId, item.step, item.doneOn ?? null)
+      const res = await safeInvoke(IPC.DEADLINE_STEP_DONE, item.rowId, item.columnId, item.step, item.doneOn ?? null)
       if (!res.ok) { toast.error(friendlyError(res.error)); continue }
       const checklistIds = await addChecklist(item.rowId, item.checklistTemplateId)
       done.push({ ...item, sysLogId: res.data.sysLogId, newValue: item.dateValue, checklistIds, isStep: true })
@@ -139,7 +139,7 @@ export async function completeDeadlines(
     }
     if (item.ruleKind === 'meter') {
       if (item.reading === undefined) continue
-      const res = await safeInvoke<{ previous: Record<number, string | null>; sysLogId: number }>(IPC.DEADLINE_METER_DONE, item.rowId, item.columnId, item.reading, item.doneOn ?? null)
+      const res = await safeInvoke(IPC.DEADLINE_METER_DONE, item.rowId, item.columnId, item.reading, item.doneOn ?? null)
       if (!res.ok) { toast.error(friendlyError(res.error)); continue }
       const checklistIds = await addChecklist(item.rowId, item.checklistTemplateId)
       done.push({ ...item, sysLogId: res.data.sysLogId, newValue: item.doneOn ?? today, checklistIds, previous: res.data.previous })
@@ -147,8 +147,9 @@ export async function completeDeadlines(
     }
     // Everything else: one step in main (date, note, checklist) — L-25
     const oneOff = isOneOffDeadline(item)
-    if (oneOff && !item.oneOff) continue
-    const res = await safeInvoke<MarkDoneSnap>(IPC.DEADLINE_MARK_DONE, item.rowId, item.columnId, oneOff ? item.oneOff : { kind: 'repeat' }, item.checklistTemplateId ?? null, oneOff ? null : item.doneOn ?? null)
+    const choice = oneOff ? item.oneOff : { kind: 'repeat' as const }
+    if (!choice) continue
+    const res = await safeInvoke(IPC.DEADLINE_MARK_DONE, item.rowId, item.columnId, choice, item.checklistTemplateId ?? null, oneOff ? null : item.doneOn ?? null)
     if (!res.ok) { toast.error(friendlyError(res.error)); continue }
     patchCell(item.rowId, item.columnId, res.data.newValue)
     done.push({ ...item, sysLogId: res.data.sysLogId, newValue: res.data.newValue, checklistIds: [], snap: res.data })
@@ -194,10 +195,15 @@ export async function completeDeadlines(
         if (d.isStep) {
           await mustInvoke(IPC.DEADLINE_STEP_DONE, d.rowId, d.columnId, d.step!, d.doneOn ?? null)
         } else if (d.previous) {
-          const res = await mustInvoke<{ previous: Record<number, string | null>; sysLogId: number }>(IPC.DEADLINE_METER_DONE, d.rowId, d.columnId, d.reading, d.doneOn ?? null)
-          if (res.ok) d.previous = res.data.previous
+          // A meter item is only done with a reading (see above)
+          if (d.reading !== undefined) {
+            const res = await mustInvoke(IPC.DEADLINE_METER_DONE, d.rowId, d.columnId, d.reading, d.doneOn ?? null)
+            if (res.ok) d.previous = res.data.previous
+          }
         } else if (d.snap) {
-          const again = await storeInvoke<MarkDoneSnap>(IPC.DEADLINE_MARK_DONE, d.rowId, d.columnId, isOneOffDeadline(d) ? d.oneOff : { kind: 'repeat' }, d.checklistTemplateId ?? null, isOneOffDeadline(d) ? null : d.doneOn ?? null)
+          const choice = isOneOffDeadline(d) ? d.oneOff : { kind: 'repeat' as const }
+          if (!choice) continue
+          const again = await storeInvoke(IPC.DEADLINE_MARK_DONE, d.rowId, d.columnId, choice, d.checklistTemplateId ?? null, isOneOffDeadline(d) ? null : d.doneOn ?? null)
           d.snap = again
           patchCell(d.rowId, d.columnId, again.newValue)
           continue

@@ -211,7 +211,7 @@ export default function ContactsView() {
                 { label: 'Import…', description: `${t('contact', { many: true, cap: true })} from a vCard file`, icon: <Upload size={16} />, onSelect: () => setImportExportMode('import') },
                 { label: 'Export…', description: `${t('contact', { many: true, cap: true })} as a vCard file`, icon: <Download size={16} />, onSelect: () => setImportExportMode('export') },
                 { label: 'Print…', description: 'The directory as a PDF', icon: <Printer size={16} />, onSelect: () => {
-                  void safeInvoke<string | null>(IPC.EXPORT_PDF_DIRECTORY, filterParams).then(res => {
+                  void safeInvoke(IPC.EXPORT_PDF_DIRECTORY, filterParams).then(res => {
                     if (!res.ok) toast.error(friendlyError(res.error, "We couldn't save the PDF — try again"))
                   })
                 } },

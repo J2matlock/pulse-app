@@ -64,8 +64,8 @@ export default function LetterTemplateView(): React.ReactElement {
     setLoading(true)
     try {
       const [tRes, gRes] = await Promise.all([
-        safeInvoke<LetterTemplate[]>(IPC.LETTER_TEMPLATE_GET_ALL),
-        safeInvoke<Grid[]>(IPC.GRID_GET_ALL),
+        safeInvoke(IPC.LETTER_TEMPLATE_GET_ALL),
+        safeInvoke(IPC.GRID_GET_ALL),
       ])
       if (tRes.ok) {
         setTemplates(tRes.data)
@@ -91,12 +91,12 @@ export default function LetterTemplateView(): React.ReactElement {
 
   async function handleSaveTemplate(name: string, description: string, content: string) {
     if (editTarget) {
-      const res = await safeInvoke<true>(
+      const res = await safeInvoke(
         IPC.LETTER_TEMPLATE_UPDATE, editTarget.id, { name, description, content }
       )
       if (!res.ok) throw new Error(res.error ?? 'Could not update the template.')
     } else {
-      const res = await safeInvoke<number>(
+      const res = await safeInvoke(
         IPC.LETTER_TEMPLATE_CREATE, name, description, content
       )
       if (!res.ok) throw new Error(res.error ?? 'Could not create the template.')

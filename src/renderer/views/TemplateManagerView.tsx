@@ -6,14 +6,14 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Download, Upload, FileText, Plus, Check } from 'lucide-react'
 import { IPC } from '../../shared/ipc-channels'
-import type { ChecklistTemplate, SaveDialogResult, OpenDialogResult } from '../../shared/types'
+import type { ChecklistTemplate } from '../../shared/types'
 import { useGridStore } from '../stores/gridStore'
 import { safeInvoke } from '../utils/safeInvoke'
 import toast from 'react-hot-toast'
 import { rlog } from '../utils/rendererLogger'
 import { ChecklistTemplateEditor } from '../components/profile/ChecklistTemplateEditor'
 import { ImportPreviewModal } from '../components/shared/ImportPreviewModal'
-import type { PulseImportPreview, ImportedFile } from '../components/shared/ImportPreviewModal'
+import type { ImportedFile } from '../components/shared/ImportPreviewModal'
 import type { SetupTemplate } from './template-manager/types'
 import { LoadingOverlay as Spinner } from '../components/shared/LoadingSpinner'
 import { SetupTemplateCard } from './template-manager/SetupTemplateCard'
@@ -71,7 +71,7 @@ export default function TemplateManagerView(): React.ReactElement {
     setLoadingSetup(true)
     setSetupError(null)
     try {
-      const res = await safeInvoke<SetupTemplate[]>(IPC.SETUP_TEMPLATE_GET_ALL)
+      const res = await safeInvoke(IPC.SETUP_TEMPLATE_GET_ALL)
       if (res.ok) {
         setSetupTemplates(res.data)
       } else {
@@ -89,7 +89,7 @@ export default function TemplateManagerView(): React.ReactElement {
     setLoadingCL(true)
     setClError(null)
     try {
-      const res = await safeInvoke<ChecklistTemplate[]>(IPC.CL_TEMPLATE_GET_ALL)
+      const res = await safeInvoke(IPC.CL_TEMPLATE_GET_ALL)
       if (res.ok) {
         setClTemplates(res.data)
       } else {
@@ -118,7 +118,7 @@ export default function TemplateManagerView(): React.ReactElement {
   async function handleImport() {
     setImporting(true)
     try {
-      const dialogRes = await safeInvoke<OpenDialogResult>(IPC.APP_SHOW_FILE_DIALOG, {
+      const dialogRes = await safeInvoke(IPC.APP_SHOW_FILE_DIALOG, {
         title: 'Open a layout file',
         filters: [{ name: 'Pulse layout files', extensions: ['pulse'] }],
         properties: ['openFile'],
@@ -128,7 +128,7 @@ export default function TemplateManagerView(): React.ReactElement {
 
       const filePath = dialogRes.data.filePaths[0]!
 
-      const previewRes = await safeInvoke<{ pulse: unknown; preview: PulseImportPreview }>(IPC.SETUP_TEMPLATE_IMPORT, filePath)
+      const previewRes = await safeInvoke(IPC.SETUP_TEMPLATE_IMPORT, filePath)
 
       if (!previewRes.ok) {
         setSetupError(friendlyError(previewRes.error, "We couldn't read that layout file — choose a file whose name ends in .pulse"))
@@ -159,7 +159,7 @@ export default function TemplateManagerView(): React.ReactElement {
   }
 
   async function doExport(gridId: number) {
-    const saveRes = await safeInvoke<SaveDialogResult>(IPC.APP_SHOW_SAVE_DIALOG, {
+    const saveRes = await safeInvoke(IPC.APP_SHOW_SAVE_DIALOG, {
       title: 'Save the layout file as',
       defaultPath: `${grids.find(g => g.id === gridId)?.name ?? 'template'}.pulse`,
       filters: [{ name: 'Pulse layout files', extensions: ['pulse'] }],
@@ -169,7 +169,7 @@ export default function TemplateManagerView(): React.ReactElement {
 
     setExporting(true)
     try {
-      const res = await safeInvoke<true>(IPC.SETUP_TEMPLATE_EXPORT, gridId, saveRes.data.filePath)
+      const res = await safeInvoke(IPC.SETUP_TEMPLATE_EXPORT, gridId, saveRes.data.filePath)
       if (!res.ok) {
         setSetupError(friendlyError(res.error, "We couldn't export the template — try again"))
       } else {
@@ -212,13 +212,13 @@ export default function TemplateManagerView(): React.ReactElement {
   async function handleExportCLTemplate(template: ChecklistTemplate) {
     try {
       const slug = template.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60)
-      const saveRes = await safeInvoke<SaveDialogResult>(IPC.APP_SHOW_SAVE_DIALOG, {
+      const saveRes = await safeInvoke(IPC.APP_SHOW_SAVE_DIALOG, {
         title: 'Export a checklist template',
         defaultPath: `${slug}.pulse-checklist`,
         filters: [{ name: 'Pulse checklist template', extensions: ['pulse-checklist'] }],
       })
       if (!saveRes.ok || saveRes.data.canceled || !saveRes.data.filePath) return
-      const res = await safeInvoke<true>(IPC.CL_TEMPLATE_EXPORT, template.id, saveRes.data.filePath)
+      const res = await safeInvoke(IPC.CL_TEMPLATE_EXPORT, template.id, saveRes.data.filePath)
       if (!res.ok) setClError(friendlyError(res.error, "We couldn't export the template — try again"))
     } catch {
       setClError("We couldn't export the template — try again")
@@ -227,13 +227,14 @@ export default function TemplateManagerView(): React.ReactElement {
 
   async function handleImportCLTemplate() {
     try {
-      const openRes = await safeInvoke<OpenDialogResult>(IPC.APP_SHOW_FILE_DIALOG, {
+      const openRes = await safeInvoke(IPC.APP_SHOW_FILE_DIALOG, {
         title: 'Import a checklist template',
         properties: ['openFile'],
         filters: [{ name: 'Pulse checklist template', extensions: ['pulse-checklist'] }],
       })
-      if (!openRes.ok || openRes.data.canceled || !openRes.data.filePaths?.length) return
-      const res = await safeInvoke<ChecklistTemplate>(IPC.CL_TEMPLATE_IMPORT, openRes.data.filePaths[0])
+      const filePath = openRes.ok && !openRes.data.canceled ? openRes.data.filePaths?.[0] : undefined
+      if (!filePath) return
+      const res = await safeInvoke(IPC.CL_TEMPLATE_IMPORT, filePath)
       if (res.ok) {
         setClTemplates(prev => [...prev, res.data])
       } else {
@@ -351,13 +352,13 @@ export default function TemplateManagerView(): React.ReactElement {
                   grids={grids}
                   onDelete={handleDeleteSetupTemplate}
                   onExport={async (id) => {
-                    const saveRes = await safeInvoke<SaveDialogResult>(IPC.APP_SHOW_SAVE_DIALOG, {
+                    const saveRes = await safeInvoke(IPC.APP_SHOW_SAVE_DIALOG, {
                       title: 'Save the layout file as',
                       defaultPath: `${t.name.replace(/[^a-z0-9]/gi, '_')}.pulse`,
                       filters: [{ name: 'Pulse layout files', extensions: ['pulse'] }],
                     })
                     if (!saveRes.ok || !saveRes.data || saveRes.data.canceled || !saveRes.data.filePath) return
-                    const res = await safeInvoke<true>(IPC.SETUP_TEMPLATE_EXPORT_SAVED, id, saveRes.data.filePath)
+                    const res = await safeInvoke(IPC.SETUP_TEMPLATE_EXPORT_SAVED, id, saveRes.data.filePath)
                     if (!res.ok) setSetupError(friendlyError(res.error, "We couldn't export the template — try again"))
                     else toast.success('Template saved.')
                   }}

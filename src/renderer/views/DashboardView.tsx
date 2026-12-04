@@ -153,7 +153,7 @@ export default function DashboardView(): React.ReactElement {
   }, [archiveSearch])
 
   const reloadFollowUps = useCallback(async () => {
-    const res = await safeInvoke<FollowUpRow[]>(IPC.DASHBOARD_GET_FOLLOWUPS)
+    const res = await safeInvoke(IPC.DASHBOARD_GET_FOLLOWUPS)
     if (res.ok) { setFollowUps(res.data); setFollowUpsCut(followUpsMayBeCut(res.data.length)) }
   }, [])
 
@@ -162,7 +162,7 @@ export default function DashboardView(): React.ReactElement {
   }, [rulesLoaded, loadRules])
 
   const reloadTasksDue = useCallback(async () => {
-    const res = await safeInvoke<CaseloadTask[]>(IPC.TASK_GET_DUE)
+    const res = await safeInvoke(IPC.TASK_GET_DUE)
     if (res.ok) setTasksDue(res.data)
   }, [])
 
@@ -180,7 +180,7 @@ export default function DashboardView(): React.ReactElement {
   }, [reloadTasksDue])
 
   const reloadDeadlines = useCallback(async () => {
-    const result = await safeInvoke<RawDeadlineRow[]>(IPC.DASHBOARD_GET_DEADLINES)
+    const result = await safeInvoke(IPC.DASHBOARD_GET_DEADLINES)
     if (result.ok) { setRawDeadlines(result.data); setDeadlinesCut(deadlinesMayBeCut(result.data.length)) }
   }, [])
 
@@ -192,9 +192,9 @@ export default function DashboardView(): React.ReactElement {
     setLoadError(null)
     try {
       const [allRes, tasksRes, clRes] = await Promise.all([
-        safeInvoke<{ stats: DashboardStats; deadlines: RawDeadlineRow[]; followUps: FollowUpRow[]; archived: ArchivedRow[] }>(IPC.DASHBOARD_GET_ALL),
-        safeInvoke<CaseloadTask[]>(IPC.TASK_GET_DUE),
-        safeInvoke<ChecklistDueItem[]>(IPC.CHECKLIST_GET_DUE),
+        safeInvoke(IPC.DASHBOARD_GET_ALL),
+        safeInvoke(IPC.TASK_GET_DUE),
+        safeInvoke(IPC.CHECKLIST_GET_DUE),
       ])
       if (cancelled()) return
       if (allRes.ok) {

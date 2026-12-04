@@ -17,7 +17,7 @@ export function RecentActivityCard(): React.ReactElement {
   const types = useActivityTypes()
   const [items, setItems] = useState<RecentActivityItem[] | null>(null)
   const load = useCallback(async () => {
-    const r = await safeInvoke<RecentActivityItem[]>(IPC.DASHBOARD_RECENT_ACTIVITY)
+    const r = await safeInvoke(IPC.DASHBOARD_RECENT_ACTIVITY)
     setItems(r.ok ? r.data : [])
   }, [])
   useEffect(() => {

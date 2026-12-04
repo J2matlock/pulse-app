@@ -25,8 +25,8 @@ export function TodayCard(): React.ReactElement {
   const today = localDateString()
   const load = useCallback(async () => {
     const [r, past] = await Promise.all([
-      safeInvoke<Appointment[]>(IPC.APPT_LIST, { from: today, to: today }),
-      safeInvoke<Appointment[]>(IPC.APPT_LIST, { from: localDateFromToday(-OUTCOME_DAYS), to: localDateFromToday(-1) }),
+      safeInvoke(IPC.APPT_LIST, { from: today, to: today }),
+      safeInvoke(IPC.APPT_LIST, { from: localDateFromToday(-OUTCOME_DAYS), to: localDateFromToday(-1) }),
     ])
     setAppts(r.ok ? r.data.filter(a => a.status !== 'cancelled') : [])
     setPending(past.ok ? past.data.filter(a => a.status === 'scheduled' && a.start_at.slice(0, 10) < today) : [])

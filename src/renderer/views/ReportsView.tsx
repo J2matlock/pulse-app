@@ -29,7 +29,7 @@ function ReportCard({ report, onOpen }: { report: SavedReport; onOpen: () => voi
   const [error, setError] = useState(false)
   useEffect(() => {
     let alive = true
-    void safeInvoke<RunSaved>(IPC.REPORT_RUN_SAVED, report.id).then(r => {
+    void safeInvoke(IPC.REPORT_RUN_SAVED, report.id).then(r => {
       if (!alive) return
       if (r.ok) setRun(r.data); else setError(true)
     })
@@ -76,7 +76,7 @@ export default function ReportsView(): React.ReactElement {
   const [leaving, setLeaving] = useState<null | { to: 'home' | 'new' | number }>(null)
 
   const load = useCallback(async () => {
-    const r = await safeInvoke<SavedReport[]>(IPC.REPORT_LIST)
+    const r = await safeInvoke(IPC.REPORT_LIST)
     if (r.ok) setReports(r.data)
   }, [])
   useEffect(() => { void load() }, [load])

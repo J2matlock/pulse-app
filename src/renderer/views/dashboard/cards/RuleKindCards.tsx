@@ -23,7 +23,7 @@ function useKindDeadlines(kind: RuleKind, withinDays: number | null): Item[] | n
     // Calendar days, not 24-hour blocks, so a daylight-saving change can't add a day
     const to = withinDays === null ? undefined : localDateFromToday(withinDays)
     // Only this kind's rules are worked out, not every deadline again
-    void safeInvoke<Item[]>(IPC.DEADLINES_GET, { ...(to ? { to } : {}), kinds: [kind] }).then(r => { if (alive) setItems(r.ok ? r.data.filter(d => d.rule_kind === kind) : []) })
+    void safeInvoke(IPC.DEADLINES_GET, { ...(to ? { to } : {}), kinds: [kind] }).then(r => { if (alive) setItems(r.ok ? r.data.filter(d => d.rule_kind === kind) : []) })
     return () => { alive = false }
   }, [kind, withinDays, version])
   return items
