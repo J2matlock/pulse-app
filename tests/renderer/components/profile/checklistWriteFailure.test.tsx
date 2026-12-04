@@ -19,9 +19,10 @@ vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { error: toa
 
 // Mock undoStore
 const undoPush = vi.hoisted(() => vi.fn())
+const undoToast = vi.hoisted(() => vi.fn())
 vi.mock('../../../../src/renderer/stores/undoStore', () => ({
   useUndoStore: Object.assign(() => ({}), {
-    getState: () => ({ push: undoPush, pushWithToast: undoPush }),
+    getState: () => ({ push: undoPush, pushWithToast: undoToast }),
   }),
 }))
 
@@ -104,7 +105,7 @@ function makeItem(overrides: Partial<ChecklistItem> = {}): ChecklistItem {
   }
 }
 
-beforeEach(() => { setWords(); toastError.mockClear(); undoPush.mockClear(); mockInvoke.mockReset() })
+beforeEach(() => { setWords(); toastError.mockClear(); undoPush.mockClear(); undoToast.mockClear(); mockInvoke.mockReset() })
 
 function serve(items: ChecklistItem[], failing: string) {
   mockInvoke.mockImplementation((channel: string) => {
@@ -123,15 +124,32 @@ describe('Checklist write failures', () => {
     expect(screen.getByText('Call landlord')).toBeTruthy()
     expect(toastError).toHaveBeenCalledWith("We couldn't delete that item — try again")
     expect(undoPush).not.toHaveBeenCalled()
+    expect(undoToast).not.toHaveBeenCalled()
   })
 
-  it('offers undo when the delete worked', async () => {
+  it('offers undo, with a toast, when the delete worked', async () => {
     serve([makeItem({ id: 1, title: 'Call landlord' })], 'none')
     render(<Checklist rowId={10} clientName="Test Client" />)
     const del = await screen.findByRole('button', { name: 'Delete item' })
     await act(async () => { fireEvent.click(del) })
     expect(screen.queryByText('Call landlord')).toBeNull()
+    expect(undoToast).toHaveBeenCalledTimes(1)
+    expect(undoToast.mock.calls[0]![0].description).toBe('Deleted checklist item "Call landlord"')
+  })
+
+  it('undo of a due-date change puts the repeat rule back as it was, day of the month and all', async () => {
+    const rule = '{"type":"monthly","interval":1,"day":31}'
+    serve([makeItem({ id: 1, title: 'Rent check', due_date: '2037-04-30', recurrence_rule: rule })], 'none')
+    render(<Checklist rowId={10} clientName="Test Client" />)
+    fireEvent.click(await screen.findByText(/Apr/))
+    const input = document.querySelector('input[type="date"]') as HTMLInputElement
+    const clear = screen.getByLabelText('Clear date')
+    fireEvent.blur(input, { relatedTarget: clear })
+    await act(async () => { fireEvent.click(screen.getByLabelText('Clear date')) })
     expect(undoPush).toHaveBeenCalledTimes(1)
+    mockInvoke.mockClear()
+    await act(async () => { await undoPush.mock.calls[0]![0].undo() })
+    expect(mockInvoke).toHaveBeenCalledWith('checklist:update-item', 1, { due_date: '2037-04-30', recurrence_rule: rule }, { silent: true })
   })
 
   it('puts the old title back when renaming an item failed', async () => {

@@ -1,7 +1,7 @@
 /**
  * Undo for deletes that don't go through the Trash: a contact (or a batch of
- * imported contacts), a contact category, one of a category's details, and a
- * priority level. Like library-restore.ts, the delete copies every row it
+ * imported contacts), a contact category, one of a category's details, a
+ * priority level, and tasks with their completion history. Like library-restore.ts, the delete copies every row it
  * removes, as stored, into main's memory under a random token; Undo hands the
  * token back and the rows go back under their own ids, with no new notes.
  * Rows whose parents were removed for good meanwhile (a record deleted
@@ -18,7 +18,7 @@ import type { Database } from 'better-sqlite3-multiple-ciphers'
 import { getDb, registerCloseHook } from './database'
 import { insertRow } from './list-trash'
 
-export type KeptKind = 'contact' | 'contact-category' | 'contact-detail' | 'priority-level'
+export type KeptKind = 'contact' | 'contact-category' | 'contact-detail' | 'priority-level' | 'task'
 
 type Row = Record<string, unknown>
 
@@ -182,6 +182,13 @@ export function deleteLevelKeepingCopy(levelId: number, del: () => void): { toke
     }
   }, del)
   return { token, records }
+}
+
+/** Tasks as stored, with every time they were ticked off (the supervisor report's task summary) */
+export function deleteTasksKeepingCopy(ids: number[], del: () => void): string | null {
+  return deleteKeepingRows('task', db => ({
+    parts: [{ table: 'caseload_tasks', rows: rowsWhere(db, 'caseload_tasks', 'id', ids) }, ...childParts(db, 'caseload_tasks', ids)],
+  }), del)
 }
 
 /** For tests, and when the data behind the copies is gone */

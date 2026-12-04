@@ -589,8 +589,12 @@ export interface IPCContract {
   // ── Caseload Tasks ──────────────────────────────────────────────────────
   'task:get-all':     { args: [gridId?: number];                                                                                                    return: CaseloadTask[] }
   'task:create':      { args: [task: Omit<CaseloadTask, 'id' | 'created_at' | 'updated_at'>];                                                      return: CaseloadTask }
-  'task:update':      { args: [id: number, updates: Partial<CaseloadTask>];                                                                         return: true }
-  'task:delete':      { args: [id: number];                                                                                                          return: true }
+  /** `silent`: undo/redo put values back as they were (a due date put back keeps the rule's day of the month) */
+  'task:update':      { args: [id: number, updates: Partial<CaseloadTask>, opts?: { silent?: boolean }];                                            return: true }
+  /** `token` puts the task back, with its completion history, through task:restore-kept */
+  'task:delete':      { args: [id: number];                                                                                                          return: { token: string | null } }
+  'task:delete-many': { args: [ids: number[]];                                                                                                       return: { token: string | null } }
+  'task:restore-kept': { args: [token: string];                                                                                                      return: { ids: number[] } }
   /** false: already done, or its due date changed since `expectedDue` was read (nothing changed) */
   'task:complete':    { args: [id: number, expectedDue?: string | null];                                                                             return: boolean }
   'task:snooze':      { args: [id: number, until: string];                                                                                           return: true }

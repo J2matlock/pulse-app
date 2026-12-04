@@ -15,6 +15,7 @@ import { parseRepeatRule, nextRepeatDate, withAnchorDay, withoutAnchorDay } from
 import { toYmd } from '../../shared/ymd'
 import { LIVE_GRID } from '../../shared/liveRecords'
 import { deleteKeepingCopy } from '../library-restore'
+import { deleteTasksKeepingCopy, restoreKeptRows, KeptRestoreError } from '../kept-copies'
 
 // ── IPC payload size limits ────────────────────────────────────────────────
 const MAX_REORDER_TASKS = 500
@@ -37,6 +38,26 @@ interface RestoredTask {
   id: number; grid_id: number | null; group_id?: number | null; title: string; description: string | null; priority: string
   category: string | null; due_date: string | null; recurrence_rule: string | null; position: number; is_completed: number
   completed_at: string | null; snoozed_until: string | null; created_at: string
+}
+
+type Db = ReturnType<typeof getDb>
+
+/** One line in the task's completion history (what the supervisor report lists) */
+function recordCompletion(db: Db, id: number, completedAt: string): void {
+  const histCount = (db.prepare('SELECT COUNT(*) as n FROM caseload_task_history WHERE task_id = ?').get(id) as { n: number }).n
+  db.prepare('INSERT INTO caseload_task_history (task_id, completed_at, cycle_number) VALUES (?, ?, ?)').run(id, completedAt, histCount + 1)
+}
+
+/**
+ * Take back a completion: the one stamped `completedAt` when there is one,
+ * else the most recent. Undo runs newest first, and two completions can share
+ * a time stamp, so the later-written row breaks the tie (Q-086).
+ */
+function forgetCompletion(db: Db, id: number, completedAt: string | null): void {
+  const match = completedAt === null ? undefined
+    : db.prepare('SELECT id FROM caseload_task_history WHERE task_id = ? AND completed_at = ? ORDER BY id DESC LIMIT 1').pluck().get(id, completedAt) as number | undefined
+  const target = match ?? db.prepare('SELECT id FROM caseload_task_history WHERE task_id = ? ORDER BY completed_at DESC, id DESC LIMIT 1').pluck().get(id) as number | undefined
+  if (target !== undefined) db.prepare('DELETE FROM caseload_task_history WHERE id = ?').run(target)
 }
 
 const define = handlersFor('ipc-tasks')
@@ -103,7 +124,13 @@ export function registerTaskHandlers(): void {
     return ok(created)
   }, { write: true })
 
-  define(IPC.TASK_UPDATE, [idArg(), z.custom<Partial<CaseloadTask>>()], (id, updates) => {
+  /**
+   * `silent` (undo and redo) puts the values back as they were: a due date
+   * put back doesn't drop the day of the month the rule is anchored to.
+   * Ticking on or off here keeps the completion history in step, as
+   * TASK_COMPLETE and TASK_UNCOMPLETE do.
+   */
+  define(IPC.TASK_UPDATE, [idArg(), z.custom<Partial<CaseloadTask>>(), z.object({ silent: z.boolean().optional() }, 'Invalid request').optional()], (id, updates, opts) => {
     if (!updates || typeof updates !== 'object' || Array.isArray(updates)) return fail('Invalid payload')
     if (updates.priority != null && !ALLOWED_PRIORITIES.has(updates.priority)) return fail('Invalid priority')
     if (updates.title !== undefined && (typeof updates.title !== 'string' || !updates.title.trim() || updates.title.length > 500)) return fail('Invalid title (max 500 chars)')
@@ -120,7 +147,9 @@ export function registerTaskHandlers(): void {
     }
     const allowed = ['title', 'description', 'priority', 'category', 'due_date', 'recurrence_rule', 'snoozed_until', 'grid_id', 'group_id', 'position', 'is_completed', 'completed_at'] as const
     // A repeating task needs a due date: clearing it is refused, and turning repeat on starts it today
-    const cur = getDb().prepare('SELECT due_date, recurrence_rule FROM caseload_tasks WHERE id = ?').get(id) as { due_date: string | null; recurrence_rule: string | null } | undefined
+    const db = getDb()
+    const cur = db.prepare('SELECT due_date, recurrence_rule, is_completed, completed_at FROM caseload_tasks WHERE id = ?').get(id) as
+      { due_date: string | null; recurrence_rule: string | null; is_completed: number; completed_at: string | null } | undefined
     if (cur) {
       const rule = 'recurrence_rule' in updates ? updates.recurrence_rule : cur.recurrence_rule
       const due = 'due_date' in updates ? updates.due_date : cur.due_date
@@ -129,20 +158,52 @@ export function registerTaskHandlers(): void {
         updates = { ...updates, due_date: localDateString() }
       }
       // A due date changed by hand sets the pattern: forget the day of the month it used to fall on (AUDIT-114)
-      if (rule && 'due_date' in updates && updates.due_date !== cur.due_date) {
+      if (rule && !opts?.silent && 'due_date' in updates && updates.due_date !== cur.due_date) {
         const kept = withoutAnchorDay(rule)
         if (kept !== rule) updates = { ...updates, recurrence_rule: kept }
       }
     }
     const result = buildSafeSetClause(updates as Record<string, unknown>, allowed, ["updated_at = datetime('now')"])
     if (!result) return fail('No valid fields to update')
-    getDb().prepare(`UPDATE caseload_tasks SET ${result.setClause} WHERE id = ?`).run(...result.values, id)
+    db.transaction(() => {
+      db.prepare(`UPDATE caseload_tasks SET ${result.setClause} WHERE id = ?`).run(...result.values, id)
+      if (!cur || !('is_completed' in updates)) return
+      // Un-ticked: the completion it recorded goes, so the supervisor report doesn't list it as
+      // done (or twice once it's ticked again). Ticked here (Undo of an un-tick): it comes back.
+      if (cur.is_completed === 1 && updates.is_completed === 0) forgetCompletion(db, id, cur.completed_at)
+      else if (cur.is_completed !== 1 && updates.is_completed === 1 && typeof updates.completed_at === 'string' &&
+        !db.prepare('SELECT 1 FROM caseload_task_history WHERE task_id = ? AND completed_at = ?').get(id, updates.completed_at)) {
+        recordCompletion(db, id, updates.completed_at)
+      }
+    })()
     return ok(true)
   }, { write: true })
 
+  // Copied from what's stored, completion history and all, so Undo (TASK_RESTORE_KEPT) is exact
   define(IPC.TASK_DELETE, [idArg()], (id) => {
-    getDb().prepare('DELETE FROM caseload_tasks WHERE id = ?').run(id)
-    return ok(true)
+    return ok({ token: deleteTasksKeepingCopy([id], () => { getDb().prepare('DELETE FROM caseload_tasks WHERE id = ?').run(id) }) })
+  }, { write: true })
+
+  // "Delete completed": one Undo step for the lot
+  define(IPC.TASK_DELETE_MANY, [idListArg('Invalid request', 'Invalid ID', { min: 1, max: 5000 })], (ids) => {
+    const del = getDb().prepare('DELETE FROM caseload_tasks WHERE id = ?')
+    return ok({ token: deleteTasksKeepingCopy(ids, () => { for (const id of ids) del.run(id) }) })
+  }, { write: true })
+
+  define(IPC.TASK_RESTORE_KEPT, [textArg('Invalid request', { min: 1, max: 100 })], (token) => {
+    const db = getDb()
+    try {
+      return ok(db.transaction(() => {
+        const { ids } = restoreKeptRows(token, ['task'])
+        // Its group may have been deleted since (the column has no foreign key): put it back ungrouped
+        const orphan = db.prepare('UPDATE caseload_tasks SET group_id = NULL WHERE id = ? AND group_id IS NOT NULL AND group_id NOT IN (SELECT id FROM task_groups)')
+        for (const id of ids) orphan.run(id)
+        return { ids }
+      })())
+    } catch (err) {
+      if (err instanceof KeptRestoreError) return fail(err.message)
+      throw err
+    }
   }, { write: true })
 
   /**
@@ -161,12 +222,7 @@ export function registerTaskHandlers(): void {
 
       const now = new Date().toISOString()
 
-      // Record completion history
-      const histCount = (db.prepare('SELECT COUNT(*) as n FROM caseload_task_history WHERE task_id = ?').get(id) as { n: number }).n
-      db.prepare(`
-        INSERT INTO caseload_task_history (task_id, completed_at, cycle_number)
-        VALUES (?, ?, ?)
-      `).run(id, now, histCount + 1)
+      recordCompletion(db, id, now)
 
       const rule = parseRepeatRule(task.recurrence_rule)
       const next = rule ? nextRepeatDate(task.due_date, rule, localDateString()) : null
@@ -258,13 +314,8 @@ export function registerTaskHandlers(): void {
     if (snooze != null && (typeof snooze !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(snooze))) return fail('Invalid snoozed_until date format')
     const db = getDb()
     db.transaction(() => {
-      // Remove the most recent history entry created by the completion. Undo runs newest first, and two
-      // completions can share a time stamp, so the later-written row breaks the tie (Q-086)
-      db.prepare(`
-        DELETE FROM caseload_task_history WHERE id = (
-          SELECT id FROM caseload_task_history WHERE task_id = ? ORDER BY completed_at DESC, id DESC LIMIT 1
-        )
-      `).run(id)
+      // Remove the most recent history entry created by the completion
+      forgetCompletion(db, id, null)
       db.prepare(`
         UPDATE caseload_tasks SET is_completed = ?, completed_at = ?, due_date = ?, updated_at = datetime('now') WHERE id = ?
       `).run(original.is_completed, original.completed_at ?? null, original.due_date ?? null, id)

@@ -88,6 +88,8 @@ function insertTask(gridId: number | null, title: string, opts?: { due_date?: st
   `).run(gridId, title, opts?.is_completed ?? 0, opts?.due_date ?? null, opts?.recurrence_rule ?? null)
 }
 
+type Res = { ok: boolean; error?: string }
+
 describe('IPC Tasks', () => {
   // ── TASK_GET_ALL ──────────────────────────────────────────────────────────
   describe('TASK_GET_ALL', () => {
@@ -296,6 +298,59 @@ describe('IPC Tasks', () => {
     })
   })
 
+  // ── Un-ticking keeps the completion history in step ─────────────────────
+  describe('un-ticking a finished task', () => {
+    const history = (id: number) => testDb.db.prepare('SELECT completed_at FROM caseload_task_history WHERE task_id = ? ORDER BY id').all(id) as Array<{ completed_at: string }>
+
+    it('removes the completion it made, so ticking it again lists it once', async () => {
+      const { gridId } = seedGrid(testDb.db, { columnCount: 1, rowCount: 0 })
+      const id = insertTask(gridId, 'Send quarterly report').lastInsertRowid as number
+      await invoke(IPC.TASK_COMPLETE, id)
+      expect(history(id)).toHaveLength(1)
+      expect((await invoke(IPC.TASK_UPDATE, id, { is_completed: 0, completed_at: null }) as Res).ok).toBe(true)
+      expect(history(id)).toEqual([])
+      await invoke(IPC.TASK_COMPLETE, id)
+      const task = testDb.db.prepare('SELECT completed_at FROM caseload_tasks WHERE id = ?').get(id) as { completed_at: string }
+      expect(history(id)).toEqual([{ completed_at: task.completed_at }])
+    })
+
+    it('Undo of the un-tick puts the same completion back', async () => {
+      const { gridId } = seedGrid(testDb.db, { columnCount: 1, rowCount: 0 })
+      const id = insertTask(gridId, 'One-off').lastInsertRowid as number
+      await invoke(IPC.TASK_COMPLETE, id)
+      const { completed_at } = testDb.db.prepare('SELECT completed_at FROM caseload_tasks WHERE id = ?').get(id) as { completed_at: string }
+      await invoke(IPC.TASK_UPDATE, id, { is_completed: 0, completed_at: null })
+      await invoke(IPC.TASK_UPDATE, id, { is_completed: 1, completed_at })
+      expect(history(id)).toEqual([{ completed_at }])
+      // A second identical write doesn't add another
+      await invoke(IPC.TASK_UPDATE, id, { is_completed: 1, completed_at })
+      expect(history(id)).toHaveLength(1)
+    })
+
+    it("leaves a repeating task's earlier completions alone", async () => {
+      const { gridId } = seedGrid(testDb.db, { columnCount: 1, rowCount: 0 })
+      const id = insertTask(gridId, 'Weekly', { due_date: '2030-03-01', recurrence_rule: '{"type":"weekly","interval":1}' }).lastInsertRowid as number
+      await invoke(IPC.TASK_COMPLETE, id)
+      await invoke(IPC.TASK_UPDATE, id, { title: 'Weekly check' })
+      expect(history(id)).toHaveLength(1)
+    })
+  })
+
+  // ── A due date changed by hand, then undone ─────────────────────────────
+  describe('TASK_UPDATE silent (undo)', () => {
+    it('Undo of a due-date edit puts back the day of the month the task was anchored to', async () => {
+      const { gridId } = seedGrid(testDb.db, { columnCount: 1, rowCount: 0 })
+      const rule = JSON.stringify({ type: 'monthly', interval: 1, day: 31 })
+      const id = insertTask(gridId, 'Rent reconciliation', { due_date: '2037-04-30', recurrence_rule: rule }).lastInsertRowid as number
+      await invoke(IPC.TASK_UPDATE, id, { due_date: '2037-05-05' })
+      expect(JSON.parse((testDb.db.prepare('SELECT recurrence_rule FROM caseload_tasks WHERE id = ?').get(id) as { recurrence_rule: string }).recurrence_rule).day).toBeUndefined()
+      expect((await invoke(IPC.TASK_UPDATE, id, { due_date: '2037-04-30', recurrence_rule: rule }, { silent: true }) as Res).ok).toBe(true)
+      expect(testDb.db.prepare('SELECT due_date, recurrence_rule FROM caseload_tasks WHERE id = ?').get(id)).toEqual({ due_date: '2037-04-30', recurrence_rule: rule })
+      await invoke(IPC.TASK_COMPLETE, id)
+      expect((testDb.db.prepare('SELECT due_date FROM caseload_tasks WHERE id = ?').get(id) as { due_date: string }).due_date).toBe('2037-05-31')
+    })
+  })
+
   // ── TASK_DELETE ──────────────────────────────────────────────────────────
   describe('TASK_DELETE', () => {
     it('deletes a task', async () => {
@@ -311,6 +366,48 @@ describe('IPC Tasks', () => {
     it('fails with invalid ID', async () => {
       const result = await invoke(IPC.TASK_DELETE, -1) as any
       expect(result.ok).toBe(false)
+    })
+
+    it('Undo brings the task back under its id with every time it was ticked off', async () => {
+      const { gridId } = seedGrid(testDb.db, { columnCount: 1, rowCount: 0 })
+      const id = insertTask(gridId, 'Submit timesheet', { due_date: '2030-03-01', recurrence_rule: '{"type":"weekly","interval":1}' }).lastInsertRowid as number
+      const other = insertTask(gridId, 'Other').lastInsertRowid as number
+      await invoke(IPC.TASK_COMPLETE, id)
+      await invoke(IPC.TASK_COMPLETE, id)
+      const history = () => testDb.db.prepare('SELECT id, completed_at, cycle_number FROM caseload_task_history WHERE task_id = ? ORDER BY id').all(id)
+      const taskRow = () => testDb.db.prepare('SELECT * FROM caseload_tasks WHERE id = ?').get(id)
+      const before = { task: taskRow(), history: history() }
+      expect(before.history).toHaveLength(2)
+
+      const del = await invoke(IPC.TASK_DELETE, id) as { ok: true; data: { token: string } }
+      expect(del.ok).toBe(true)
+      expect(taskRow()).toBeUndefined()
+      expect(history()).toEqual([])
+
+      const back = await invoke(IPC.TASK_RESTORE_KEPT, del.data.token) as { ok: true; data: { ids: number[] } }
+      expect(back).toEqual({ ok: true, data: { ids: [id] } })
+      expect({ task: taskRow(), history: history() }).toEqual(before)
+      // Nothing else was touched, and the token works once
+      expect(testDb.db.prepare('SELECT id FROM caseload_tasks ORDER BY id').pluck().all()).toEqual([id, other])
+      expect((await invoke(IPC.TASK_RESTORE_KEPT, del.data.token) as Res).ok).toBe(false)
+    })
+
+    it('"Delete completed" is one Undo step for the lot; a group deleted meanwhile is dropped', async () => {
+      const { gridId } = seedGrid(testDb.db, { columnCount: 1, rowCount: 0 })
+      const g = testDb.db.prepare("INSERT INTO task_groups (name, position, created_at) VALUES ('Admin', 0, datetime('now'))").run().lastInsertRowid as number
+      const a = insertTask(gridId, 'A').lastInsertRowid as number
+      const b = insertTask(gridId, 'B').lastInsertRowid as number
+      testDb.db.prepare('UPDATE caseload_tasks SET group_id = ? WHERE id = ?').run(g, b)
+      await invoke(IPC.TASK_COMPLETE, a)
+      await invoke(IPC.TASK_COMPLETE, b)
+      const del = await invoke(IPC.TASK_DELETE_MANY, [a, b]) as { ok: true; data: { token: string } }
+      expect(testDb.db.prepare('SELECT COUNT(*) FROM caseload_tasks').pluck().get()).toBe(0)
+      testDb.db.prepare('DELETE FROM task_groups WHERE id = ?').run(g)
+      expect((await invoke(IPC.TASK_RESTORE_KEPT, del.data.token) as Res).ok).toBe(true)
+      expect(testDb.db.prepare('SELECT id, group_id, is_completed FROM caseload_tasks ORDER BY id').all()).toEqual([
+        { id: a, group_id: null, is_completed: 1 }, { id: b, group_id: null, is_completed: 1 },
+      ])
+      expect(testDb.db.prepare('SELECT COUNT(*) FROM caseload_task_history').pluck().get()).toBe(2)
     })
   })
 

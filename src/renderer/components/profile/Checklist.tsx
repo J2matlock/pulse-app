@@ -262,10 +262,12 @@ export function Checklist({ rowId, clientName, focusAddRef }: Props) {
 
   const handleUpdate = useCallback(async (id: number, updates: Partial<ChecklistItemType>) => {
     const prevItem = items.find(i => i.id === id)
+    // A new due date makes main forget the day of the month the rule was anchored to
+    // ("the 31st"), so undo puts the rule back too, as it was
+    const keys = Object.keys(updates) as Array<keyof ChecklistItemType>
+    if (prevItem?.recurrence_rule && 'due_date' in updates && !keys.includes('recurrence_rule')) keys.push('recurrence_rule')
     const prevValues = prevItem
-      ? Object.fromEntries(
-          (Object.keys(updates) as Array<keyof ChecklistItemType>).map(k => [k, prevItem[k]])
-        ) as Partial<ChecklistItemType>
+      ? Object.fromEntries(keys.map(k => [k, prevItem[k]])) as Partial<ChecklistItemType>
       : null
     setItems(prev => prev.map(i => i.id === id ? { ...i, ...updates } : i))
     const res = await safeInvoke(IPC.CHECKLIST_UPDATE_ITEM, id, updates)
@@ -283,7 +285,7 @@ export function Checklist({ rowId, clientName, focusAddRef }: Props) {
         category: 'logged',
         icon: 'edit',
         undo: async () => {
-          await mustInvoke(IPC.CHECKLIST_UPDATE_ITEM, id, prevValues)
+          await mustInvoke(IPC.CHECKLIST_UPDATE_ITEM, id, prevValues, { silent: true })
           pulseEvents.emit('checklist:changed', { rowId })
         },
         redo: async () => {
@@ -304,9 +306,10 @@ export function Checklist({ rowId, clientName, focusAddRef }: Props) {
       return
     }
     if (item) {
-      useUndoStore.getState().push({
+      // Acts at once, with an Undo toast (as for every other reversible delete)
+      useUndoStore.getState().pushWithToast({
         id: crypto.randomUUID(),
-        description: 'Deleted checklist item',
+        description: `Deleted checklist item "${item.title}"`,
         timestamp: Date.now(),
         category: 'logged',
         icon: 'trash',

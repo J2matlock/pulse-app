@@ -423,6 +423,8 @@ export const IPC = {
   TASK_CREATE: 'task:create',
   TASK_UPDATE: 'task:update',
   TASK_DELETE: 'task:delete',
+  TASK_DELETE_MANY: 'task:delete-many',
+  TASK_RESTORE_KEPT: 'task:restore-kept',
   TASK_COMPLETE: 'task:complete',
   TASK_SNOOZE: 'task:snooze',
   TASK_GET_DUE: 'task:get-due',

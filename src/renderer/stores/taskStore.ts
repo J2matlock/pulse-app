@@ -110,9 +110,11 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
       tasks: state.tasks.map(t => t.id === id ? { ...t, ...updates } : t)
     }))
     if (prev) {
-      const prevValues = Object.fromEntries(
-        (Object.keys(updates) as Array<keyof CaseloadTask>).map(k => [k, prev[k]])
-      ) as Partial<CaseloadTask>
+      // A new due date makes main forget the day of the month the rule was anchored to
+      // ("the 31st"), so undo puts the rule back too, as it was
+      const keys = Object.keys(updates) as Array<keyof CaseloadTask>
+      if ('due_date' in updates && prev.recurrence_rule && !keys.includes('recurrence_rule')) keys.push('recurrence_rule')
+      const prevValues = Object.fromEntries(keys.map(k => [k, prev[k]])) as Partial<CaseloadTask>
       useUndoStore.getState().push({
         id: crypto.randomUUID(),
         description: `Updated task "${prev.title}"`,
@@ -120,7 +122,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         category: 'logged',
         icon: 'edit',
         undo: async () => {
-          await storeInvoke(IPC.TASK_UPDATE, id, prevValues)
+          await storeInvoke(IPC.TASK_UPDATE, id, prevValues, { silent: true })
           await useTaskStore.getState().loadTasks()
         },
         redo: async () => {
@@ -133,23 +135,26 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
 
   deleteTask: async (id) => {
     const task = get().tasks.find(t => t.id === id)
+    let token: string | null
     try {
-      await storeInvoke(IPC.TASK_DELETE, id)
+      token = (await storeInvoke(IPC.TASK_DELETE, id)).token
     } catch (err) { tellFailure(err, "We couldn't delete the task — try again"); return }
     set(state => ({ tasks: state.tasks.filter(t => t.id !== id) }))
-    if (task) {
-      useUndoStore.getState().push({
+    if (task && token) {
+      // Main keeps the task and every time it was ticked off; Undo puts them back under their ids.
+      // Acts at once, with an Undo toast (as for every other reversible delete)
+      useUndoStore.getState().pushWithToast({
         id: crypto.randomUUID(),
         description: `Deleted task "${task.title}"`,
         timestamp: Date.now(),
         category: 'logged',
         icon: 'trash',
         undo: async () => {
-          await storeInvoke(IPC.TASK_RESTORE, task)
+          if (token) await storeInvoke(IPC.TASK_RESTORE_KEPT, token)
           await useTaskStore.getState().loadTasks()
         },
         redo: async () => {
-          await storeInvoke(IPC.TASK_DELETE, id)
+          token = (await storeInvoke(IPC.TASK_DELETE, id)).token
           await useTaskStore.getState().loadTasks()
         },
       })
@@ -158,25 +163,27 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
 
   deleteTasks: async (ids) => {
     const gone = get().tasks.filter(t => ids.includes(t.id))
-    const deleted: CaseloadTask[] = []
-    for (const task of gone) {
-      try { await storeInvoke(IPC.TASK_DELETE, task.id); deleted.push(task) } catch { /* keep going; undo covers what went */ }
-    }
-    if (deleted.length === 0) return
-    const ids2 = new Set(deleted.map(t => t.id))
-    set(state => ({ tasks: state.tasks.filter(t => !ids2.has(t.id)) }))
+    if (gone.length === 0) return
+    const goneIds = gone.map(t => t.id)
+    let token: string | null
+    try {
+      token = (await storeInvoke(IPC.TASK_DELETE_MANY, goneIds)).token
+    } catch (err) { tellFailure(err, "We couldn't delete the tasks — try again"); return }
+    const removed = new Set(goneIds)
+    set(state => ({ tasks: state.tasks.filter(t => !removed.has(t.id)) }))
+    if (!token) return
     useUndoStore.getState().pushWithToast({
       id: crypto.randomUUID(),
-      description: `Deleted ${deleted.length} completed task${deleted.length === 1 ? '' : 's'}`,
+      description: `Deleted ${gone.length} completed task${gone.length === 1 ? '' : 's'}`,
       timestamp: Date.now(),
       category: 'logged',
       icon: 'trash',
       undo: async () => {
-        for (const task of deleted) await storeInvoke(IPC.TASK_RESTORE, task)
+        if (token) await storeInvoke(IPC.TASK_RESTORE_KEPT, token)
         await useTaskStore.getState().loadTasks()
       },
       redo: async () => {
-        for (const task of deleted) await storeInvoke(IPC.TASK_DELETE, task.id)
+        token = (await storeInvoke(IPC.TASK_DELETE_MANY, goneIds)).token
         await useTaskStore.getState().loadTasks()
       },
     })

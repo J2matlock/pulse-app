@@ -168,6 +168,16 @@ describe('taskStore', () => {
       expect(useUndoStore.getState().undoStack).toHaveLength(1)
       expect(useUndoStore.getState().undoStack[0]!.description).toContain('Updated task')
     })
+
+    it('undo of a due-date edit puts the repeat rule back as it was, day of the month and all', async () => {
+      const rule = '{"type":"monthly","interval":1,"day":31}'
+      useTaskStore.setState({ tasks: [makeTask(1, { due_date: '2037-04-30', recurrence_rule: rule })] })
+      mockInvoke.mockResolvedValue({ ok: true, data: true })
+      await useTaskStore.getState().updateTask(1, { due_date: '2037-05-05' })
+      mockInvoke.mockClear()
+      await useUndoStore.getState().undo()
+      expect(mockInvoke).toHaveBeenCalledWith('task:update', 1, { due_date: '2037-04-30', recurrence_rule: rule }, { silent: true })
+    })
   })
 
   describe('deleteTask', () => {
@@ -188,27 +198,35 @@ describe('taskStore', () => {
       expect(useTaskStore.getState().tasks).toHaveLength(1)
     })
 
-    it('pushes undo entry on successful delete', async () => {
+    it('acts at once with an Undo toast; Undo hands main its token, so the task comes back with its history', async () => {
       useTaskStore.setState({ tasks: [makeTask(3, { title: 'Remove me' })] })
-      mockInvoke.mockResolvedValue({ ok: true, data: true })
+      mockInvoke.mockResolvedValue({ ok: true, data: { token: 'tok-1' } })
 
       await useTaskStore.getState().deleteTask(3)
       expect(useUndoStore.getState().undoStack).toHaveLength(1)
-      expect(useUndoStore.getState().undoStack[0]!.description).toContain('Deleted task')
+      expect(useUndoStore.getState().undoStack[0]!.description).toBe('Deleted task "Remove me"')
+      expect(useUndoStore.getState().toast?.description).toBe('Deleted task "Remove me"')
+      mockInvoke.mockClear()
+      mockInvoke.mockResolvedValue({ ok: true, data: { ids: [3] } })
+      await useUndoStore.getState().undo()
+      expect(mockInvoke).toHaveBeenCalledWith('task:restore-kept', 'tok-1')
+      expect(mockInvoke.mock.calls.some(c => c[0] === 'task:restore')).toBe(false)
     })
   })
 
   describe('deleteTasks', () => {
     it('deletes several finished tasks as one undo step that brings them all back (audit S-22)', async () => {
       useTaskStore.setState({ tasks: [makeTask(1, { is_completed: 1 }), makeTask(2, { is_completed: 1 }), makeTask(3)] })
-      mockInvoke.mockResolvedValue({ ok: true, data: true })
+      mockInvoke.mockResolvedValue({ ok: true, data: { token: 'tok-2' } })
       await useTaskStore.getState().deleteTasks([1, 2])
+      expect(mockInvoke).toHaveBeenCalledWith('task:delete-many', [1, 2])
       expect(useTaskStore.getState().tasks.map(t => t.id)).toEqual([3])
       expect(useUndoStore.getState().undoStack).toHaveLength(1)
       expect(useUndoStore.getState().undoStack[0]!.description).toBe('Deleted 2 completed tasks')
       mockInvoke.mockClear()
+      mockInvoke.mockResolvedValue({ ok: true, data: { ids: [1, 2] } })
       await useUndoStore.getState().undo()
-      expect(mockInvoke.mock.calls.filter(c => c[0] === 'task:restore')).toHaveLength(2)
+      expect(mockInvoke.mock.calls.filter(c => c[0] === 'task:restore-kept')).toEqual([['task:restore-kept', 'tok-2']])
     })
   })
 
