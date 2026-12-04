@@ -11,7 +11,7 @@ import { useUndoStore } from '../../stores/undoStore'
 import { Breadcrumb } from '../profile/Breadcrumb'
 import { Tooltip } from '../shared/Tooltip'
 import { UndoHistoryPanel } from '../shared/UndoHistoryPanel'
-import { isMod, modHelp } from '../../utils/keys'
+import { isMod, keyOf, modHelp } from '../../utils/keys'
 import { useVocab } from '../../hooks/useVocab'
 import { useShownCount } from '../../hooks/useShownCount'
 import { useMenuKeys } from '../../hooks/useMenuKeys'
@@ -103,12 +103,12 @@ export function TopBar(): React.ReactElement {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       // Screens without a search box: Ctrl+F opens the palette, which searches everything (audit N-30)
-      if (isMod(e) && e.key === 'f' && !isGridView && !isProfileView) {
+      if (isMod(e) && !e.shiftKey && keyOf(e) === 'f' && !isGridView && !isProfileView) {
         e.preventDefault()
         pulseEvents.emit('palette:open')
         return
       }
-      if (isMod(e) && e.key === 'f' && !isProfileView) {
+      if (isMod(e) && !e.shiftKey && keyOf(e) === 'f' && !isProfileView) {
         e.preventDefault()
         searchRef.current?.focus()
         searchRef.current?.select()

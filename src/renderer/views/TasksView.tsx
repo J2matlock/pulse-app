@@ -41,7 +41,7 @@ import { TaskFormDialog, type NewTask } from './tasks/TaskFormDialog'
 import { SnoozeDialog } from './tasks/SnoozeDialog'
 import { TaskGroup } from './tasks/TaskGroup'
 import { UrgentChecklistSection } from './tasks/UrgentChecklistSection'
-import { isMod, modHelp } from '../utils/keys'
+import { isMod, keyOf, modHelp } from '../utils/keys'
 import { useVocab } from '../hooks/useVocab'
 import { PrimaryButton, SecondaryButton } from '../components/ui/Button'
 import { PurposeLine } from '../components/shared/PurposeLine'
@@ -197,7 +197,7 @@ export default function TasksView(): React.ReactElement {
   // Ctrl+Shift+T — open add dialog locally when already on Tasks page
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (isMod(e) && e.shiftKey && e.key === 'T') {
+      if (isMod(e) && e.shiftKey && keyOf(e) === 't') {
         e.preventDefault()
         e.stopImmediatePropagation()
         setShowAddDialog(true)

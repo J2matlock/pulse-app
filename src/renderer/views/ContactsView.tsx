@@ -16,7 +16,7 @@ import toast from 'react-hot-toast'
 import { IPC } from '../../shared/ipc-channels'
 import { safeInvoke } from '../utils/safeInvoke'
 import { isEditableElement } from '../utils/domHelpers'
-import { isMod } from '../utils/keys'
+import { isMod, keyOf } from '../utils/keys'
 import { copyText } from '../hooks/useCopyFeedback'
 import { useVocab } from '../hooks/useVocab'
 import { PrimaryButton } from '../components/ui/Button'
@@ -137,7 +137,7 @@ export default function ContactsView() {
         }
         // Only when nothing is selected: copying highlighted text must still work.
         const hasSelection = (window.getSelection()?.toString() ?? '') !== ''
-        if (e.key === 'c' && isMod(e) && !hasSelection && focusedIndex >= 0 && currentProviders[focusedIndex]) {
+        if (keyOf(e) === 'c' && !e.shiftKey && isMod(e) && !hasSelection && focusedIndex >= 0 && currentProviders[focusedIndex]) {
           e.preventDefault()
           const p = currentProviders[focusedIndex]
           const phone = p.phone_main || p.phone_direct || ''

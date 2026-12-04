@@ -89,6 +89,24 @@ describe('useGlobalKeyboard', () => {
     } finally { focusModeOpen = false }
   })
 
+  it('works with Caps Lock on: Ctrl+Z undoes, Ctrl+K opens the palette, Ctrl+Shift+F (a small f) opens Focus mode', () => {
+    setFeatures({ ...EXISTING_FEATURES, focusMode: true })
+    render()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Z', ctrlKey: true, bubbles: true }))
+    expect(mockUndo).toHaveBeenCalledTimes(1)
+    expect(mockRedo).not.toHaveBeenCalled()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'K', ctrlKey: true, bubbles: true }))
+    expect(setCommandPaletteOpen).toHaveBeenCalledWith(expect.any(Function))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Y', ctrlKey: true, bubbles: true }))
+    expect(mockRedo).toHaveBeenCalledTimes(1)
+    // Shift with Caps Lock gives the small letter
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, shiftKey: true, bubbles: true }))
+    expect(mockSetFocusModeOpen).toHaveBeenCalledWith(true)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true, bubbles: true }))
+    expect(mockRedo).toHaveBeenCalledTimes(2)
+    expect(mockUndo).toHaveBeenCalledTimes(1)
+  })
+
   it('Ctrl+K toggles command palette', () => {
     render()
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }))

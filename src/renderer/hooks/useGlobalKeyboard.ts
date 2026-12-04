@@ -4,7 +4,7 @@ import { useUndoStore } from '../stores/undoStore'
 import { useGridStore } from '../stores/gridStore'
 import { isEditableElement } from '../utils/domHelpers'
 import { pulseEvents } from '../events'
-import { isMod, IS_MAC } from '../utils/keys'
+import { isMod, IS_MAC, keyOf } from '../utils/keys'
 import { IPC } from '../../shared/ipc-channels'
 import { featureNow } from './useFeature'
 import { useHelpStore } from '../stores/helpStore'
@@ -43,6 +43,8 @@ export function useGlobalKeyboard(
     // Focus mode covers the app: the palette, shortcuts list, task dialog and
     // new record would open hidden behind it
     const inFocusMode = useSettingsStore.getState().focusModeOpen
+    // Letters compared small, so Caps Lock doesn't switch the shortcuts off
+    const key = keyOf(e)
     // F1: the help box, from anywhere (it floats above focus mode and dialogs)
     if (e.key === 'F1' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault()
@@ -50,39 +52,39 @@ export function useGlobalKeyboard(
       return
     }
     // Ctrl+K — command palette
-    if (isMod(e) && e.key === 'k' && !inFocusMode) {
+    if (isMod(e) && key === 'k' && !inFocusMode) {
       e.preventDefault()
       setCommandPaletteOpen(v => !v)
     }
     // Ctrl+Shift+D — Dashboard
-    if (isMod(e) && e.shiftKey && e.key === 'D' && !inFocusMode) {
+    if (isMod(e) && e.shiftKey && key === 'd' && !inFocusMode) {
       e.preventDefault()
       window.location.hash = '#/dashboard'
     }
     // Ctrl+Shift+P — Contacts / Provider Directory
-    if (isMod(e) && e.shiftKey && e.key === 'P' && featureNow('contactsDirectory') && !inFocusMode) {
+    if (isMod(e) && e.shiftKey && key === 'p' && featureNow('contactsDirectory') && !inFocusMode) {
       e.preventDefault()
       window.location.hash = '#/contacts'
     }
     // Ctrl+Shift+T — New Task (global overlay)
-    if (isMod(e) && e.shiftKey && e.key === 'T' && featureNow('tasks') && !inFocusMode) {
+    if (isMod(e) && e.shiftKey && key === 't' && featureNow('tasks') && !inFocusMode) {
       e.preventDefault()
       setGlobalTaskOpen(true)
     }
     // Ctrl+Shift+F — Focus Mode toggle
-    if (isMod(e) && e.shiftKey && e.key === 'F' && featureNow('focusMode')) {
+    if (isMod(e) && e.shiftKey && key === 'f' && featureNow('focusMode')) {
       e.preventDefault()
       const cur = useSettingsStore.getState().focusModeOpen
       useSettingsStore.getState().setFocusModeOpen(!cur)
     }
     // Ctrl+Z — Undo; Ctrl+Y or Ctrl+Shift+Z — Redo (Cmd on a Mac)
-    const isUndo = isMod(e) && !e.shiftKey && e.key === 'z'
-    const isRedo = isMod(e) && (e.key === 'y' || (e.shiftKey && (e.key === 'z' || e.key === 'Z')))
+    const isUndo = isMod(e) && !e.shiftKey && key === 'z'
+    const isRedo = isMod(e) && (key === 'y' || (e.shiftKey && key === 'z'))
     if (isUndo || isRedo) {
       if (runUndo(isRedo ? 'redo' : 'undo')) e.preventDefault()
     }
     // Ctrl+H — Find and Replace (grid view only)
-    if (isMod(e) && !e.shiftKey && e.key === 'h' && !inFocusMode) {
+    if (isMod(e) && !e.shiftKey && key === 'h' && !inFocusMode) {
       const active = document.activeElement
       if (!isEditableElement(active)) {
         e.preventDefault()
@@ -93,7 +95,7 @@ export function useGlobalKeyboard(
       }
     }
     // Ctrl+N — Add new client (grid view only)
-    if (isMod(e) && !e.shiftKey && e.key === 'n' && !inFocusMode) {
+    if (isMod(e) && !e.shiftKey && key === 'n' && !inFocusMode) {
       const active = document.activeElement
       if (!isEditableElement(active)) {
         const hash = window.location.hash.split('?')[0] ?? ''
