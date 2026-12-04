@@ -12,7 +12,7 @@ export function parsePinned(raw: string | null | undefined): number[] {
 }
 
 export async function loadPinnedReports(): Promise<number[]> {
-  const r = await safeInvoke<string | null>(IPC.SETTINGS_GET, 'dashboard_reports')
+  const r = await safeInvoke(IPC.SETTINGS_GET, 'dashboard_reports')
   return r.ok ? parsePinned(r.data) : []
 }
 

@@ -7,7 +7,7 @@ import { HIDDEN_DEADLINES_KEY, parseHiddenColumns } from '../../shared/calendar'
 import { safeInvoke } from './safeInvoke'
 
 export async function readHiddenDeadlineColumns(): Promise<Set<number>> {
-  const res = await safeInvoke<string | null>(IPC.SETTINGS_GET, HIDDEN_DEADLINES_KEY)
+  const res = await safeInvoke(IPC.SETTINGS_GET, HIDDEN_DEADLINES_KEY)
   return parseHiddenColumns(res.ok ? res.data : null)
 }
 

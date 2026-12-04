@@ -86,7 +86,7 @@ export function useCrossListSearch(query: string, excludeGridId: number | null):
     if (query.trim().length < 2) { setCrossGridResults([]); return }
     crossGridDebounceRef.current = setTimeout(async () => {
       try {
-        const res = await safeInvoke<CrossListResult[]>(IPC.SEARCH_CLIENTS_CROSS_GRID, query.trim(), 0, excludeGridId ?? undefined)
+        const res = await safeInvoke(IPC.SEARCH_CLIENTS_CROSS_GRID, query.trim(), 0, excludeGridId ?? undefined)
         if (res.ok) setCrossGridResults(res.data)
       } catch { /* ignore */ }
     }, 200)

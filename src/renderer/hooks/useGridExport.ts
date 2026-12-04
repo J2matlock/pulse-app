@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import toast from 'react-hot-toast'
 import { IPC } from '../../shared/ipc-channels'
-import type { SaveDialogResult } from '../../shared/types'
 import { useGridStore } from '../stores/gridStore'
 import { safeInvoke } from '../utils/safeInvoke'
 import { friendlyError } from '../utils/friendlyError'
@@ -54,13 +53,13 @@ export function useGridExport({ activeGridId, closeMenu }: { activeGridId: numbe
     if (scope !== 'all' && activeRowIds.length === 0) { toast.error(`No ${t('record', { many: true })} to export.`); return }
 
     if (format === 'csv') {
-      const saveRes = await safeInvoke<SaveDialogResult>(IPC.APP_SHOW_SAVE_DIALOG, {
+      const saveRes = await safeInvoke(IPC.APP_SHOW_SAVE_DIALOG, {
         title: 'Export to CSV',
         defaultPath: `${fileWord}.csv`,
         filters: [{ name: 'CSV Files', extensions: ['csv'] }]
       })
       if (!saveRes.ok || saveRes.data.canceled || !saveRes.data.filePath) return
-      const result = await safeInvoke<boolean>(IPC.EXPORT_CSV, {
+      const result = await safeInvoke(IPC.EXPORT_CSV, {
         gridId: activeGridId,
         columnIds: selectedIds,
         activeRowIds,
@@ -71,7 +70,7 @@ export function useGridExport({ activeGridId, closeMenu }: { activeGridId: numbe
       if (!result.ok) toast.error(friendlyError(result.error, "We couldn't export the file — try again"))
       else noteUnencryptedExport()
     } else {
-      const saveRes = await safeInvoke<SaveDialogResult>(IPC.APP_SHOW_SAVE_DIALOG, {
+      const saveRes = await safeInvoke(IPC.APP_SHOW_SAVE_DIALOG, {
         title: 'Save as PDF',
         defaultPath: `${fileWord}.pdf`,
         filters: [{ name: 'PDF Files', extensions: ['pdf'] }]
@@ -81,7 +80,7 @@ export function useGridExport({ activeGridId, closeMenu }: { activeGridId: numbe
       // persona study R7): the shown records in screen order, then the rest
       const shownSet = new Set(shown)
       const allInScreenOrder = [...shown, ...useGridStore.getState().rows.map(r => r.row_id).filter(id => !shownSet.has(id))]
-      const result = await safeInvoke<boolean>(IPC.EXPORT_PDF_GRID, {
+      const result = await safeInvoke(IPC.EXPORT_PDF_GRID, {
         gridId: activeGridId,
         columnIds: selectedIds,
         activeRowIds: scope === 'all' ? allInScreenOrder : activeRowIds,

@@ -6,12 +6,10 @@ import { safeInvoke, mustInvoke } from './safeInvoke'
 import { useUndoStore } from '../stores/undoStore'
 import { friendlyError } from './friendlyError'
 
-interface AddResult { added: Attachment[]; duplicates: unknown[] }
-
 function addedToast(n: number) { if (n) toast.success(n === 1 ? 'Added 1 file' : `Added ${n} files`) }
 
 export async function addFilesWithDialog(rowId: number, opts: { caseLogId?: number } = {}): Promise<Attachment[]> {
-  const res = await safeInvoke<AddResult>(IPC.ATTACHMENT_ADD, rowId, opts)
+  const res = await safeInvoke(IPC.ATTACHMENT_ADD, rowId, opts)
   if (!res.ok) { toast.error(friendlyError(res.error)); return [] }
   addedToast(res.data.added.length)
   return res.data.added
@@ -20,7 +18,7 @@ export async function addFilesWithDialog(rowId: number, opts: { caseLogId?: numb
 export async function addDroppedFiles(rowId: number, files: FileList | File[], opts: { caseLogId?: number } = {}): Promise<Attachment[]> {
   const paths = Array.from(files).map(f => window.api.pathForFile?.(f) ?? '').filter(Boolean)
   if (paths.length === 0) { toast.error("Those files couldn't be read. Try “Add files…” instead."); return [] }
-  const res = await safeInvoke<AddResult>(IPC.ATTACHMENT_ADD_PATHS, rowId, paths, opts)
+  const res = await safeInvoke(IPC.ATTACHMENT_ADD_PATHS, rowId, paths, opts)
   if (!res.ok) { toast.error(friendlyError(res.error)); return [] }
   addedToast(res.data.added.length)
   return res.data.added
@@ -44,7 +42,7 @@ export async function openAttachment(a: Attachment): Promise<void> {
 }
 
 export async function saveAttachmentCopy(a: Attachment): Promise<void> {
-  const res = await safeInvoke<string | null>(IPC.ATTACHMENT_SAVE_AS, a.id)
+  const res = await safeInvoke(IPC.ATTACHMENT_SAVE_AS, a.id)
   if (!res.ok) toast.error(friendlyError(res.error))
   else if (res.data) toast.success("Saved a copy. It isn't encrypted, so keep it somewhere safe.")
 }

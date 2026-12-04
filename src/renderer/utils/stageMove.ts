@@ -27,7 +27,7 @@ function patchRow(rowId: number, columnId: number, value: string | null, stamped
  * is added there instead of pushed, and a failure throws instead of toasting.
  */
 export async function moveToStage(rowId: number, columnId: number, value: string | null, opts?: { collect?: UndoItem[] }): Promise<boolean> {
-  const res = await safeInvoke<StageMoveResult>(IPC.STAGE_MOVE, rowId, columnId, value)
+  const res = await safeInvoke(IPC.STAGE_MOVE, rowId, columnId, value)
   if (!res.ok) {
     if (opts?.collect) throw new Error(friendlyError(res.error))
     toast.error(friendlyError(res.error)); return false
@@ -57,7 +57,7 @@ export async function moveToStage(rowId: number, columnId: number, value: string
       }))
     },
     redo: async () => {
-      const again = await mustInvoke<StageMoveResult>(IPC.STAGE_MOVE, rowId, columnId, value)
+      const again = await mustInvoke(IPC.STAGE_MOVE, rowId, columnId, value)
       if (again.ok && again.data.changed) { result = again.data; patchRow(rowId, columnId, value, result.stamped) }
     },
   }

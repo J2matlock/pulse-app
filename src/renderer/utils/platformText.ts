@@ -22,7 +22,7 @@ export function usePlatform(): Platform | null {
   useEffect(() => {
     if (cached) return
     let alive = true
-    void safeInvoke<{ platform: string }>(IPC.APP_GET_INFO).then(res => {
+    void safeInvoke(IPC.APP_GET_INFO).then(res => {
       if (!res.ok) return
       cached = toPlatform(res.data.platform)
       if (alive) setPlatform(cached)

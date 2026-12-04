@@ -20,7 +20,7 @@ const DEFAULTS: NoteTracking = { trackTime: false, trackMileage: false, unitMinu
  * copied into them by migration 036 and are no longer read.
  */
 export async function loadNoteTracking(): Promise<NoteTracking> {
-  const get = async (key: string) => { const r = await safeInvoke<string | null>(IPC.SETTINGS_GET, key); return r.ok ? r.data : null }
+  const get = async (key: string) => { const r = await safeInvoke(IPC.SETTINGS_GET, key); return r.ok ? r.data : null }
   const [unit, rate] = await Promise.all([get('unit_minutes'), get('mileage_rate')])
   return {
     trackTime: featureNow('timeTracking'),
