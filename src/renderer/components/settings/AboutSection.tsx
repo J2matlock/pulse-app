@@ -141,7 +141,7 @@ export function AboutSection(): React.ReactElement {
 
   useEffect(() => {
     async function load() {
-      const infoRes = await safeInvoke<{ version: string; dbExists: boolean }>(IPC.APP_GET_INFO)
+      const infoRes = await safeInvoke(IPC.APP_GET_INFO)
       if (infoRes.ok) {
         setDbInfo({ version: infoRes.data.version })
       }

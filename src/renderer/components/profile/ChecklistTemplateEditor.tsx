@@ -281,7 +281,7 @@ export function ChecklistTemplateEditor({ open, template, onClose, onSaved }: Pr
       }))
     )
 
-    const payload = {
+    const payload: Omit<ChecklistTemplate, 'id' | 'created_at' | 'is_system'> = {
       name: trimmedName,
       description: description.trim() || null,
       items: itemsJson,
@@ -292,8 +292,8 @@ export function ChecklistTemplateEditor({ open, template, onClose, onSaved }: Pr
     setSaving(true)
     try {
       const result = template
-        ? await safeInvoke<ChecklistTemplate>(IPC.CL_TEMPLATE_UPDATE, template.id, payload)
-        : await safeInvoke<ChecklistTemplate>(IPC.CL_TEMPLATE_CREATE, payload)
+        ? await safeInvoke(IPC.CL_TEMPLATE_UPDATE, template.id, payload)
+        : await safeInvoke(IPC.CL_TEMPLATE_CREATE, payload)
 
       if (!result.ok) {
         setError("We couldn't save the template — try again")

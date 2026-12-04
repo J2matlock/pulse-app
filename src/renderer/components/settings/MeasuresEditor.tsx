@@ -6,9 +6,9 @@ import React, { useState } from 'react'
 import toast from 'react-hot-toast'
 import { Plus } from 'lucide-react'
 import { IPC } from '../../../shared/ipc-channels'
-import type { WorkspaceState } from '../../../shared/ipc-contract'
 import { MAX_ACTIVE_MEASURES, MEASURE_LABEL_MAX, MEASURE_UNIT_MAX, type MeasureDef, type MeasureKind } from '../../../shared/measures'
 import { safeInvoke } from '../../utils/safeInvoke'
+import type { IPCContract } from '../../../shared/ipc-contract'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useVocab } from '../../hooks/useVocab'
 import { friendlyError } from '../../utils/friendlyError'
@@ -21,8 +21,8 @@ const KINDS: Array<{ kind: MeasureKind; label: string }> = [
 
 type Draft = { label: string; kind: MeasureKind; unit: string; decimals: 0 | 1 | 2 }
 
-async function send(channel: typeof IPC.MEASURE_SAVE | typeof IPC.MEASURE_ARCHIVE, ...args: unknown[]): Promise<boolean> {
-  const res = await safeInvoke<WorkspaceState>(channel, ...args)
+async function send<C extends typeof IPC.MEASURE_SAVE | typeof IPC.MEASURE_ARCHIVE>(channel: C, ...args: IPCContract[C]['args']): Promise<boolean> {
+  const res = await safeInvoke(channel, ...args)
   if (!res.ok) { toast.error(friendlyError(res.error)); return false }
   useWorkspaceStore.setState({ ...res.data, measures: res.data.measures ?? [] })
   return true

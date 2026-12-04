@@ -2,7 +2,7 @@ import toast from 'react-hot-toast'
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { MessageSquare, Search, Plus, X, ArrowUpDown, Pencil, Check } from 'lucide-react'
 import { IPC } from '../../../shared/ipc-channels'
-import type { CaseLogEntry as CaseLogEntryType, CreatedCaseLogEntry, Snippet } from '../../../shared/types'
+import type { CaseLogEntry as CaseLogEntryType, Snippet } from '../../../shared/types'
 import { guessArticle } from '../../../shared/vocab'
 import { useActivityTypes } from '../../hooks/useActivityTypes'
 import { useMeasures } from '../../hooks/useMeasures'
@@ -131,7 +131,7 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
   const [noteFiles, setNoteFiles] = useState<Attachment[]>([])
   useEffect(() => {
     if (!filesOn) return
-    const load = () => void safeInvoke<Attachment[]>(IPC.ATTACHMENT_LIST, rowId).then(r => { if (r.ok) setNoteFiles(r.data.filter(f => f.case_log_id !== null)) })
+    const load = () => void safeInvoke(IPC.ATTACHMENT_LIST, rowId).then(r => { if (r.ok) setNoteFiles(r.data.filter(f => f.case_log_id !== null)) })
     load()
     return window.api.on(IPC.ATTACHMENTS_CHANGED, (changed: unknown) => { if (changed === null || changed === rowId) load() })
   }, [filesOn, rowId])
@@ -154,7 +154,7 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
   const suggestedTypeRef = useRef<string | null>(null)
   // Start with the type used last time
   useEffect(() => {
-    void safeInvoke<string | null>(IPC.SETTINGS_GET, 'note_type_last').then(r => {
+    void safeInvoke(IPC.SETTINGS_GET, 'note_type_last').then(r => {
       if (r.ok && typeof r.data === 'string' && r.data && !suggestedTypeRef.current) setNewType(r.data)
     })
   }, [])
@@ -271,7 +271,7 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
   useEffect(() => { setSelectedIndex(0) }, [snippetMenu?.items.length])
 
   useEffect(() => {
-    void safeInvoke<string | null>(IPC.SETTINGS_GET, 'note_formats')
+    void safeInvoke(IPC.SETTINGS_GET, 'note_formats')
       .then(formatsRes => { setCustomFormats(formatsRes.ok ? parseCustomFormats(formatsRes.data) : []) })
   }, [])
 
@@ -304,7 +304,7 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
     setLoading(true)
     const opts = { query, oldestFirst, ...(kindFilter ? { logType: kindFilter } : {}) }
     const [res, counts] = await Promise.all([
-      safeInvoke<CaseLogEntryType[]>(IPC.CASE_LOG_GET, rowId, includeSystem, showVoided, PAGE_SIZE + 1, 0, opts),
+      safeInvoke(IPC.CASE_LOG_GET, rowId, includeSystem, showVoided, PAGE_SIZE + 1, 0, opts),
       safeInvoke(IPC.CASE_LOG_COUNTS, rowId, includeSystem, showVoided, opts),
     ])
     if (res.ok) {
@@ -325,7 +325,7 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
     loadingMoreRef.current = true
     setLoadingMore(true)
     try {
-      const res = await safeInvoke<CaseLogEntryType[]>(IPC.CASE_LOG_GET, rowId, includeSystem, showVoided, PAGE_SIZE + 1, entries.length, { query, oldestFirst, ...(kindFilter ? { logType: kindFilter } : {}) })
+      const res = await safeInvoke(IPC.CASE_LOG_GET, rowId, includeSystem, showVoided, PAGE_SIZE + 1, entries.length, { query, oldestFirst, ...(kindFilter ? { logType: kindFilter } : {}) })
       if (res.ok) {
         const data = res.data
         setHasMore(data.length > PAGE_SIZE)
@@ -348,7 +348,7 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
 
   useEffect(() => {
     if (externalSnippets) return // Skip fetch when parent provides snippets
-    safeInvoke<Snippet[]>(IPC.SNIPPET_GET_ALL).then(res => {
+    safeInvoke(IPC.SNIPPET_GET_ALL).then(res => {
       if (res.ok) setInternalSnippets(res.data)
     })
   }, [externalSnippets])
@@ -419,7 +419,7 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
     if (!composedContent || adding) return
     if (halfTyped.day || (showFollowUp && halfTyped.followUp)) { toast.error(DATE_FIELD_TEXT.partial, { id: 'note-date-partial' }); return }
     setAdding(true)
-    const res = await safeInvoke<CreatedCaseLogEntry>(
+    const res = await safeInvoke(
       IPC.CASE_LOG_CREATE,
       rowId,
       composedContent,
@@ -498,7 +498,7 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
     if (!entry) return
     const prevDay = localDateString(parseDbTimestamp(happenedAt(entry)))
     const setDay = async (to: string): Promise<boolean> => {
-      const res = await safeInvoke<{ occurred_at: string; updated_dates: NoteDateUpdate[]; reverted_dates: NoteDateRevert[] }>(IPC.CASE_LOG_SET_OCCURRED, id, to)
+      const res = await safeInvoke(IPC.CASE_LOG_SET_OCCURRED, id, to)
       if (!res.ok) { toast.error(friendlyError(res.error)); return false }
       setEntries(prev => prev.map(e => e.id === id ? { ...e, occurred_at: res.data.occurred_at } : e).sort(byHappened))
       showDateChanges(rowId, res.data)
@@ -625,7 +625,7 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
   }
 
   async function handleCompleteFollowUp(id: number) {
-    const res = await safeInvoke<{ sysLogId: number | null }>(IPC.CASE_LOG_COMPLETE_FOLLOWUP, id)
+    const res = await safeInvoke(IPC.CASE_LOG_COMPLETE_FOLLOWUP, id)
     if (!res.ok) { toast.error('We couldn\'t mark that follow-up done — try again'); return }
     setEntries(prev => prev.map(e => e.id === id ? { ...e, follow_up_completed: 1 } : e))
     {

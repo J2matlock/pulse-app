@@ -60,12 +60,12 @@ export function LinkedRecords({ rowId, name, onCount, onFormItems }: {
   const formsByGrid = useFormStore(s => s.byGrid)
 
   const load = useCallback(async () => {
-    const res = await safeInvoke<RowLinks[]>(IPC.RECORD_LINKS_GET, rowId)
+    const res = await safeInvoke(IPC.RECORD_LINKS_GET, rowId)
     if (!res.ok) return
     setLinks(res.data)
     const ids = [...new Set(res.data.flatMap(l => l.records.map(r => r.row_id)))]
     if (ids.length === 0) { setRollups([]); return }
-    const dl = await safeInvoke<Rollup[]>(IPC.DEADLINES_GET, { rowIds: ids.slice(0, 5000) })
+    const dl = await safeInvoke(IPC.DEADLINES_GET, { rowIds: ids.slice(0, 5000) })
     if (dl.ok) setRollups(dl.data.filter(d => d.daysUntil !== null && d.daysUntil <= SOON && d.state !== 'paused' && d.state !== 'done'))
   }, [rowId])
 

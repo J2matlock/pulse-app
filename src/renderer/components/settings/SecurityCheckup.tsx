@@ -52,12 +52,12 @@ export function SecurityCheckup({ hasRecovery, recoveryUsed = false, onMakeRecov
   const [showSummary, setShowSummary] = useState(false)
 
   useEffect(() => {
-    void safeInvoke<{ enabled: boolean; destinationDir: string; lastError?: string | null }>(IPC.BACKUP_SCHEDULED_GET_CONFIG).then(r => { if (r.ok) setBackup(r.data) })
-    void safeInvoke<{ dbPath: string }>(IPC.BACKUP_GET_INFO).then(r => { if (r.ok) setDbPath(r.data.dbPath) })
+    void safeInvoke(IPC.BACKUP_SCHEDULED_GET_CONFIG).then(r => { if (r.ok) setBackup(r.data) })
+    void safeInvoke(IPC.BACKUP_GET_INFO).then(r => { if (r.ok) setDbPath(r.data.dbPath) })
   }, [])
   useEffect(() => {
     if (!filesOn) return
-    void safeInvoke<{ bytes: number; limitBytes: number }>(IPC.ATTACHMENT_USAGE).then(r => { if (r.ok) setFiles(r.data) })
+    void safeInvoke(IPC.ATTACHMENT_USAGE).then(r => { if (r.ok) setFiles(r.data) })
   }, [filesOn])
 
   const dataDir = dbPath ? dbPath.replace(/[\\/][^\\/]+$/, '') : null

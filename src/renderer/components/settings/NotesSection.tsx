@@ -45,7 +45,7 @@ export function NotesSection(): React.ReactElement {
   }
 
   async function openFormats() {
-    const res = await safeInvoke<string | null>(IPC.SETTINGS_GET, 'note_formats')
+    const res = await safeInvoke(IPC.SETTINGS_GET, 'note_formats')
     setFormats(res.ok ? parseCustomFormats(res.data) : [])
   }
 

@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { AlertTriangle, Download, RefreshCw } from 'lucide-react'
 import { IPC } from '../../../shared/ipc-channels'
-import type { OpenDialogResult } from '../../../shared/types'
 import { safeInvoke } from '../../utils/safeInvoke'
 import toast from 'react-hot-toast'
 import { noteUnencryptedExport } from '../../utils/exportNotice'
@@ -58,7 +57,7 @@ export function DataSection(): React.ReactElement {
 
   /** months = 0 removes every cell change */
   async function compactHistory(months: number) {
-    const res = await safeInvoke<number>(IPC.CELL_HISTORY_COMPACT, months)
+    const res = await safeInvoke(IPC.CELL_HISTORY_COMPACT, months)
     // "records removed" read as if entries were deleted; these are old cell changes
     if (res.ok) toast.success(res.data === 0 ? 'There were no old cell changes to remove.' : `Removed ${res.data} old cell ${res.data === 1 ? 'change' : 'changes'} from the edit history.`)
     else toast.error("We couldn't clean up the edit history — try again")
@@ -93,10 +92,7 @@ export function DataSection(): React.ReactElement {
 
   useEffect(() => {
     async function load() {
-      const res = await safeInvoke<{
-        dbSize: number; totalClients: number; dbPath: string
-        lastAutoBackup: string | null; autoBackupCount: number
-      }>(IPC.BACKUP_GET_INFO)
+      const res = await safeInvoke(IPC.BACKUP_GET_INFO)
       if (res.ok) {
         const mb = (res.data.dbSize / (1024 * 1024)).toFixed(2)
         setDbInfo({ path: res.data.dbPath, size: `${mb} MB`, clientCount: res.data.totalClients })
@@ -173,7 +169,7 @@ export function DataSection(): React.ReactElement {
         )}
         <button
           onClick={async () => {
-            const dialogRes = await safeInvoke<OpenDialogResult>(IPC.APP_SHOW_FILE_DIALOG, {
+            const dialogRes = await safeInvoke(IPC.APP_SHOW_FILE_DIALOG, {
               title: 'Choose where to save the export',
               properties: ['openDirectory']
             })
@@ -181,7 +177,7 @@ export function DataSection(): React.ReactElement {
             const dir = dialogRes.data.filePaths[0]!
             setExportingAllCsv(true)
             try {
-              const res = await safeInvoke<{ exported: number; errors: string[]; notes?: number }>(IPC.EXPORT_ALL_CSV, dir)
+              const res = await safeInvoke(IPC.EXPORT_ALL_CSV, dir)
               if (res.ok) {
                 // errors is the list of failed grids (it used to be compared to 0 as if it
                 // were a count, so failures were reported as success)
@@ -273,7 +269,7 @@ export function DataSection(): React.ReactElement {
               className="btn-secondary"
               style={{ minHeight: 44, padding: '0 16px', fontSize: 15 }}
               onClick={async () => {
-                const res = await safeInvoke<boolean>(IPC.APP_INTEGRITY_CHECK)
+                const res = await safeInvoke(IPC.APP_INTEGRITY_CHECK)
                 if (res.ok && res.data) toast.success('No problems found in your data file.')
                 else if (res.ok && !res.data) toast.error('Your data file has a problem. Restore a backup from Settings → Backup.')
                 else toast.error("We couldn't check the data file — try again")
@@ -391,7 +387,7 @@ export function DataSection(): React.ReactElement {
             <DangerButton
               disabled={resetTyped !== 'RESET EVERYTHING' || !resetPassword}
               onClick={async () => {
-                const res = await safeInvoke<boolean>(IPC.APP_FACTORY_RESET, resetPassword)
+                const res = await safeInvoke(IPC.APP_FACTORY_RESET, resetPassword)
                 setResetPassword('')
                 if (res.ok) {
                   // Nothing is left to show; start again at setup instead of leaving a broken window

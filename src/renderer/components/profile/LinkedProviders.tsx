@@ -50,7 +50,7 @@ export function LinkedProviders({ rowId, gridId, onCount }: Props) {
 
   const loadLinks = useCallback(async () => {
     try {
-      const res = await safeInvoke<ProviderClientLink[]>(IPC.CONTACTS_GET_CLIENT_LINKS, { rowId })
+      const res = await safeInvoke(IPC.CONTACTS_GET_CLIENT_LINKS, { rowId })
       if (res.ok) setLinks(res.data)
     } catch {
       // IPC error — leave empty
@@ -89,7 +89,7 @@ export function LinkedProviders({ rowId, gridId, onCount }: Props) {
     setSearchLoading(true)
     searchTimerRef.current = setTimeout(async () => {
       try {
-        const res = await safeInvoke<Provider[]>(IPC.CONTACTS_GET_ALL, { search: searchQuery.trim() })
+        const res = await safeInvoke(IPC.CONTACTS_GET_ALL, { search: searchQuery.trim() })
         if (res.ok) {
           // Filter out providers already linked to this client
           const linkedIds = new Set(links.map(l => l.provider_id))
@@ -130,7 +130,7 @@ export function LinkedProviders({ rowId, gridId, onCount }: Props) {
   async function handleLink(providerId: number) {
     const provider = searchResults.find(p => p.id === providerId)
     try {
-      const res = await safeInvoke<ProviderClientLink & { sysLogId: number | null }>(IPC.CONTACTS_LINK_CLIENT, providerId, rowId, gridId)
+      const res = await safeInvoke(IPC.CONTACTS_LINK_CLIENT, providerId, rowId, gridId)
       if (res.ok) {
         setSearching(false)
         void loadLinks()
@@ -150,7 +150,7 @@ export function LinkedProviders({ rowId, gridId, onCount }: Props) {
             pulseEvents.emit('linkedproviders:changed', { rowId })
           },
           redo: async () => {
-            const r = await mustInvoke<ProviderClientLink & { sysLogId: number | null }>(IPC.CONTACTS_LINK_CLIENT, providerId, rowId, gridId, undefined, true)
+            const r = await mustInvoke(IPC.CONTACTS_LINK_CLIENT, providerId, rowId, gridId, undefined, true)
             if (r.ok) currentLinkId = r.data.id
             void loadLinks()
             pulseEvents.emit('linkedproviders:changed', { rowId })
@@ -165,7 +165,7 @@ export function LinkedProviders({ rowId, gridId, onCount }: Props) {
   async function handleUnlink(linkId: number) {
     const link = links.find(l => l.id === linkId)
     try {
-      const res = await safeInvoke<{ sysLogId: number | null }>(IPC.CONTACTS_UNLINK_CLIENT, linkId)
+      const res = await safeInvoke(IPC.CONTACTS_UNLINK_CLIENT, linkId)
       if (res.ok) {
         setLinks(prev => prev.filter(l => l.id !== linkId))
         if (link) {
@@ -181,7 +181,7 @@ export function LinkedProviders({ rowId, gridId, onCount }: Props) {
             sideEffects,
             undo: async () => {
               // The link's note comes back with it
-              const r = await mustInvoke<ProviderClientLink & { sysLogId: number | null }>(IPC.CONTACTS_LINK_CLIENT, link.provider_id, rowId, gridId, link.notes ?? undefined, true)
+              const r = await mustInvoke(IPC.CONTACTS_LINK_CLIENT, link.provider_id, rowId, gridId, link.notes ?? undefined, true)
               if (r.ok) {
                 restoredLinkId = r.data.id
                 void loadLinks()

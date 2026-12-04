@@ -14,11 +14,11 @@ export function BackgroundSection(): React.ReactElement {
   const [settings, setSettings] = useState<BackgroundSettings | null>(null)
 
   useEffect(() => {
-    void safeInvoke<BackgroundSettings>(IPC.BACKGROUND_GET).then(r => { if (r.ok) setSettings(r.data) })
+    void safeInvoke(IPC.BACKGROUND_GET).then(r => { if (r.ok) setSettings(r.data) })
   }, [])
 
   async function save(patch: Partial<Pick<BackgroundSettings, 'trayMode' | 'openAtLogin'>>) {
-    const res = await safeInvoke<BackgroundSettings>(IPC.BACKGROUND_SET, patch)
+    const res = await safeInvoke(IPC.BACKGROUND_SET, patch)
     if (res.ok) setSettings(res.data)
     else toast.error(friendlyError(res.error))
   }

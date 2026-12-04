@@ -18,7 +18,7 @@ export function StageHistory({ gridId, columnId, columnName, rowId, value }: {
 }): React.ReactElement | null {
   const [d, setD] = useState<StageDurations | null>(null)
   useEffect(() => {
-    void safeInvoke<Record<number, StageDurations>>(IPC.STAGE_DURATIONS, gridId, columnId, [rowId]).then(r => setD(r.ok ? r.data[rowId] ?? null : null))
+    void safeInvoke(IPC.STAGE_DURATIONS, gridId, columnId, [rowId]).then(r => setD(r.ok ? r.data[rowId] ?? null : null))
   }, [gridId, columnId, rowId, value])
   if (!d) return null
   const none = `No ${columnName.toLowerCase()}`

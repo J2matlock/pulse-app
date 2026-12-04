@@ -3,6 +3,7 @@ import { Star, FileText, Plus, X, Phone, Mail, MapPin, Copy, Check, Trash2, Penc
 import type { GridRow, Column } from '../../../shared/types'
 import { IPC } from '../../../shared/ipc-channels'
 import { safeInvoke } from '../../utils/safeInvoke'
+import type { ContractChannel, IPCContract } from '../../../shared/ipc-contract'
 import { computeAge } from '../../utils/deadlineCalc'
 import { useHoldsPeople } from '../../hooks/useRecordKind'
 import { useFeature } from '../../hooks/useFeature'
@@ -38,7 +39,8 @@ interface ContactForm {
 }
 
 interface ManualContact {
-  type: ContactType
+  /** Main keeps any short word here (a backup can hold others); one Pulse doesn't know shows as an address */
+  type: string
   label: string
   value: string
 }
@@ -73,10 +75,10 @@ function contactTypeWord(type: ContactType): string {
   return type === 'phone' ? 'Phone' : type === 'email' ? 'Email' : 'Address'
 }
 
-async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
-  const result = await safeInvoke<unknown>(channel, ...args)
+async function invoke<C extends ContractChannel>(channel: C, ...args: IPCContract[C]['args']): Promise<IPCContract[C]['return']> {
+  const result = await safeInvoke(channel, ...args)
   if (!result.ok) throw new Error(result.error)
-  return result.data as T
+  return result.data
 }
 
 function contactIcon(type: string) {
@@ -151,7 +153,7 @@ export function ProfileHeader({
   }
   const loadTags = useCallback(async () => {
     try {
-      const tags = await invoke<Tag[]>(IPC.TAG_GET_ALL, gridId)
+      const tags = await invoke(IPC.TAG_GET_ALL, gridId)
       setAllTags(tags)
     } catch (err) {
       rlog.error('ProfileHeader', 'Failed to load tags', err)
@@ -160,7 +162,7 @@ export function ProfileHeader({
 
   const loadRowTags = useCallback(async () => {
     try {
-      const tagIds = await invoke<number[]>(IPC.TAG_GET_FOR_ROW, rowId)
+      const tagIds = await invoke(IPC.TAG_GET_FOR_ROW, rowId)
       setRowTagIds(tagIds)
     } catch (err) {
       rlog.error('ProfileHeader', 'Failed to load row tags', err)
@@ -169,7 +171,7 @@ export function ProfileHeader({
 
   const loadManualContacts = useCallback(async () => {
     try {
-      const contacts = await invoke<ManualContact[]>(IPC.ROW_GET_MANUAL_CONTACTS, rowId)
+      const contacts = await invoke(IPC.ROW_GET_MANUAL_CONTACTS, rowId)
       setManualContacts(contacts)
     } catch (err) {
       rlog.error('ProfileHeader', 'Failed to load manual contacts', err)
@@ -258,7 +260,7 @@ export function ProfileHeader({
     if (!name) return
     let newTag: Tag
     try {
-      newTag = await invoke<Tag>(IPC.TAG_CREATE, gridId, name, '#6b7280')
+      newTag = await invoke(IPC.TAG_CREATE, gridId, name, '#6b7280')
     } catch (err) {
       rlog.error('ProfileHeader', 'Failed to create tag', err)
       toast.error('We couldn\'t create that tag — try again')

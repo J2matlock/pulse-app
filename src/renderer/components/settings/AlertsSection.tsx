@@ -3,7 +3,7 @@ import { Bell, Pencil, Trash2 } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { useAlertStore, usedByText } from '../../stores/alertStore'
 import { useGridStore } from '../../stores/gridStore'
-import type { Column, ParsedAlertRule } from '../../../shared/types'
+import type { ParsedAlertRule } from '../../../shared/types'
 import { AlertRuleEditor } from '../alerts/AlertRuleEditor'
 import { DeleteRuleConfirm } from '../alerts/DeleteRuleConfirm'
 import { IPC } from '../../../shared/ipc-channels'
@@ -44,7 +44,7 @@ export function AlertsSection(): React.ReactElement {
   useEffect(() => {
     let alive = true
     for (const id of usedLists.split(',').filter(Boolean).map(Number)) {
-      void safeInvoke<{ columns: Column[]; hiddenColumns: Column[] } | null>(IPC.GRID_GET, id, false).then(r => {
+      void safeInvoke(IPC.GRID_GET, id, false).then(r => {
         if (!alive || !r.ok || !r.data) return
         const names = Object.fromEntries([...r.data.columns, ...r.data.hiddenColumns].map(c => [c.id, c.name]))
         setListColumns(s => ({ ...s, ...names }))

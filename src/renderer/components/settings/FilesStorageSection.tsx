@@ -13,7 +13,7 @@ export function FilesStorageSection(): React.ReactElement {
   const [usage, setUsage] = useState<{ count: number; bytes: number; limitBytes: number } | null>(null)
   const [limit, setLimit] = useState('')
   const load = useCallback(async () => {
-    const r = await safeInvoke<{ count: number; bytes: number; limitBytes: number }>(IPC.ATTACHMENT_USAGE)
+    const r = await safeInvoke(IPC.ATTACHMENT_USAGE)
     if (r.ok) { setUsage(r.data); setLimit(String(Math.round(r.data.limitBytes / (1024 * 1024)))) }
   }, [])
   useEffect(() => { void load() }, [load])
@@ -26,7 +26,7 @@ export function FilesStorageSection(): React.ReactElement {
   }
 
   async function emptyTrash() {
-    const r = await safeInvoke<number>(IPC.ATTACHMENT_PURGE)
+    const r = await safeInvoke(IPC.ATTACHMENT_PURGE)
     // Undo steps bringing removed files back would fail from now on, and block older steps (Q-045)
     if (r.ok) useUndoStore.getState().clear()
     if (r.ok) { toast.success(r.data ? `Removed ${r.data} file${r.data === 1 ? '' : 's'} from the Trash` : 'No files in the Trash'); void load() } else toast.error(friendlyError(r.error))

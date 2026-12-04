@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { IPC } from '../../../shared/ipc-channels'
-import type { ChecklistItem, CaseLogEntry, ScrapNote, GridRow, IPCResult } from '../../../shared/types'
+import type { ChecklistItem, CaseLogEntry, GridRow, IPCResult } from '../../../shared/types'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { useShallow } from 'zustand/react/shallow'
 import { useGridStore } from '../../stores/gridStore'
@@ -34,7 +34,7 @@ const NOTE_PAGE = 1000
 async function loadAllNotes(rowId: number): Promise<IPCResult<CaseLogEntry[]>> {
   const all: CaseLogEntry[] = []
   for (let offset = 0; ; offset += NOTE_PAGE) {
-    const res = await safeInvoke<CaseLogEntry[]>(IPC.CASE_LOG_GET, rowId, false, false, NOTE_PAGE, offset)
+    const res = await safeInvoke(IPC.CASE_LOG_GET, rowId, false, false, NOTE_PAGE, offset)
     if (!res.ok) return res
     all.push(...res.data)
     if (res.data.length < NOTE_PAGE) return { ok: true, data: all }
@@ -65,14 +65,14 @@ export function ProfilePrintLayout({ rowId, gridId, clientName, row, sections, o
     async function load() {
       try {
         const [clRes, logRes, noteRes, dlRes, contactRes] = await Promise.all([
-          sections.checklist ? safeInvoke<ChecklistItem[]>(IPC.CHECKLIST_GET, rowId) : null,
+          sections.checklist ? safeInvoke(IPC.CHECKLIST_GET, rowId) : null,
           // Real notes only; the app's own entries are in the audit trail
           !sections.caseLog ? null
             : sections.allNotes ? loadAllNotes(rowId)
-            : safeInvoke<CaseLogEntry[]>(IPC.CASE_LOG_GET, rowId, false, false, 10, 0),
-          sections.scratchPad ? safeInvoke<ScrapNote>(IPC.SCRAP_NOTE_GET, rowId) : null,
-          sections.deadlines ? safeInvoke<DeadlineLine[]>(IPC.DEADLINES_GET, { rowIds: [rowId] }) : null,
-          sections.contactInfo ? safeInvoke<ManualContact[]>(IPC.ROW_GET_MANUAL_CONTACTS, rowId) : null,
+            : safeInvoke(IPC.CASE_LOG_GET, rowId, false, false, 10, 0),
+          sections.scratchPad ? safeInvoke(IPC.SCRAP_NOTE_GET, rowId) : null,
+          sections.deadlines ? safeInvoke(IPC.DEADLINES_GET, { rowIds: [rowId] }) : null,
+          sections.contactInfo ? safeInvoke(IPC.ROW_GET_MANUAL_CONTACTS, rowId) : null,
         ])
         if (cancelled) return
         if (clRes?.ok) setChecklist(clRes.data.filter(i => i.is_completed === 0 && i.is_archived === 0))

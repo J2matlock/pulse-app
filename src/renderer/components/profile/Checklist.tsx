@@ -97,8 +97,8 @@ export function Checklist({ rowId, clientName, focusAddRef }: Props) {
     setLoading(true)
     try {
       const [itemsResult, groupsResult] = await Promise.all([
-        safeInvoke<ChecklistItemType[]>(IPC.CHECKLIST_GET, rowId),
-        safeInvoke<ChecklistGroup[]>(IPC.CHECKLIST_GROUP_GET_ALL, rowId),
+        safeInvoke(IPC.CHECKLIST_GET, rowId),
+        safeInvoke(IPC.CHECKLIST_GROUP_GET_ALL, rowId),
       ])
       if (itemsResult.ok) setItems(itemsResult.data)
       if (groupsResult.ok) {
@@ -162,7 +162,7 @@ export function Checklist({ rowId, clientName, focusAddRef }: Props) {
     if (extraFields?.priority) extra.priority = extraFields.priority
     if (extraFields?.due_date) extra.due_date = extraFields.due_date
     if (extraFields?.recurrence_rule) extra.recurrence_rule = extraFields.recurrence_rule
-    const result = await safeInvoke<ChecklistItemType>(IPC.CHECKLIST_CREATE_ITEM, rowId, title, Object.keys(extra).length > 0 ? extra : undefined)
+    const result = await safeInvoke(IPC.CHECKLIST_CREATE_ITEM, rowId, title, Object.keys(extra).length > 0 ? extra : undefined)
     if (result.ok) {
       const created = result.data
       setItems(prev => [...prev, created])
@@ -452,7 +452,7 @@ export function Checklist({ rowId, clientName, focusAddRef }: Props) {
   // ── Group handlers ─────────────────────────────────────────────────────
 
   const handleAddGroup = useCallback(async () => {
-    const result = await safeInvoke<ChecklistGroup>(IPC.CHECKLIST_GROUP_CREATE, rowId, 'New heading')
+    const result = await safeInvoke(IPC.CHECKLIST_GROUP_CREATE, rowId, 'New heading')
     if (result.ok) {
       const created = result.data
       setGroups(prev => [...prev, created])
@@ -470,7 +470,7 @@ export function Checklist({ rowId, clientName, focusAddRef }: Props) {
           pulseEvents.emit('checklist:changed', { rowId })
         },
         redo: async () => {
-          const again = await mustInvoke<ChecklistGroup>(IPC.CHECKLIST_GROUP_CREATE, rowId, created.name)
+          const again = await mustInvoke(IPC.CHECKLIST_GROUP_CREATE, rowId, created.name)
           currentId = again.data.id
           pulseEvents.emit('checklist:changed', { rowId })
         },
@@ -529,7 +529,7 @@ export function Checklist({ rowId, clientName, focusAddRef }: Props) {
       icon: 'trash',
       undo: async () => {
         // Recreate group and reassign items
-        const res = await mustInvoke<ChecklistGroup>(IPC.CHECKLIST_GROUP_CREATE, rowId, deletedGroup.name)
+        const res = await mustInvoke(IPC.CHECKLIST_GROUP_CREATE, rowId, deletedGroup.name)
         currentId = res.data.id
         await Promise.all(affectedItems.map(i =>
           mustInvoke(IPC.CHECKLIST_MOVE_ITEM_TO_GROUP, i.id, currentId)
@@ -568,7 +568,7 @@ export function Checklist({ rowId, clientName, focusAddRef }: Props) {
       let createdIds = result.data.createdIds
       let targetGroupId = groupId ?? null
       // Reload items from DB to get full item objects
-      const reloaded = await safeInvoke<ChecklistItemType[]>(IPC.CHECKLIST_GET, rowId)
+      const reloaded = await safeInvoke(IPC.CHECKLIST_GET, rowId)
       if (reloaded.ok) setItems(reloaded.data)
       if (createdIds.length > 0) {
         useUndoStore.getState().push({
@@ -584,7 +584,7 @@ export function Checklist({ rowId, clientName, focusAddRef }: Props) {
           },
           redo: async () => {
             if (createdGroupName !== undefined) {
-              const group = await mustInvoke<ChecklistGroup>(IPC.CHECKLIST_GROUP_CREATE, rowId, createdGroupName)
+              const group = await mustInvoke(IPC.CHECKLIST_GROUP_CREATE, rowId, createdGroupName)
               targetGroupId = group.data.id
             }
             const again = await mustInvoke(IPC.CHECKLIST_APPLY_TEMPLATE, rowId, templateId, targetGroupId)
@@ -881,7 +881,7 @@ export function Checklist({ rowId, clientName, focusAddRef }: Props) {
               void handleApplyTemplate(tid, groupId)
             }}
             onCreateAndSelect={async (name) => {
-              const res = await safeInvoke<ChecklistGroup>(IPC.CHECKLIST_GROUP_CREATE, rowId, name)
+              const res = await safeInvoke(IPC.CHECKLIST_GROUP_CREATE, rowId, name)
               if (res.ok) {
                 setGroups(prev => [...prev, res.data])
                 const tid = pendingTemplateId
@@ -975,7 +975,7 @@ export function TemplateManager({ onApply, onClose, title = 'Checklist templates
 
   async function loadTemplates() {
     setLoading(true)
-    const result = await safeInvoke<ChecklistTemplate[]>(IPC.CL_TEMPLATE_GET_ALL)
+    const result = await safeInvoke(IPC.CL_TEMPLATE_GET_ALL)
     if (result.ok) setTemplates(result.data)
     setLoading(false)
   }
@@ -1012,11 +1012,11 @@ export function TemplateManager({ onApply, onClose, title = 'Checklist templates
       }
 
       if (view === 'create') {
-        const result = await safeInvoke<ChecklistTemplate>(IPC.CL_TEMPLATE_CREATE, payload)
+        const result = await safeInvoke(IPC.CL_TEMPLATE_CREATE, payload)
         if (!result.ok) throw new Error(result.error)
         setTemplates(prev => [...prev, result.data].sort((a, b) => a.name.localeCompare(b.name)))
       } else if (editingId != null) {
-        const result = await safeInvoke<ChecklistTemplate>(IPC.CL_TEMPLATE_UPDATE, editingId, payload)
+        const result = await safeInvoke(IPC.CL_TEMPLATE_UPDATE, editingId, payload)
         if (!result.ok) throw new Error(result.error)
         setTemplates(prev => prev.map(t => t.id === editingId ? result.data : t))
       }

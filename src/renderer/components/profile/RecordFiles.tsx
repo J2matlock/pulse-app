@@ -23,7 +23,7 @@ function Thumb({ a }: { a: Attachment }): React.ReactElement {
   useEffect(() => {
     if (!isImage(a.mime_type) || a.size_bytes > PREVIEW_MAX_BYTES) return
     let alive = true
-    void safeInvoke<{ dataUrl: string } | null>(IPC.ATTACHMENT_PREVIEW, a.id).then(r => { if (alive && r.ok && r.data) setUrl(r.data.dataUrl) })
+    void safeInvoke(IPC.ATTACHMENT_PREVIEW, a.id).then(r => { if (alive && r.ok && r.data) setUrl(r.data.dataUrl) })
     return () => { alive = false }
   }, [a.id, a.mime_type, a.size_bytes])
   if (url) return <img src={url} alt="" className="w-12 h-12 object-cover rounded-md border border-slate-200 dark:border-slate-600 flex-shrink-0" />
@@ -38,7 +38,7 @@ export function RecordFiles({ rowId, onCount }: { rowId: number; onCount?: (n: n
   const [editing, setEditing] = useState<{ id: number; name: string; description: string } | null>(null)
 
   const load = useCallback(async () => {
-    const r = await safeInvoke<Attachment[]>(IPC.ATTACHMENT_LIST, rowId)
+    const r = await safeInvoke(IPC.ATTACHMENT_LIST, rowId)
     if (r.ok) setFiles(r.data)
   }, [rowId])
   useEffect(() => { void load() }, [load])

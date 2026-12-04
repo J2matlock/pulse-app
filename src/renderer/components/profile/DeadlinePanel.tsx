@@ -238,7 +238,7 @@ export function DeadlinePanel({
   async function refreshRow() {
     const gridId = useGridStore.getState().activeGridId
     if (gridId) {
-      const res = await safeInvoke<GridRow>(IPC.ROW_GET, gridId, row.row_id)
+      const res = await safeInvoke(IPC.ROW_GET, gridId, row.row_id)
       if (res.ok && res.data) useGridStore.setState(s => ({ rows: s.rows.map(r => r.row_id === row.row_id ? { ...r, ...res.data } : r) }))
     }
     await useGridStore.getState().refreshDeadlineContext()

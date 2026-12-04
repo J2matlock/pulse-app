@@ -81,7 +81,7 @@ export function RecordLetterDialog({ rowId, gridId, clientName, onClose }: {
     const forGrid = subject?.grid_id ?? gridId
     setGenerating(true)
     try {
-      const res = await safeInvoke<{ text: string; unknown: string[]; empty?: EmptyProfileField[]; tables?: LetterTable[]; problems?: PlaceholderProblem[] }>(IPC.LETTER_TEMPLATE_GENERATE, selectedId, forRow, forGrid)
+      const res = await safeInvoke(IPC.LETTER_TEMPLATE_GENERATE, selectedId, forRow, forGrid)
       if (res.ok) {
         setText(res.data.text); setMadeFor(subject); setUnknown(res.data.unknown); setEmpty(res.data.empty ?? [])
         setTables(res.data.tables ?? []); setProblems(res.data.problems ?? [])
@@ -114,7 +114,7 @@ export function RecordLetterDialog({ rowId, gridId, clientName, onClose }: {
 
   async function savePdf() {
     if (text === null) return
-    const res = await safeInvoke<string | null>(IPC.LETTER_TEMPLATE_EXPORT_PDF, { text, ...(tables.length ? { tables } : {}) })
+    const res = await safeInvoke(IPC.LETTER_TEMPLATE_EXPORT_PDF, { text, ...(tables.length ? { tables } : {}) })
     if (!res.ok) { toast.error('We couldn\'t save the letter as a PDF — try again'); return }
     if (res.data) { noteUnencryptedExport(); await noteIt() }
   }

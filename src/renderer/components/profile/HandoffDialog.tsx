@@ -45,7 +45,7 @@ export function HandoffDialog({ rowId, gridId, clientName, onClose }: {
   async function save() {
     setWorking(true)
     try {
-      const res = await safeInvoke<string | null>(IPC.EXPORT_HANDOFF_PACKET, { rowId, gridId, receiving, summary, includePictures: filesOn && includePictures, includeScratchPad })
+      const res = await safeInvoke(IPC.EXPORT_HANDOFF_PACKET, { rowId, gridId, receiving, summary, includePictures: filesOn && includePictures, includeScratchPad })
       if (!res.ok) { toast.error(`We couldn't create the ${packet}. Try again.`); return }
       if (!res.data) return
       toast.success(`Saved the ${packet}`)

@@ -38,7 +38,7 @@ interface BackupPreviewData {
 interface AutoBackupEntry {
   path: string
   filename: string
-  timestamp: string
+  timestamp: Date
   sizeBytes: number
 }
 
@@ -105,24 +105,19 @@ export function BackupSection({ saveSetting, onGoToSection }: BackupSectionProps
   // Load backup info and settings on mount
   useEffect(() => {
     async function load() {
-      const res = await safeInvoke<{
-        dbSize: number; totalClients: number; dbPath: string
-        lastAutoBackup: string | null; autoBackupCount: number
-        lastAutoBackupFailed?: boolean; lastAutoBackupError?: string | null
-        backupFolderBytes?: number; backupDriveFreeBytes?: number | null
-      }>(IPC.BACKUP_GET_INFO)
+      const res = await safeInvoke(IPC.BACKUP_GET_INFO)
       if (res.ok) {
         setBackupInfo({ lastAuto: res.data.lastAutoBackup, autoCount: res.data.autoBackupCount, lastAutoBackupFailed: res.data.lastAutoBackupFailed, lastAutoBackupError: res.data.lastAutoBackupError, dbSize: res.data.dbSize, folderBytes: res.data.backupFolderBytes, driveFreeBytes: res.data.backupDriveFreeBytes })
         setDataDir(res.data.dbPath ? res.data.dbPath.replace(/[\\/][^\\/]+$/, '') : null)
       }
-      const listRes = await safeInvoke<AutoBackupEntry[]>(IPC.BACKUP_AUTO_LIST)
+      const listRes = await safeInvoke(IPC.BACKUP_AUTO_LIST)
       if (listRes.ok) setAutoBackups(listRes.data)
-      const cfgRes = await safeInvoke<ScheduledConfig>(IPC.BACKUP_SCHEDULED_GET_CONFIG)
+      const cfgRes = await safeInvoke(IPC.BACKUP_SCHEDULED_GET_CONFIG)
       if (cfgRes.ok) setScheduledConfig(cfgRes.data)
       await refreshOffsite()
 
       // Load reminder settings
-      const settingsRes = await safeInvoke<Record<string, string>>(IPC.SETTINGS_GET_ALL)
+      const settingsRes = await safeInvoke(IPC.SETTINGS_GET_ALL)
       if (settingsRes.ok) {
         setBackupReminderEnabled(settingsRes.data.backup_reminder_enabled !== 'false')
         if (settingsRes.data.backup_reminder_days) setBackupReminderDays(Number(settingsRes.data.backup_reminder_days) || 7)
@@ -169,7 +164,7 @@ export function BackupSection({ saveSetting, onGoToSection }: BackupSectionProps
     // Fetch preview info for the confirmation dialog
     setPreviewLoading(true)
     setBackupPreview(null)
-    const previewRes = await safeInvoke<BackupPreviewData>(IPC.BACKUP_PREVIEW, path)
+    const previewRes = await safeInvoke(IPC.BACKUP_PREVIEW, path)
     if (previewRes.ok) {
       setBackupPreview(previewRes.data)
     }
@@ -227,7 +222,7 @@ export function BackupSection({ saveSetting, onGoToSection }: BackupSectionProps
     const dir = dialogRes.data.filePaths[0]!
     setValidationError(null)
     setValidatingDestination(true)
-    const valRes = await safeInvoke<{ valid: boolean; error?: string }>(IPC.BACKUP_VALIDATE_DESTINATION, dir)
+    const valRes = await safeInvoke(IPC.BACKUP_VALIDATE_DESTINATION, dir)
     if (!valRes.ok || !valRes.data.valid) {
       setValidationError(valRes.ok ? (valRes.data.error || 'This folder is not writable. Choose a different location.') : 'Could not validate this folder. Choose a different location.')
       setValidatingDestination(false)

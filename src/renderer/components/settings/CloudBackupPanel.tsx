@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { Cloud, CloudUpload, CheckCircle, HardDrive, ShieldCheck, AlertCircle } from 'lucide-react'
 import { IPC } from '../../../shared/ipc-channels'
-import type { CloudBackupStatus, CloudDisconnectResult, DetectedSyncFolder } from '../../../shared/cloudBackup'
+import type { CloudBackupStatus, DetectedSyncFolder } from '../../../shared/cloudBackup'
 import type { SecondPlaceTestResult } from '../../../shared/backupPlace'
 import { parseDbTimestamp } from '../../../shared/dates'
 import { formatBytes } from '../../../shared/attachments'
@@ -36,8 +36,8 @@ export function CloudBackupPanel(): React.ReactElement {
   const reload = useCallback(async () => {
     // Without direct Google Drive in this build there is no connection to ask about
     const [st, f] = await Promise.all([
-      DIRECT_DRIVE_BACKUP ? safeInvoke<CloudBackupStatus>(IPC.CLOUD_BACKUP_STATUS) : Promise.resolve(null),
-      safeInvoke<DetectedSyncFolder[]>(IPC.CLOUD_BACKUP_DETECT_FOLDERS),
+      DIRECT_DRIVE_BACKUP ? safeInvoke(IPC.CLOUD_BACKUP_STATUS) : Promise.resolve(null),
+      safeInvoke(IPC.CLOUD_BACKUP_DETECT_FOLDERS),
     ])
     if (st?.ok) setStatus(st.data)
     if (f.ok) setFolders(f.data)
@@ -58,7 +58,7 @@ export function CloudBackupPanel(): React.ReactElement {
     }
     setGoogleKeyHint(false)
     await run('google', async () => {
-      const res = await safeInvoke<CloudBackupStatus>(IPC.CLOUD_BACKUP_CONNECT_GOOGLE, {
+      const res = await safeInvoke(IPC.CLOUD_BACKUP_CONNECT_GOOGLE, {
         ...(googleClientId.trim() ? { clientId: googleClientId.trim() } : {}),
         ...(googleClientSecret.trim() ? { clientSecret: googleClientSecret.trim() } : {}),
         uploadNow: true,
@@ -74,7 +74,7 @@ export function CloudBackupPanel(): React.ReactElement {
 
   async function pickDetectedFolder(folder: DetectedSyncFolder) {
     await run(`folder:${folder.service}`, async () => {
-      const res = await safeInvoke<{ error: string | null }>(IPC.CLOUD_BACKUP_USE_SYNC_FOLDER, folder.path)
+      const res = await safeInvoke(IPC.CLOUD_BACKUP_USE_SYNC_FOLDER, folder.path)
       if (!res.ok) { toast.error(friendlyError(res.error)); return }
       pulseEvents.emit('backup-place:changed')
       if (res.data.error) toast.error(friendlyError(res.data.error))
@@ -84,7 +84,7 @@ export function CloudBackupPanel(): React.ReactElement {
 
   async function uploadNow() {
     await run('upload', async () => {
-      const res = await safeInvoke<CloudBackupStatus>(IPC.CLOUD_BACKUP_UPLOAD_NOW)
+      const res = await safeInvoke(IPC.CLOUD_BACKUP_UPLOAD_NOW)
       if (!res.ok) { toast.error(friendlyError(res.error)); return }
       setStatus(res.data)
       pulseEvents.emit('backup-place:changed')
@@ -96,7 +96,7 @@ export function CloudBackupPanel(): React.ReactElement {
   async function runTest() {
     if (!testSecret) return
     await run('test', async () => {
-      const res = await safeInvoke<SecondPlaceTestResult>(IPC.CLOUD_BACKUP_TEST, testSecret)
+      const res = await safeInvoke(IPC.CLOUD_BACKUP_TEST, testSecret)
       setTestSecret('')
       if (!res.ok) { toast.error(friendlyError(res.error)); return }
       setTestResult(res.data)
@@ -106,7 +106,7 @@ export function CloudBackupPanel(): React.ReactElement {
 
   async function disconnect() {
     await run('disconnect', async () => {
-      const res = await safeInvoke<CloudDisconnectResult>(IPC.CLOUD_BACKUP_DISCONNECT)
+      const res = await safeInvoke(IPC.CLOUD_BACKUP_DISCONNECT)
       if (!res.ok) { toast.error(friendlyError(res.error)); return }
       setStatus(res.data.status)
       setTestResult(null)
@@ -119,7 +119,7 @@ export function CloudBackupPanel(): React.ReactElement {
 
   async function forgetAppKey() {
     await run('forget-key', async () => {
-      const res = await safeInvoke<CloudDisconnectResult>(IPC.CLOUD_BACKUP_DISCONNECT, { forgetAppKey: true })
+      const res = await safeInvoke(IPC.CLOUD_BACKUP_DISCONNECT, { forgetAppKey: true })
       if (!res.ok) { toast.error(friendlyError(res.error)); return }
       setStatus(res.data.status)
       setGoogleClientId('')

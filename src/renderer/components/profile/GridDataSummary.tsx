@@ -200,7 +200,7 @@ export function GridDataSummary({ row, columns, alertRules, gridId, onCellSave }
   useEffect(() => {
     (async () => {
       try {
-        const res = await safeInvoke<Record<string, string>>(IPC.SETTINGS_GET_ALL)
+        const res = await safeInvoke(IPC.SETTINGS_GET_ALL)
         if (res.ok) {
           const savedHidden = res.data[HIDDEN_KEY_PREFIX + gridId]
           const savedVis = res.data[SETTINGS_KEY_PREFIX + gridId]
@@ -285,7 +285,7 @@ export function GridDataSummary({ row, columns, alertRules, gridId, onCellSave }
   const [series, setSeries] = useState<Record<number, SeriesPoint[]>>({})
   useEffect(() => {
     if (numberColIds.length === 0) { setSeries({}); return }
-    void safeInvoke<Record<number, SeriesPoint[]>>(IPC.CELL_HISTORY_SERIES, row.row_id, numberColIds).then(r => { if (r.ok && r.data) setSeries(r.data) })
+    void safeInvoke(IPC.CELL_HISTORY_SERIES, row.row_id, numberColIds).then(r => { if (r.ok && r.data) setSeries(r.data) })
   }, [row.row_id, numberKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function getValue(col: Column): string | null {

@@ -109,7 +109,7 @@ export function ScratchPad({ rowId, clientName, globalScope, snippets: externalS
 
   useEffect(() => {
     if (externalSnippets) return // Skip fetch when parent provides snippets
-    safeInvoke<Snippet[]>(IPC.SNIPPET_GET_ALL).then(res => {
+    safeInvoke(IPC.SNIPPET_GET_ALL).then(res => {
       if (res.ok && Array.isArray(res.data)) setInternalSnippets(res.data)
     })
   }, [externalSnippets])
@@ -177,8 +177,8 @@ export function ScratchPad({ rowId, clientName, globalScope, snippets: externalS
   const loadPad = useCallback(() => {
     if (!editor) return
     const request = globalScope
-      ? safeInvoke<{ content: string } | null>(IPC.GLOBAL_NOTE_GET, globalScope)
-      : rowId != null ? safeInvoke<{ content: string } | null>(IPC.SCRAP_NOTE_GET, rowId) : null
+      ? safeInvoke(IPC.GLOBAL_NOTE_GET, globalScope)
+      : rowId != null ? safeInvoke(IPC.SCRAP_NOTE_GET, rowId) : null
     if (!request) return
     // Only the newest load lands (Prev/Next, Try again)
     const seq = ++loadSeqRef.current

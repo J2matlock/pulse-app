@@ -35,10 +35,10 @@ export function MoveComputerWizard({ open, onClose, onGoToSecurity }: { open: bo
         filters: [{ name: 'Pulse backup', extensions: ['pulse-backup'] }],
       })
       if (!saveRes.ok || saveRes.data.canceled || !saveRes.data.filePath) return
-      const res = await safeInvoke<{ destPath: string }>(IPC.BACKUP_MANUAL_CREATE, saveRes.data.filePath)
+      const res = await safeInvoke(IPC.BACKUP_MANUAL_CREATE, saveRes.data.filePath)
       if (!res.ok) { setError("We couldn't save the backup. Check that the drive has space and try again."); return }
       setSavedPath(res.data.destPath)
-      const check = await safeInvoke<{ valid: boolean }>(IPC.BACKUP_VERIFY, res.data.destPath)
+      const check = await safeInvoke(IPC.BACKUP_VERIFY, res.data.destPath)
       setVerified(check.ok && check.data.valid)
     } finally {
       setWorking(false)

@@ -7,7 +7,6 @@ import React, { useState } from 'react'
 import toast from 'react-hot-toast'
 import { Trash2, CalendarOff } from 'lucide-react'
 import { IPC } from '../../../shared/ipc-channels'
-import type { WorkspaceState } from '../../../shared/ipc-contract'
 import { daysInRange, usFederalHolidays } from '../../../shared/businessDays'
 import { formatDue } from '../../../shared/deadlineEngine'
 import { safeInvoke } from '../../utils/safeInvoke'
@@ -25,7 +24,7 @@ export function rulesUseDaysOff(rules: readonly { business_days?: number | null;
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
 async function save(holidays: string[], weekend?: number[]): Promise<boolean> {
-  const res = await safeInvoke<WorkspaceState>(IPC.HOLIDAYS_SET, holidays, ...(weekend ? [weekend] : []))
+  const res = await safeInvoke(IPC.HOLIDAYS_SET, holidays, ...(weekend ? [weekend] : []))
   if (!res.ok) { toast.error(friendlyError(res.error)); return false }
   useWorkspaceStore.setState({ calendar: res.data.calendar })
   return true

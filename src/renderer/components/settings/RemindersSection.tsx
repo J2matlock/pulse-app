@@ -22,11 +22,11 @@ export function RemindersSection({ summary }: { summary?: React.ReactNode } = {}
   const { t } = useVocab(null)
 
   useEffect(() => {
-    void safeInvoke<ReminderSettings>(IPC.REMINDERS_GET).then(r => { if (r.ok) setSettings(r.data) })
+    void safeInvoke(IPC.REMINDERS_GET).then(r => { if (r.ok) setSettings(r.data) })
   }, [])
 
   async function save(patch: Partial<ReminderSettings>) {
-    const res = await safeInvoke<ReminderSettings>(IPC.REMINDERS_SET, patch)
+    const res = await safeInvoke(IPC.REMINDERS_SET, patch)
     if (res.ok) setSettings(res.data)
     else toast.error(friendlyError(res.error))
   }

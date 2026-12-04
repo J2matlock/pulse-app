@@ -30,7 +30,7 @@ export function RecordAppointments({ rowId, gridId, name, onCount }: {
   const today = localDateString()
 
   const load = useCallback(async () => {
-    const r = await safeInvoke<RecordAppts>(IPC.APPT_FOR_RECORD, rowId)
+    const r = await safeInvoke(IPC.APPT_FOR_RECORD, rowId)
     if (r.ok) setData(r.data)
   }, [rowId])
   useEffect(() => { void load() }, [load])
