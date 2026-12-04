@@ -15,6 +15,7 @@ import { seriesDates, addMinutes, addMonths, minutesBetween, validWallTime, desc
 import { up as migration040 } from '../src/main/migrations/040_appointments'
 import { addMissingActivityTypes } from '../src/main/activity-types'
 import { localDateString, localDateFromToday } from '../src/shared/dates'
+import { applyNoteDateUpdates } from '../src/main/note-date-updates'
 
 let g: { gridId: number; rowIds: number[]; columnIds: number[] }
 const today = localDateString()
@@ -383,6 +384,30 @@ describe('marking appointments', () => {
     expect(setAppointmentStatus(ids[0]!, 'scheduled')).toMatchObject({ voidedNoteId: n!.id, caseLogId: null, revertedDates: [{ column_id: last, old_value: yesterday, new_value: null }] })
     expect(notes()[0]!.voided_at).not.toBeNull()
     expect(t.db.prepare('SELECT value FROM cells WHERE row_id = ? AND column_id = ?').get(g.rowIds[0], last)).toEqual({ value: null })
+  })
+
+  it('a note that moves the date a series ends on re-makes the series, as typing the date does', () => {
+    const [, until] = g.columnIds as [number, number]
+    t.db.prepare("UPDATE columns SET column_type = 'date', config = ? WHERE id = ?").run(JSON.stringify({ note_updates: ['phone'] }), until)
+    t.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(g.rowIds[0], until, inDays(-20))
+    createAppointment({ row_id: g.rowIds[0]!, title: 'Session', start_at: `${inDays(-28)}T15:00` }, { freq: 'weekly', interval: 1, untilColumnId: until })
+    const count = () => (t.db.prepare('SELECT COUNT(*) AS n FROM appointments').get() as { n: number }).n
+    expect(count()).toBe(2)
+    expect(applyNoteDateUpdates(g.rowIds[0]!, 'phone', today)).toHaveLength(1)
+    expect(count()).toBe(5)
+  })
+
+  it('marking a later one of such a series done early keeps it, and ends the series there', () => {
+    const [, until] = g.columnIds as [number, number]
+    t.db.prepare("UPDATE columns SET column_type = 'date', config = ? WHERE id = ?").run(JSON.stringify({ note_updates: ['phone'] }), until)
+    const { ids } = createAppointment({ row_id: g.rowIds[0]!, title: 'Call', start_at: `${today}T15:00`, activity_type_key: 'phone' }, { freq: 'weekly', interval: 1, untilColumnId: until })
+    expect(ids.length).toBeGreaterThan(3)
+    const next = ids[1]!
+    const change = setAppointmentStatus(next, 'done')
+    // The note is dated today, so the series now ends today: the one marked stays, done, with its note
+    expect(change.updatedDates).toMatchObject([{ column_id: until, new_value: today }])
+    expect(t.db.prepare('SELECT status, case_log_id FROM appointments WHERE id = ?').get(next)).toEqual({ status: 'done', case_log_id: change.caseLogId })
+    expect(t.db.prepare("SELECT COUNT(*) AS n FROM appointments WHERE status = 'scheduled'").get()).toEqual({ n: 1 })
   })
 
   it('done uses a visit when the kind is missing; no-show logs only if that kind exists', () => {

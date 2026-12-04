@@ -46,6 +46,21 @@ export function localDayOf(timestamp: string): string {
   return localDateString(parseDbTimestamp(timestamp))
 }
 
+type MovedListener = (rowId: number) => void
+const movedListeners: MovedListener[] = []
+
+/**
+ * appointments.ts listens here: a repeating series can end on a date that a
+ * note moves. A listener rather than a call, because appointments.ts imports
+ * this file.
+ */
+export function onNoteDatesMoved(fn: MovedListener): void {
+  if (!movedListeners.includes(fn)) movedListeners.push(fn)
+}
+
+function datesMoved(rowIds: number[]): void {
+  for (const rowId of new Set(rowIds)) for (const fn of movedListeners) fn(rowId)
+}
 
 /** noteId: the note doing the moving, so its moves can be undone when it's voided or deleted */
 export function applyNoteDateUpdates(rowId: number, logType: string, noteDate: string = localDateString(), noteId?: number | null): NoteDateUpdate[] {
@@ -89,6 +104,7 @@ export function applyNoteDateUpdates(rowId: number, logType: string, noteDate: s
       if (row && updates.some(u => columnAffectsDisplayName(row.grid_id, u.column_id))) refreshDisplayNames(row.grid_id, [rowId])
     }
   })()
+  if (updates.length > 0) datesMoved([rowId])
   return updates
 }
 
@@ -144,5 +160,6 @@ export function revertNoteDates(noteId: number): NoteDateRevert[] {
     }
     for (const [grid, rows] of touched) refreshDisplayNames(grid, [...rows])
   })()
+  datesMoved(reverted.map(r => r.row_id))
   return reverted
 }

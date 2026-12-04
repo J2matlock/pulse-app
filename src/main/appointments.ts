@@ -15,7 +15,8 @@ import { localDateString } from '../shared/dates'
 import type { NoteDateUpdate, NoteDateRevert } from '../shared/types'
 import { isValidLogType, userTypeKeys } from './activity-types'
 import { cleanExtraMeasures } from './measures'
-import { applyNoteDateUpdates, revertNoteDates } from './note-date-updates'
+import { applyNoteDateUpdates, revertNoteDates, onNoteDatesMoved } from './note-date-updates'
+import { logger } from './logger'
 import { featureOn, word } from './vocab'
 import {
   addMinutes, addMonths, addDays, parseYmd, apptInputSchema, apptPatchSchema, minutesBetween, seriesDates, seriesRuleSchema,
@@ -532,46 +533,68 @@ function noteTypeFor(a: ApptRow): string {
  * notes. No-show and cancelled make a note only when those kinds exist.
  * Leaving a status voids the note it made.
  */
+/**
+ * A series can end on a date that a note moves ("update from notes"): it is
+ * filled in or cut back as when that date is typed by hand. While an
+ * appointment's own status is being written the re-make waits, so it can't
+ * remove the appointment being marked done.
+ */
+let heldRecords: Set<number> | null = null
+function remakeAfterNote(rowId: number): void {
+  if (heldRecords) { heldRecords.add(rowId); return }
+  try { rematerializeForRecord(rowId) } catch (err) { logger.warn('appointments', 'appointment series not re-made after a note moved a date', err) }
+}
+onNoteDatesMoved(remakeAfterNote)
+
 export function setAppointmentStatus(id: number, status: ApptStatus, opts: StatusOptions = {}): StatusChange {
-  const db = getDb()
-  return db.transaction((): StatusChange => {
-    const a = rowOf(id)
-    const change: StatusChange = { previous: a.status, caseLogId: null, voidedNoteId: null, updatedDates: [], revertedDates: [], rowId: a.row_id }
-    if (a.status === status) return change
-    if (a.case_log_id !== null) {
-      db.prepare("UPDATE case_log SET voided_at = datetime('now'), voided_reason = ? WHERE id = ? AND voided_at IS NULL")
-        .run(`The appointment was changed to ${status.replace('_', '-')}`, a.case_log_id)
-      change.voidedNoteId = a.case_log_id
-      // "Back to scheduled" (or a different outcome) puts back the dates the old note moved
-      change.revertedDates = revertNoteDates(a.case_log_id)
-    }
-    let noteId: number | null = null
-    if (a.row_id !== null && !db.prepare(`SELECT 1 FROM rows WHERE id = ? AND ${notTrashedRow('')}`).get(a.row_id)) throw new ApptError(`That ${word('record')} is no longer available.`)
-    if (a.row_id !== null && status !== 'scheduled') {
-      const userTypes = userTypeKeys(false)
-      const type = status === 'done' ? noteTypeFor(a) : userTypes.has(status) ? status : null
-      if (type) {
-        const content = opts.noteContent?.trim()
-          || (status === 'done' ? `${word('appointment', { cap: true })}: ${a.title}` : `${CLOSED_NOTE_PREFIX[status]}: ${a.title}`)
-        if (content.length > 100_000) throw new ApptError(`That ${word('activity')} is too long.`)
-        let minutes = opts.minutes ?? null
-        if (minutes === null && status === 'done' && featureOn('timeTracking') && a.end_at && !a.all_day) minutes = Math.max(0, Math.min(1440, minutesBetween(a.start_at, a.end_at)))
-        if (minutes !== null && (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440)) throw new ApptError('Minutes must be a whole number up to 1,440.')
-        const miles = opts.miles ?? null
-        if (miles !== null && (!Number.isFinite(miles) || miles < 0 || miles > 2000)) throw new ApptError('Miles must be a number up to 2,000.')
-        const extra = cleanExtraMeasures(opts.extra ?? null)
-        if (extra && typeof extra === 'object') throw new ApptError(extra.error)
-        const at = noteTimestamp(a.start_at)
-        // It happened at the appointment's time; created_at stays when it was recorded
-        noteId = Number(db.prepare(`INSERT INTO case_log (row_id, content, log_type, minutes, miles, extra_measures, source_action_id, occurred_at, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`).run(a.row_id, content, type, minutes || null, miles, extra, `appt:${id}`, at).lastInsertRowid)
-        if (status === 'done') change.updatedDates = applyNoteDateUpdates(a.row_id, type, a.start_at.slice(0, 10) > localDateString() ? localDateString() : a.start_at.slice(0, 10), noteId)
-      }
-    }
-    db.prepare("UPDATE appointments SET status = ?, case_log_id = ?, updated_at = datetime('now') WHERE id = ?").run(status, noteId, id)
-    change.caseLogId = noteId
+  return getDb().transaction((): StatusChange => {
+    const held = new Set<number>()
+    heldRecords = held
+    let change: StatusChange
+    try { change = writeStatus(id, status, opts) } finally { heldRecords = null }
+    for (const rowId of held) remakeAfterNote(rowId)
     return change
   })()
+}
+
+function writeStatus(id: number, status: ApptStatus, opts: StatusOptions): StatusChange {
+  const db = getDb()
+  const a = rowOf(id)
+  const change: StatusChange = { previous: a.status, caseLogId: null, voidedNoteId: null, updatedDates: [], revertedDates: [], rowId: a.row_id }
+  if (a.status === status) return change
+  if (a.case_log_id !== null) {
+    db.prepare("UPDATE case_log SET voided_at = datetime('now'), voided_reason = ? WHERE id = ? AND voided_at IS NULL")
+      .run(`The appointment was changed to ${status.replace('_', '-')}`, a.case_log_id)
+    change.voidedNoteId = a.case_log_id
+    // "Back to scheduled" (or a different outcome) puts back the dates the old note moved
+    change.revertedDates = revertNoteDates(a.case_log_id)
+  }
+  let noteId: number | null = null
+  if (a.row_id !== null && !db.prepare(`SELECT 1 FROM rows WHERE id = ? AND ${notTrashedRow('')}`).get(a.row_id)) throw new ApptError(`That ${word('record')} is no longer available.`)
+  if (a.row_id !== null && status !== 'scheduled') {
+    const userTypes = userTypeKeys(false)
+    const type = status === 'done' ? noteTypeFor(a) : userTypes.has(status) ? status : null
+    if (type) {
+      const content = opts.noteContent?.trim()
+        || (status === 'done' ? `${word('appointment', { cap: true })}: ${a.title}` : `${CLOSED_NOTE_PREFIX[status]}: ${a.title}`)
+      if (content.length > 100_000) throw new ApptError(`That ${word('activity')} is too long.`)
+      let minutes = opts.minutes ?? null
+      if (minutes === null && status === 'done' && featureOn('timeTracking') && a.end_at && !a.all_day) minutes = Math.max(0, Math.min(1440, minutesBetween(a.start_at, a.end_at)))
+      if (minutes !== null && (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440)) throw new ApptError('Minutes must be a whole number up to 1,440.')
+      const miles = opts.miles ?? null
+      if (miles !== null && (!Number.isFinite(miles) || miles < 0 || miles > 2000)) throw new ApptError('Miles must be a number up to 2,000.')
+      const extra = cleanExtraMeasures(opts.extra ?? null)
+      if (extra && typeof extra === 'object') throw new ApptError(extra.error)
+      const at = noteTimestamp(a.start_at)
+      // It happened at the appointment's time; created_at stays when it was recorded
+      noteId = Number(db.prepare(`INSERT INTO case_log (row_id, content, log_type, minutes, miles, extra_measures, source_action_id, occurred_at, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`).run(a.row_id, content, type, minutes || null, miles, extra, `appt:${id}`, at).lastInsertRowid)
+      if (status === 'done') change.updatedDates = applyNoteDateUpdates(a.row_id, type, a.start_at.slice(0, 10) > localDateString() ? localDateString() : a.start_at.slice(0, 10), noteId)
+    }
+  }
+  db.prepare("UPDATE appointments SET status = ?, case_log_id = ?, updated_at = datetime('now') WHERE id = ?").run(status, noteId, id)
+  change.caseLogId = noteId
+  return change
 }
 
 /** How many days back "needs an outcome" looks (S-09) */
