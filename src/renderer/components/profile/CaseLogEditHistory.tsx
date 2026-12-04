@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { IPC } from '../../../shared/ipc-channels'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { formatDateTime } from '../../utils/formatTime'
@@ -16,10 +16,18 @@ interface Props {
 export function CaseLogEditHistory({ entryId, editedAt, originalContent }: Props): React.ReactElement {
   const [versions, setVersions] = useState<Array<{ content: string; occurred_at?: string | null; replaced_at: string }> | null>(null)
 
+  // A second toggle before the first answer is back (a quick close and open) must not ask twice
+  const asking = useRef(false)
+
   async function load() {
-    if (versions) return
-    const res = await safeInvoke(IPC.CASE_LOG_GET_EDITS, entryId)
-    setVersions(res.ok ? res.data : [])
+    if (versions || asking.current) return
+    asking.current = true
+    try {
+      const res = await safeInvoke(IPC.CASE_LOG_GET_EDITS, entryId)
+      setVersions(res.ok ? res.data : [])
+    } finally {
+      asking.current = false
+    }
   }
 
   const shown = versions && versions.length > 0
