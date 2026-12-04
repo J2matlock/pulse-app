@@ -26,7 +26,9 @@ vi.mock('../../../src/renderer/views/dashboard/completeDeadline', async () => ({
 vi.mock('../../../src/renderer/stores/gridStore', () => ({ useGridStore: (sel: (s: unknown) => unknown) => sel({ activeGridId: null, loadGrid: vi.fn() }) }))
 
 import FocusModeView from '../../../src/renderer/views/FocusModeView'
-import { focusDeadlineItems } from '../../../src/renderer/views/focus-mode/focusItems'
+import { focusDeadlineItems, daysFromToday } from '../../../src/renderer/views/focus-mode/focusItems'
+import { localDateFromToday } from '../../../src/shared/dates'
+import { IPC } from '../../../src/shared/ipc-channels'
 import type { RawDeadlineRow } from '../../../src/renderer/views/focus-mode/types'
 
 const row = (over: Partial<RawDeadlineRow>): RawDeadlineRow => ({
@@ -142,5 +144,74 @@ describe('Focus mode checklist items', () => {
     render(<MemoryRouter><FocusModeView onClose={vi.fn()} /></MemoryRouter>)
     await act(async () => { await new Promise(r => setTimeout(r, 0)) })
     expect(screen.getAllByText('Home visit')).toHaveLength(1)
+  })
+})
+
+describe('Focus mode counts everything it covers', () => {
+  beforeEach(() => {
+    safeInvoke.mockReset()
+    completeDeadlines.mockReset()
+    completeDeadlines.mockResolvedValue([{}])
+  })
+
+  const many = (n: number) => Array.from({ length: n }, (_, i) => row({ row_id: i + 1, client_name: `Person ${i + 1}` }))
+
+  async function open(data: Record<string, unknown[]>) {
+    safeInvoke.mockImplementation(async (ch: string) => ({ ok: true, data: data[ch] ?? [] }))
+    render(<MemoryRouter><FocusModeView onClose={vi.fn()} /></MemoryRouter>)
+    await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+  }
+  const doneButtons = () => screen.queryAllByRole('button', { name: /^Mark Annual review done for Person/ })
+
+  it('keeps every overdue deadline, not just the first 20', () => {
+    expect(focusDeadlineItems(many(25))).toHaveLength(25)
+  })
+
+  it('says how many there really are and shows the rest on "Show all"', async () => {
+    await open({ 'dashboard:get-deadlines': many(25) })
+    expect(screen.getByText('25 remaining')).toBeTruthy()
+    expect(doneButtons()).toHaveLength(20)
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 25' }))
+    expect(doneButtons()).toHaveLength(25)
+  })
+
+  it('brings up the next ones as the shown ones are put aside, and is not "all caught up" while any are left', async () => {
+    await open({ 'dashboard:get-deadlines': many(25) })
+    for (let i = 1; i <= 20; i++) fireEvent.click(screen.getByRole('button', { name: `Not now: Annual review for Person ${i}` }))
+    expect(doneButtons()).toHaveLength(5)
+    expect(screen.getByText('5 remaining')).toBeTruthy()
+    expect(screen.queryByText("You're all caught up!")).toBeNull()
+  })
+
+  it('leaves out tasks, follow-ups and checklist items that are not due yet, so it can be all caught up', async () => {
+    const later = localDateFromToday(30)
+    await open({
+      [IPC.TASK_GET_DUE]: [{ id: 1, title: 'Call the landlord', category: null, priority: 'normal', due_date: later }],
+      [IPC.DASHBOARD_GET_FOLLOWUPS]: [{ id: 2, row_id: 1, content: 'Check in', follow_up_date: localDateFromToday(60), grid_name: 'Clients', client_name: 'Ada' }],
+      [IPC.CHECKLIST_GET_DUE]: [{ id: 3, row_id: 1, title: 'Send the form', due_date: later, priority: 'normal', grid_id: 2, grid_name: 'Clients', client_name: 'Ada' }],
+      [IPC.CHECKLIST_GET_URGENT]: [{ id: 4, row_id: 1, title: 'Order the bed', due_date: later, priority: 'urgent', grid_id: 2, grid_name: 'Clients', client_name: 'Ada' }],
+    })
+    expect(screen.getByText("You're all caught up!")).toBeTruthy()
+    expect(screen.queryByText('Call the landlord')).toBeNull()
+  })
+
+  it('lists a task due today, a late follow-up and an urgent item with no date', async () => {
+    await open({
+      [IPC.TASK_GET_DUE]: [{ id: 1, title: 'Call the landlord', category: null, priority: 'normal', due_date: localDateFromToday(0) }],
+      [IPC.DASHBOARD_GET_FOLLOWUPS]: [{ id: 2, row_id: 1, content: 'Check in', follow_up_date: localDateFromToday(-2), grid_name: 'Clients', client_name: 'Ada' }],
+      [IPC.CHECKLIST_GET_URGENT]: [{ id: 4, row_id: 1, title: 'Order the bed', due_date: null, priority: 'urgent', grid_id: 2, grid_name: 'Clients', client_name: 'Ada' }],
+    })
+    expect(screen.queryByText("You're all caught up!")).toBeNull()
+    expect(screen.getByText('Call the landlord')).toBeTruthy()
+    expect(screen.getByText('Order the bed')).toBeTruthy()
+    expect(screen.getByText(/Check in/)).toBeTruthy()
+  })
+})
+
+describe('daysFromToday', () => {
+  it('counts calendar days, across a clock change too', () => {
+    expect(daysFromToday('2026-03-09', '2026-03-07')).toBe(2)
+    expect(daysFromToday('2026-11-01', '2026-11-02')).toBe(-1)
+    expect(daysFromToday('2026-04-06', '2026-04-04')).toBe(2)
   })
 })

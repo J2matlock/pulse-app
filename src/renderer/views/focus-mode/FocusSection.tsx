@@ -1,8 +1,9 @@
 import React from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
+import { SecondaryButton } from '../../components/ui/Button'
 
 export const FocusSection = React.memo(function FocusSection({
-  icon, title, iconColor, count, expanded, onToggle, children
+  icon, title, iconColor, count, expanded, onToggle, onShowAll, children
 }: {
   icon: React.ReactNode
   title: string
@@ -10,6 +11,8 @@ export const FocusSection = React.memo(function FocusSection({
   count: number
   expanded: boolean
   onToggle: () => void
+  /** Set while only the first few of `count` are shown */
+  onShowAll?: () => void
   children: React.ReactNode
 }): React.ReactElement {
   return (
@@ -31,6 +34,11 @@ export const FocusSection = React.memo(function FocusSection({
       {expanded && (
         <div className="border-t border-slate-200 dark:border-slate-700 divide-y divide-slate-200 dark:divide-slate-700/50">
           {children}
+          {onShowAll && (
+            <div className="px-4 py-3">
+              <SecondaryButton size="compact" onClick={onShowAll}>Show all {count.toLocaleString()}</SecondaryButton>
+            </div>
+          )}
         </div>
       )}
     </div>

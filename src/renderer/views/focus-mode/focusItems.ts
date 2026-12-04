@@ -6,10 +6,36 @@ import { wordNow } from '../../utils/vocab'
 import type { RawDeadlineRow, FocusItem } from './types'
 
 /**
+ * What Focus mode covers ("what needs your attention today"): anything late or
+ * due today, and a deadline whose warning color has started. Tasks, follow-ups
+ * and checklist items with a date count once that date has come; an urgent
+ * checklist item with no date counts straight away. Nothing is cut off here:
+ * each section shows FOCUS_SHOWN at first with "Show all N", so the count is
+ * the real one and "all caught up" means nothing is left.
+ */
+export const FOCUS_SHOWN = 20
+
+/** Whole days from `today` to a 'YYYY-MM-DD' date (negative once it has passed), on the calendar, not by hours */
+export function daysFromToday(ymd: string, today: string): number {
+  const utc = (d: string) => { const [y, m, day] = d.slice(0, 10).split('-').map(Number); return Date.UTC(y!, m! - 1, day!) }
+  return Math.round((utc(ymd) - utc(today)) / 86_400_000)
+}
+
+/** A dated task, follow-up or checklist item is Focus mode's once its day has come */
+export function dueByToday(daysUntil: number): boolean {
+  return daysUntil <= 0
+}
+
+/** An urgent checklist item is Focus mode's when it has no date, or its date has come */
+export function urgentItemDue(dueDate: string | null | undefined, today: string): boolean {
+  return !dueDate || dueByToday(daysFromToday(dueDate, today))
+}
+
+/**
  * Focus Mode's deadline list, straight from the engine's results (main works
  * out `due` and `daysUntil` for every kind of rule, with extensions and days
  * off). Shows what's late or due today, and anything a color threshold has
- * reached; at most 20.
+ * reached; all of them, soonest first as main sends them.
  */
 export function focusDeadlineItems(rows: RawDeadlineRow[]): FocusItem[] {
   return rows
@@ -22,7 +48,6 @@ export function focusDeadlineItems(rows: RawDeadlineRow[]): FocusItem[] {
       return [{ r, due: r.due, daysUntil: r.daysUntil, thresholds, usedUp }]
     })
     .filter(x => x.usedUp || x.daysUntil <= 0 || (x.thresholds.length > 0 && getMatchingThreshold(x.daysUntil, x.thresholds) !== undefined))
-    .slice(0, 20)
     .map(({ r, due, daysUntil, usedUp }) => {
       let checklistTemplateId: number | null = null
       try { checklistTemplateId = (JSON.parse(r.column_config || '{}') as { done_checklist_id?: number }).done_checklist_id ?? null } catch { /* none */ }

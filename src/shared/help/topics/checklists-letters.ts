@@ -67,7 +67,7 @@ export const CHECKLIST_TOPICS: HelpTopic[] = [
     id: 'cl-urgent',
     area: 'checklists',
     title: 'Mark a checklist item urgent or give it a date',
-    intro: 'A checklist item can have a priority and a due date. Urgent items also show on the Tasks page and in focus mode.',
+    intro: 'A checklist item can have a priority and a due date. Urgent items also show on the Tasks page, and in focus mode once their date comes (straight away if they have no date).',
     steps: ['Click the checklist item.', 'Choose a priority (Low, Normal, High, Urgent) and a due date.'],
     asks: ['make a checklist item urgent', 'give a checklist item a due date', 'urgent items on the tasks page'],
     words: ['urgent', 'priority', 'due', 'date'],

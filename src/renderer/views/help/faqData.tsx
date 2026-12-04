@@ -633,8 +633,8 @@ export const FAQ_ITEMS: FAQItem[] = [
   },
   {
     id: 'tips-focus-mode',
-    question: 'Is there a way to go through today\'s work one item at a time?',
-    answer: 'Yes: focus mode. Click "Focus mode" in the sidebar (or press Ctrl+Shift+F) for a full-screen list of only what needs you today \u2014 deadlines due, tasks and checklist items \u2014 with a big button to mark each one done. Press Ctrl+Shift+F again or click Close to go back.',
+    question: 'Is there a way to see just what\'s due today?',
+    answer: 'Yes: focus mode. Click "Focus mode" in the sidebar (or press Ctrl+Shift+F) for a full-screen list of only what needs you today \u2014 anything late or due today (deadlines, tasks, follow-ups and checklist items) and deadlines whose warning color has started \u2014 with a Done button on each. Press Ctrl+Shift+F again or click "Exit focus mode" to go back.',
     category: 'tips-shortcuts',
     feature: 'focusMode',
     keywords: ['focus mode', 'distraction free', 'one at a time', 'work through'],

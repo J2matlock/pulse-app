@@ -1,7 +1,8 @@
 /**
  * FocusModeView — Ctrl+Shift+F full-screen overlay.
- * Shows only what needs attention today: record deadlines, tasks, checklist
- * items and follow-ups, each with Done (and the dashboard's Done on…,
+ * Shows only what needs attention today (late, due today, or a deadline whose
+ * warning color has started; see focusItems.ts): record deadlines, tasks,
+ * checklist items and follow-ups, each with Done (and the dashboard's Done on…,
  * Extend… and a Not now to put one aside). Follows the app theme (UX D-07).
  */
 import React, { useEffect, useState, useCallback, useRef, useId } from 'react'
@@ -11,7 +12,6 @@ import { useFocusTrap } from '../hooks/useFocusTrap'
 import { hasLayerAbove } from '../components/ui/layerStack'
 import { IPC } from '../../shared/ipc-channels'
 import type { ChecklistDueItem } from '../../shared/types'
-import { MS_PER_DAY } from '../../shared/constants'
 import { safeInvoke, mustInvoke } from '../utils/safeInvoke'
 import { useGridStore } from '../stores/gridStore'
 import { useTaskStore } from '../stores/taskStore'
@@ -26,7 +26,7 @@ import { ChecklistFocusItem } from './focus-mode/ChecklistFocusItem'
 import { FollowUpFocusItem } from './focus-mode/FollowUpFocusItem'
 import { TaskFocusItem } from './focus-mode/TaskFocusItem'
 import { rlog } from '../utils/rendererLogger'
-import { focusDeadlineItems } from './focus-mode/focusItems'
+import { focusDeadlineItems, FOCUS_SHOWN, daysFromToday, dueByToday, urgentItemDue } from './focus-mode/focusItems'
 import { completeDeadlines, isOneOffDeadline } from './dashboard/completeDeadline'
 import { OneOffDoneDialog, type OneOffChoice } from './dashboard/OneOffDoneDialog'
 import { MeterReadingDialog } from './dashboard/MeterReadingDialog'
@@ -79,6 +79,8 @@ export default function FocusModeView({ onClose }: Props): React.ReactElement {
   const [askOneOff, setAskOneOff] = useState<FocusItem | null>(null)
   const [askDay, setAskDay] = useState<FocusItem | null>(null)
   const [extending, setExtending] = useState<FocusItem | null>(null)
+  // Sections opened past their first FOCUS_SHOWN with "Show all N"
+  const [showingAll, setShowingAll] = useState<Set<string>>(new Set())
 
   // Clean up celebration timer on unmount
   useEffect(() => () => { clearTimeout(celebrationTimerRef.current) }, [])
@@ -95,6 +97,9 @@ export default function FocusModeView({ onClose }: Props): React.ReactElement {
   }, [onClose])
 
   const today = useToday()
+  // Read by the reloads below, which outlive a render
+  const todayRef = useRef(today)
+  todayRef.current = today
   useEffect(() => {
     async function load() {
       try {
@@ -113,48 +118,27 @@ export default function FocusModeView({ onClose }: Props): React.ReactElement {
         }
         if (deadlinesResult.ok) setClientItems(focusDeadlineItems(deadlinesResult.data))
 
+        // Only what's late or due today: a task or follow-up months away isn't today's work
         if (tasksResult.ok) {
-          const today = new Date(); today.setHours(0, 0, 0, 0)
-          setTasks(tasksResult.data.slice(0, 20).map(t => {
-            let daysUntil = 9999
-            if (t.due_date) {
-              const d = new Date(t.due_date + 'T00:00:00')
-              daysUntil = Math.round((d.getTime() - today.getTime()) / MS_PER_DAY)
-            }
-            return { id: t.id, title: t.title, category: t.category, priority: t.priority, due_date: t.due_date, daysUntil }
+          setTasks(tasksResult.data.flatMap(t => {
+            if (!t.due_date) return []
+            const daysUntil = daysFromToday(t.due_date, today)
+            return dueByToday(daysUntil) ? [{ id: t.id, title: t.title, category: t.category, priority: t.priority, due_date: t.due_date, daysUntil }] : []
           }))
         }
 
         if (checklistsResult.ok) {
-          setUrgentChecklists(checklistsResult.data.slice(0, 20))
+          setUrgentChecklists(checklistsResult.data.filter(ci => urgentItemDue(ci.due_date, today)))
         }
 
         if (clDueResult.ok) {
-          const today = new Date(); today.setHours(0, 0, 0, 0)
-          setChecklistDueItems(clDueResult.data.slice(0, 20).map(ci => {
-            const d = new Date(ci.due_date! + 'T00:00:00')
-            const daysUntil = Math.round((d.getTime() - today.getTime()) / MS_PER_DAY)
-            return { ...ci, daysUntil }
+          setChecklistDueItems(clDueResult.data.flatMap(ci => {
+            const daysUntil = daysFromToday(ci.due_date!, today)
+            return dueByToday(daysUntil) ? [{ ...ci, daysUntil }] : []
           }))
         }
 
-        if (followUpsResult.ok) {
-          const today = new Date(); today.setHours(0, 0, 0, 0)
-          const items: FocusFollowUp[] = followUpsResult.data.slice(0, 20).map(f => {
-            const d = new Date(f.follow_up_date + 'T00:00:00')
-            const daysUntil = Math.round((d.getTime() - today.getTime()) / MS_PER_DAY)
-            return {
-              id: f.id,
-              rowId: f.row_id,
-              clientName: f.client_name ?? `Unknown ${wordNow('record', {}, null)}`,
-              gridName: f.grid_name,
-              content: f.content,
-              followUpDate: f.follow_up_date,
-              daysUntil,
-            }
-          })
-          setFollowUps(items)
-        }
+        if (followUpsResult.ok) setFollowUps(focusFollowUps(followUpsResult.data, today))
       } catch (err) {
         rlog.error('FocusModeView', 'Failed to load focus data', err)
         setLoadError("We couldn't load your focus items — close focus mode and open it again")
@@ -226,23 +210,12 @@ export default function FocusModeView({ onClose }: Props): React.ReactElement {
 
   const reloadFollowUps = useCallback(async () => {
     const res = await safeInvoke(IPC.DASHBOARD_GET_FOLLOWUPS)
-    if (res.ok) {
-      const today = new Date(); today.setHours(0, 0, 0, 0)
-      const items: FocusFollowUp[] = res.data.slice(0, 20).map(f => {
-        const d = new Date(f.follow_up_date + 'T00:00:00')
-        const daysUntil = Math.round((d.getTime() - today.getTime()) / MS_PER_DAY)
-        return {
-          id: f.id, rowId: f.row_id, clientName: f.client_name ?? `Unknown ${wordNow('record', {}, null)}`,
-          gridName: f.grid_name, content: f.content, followUpDate: f.follow_up_date, daysUntil,
-        }
-      })
-      setFollowUps(items)
-    }
+    if (res.ok) setFollowUps(focusFollowUps(res.data, todayRef.current))
   }, [])
 
   const reloadUrgentChecklists = useCallback(async () => {
     const res = await safeInvoke(IPC.CHECKLIST_GET_URGENT)
-    if (res.ok) setUrgentChecklists(res.data.slice(0, 20))
+    if (res.ok) setUrgentChecklists(res.data.filter(ci => urgentItemDue(ci.due_date, todayRef.current)))
   }, [])
 
   // Reload when undo/redo updates checklist state externally (cross-mount)
@@ -363,6 +336,11 @@ export default function FocusModeView({ onClose }: Props): React.ReactElement {
   const visibleChecklistDue = checklistsOn ? checklistDueItems.filter(c => !completedChecklistDue.has(c.id) && !urgentIds.has(c.id)) : []
   const visibleFollowUps = followUps.filter(f => !completedFollowUps.has(f.id))
 
+  // Each section shows its first FOCUS_SHOWN until "Show all N"; its count is always every one left
+  const shown = <T,>(key: string, list: T[]): T[] => showingAll.has(key) ? list : list.slice(0, FOCUS_SHOWN)
+  const showAll = (key: string, list: unknown[]): (() => void) | undefined =>
+    list.length > FOCUS_SHOWN && !showingAll.has(key) ? () => setShowingAll(prev => new Set([...prev, key])) : undefined
+
   const hasAnything = !isLoading && (
     visibleClientItems.length > 0 || visibleTasks.length > 0 ||
     visibleChecklists.length > 0 || visibleChecklistDue.length > 0 || visibleFollowUps.length > 0
@@ -410,7 +388,7 @@ export default function FocusModeView({ onClose }: Props): React.ReactElement {
                 <CheckCircle2 className="w-8 h-8 text-green-600 dark:text-green-400" aria-hidden="true" />
               </div>
               <p className="text-xl font-semibold text-slate-900 dark:text-white">You're all caught up!</p>
-              <p className="text-slate-600 dark:text-slate-400">No deadlines or tasks are due today.</p>
+              <p className="text-slate-600 dark:text-slate-400">Nothing is late or due today.</p>
               <PrimaryButton onClick={onClose} className="mt-2 px-6">
                 Back to work
               </PrimaryButton>
@@ -429,10 +407,11 @@ export default function FocusModeView({ onClose }: Props): React.ReactElement {
                   title={`${w('record', { cap: true })} deadlines`}
                   iconColor="text-red-600 dark:text-red-400"
                   count={visibleClientItems.length}
+                  onShowAll={showAll('client', visibleClientItems)}
                   expanded={clientExpanded}
                   onToggle={() => setClientExpanded(v => !v)}
                 >
-                  {visibleClientItems.map(item => (
+                  {shown('client', visibleClientItems).map(item => (
                     <ClientFocusItem
                       key={item.id}
                       item={item}
@@ -454,10 +433,11 @@ export default function FocusModeView({ onClose }: Props): React.ReactElement {
                   title="Tasks due"
                   iconColor="text-purple-600 dark:text-purple-400"
                   count={visibleTasks.length}
+                  onShowAll={showAll('tasks', visibleTasks)}
                   expanded={tasksExpanded}
                   onToggle={() => setTasksExpanded(v => !v)}
                 >
-                  {visibleTasks.map(task => (
+                  {shown('tasks', visibleTasks).map(task => (
                     <TaskFocusItem
                       key={task.id}
                       task={task}
@@ -475,10 +455,11 @@ export default function FocusModeView({ onClose }: Props): React.ReactElement {
                   title="Checklist items due"
                   iconColor="text-teal-600 dark:text-teal-400"
                   count={visibleChecklistDue.length}
+                  onShowAll={showAll('checklistDue', visibleChecklistDue)}
                   expanded={checklistDueExpanded}
                   onToggle={() => setChecklistDueExpanded(v => !v)}
                 >
-                  {visibleChecklistDue.map(ci => {
+                  {shown('checklistDue', visibleChecklistDue).map(ci => {
                     const dueDateFormatted = shortYmd(ci.due_date!)
                     const urgencyLabel = ci.daysUntil < 0 ? `${Math.abs(ci.daysUntil)}d overdue` : ci.daysUntil === 0 ? 'Due today' : `${ci.daysUntil}d`
                     const urgencyColor = ci.daysUntil <= 0 ? 'text-red-700 dark:text-red-400' : ci.daysUntil <= 7 ? 'text-orange-700 dark:text-orange-400' : 'text-slate-600 dark:text-slate-400'
@@ -528,10 +509,11 @@ export default function FocusModeView({ onClose }: Props): React.ReactElement {
                   title={`${w('activity', { cap: true })} follow-ups due`}
                   iconColor="text-sky-600 dark:text-sky-400"
                   count={visibleFollowUps.length}
+                  onShowAll={showAll('followUps', visibleFollowUps)}
                   expanded={followUpsExpanded}
                   onToggle={() => setFollowUpsExpanded(v => !v)}
                 >
-                  {visibleFollowUps.map(f => (
+                  {shown('followUps', visibleFollowUps).map(f => (
                     <FollowUpFocusItem
                       key={f.id}
                       followUp={f}
@@ -550,10 +532,11 @@ export default function FocusModeView({ onClose }: Props): React.ReactElement {
                   title="Urgent checklist items"
                   iconColor="text-amber-600 dark:text-amber-400"
                   count={visibleChecklists.length}
+                  onShowAll={showAll('checklists', visibleChecklists)}
                   expanded={checklistsExpanded}
                   onToggle={() => setChecklistsExpanded(v => !v)}
                 >
-                  {visibleChecklists.map(item => (
+                  {shown('checklists', visibleChecklists).map(item => (
                     <ChecklistFocusItem
                       key={item.id}
                       item={item}
@@ -600,4 +583,16 @@ export default function FocusModeView({ onClose }: Props): React.ReactElement {
       `}</style>
     </div>
   )
+}
+
+/** Follow-ups whose day has come, oldest first as main sends them */
+function focusFollowUps(rows: Array<{ id: number; row_id: number; content: string; follow_up_date: string; grid_name: string; client_name: string | null }>, today: string): FocusFollowUp[] {
+  return rows.flatMap(f => {
+    const daysUntil = daysFromToday(f.follow_up_date, today)
+    if (!dueByToday(daysUntil)) return []
+    return [{
+      id: f.id, rowId: f.row_id, clientName: f.client_name ?? `Unknown ${wordNow('record', {}, null)}`,
+      gridName: f.grid_name, content: f.content, followUpDate: f.follow_up_date, daysUntil,
+    }]
+  })
 }
