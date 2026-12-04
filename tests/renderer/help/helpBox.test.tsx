@@ -131,7 +131,8 @@ describe('the help box', () => {
       act(() => useHelpStore.getState().startGuide('rec-add'))
       await settle()
       expect(document.querySelector('[data-guide-box]')?.getAttribute('data-guide-box')).toBe('100,100,120,44')
-      // The step opened a form over it: no box over the form, and the bubble says it's done
+      // A click on it opened a form over it: no box over the form, and the bubble says it's done
+      fireEvent.click(add)
       act(() => openDialog())
       await settle()
       expect(document.querySelector('[data-guide-box]')).toBeNull()
@@ -141,13 +142,26 @@ describe('the help box', () => {
       unmount()
 
       // Started with the form already open: it says the control is behind it
-      render(<App />)
+      const { unmount: unmount2 } = render(<App />)
       const add2 = document.querySelector('[data-tour="add-client"]') as HTMLElement
       add2.getBoundingClientRect = rectOf({ left: 100, top: 100, width: 120, height: 44 })
       act(() => useHelpStore.getState().startGuide('rec-add'))
       await act(async () => { await vi.advanceTimersByTimeAsync(1600) })
       expect(document.querySelector('[data-guide-box]')).toBeNull()
       expect(screen.getByRole('dialog', { name: /^Show me:/ }).textContent).toMatch(/behind the box that is open now/)
+      act(() => useHelpStore.getState().stop())
+      unmount2()
+
+      // A step whose target isn't in what is open: it says so, instead of pointing back at the covered opener
+      render(<App><button type="button" data-tour="export-btn">More</button></App>)
+      const more = document.querySelector('[data-tour="export-btn"]') as HTMLElement
+      more.getBoundingClientRect = rectOf({ left: 300, top: 100, width: 80, height: 44 })
+      act(() => useHelpStore.getState().startGuide('list-find-replace'))
+      await settle()
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(1600) })
+      expect(document.querySelector('[data-guide-box]')).toBeNull()
+      expect(screen.getByRole('dialog', { name: /^Show me:/ }).textContent).toMatch(/I can't see "Find and replace…" in what is open now/)
     } finally {
       dialog?.remove()
       delete doc.elementsFromPoint

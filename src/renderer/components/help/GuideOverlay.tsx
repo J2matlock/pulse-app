@@ -38,10 +38,17 @@ const BUBBLE_W = 380
 /** Said when the step's target was pointed at and a dialog or menu now covers it: the person did the step */
 const OPENED_HINT = 'That\'s it open. Press Next when you\'re ready.'
 const OPENED_LAST_HINT = 'That\'s it open. Press Done when you\'re ready.'
+/** Said when the step's target was clicked and has gone, or moved out of sight, as a result */
+const DONE_HINT = 'That\'s done. Press Next when you\'re ready.'
+const DONE_LAST_HINT = 'That\'s done. Press Done to finish.'
+/** Said when what is open (a menu, a box) doesn't have the step's target in it */
+const NOT_IN_OPEN_TEXT = 'I can\'t see it in what is open now. Close it, then open the one that has it.'
 /** Said when the step's target has been scrolled out of sight */
 const OUT_OF_SIGHT_HINT = 'It is scrolled out of sight. Scroll back to it, or press Back and then Next and I will find it again.'
 /** Said when what the step points at is under a box that is open on top of it */
 const COVERED_TEXT = 'What this step points at is behind the box that is open now. Finish or close that box, and I will point at it.'
+/** How long scrolling to a target may take before the bubble says it is out of sight */
+const OUT_OF_SIGHT_AFTER_MS = 800
 /** How long a step waits for its target before saying what to do first */
 const MISSING_AFTER_MS = 1200
 /**
@@ -162,7 +169,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
   const [hint, setHint] = useState<string | null>(null)
   const [missing, setMissing] = useState(false)
   /** The step's target is there but under a dialog or menu that isn't part of it */
-  const [covered, setCovered] = useState(false)
+  const [covered, setCovered] = useState<'own' | 'opener' | null>(null)
   // A thing named by a runtime topic that this workspace doesn't have (any more)
   const [gone, setGone] = useState<string | null>(null)
   const [pointer, setPointer] = useState<{ x: number; y: number }>(() => ({ x: window.innerWidth / 2, y: window.innerHeight / 2 }))
@@ -208,7 +215,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
   // Each step (and "Show this step again"): go to its place first, then track its target in real time
   useEffect(() => {
     setMissing(false)
-    setCovered(false)
+    setCovered(null)
     setGone(null)
     setHint(null)
     setArrived(false)
@@ -216,6 +223,8 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
     let cancelled = false
     // The person clicked what this step pointed at: a dialog over it now is what that click opened
     let usedTarget = false
+    // Whether the box is on this step's own target, not on an earlier step's opener
+    let boxOnOwn = false
 
     const needs = inferredGridNeeds(topic, guide.steps, guide.index, f)
     const letterList = letterListFor(topic)
@@ -254,7 +263,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
     const nextStep = guide.index < guide.steps.length - 1 ? guide.steps[guide.index + 1] : undefined
     let userAction: { until: number; wasVisible: boolean; wasOnProfile: boolean } | null = null
     const recordUserAction = (evTarget: EventTarget | null) => {
-      if (activeEl && evTarget instanceof Node && activeEl.contains(evTarget)) usedTarget = true
+      if (activeEl && boxOnOwn && evTarget instanceof Node && activeEl.contains(evTarget)) usedTarget = true
       if (!nextStep) return
       if (evTarget instanceof Element && evTarget.closest('[data-help-layer]')) return
       const nextCtx: ResolveContext = {
@@ -354,7 +363,8 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
       let resolvedHint: string | null = res.hint ?? null
 
       // Live preceding-step opener spotlight: if current target isn't on screen yet, point to the latest visible opener on this screen
-      if (!el && guide.index > 0 && (!stepPlace || atPlace(stepPlace, window.location.hash))) {
+      // Once its own target has been clicked, the step is done: don't point back at an earlier opener
+      if (!el && !usedTarget && guide.index > 0 && (!stepPlace || atPlace(stepPlace, window.location.hash))) {
         const curScreen = effectiveScreenOf(guide.steps, guide.index, topic?.go)
         for (let k = guide.index - 1; k >= 0; k--) {
           const prevStep = guide.steps[k]!
@@ -376,18 +386,28 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
 
       // Never point at something a dialog or menu covers: the box would sit on whatever is over it
       const cover = el ? coveringLayer(el) : null
+      // What is covered: this step's own target, or only the opener of an earlier step (then
+      // what is open doesn't have this step's target in it)
+      const coveredWhat = cover ? (el === res.el ? 'own' : 'opener') : null
       if (cover) {
         el = null
         resolvedHint = usedTarget ? (nextStep ? OPENED_HINT : OPENED_LAST_HINT) : null
       }
-      setCovered(!!cover && !usedTarget)
+      setCovered(cover && !usedTarget ? coveredWhat : null)
+      // Clicked, and gone with what the click did (a menu closing, a choice folding away)
+      const doneAndGone = !el && !cover && usedTarget
+      if (doneAndGone) resolvedHint = nextStep ? DONE_HINT : DONE_LAST_HINT
+      // A click counts as doing the step only on the step's own target, not on an opener for it
+      boxOnOwn = !!el && el === res.el && !res.hint
 
       if (el) {
         const clipped = visibleBoxOf(el)
         if (activeEl !== el) foundAt = Date.now()
         const settling = Date.now() - foundAt < SCROLL_SETTLE_MS
         // Scrolled away after it was found: say so rather than show nothing
-        if (!clipped && !settling && !IS_JSDOM) resolvedHint = OUT_OF_SIGHT_HINT
+        // Out of sight: clicked, it is done; otherwise say so once scrolling to it hasn't brought it back
+        if (!clipped && !IS_JSDOM && usedTarget) resolvedHint = nextStep ? DONE_HINT : DONE_LAST_HINT
+        else if (!clipped && !IS_JSDOM && (!settling || Date.now() - foundAt > OUT_OF_SIGHT_AFTER_MS)) resolvedHint = OUT_OF_SIGHT_HINT
         setHint(resolvedHint)
         if ((scrolledFor.current !== stepKey || settling) && needsScrollIntoView(el, clipped)) {
           scrolledFor.current = stepKey
@@ -413,7 +433,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
         elObserver?.disconnect()
         stopSettle()
         setTarget(null)
-        if (cover && usedTarget) setMissing(false)
+        if ((cover || doneAndGone) && usedTarget) setMissing(false)
         else if ((everydayMode && isEverydayLockedTarget(step.target, f)) || Date.now() - started > MISSING_AFTER_MS) setMissing(true)
       }
     }
@@ -644,8 +664,9 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
   function missingMessage(): { text: string; calm?: boolean; action?: { label: string; run: () => void } } | null {
     if (gone) return { text: `${gone} You can carry on with Next.` }
     if (!missing) return null
-    if (covered) return { text: COVERED_TEXT }
     const label = 'label' in step.target ? f(step.target.label) : ''
+    if (covered === 'own') return { text: COVERED_TEXT }
+    if (covered === 'opener') return { text: label ? `I can't see "${label}" in what is open now. Close it, then open the one that has it.` : NOT_IN_OPEN_TEXT }
     const feature = topic?.feature
     if (feature && !featureNow(feature)) {
       const name = f(FEATURES.find(x => x.key === feature)?.label ?? '')
