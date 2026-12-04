@@ -27,14 +27,26 @@ export interface OptionsChange {
   updateRecords?: boolean
 }
 
-/** How many records (not in the trash) hold each value of this column */
+/**
+ * How many records hold each value of this column, those in the Trash included: a record
+ * restored from the Trash brings its value back, so it still counts as using the choice.
+ */
 export function optionUsage(columnId: number): Record<string, number> {
+  return usageWhere(columnId, '1')
+}
+
+/** Of those, how many are in the Trash */
+export function optionUsageInTrash(columnId: number): Record<string, number> {
+  return usageWhere(columnId, `NOT ${NOT_TRASHED_ROW}`)
+}
+
+function usageWhere(columnId: number, rowFilter: string): Record<string, number> {
   const rows = getDb().prepare(`SELECT c.value, COUNT(*) AS n FROM cells c JOIN rows r ON r.id = c.row_id
-    WHERE c.column_id = ? AND ${NOT_TRASHED_ROW} AND c.value IS NOT NULL AND c.value != '' GROUP BY c.value`).all(columnId) as Array<{ value: string; n: number }>
+    WHERE c.column_id = ? AND (${rowFilter}) AND c.value IS NOT NULL AND c.value != '' GROUP BY c.value`).all(columnId) as Array<{ value: string; n: number }>
   return Object.fromEntries(rows.map(r => [r.value, r.n]))
 }
 
-/** Save the choices; returns how many records were changed to a renamed choice. */
+/** Save the choices; returns how many records (those in the Trash too) were changed to a renamed choice. */
 export function saveColumnOptions(columnId: number, change: OptionsChange): { updated: number } {
   const db = getDb()
   const col = db.prepare('SELECT id, grid_id, name, column_type, config FROM columns WHERE id = ?').get(columnId) as
@@ -91,14 +103,15 @@ export function saveColumnOptions(columnId: number, change: OptionsChange): { up
       // Records in the Trash are relabelled too, so they still hold a choice when restored.
       // Every set is read before anything is written: with a swap (High ↔ Low) or a
       // chain (A → B, B → C), renaming one at a time would merge them.
-      const users = db.prepare(`SELECT c.row_id, ${NOT_TRASHED_ROW} AS live FROM cells c JOIN rows r ON r.id = c.row_id WHERE c.column_id = ? AND c.value = ?`)
-      const plan = renames.map(([from, to]) => ({ to, rows: users.all(col.id, from) as Array<{ row_id: number; live: number }> }))
+      // The count includes them, as the editor's "Also change N" does.
+      const users = db.prepare('SELECT c.row_id FROM cells c WHERE c.column_id = ? AND c.value = ?')
+      const plan = renames.map(([from, to]) => ({ to, rows: users.all(col.id, from) as Array<{ row_id: number }> }))
       const touched: number[] = []
       for (const { to, rows } of plan) {
-        for (const { row_id, live } of rows) {
+        for (const { row_id } of rows) {
           setCellWithHistory(row_id, col.id, to)
           touched.push(row_id)
-          if (live) updated++
+          updated++
         }
       }
       if (touched.length && columnAffectsDisplayName(col.grid_id, col.id)) refreshDisplayNames(col.grid_id, touched)

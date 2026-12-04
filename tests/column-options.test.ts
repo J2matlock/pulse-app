@@ -5,7 +5,7 @@ import { createTestDb, cleanupTestDb, seedGrid, type TestDb } from './helpers'
 let t: TestDb
 vi.mock('../src/main/database', () => ({ getDb: () => t.db, cachedStmt: (_k: string, sql: string) => t.db.prepare(sql) }))
 
-import { saveColumnOptions, optionUsage, OptionsError } from '../src/main/column-options'
+import { saveColumnOptions, optionUsage, optionUsageInTrash, OptionsError } from '../src/main/column-options'
 import { saveStageConfig, moveStage } from '../src/main/stages'
 import { stageConfigOf, columnOptionLabels } from '../src/shared/stages'
 
@@ -54,8 +54,11 @@ describe('saving choices', () => {
     const put = t.db.prepare("INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)")
     put.run(grid.rowIds[0], status, 'Scheduled'); put.run(grid.rowIds[1], status, 'Done'); put.run(grid.rowIds[2], status, 'Done')
     t.db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now') WHERE id = ?").run(grid.rowIds[2])
+    // The one in the Trash counts as using its choice, and is counted among those changed
+    expect(optionUsage(status)).toEqual({ Scheduled: 1, Done: 2 })
+    expect(optionUsageInTrash(status)).toEqual({ Done: 1 })
     const res = saveColumnOptions(status, { options: ['Done', 'Closed'], renames: { Scheduled: 'Done', Done: 'Closed' }, updateRecords: true })
-    expect(res.updated).toBe(2)
+    expect(res.updated).toBe(3)
     expect([cell(grid.rowIds[0]!, status), cell(grid.rowIds[1]!, status), cell(grid.rowIds[2]!, status)]).toEqual(['Done', 'Closed', 'Closed'])
   })
 

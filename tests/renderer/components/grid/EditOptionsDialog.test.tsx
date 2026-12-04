@@ -7,7 +7,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 vi.mock('lucide-react', async () => (await import('../../lucideMock')).lucideMock)
 vi.mock('../../../../src/renderer/hooks/useFocusTrap', () => ({ useFocusTrap: vi.fn() }))
 const invoke = vi.fn(async (channel: string) => channel === 'column:option-usage'
-  ? { ok: true, data: { Scheduled: 12, Pending: 3 } }
+  ? { ok: true, data: { counts: { Scheduled: 12, Pending: 3 }, trashed: { Pending: 1 } } }
   : { ok: true, data: { updated: 12 } })
 Object.defineProperty(window, 'api', { value: { invoke }, writable: true, configurable: true })
 
@@ -42,7 +42,7 @@ describe('EditOptionsDialog', () => {
     render(<EditOptionsDialog column={column} onClose={vi.fn()} onSaved={vi.fn()} />)
     await waitFor(() => expect(screen.getByText('3')).toBeTruthy())
     fireEvent.click(screen.getByLabelText('Remove Pending'))
-    expect(screen.getByRole('status').textContent).toMatch(/3 clients still use “Pending”/)
+    expect(screen.getByRole('status').textContent).toMatch(/3 clients \(1 in the Trash\) still use “Pending”/)
   })
 
   it('the filter on screen follows a renamed choice, and back on undo', async () => {

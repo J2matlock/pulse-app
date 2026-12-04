@@ -15,7 +15,7 @@ import type { Column, Grid, GridRow } from '../../shared/types'
 import { VALID_COLUMN_TYPES, canNameRecords } from '../../shared/types'
 import { columnDependents } from '../column-usage'
 import { trashColumn, listDeletedColumns, restoreColumn, purgeDeletedColumn, trashList, listDeletedLists, restoreList, purgeList, TrashError } from '../list-trash'
-import { optionUsage, saveColumnOptions, OptionsError } from '../column-options'
+import { optionUsage, optionUsageInTrash, saveColumnOptions, OptionsError } from '../column-options'
 import { previewTypeChange, changeColumnType, undoColumnTypeChange, ColumnTypeError, type TypeChangeSnapshot } from '../column-type'
 import { invalidateColumnCache } from './ipc-cell'
 import { afterColumnRenamed, hasDisplayFormat, isLastNameColumnName, refreshDisplayNames } from '../display-names'
@@ -496,9 +496,9 @@ export function registerGridHandlers(): void {
     } catch (err) { if (err instanceof ColumnTypeError) return fail(err.message); throw err }
   }, { write: true })
 
-  // How many records use each choice, for the options editor (G-36)
+  // How many records use each choice (those in the Trash too, and how many of them are), for the options editor (G-36)
   define(IPC.COLUMN_OPTION_USAGE, [idArg()], (columnId) => {
-    return ok(optionUsage(columnId))
+    return ok({ counts: optionUsage(columnId), trashed: optionUsageInTrash(columnId) })
   })
 
   // Save a status or dropdown column's choices; renamed ones can carry their records along (G-02, G-36)

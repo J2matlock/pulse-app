@@ -378,6 +378,14 @@ describe('a renamed choice or stage', () => {
     await invoke(IPC.COLUMN_SET_OPTIONS, C.status, { options: ['Vacant', 'Occupied'], renames: { Rented: 'Occupied' }, updateRecords: false })
     expect(JSON.parse((t.db.prepare('SELECT rule_condition FROM alert_rules WHERE id = ?').get(ruleId) as { rule_condition: string }).rule_condition)).toMatchObject({ values: ['Occupied'] })
   })
+
+  it('unticked, a choice held only by a record in the Trash counts as held, so the rules keep it for when that record comes back', async () => {
+    t.db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now') WHERE id = ?").run(R.unit)
+    await invoke(IPC.COLUMN_SET_OPTIONS, C.status, { options: ['Vacant', 'Occupied'], renames: { Rented: 'Occupied' }, updateRecords: false })
+    expect(JSON.parse((t.db.prepare('SELECT rule_condition FROM alert_rules WHERE id = ?').get(ruleId) as { rule_condition: string }).rule_condition)).toMatchObject({ values: ['Rented'] })
+    const usage = await invoke<{ counts: Record<string, number>; trashed: Record<string, number> }>(IPC.COLUMN_OPTION_USAGE, C.status)
+    expect(usage.data).toEqual({ counts: { Rented: 1 }, trashed: { Rented: 1 } })
+  })
 })
 
 describe('a merged statement and a line left out when blank follow renames', () => {

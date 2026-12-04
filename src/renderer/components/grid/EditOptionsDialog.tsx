@@ -44,20 +44,24 @@ export function EditOptionsDialog({ column, onClose, onSaved }: Props): React.Re
   const { t } = useVocab()
   const nextKey = useRef(0)
   const [rows, setRows] = useState<Row[]>(() => columnOptionLabels(column).map(o => ({ key: nextKey.current++, original: o, value: o })))
+  // Records in the Trash count: a restore brings their value back
   const [usage, setUsage] = useState<Record<string, number>>({})
+  const [inTrash, setInTrash] = useState<Record<string, number>>({})
   const [updateRecords, setUpdateRecords] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    void safeInvoke(IPC.COLUMN_OPTION_USAGE, column.id).then(r => { if (r.ok) setUsage(r.data) })
+    void safeInvoke(IPC.COLUMN_OPTION_USAGE, column.id).then(r => { if (r.ok) { setUsage(r.data.counts); setInTrash(r.data.trashed) } })
   }, [column.id])
 
   const renames = rows.filter(r => r.original !== null && r.value.trim() && r.value.trim() !== r.original)
   const renamedRecords = renames.reduce((n, r) => n + (usage[r.original!] ?? 0), 0)
+  const renamedInTrash = renames.reduce((n, r) => n + (inTrash[r.original!] ?? 0), 0)
   const kept = new Set(rows.map(r => r.original).filter((o): o is string => o !== null))
   const removed = columnOptionLabels(column).filter(o => !kept.has(o))
   const removedRecords = removed.reduce((n, o) => n + (usage[o] ?? 0), 0)
+  const removedInTrash = removed.reduce((n, o) => n + (inTrash[o] ?? 0), 0)
   // Choices renamed while records stay on the old one (the box below unticked)
   const heldOld = renames.filter(r => (usage[r.original!] ?? 0) > 0).map(r => r.original!)
 
@@ -128,7 +132,7 @@ export function EditOptionsDialog({ column, onClose, onSaved }: Props): React.Re
         <label className="mt-4 flex items-start gap-2 text-base text-slate-700 dark:text-slate-200 cursor-pointer" style={{ minHeight: 44 }}>
           <input type="checkbox" className="mt-1 w-4 h-4" checked={updateRecords} onChange={e => setUpdateRecords(e.target.checked)} />
           <span>
-            Also change {renamedRecords} {t('record', { count: renamedRecords })}: {renames.filter(r => (usage[r.original!] ?? 0) > 0).map(r => `${r.original} → ${r.value.trim()}`).join(', ')}
+            Also change {renamedRecords} {t('record', { count: renamedRecords })}{renamedInTrash > 0 ? ` (${renamedInTrash} in the Trash)` : ''}: {renames.filter(r => (usage[r.original!] ?? 0) > 0).map(r => `${r.original} → ${r.value.trim()}`).join(', ')}
           </span>
         </label>
       )}
@@ -139,7 +143,7 @@ export function EditOptionsDialog({ column, onClose, onSaved }: Props): React.Re
       )}
       {removedRecords > 0 && (
         <p className="mt-3 text-base text-amber-700 dark:text-amber-400" role="status">
-          {removedRecords} {t('record', { count: removedRecords })} still {removedRecords === 1 ? 'uses' : 'use'} {removed.filter(o => usage[o]).map(o => `“${o}”`).join(', ')}. {removedRecords === 1 ? 'It keeps' : 'They keep'} the value until you change it.
+          {removedRecords} {t('record', { count: removedRecords })}{removedInTrash > 0 ? ` (${removedInTrash} in the Trash)` : ''} still {removedRecords === 1 ? 'uses' : 'use'} {removed.filter(o => usage[o]).map(o => `“${o}”`).join(', ')}. {removedRecords === 1 ? 'It keeps' : 'They keep'} the value until you change it.
         </p>
       )}
       {error && <p role="alert" className="mt-3 text-base text-red-600 dark:text-red-400">{error}</p>}
