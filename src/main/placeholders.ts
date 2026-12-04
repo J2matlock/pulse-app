@@ -1,6 +1,8 @@
 /**
  * Document placeholders (generalization W10 §3): `{{name}}`,
  * `{{field:Column}}`, `{{linked:Owner.Phone}}`, `{{my_name}}`, `{{today}}`,
+ * `{{today+14}}` / `{{today-2}}` and `{{now}}` (what a snippet's {today+N} and
+ * {now} become in a letter template, filled in when the letter is made),
  * `{{deadline:Column}}`, `{{used:Column}}` / `{{left:Column}}` (a limited
  * number's "6 of 10" and "4"), plus every placeholder older letters use, kept
  * forever. Unknown placeholders stay visible and are reported.
@@ -25,6 +27,7 @@ import { featureOn, word } from './vocab'
 import { tagText } from '../shared/tagValue'
 import { notTrashedRow } from '../shared/liveRecords'
 import { parseNumberCell } from '../shared/numbers'
+import { addDays } from '../shared/ymd'
 // ── Tables of linked records ({{table: … }}, letter-table.ts) ──
 import { LetterTableLoader, readTable, tableContext, type TableContext } from './letter-table'
 import { isTableKey, type LetterTable, type TableBlock } from '../shared/letterTable'
@@ -134,12 +137,17 @@ const DROP_LINE = '\u0000pulse-drop-line\u0000'
 // (a table, {{table: … }}, may run to TABLE_MAX_LENGTH: 1500)
 const PLACEHOLDER_RE = /\{\{\s*(table\s*:[^{}\n]{1,1500}?|[^{}\n]{1,200}?)\s*\}\}/g
 
+/** `{{today+14}}`, `{{today - 2}}`: a date that many days from the day the letter is made */
+const TODAY_OFFSET_RE = /^today\s*([+-])\s*(\d{1,4})$/
+/** As far as a snippet's {today+N} reaches (about ten years) */
+const MAX_TODAY_OFFSET = 3650
+
 /** The placeholders every list understands (the rest come from its own columns and links) */
 const STATIC_KEYS = [
   'name', 'client_name',
   'my_name', 'my_title', 'my_org', 'my_phone', 'my_email',
   'case_manager_name', 'case_manager_title', 'case_manager_org', 'case_manager_phone', 'case_manager_email',
-  'today', 'today:long', 'today_date',
+  'today', 'today:long', 'today_date', 'now',
   'dob', 'age', 'medicaid_cin',
   'appointment.date', 'appointment.time', 'appointment.location',
 ] as const
@@ -179,7 +187,7 @@ function classify(key: string, scope: PlaceholderScope): Hit | undefined {
   if (isTableKey(key)) { const t = readTable(key, tableContextOf(scope)); return t.ok ? { kind: 'table', block: t.block } : undefined }
   const cond = ifInner(key)
   if (cond !== null) return cond && classify(cond, scope) ? { kind: 'if', inner: cond } : undefined
-  if (scope.keys.has(key)) return { kind: 'fixed' }
+  if (scope.keys.has(key) || TODAY_OFFSET_RE.test(key)) return { kind: 'fixed' }
   const [kind, ...rest] = key.split(':')
   const arg = rest.join(':').trim()
   if (!arg) return undefined
@@ -414,6 +422,7 @@ export function resolvePlaceholders(content: string, rowId: number, gridId: numb
     case_manager_name: profile.profile_name ?? '', case_manager_title: profile.profile_title ?? '', case_manager_org: profile.profile_org ?? '',
     case_manager_phone: profile.profile_phone ?? '', case_manager_email: profile.profile_email ?? '',
     today: formatDue(ymdToday), 'today:long': longDate(ymdToday), today_date: longDate(ymdToday),
+    now: formatTime(`${ymdToday}T${String(today.getHours()).padStart(2, '0')}:${String(today.getMinutes()).padStart(2, '0')}`, '12h'),
   }
   // Older letters name columns in snake case ({{date_of_birth}}), with a few well-known extras
   for (const c of columns) fixed[snake(c.name)] ??= columnText(c, rowId, cells)
@@ -461,6 +470,8 @@ export function resolvePlaceholders(content: string, rowId: number, gridId: numb
           if (key === 'appointment.time') return a.all_day ? 'all day' : formatTime(a.start_at, clockFormatNow())
           return a.location ?? ''
         }
+        const offset = TODAY_OFFSET_RE.exec(key)
+        if (offset) return formatDue(addDays(ymdToday, (offset[1] === '-' ? -1 : 1) * Math.min(Number(offset[2]), MAX_TODAY_OFFSET)))
         return fixed[key] ?? ''
       }
       case 'field': return columnText(hit.col, rowId, cells)

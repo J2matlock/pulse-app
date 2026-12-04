@@ -54,6 +54,20 @@ export function expandVariables(text: string, clientName?: string, opts: { dateF
 }
 
 /**
+ * A snippet going into a letter template: its variables become the letter's
+ * own placeholders, filled in when each letter is made ({today} → {{today}},
+ * {today+14} → {{today+14}}, {now} → {{now}}, {name} and {client_name} →
+ * {{name}}), so a template never keeps the day it was written or a "{name}"
+ * that nothing fills. Placeholders already written {{like this}} are left alone.
+ */
+export function toLetterPlaceholders(text: string): string {
+  return text
+    .replace(/(?<!\{)\{today([+-]\d+)?\}(?!\})/g, (_m, offset: string | undefined) => `{{today${offset ?? ''}}}`)
+    .replace(/(?<!\{)\{now\}(?!\})/g, '{{now}}')
+    .replace(/(?<!\{)\{(?:name|client_name)\}(?!\})/g, '{{name}}')
+}
+
+/**
  * Given the text before the cursor, find if there's an active snippet trigger.
  * Returns { trigger, query } where query is what the user typed after '/'.
  * Returns null if not in a snippet trigger context.

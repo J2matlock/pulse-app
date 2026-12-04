@@ -40,6 +40,13 @@ describe('placeholders', () => {
       .toBe('2017 Civic / $1,234.50 / Yes / October 5, 2000 / Dana Cole at Acme Auto / Oct 2, 2026 / October 2, 2026')
   })
 
+  it('fill a date some days from today, and the time the letter is made (what a snippet\'s {today+N} and {now} become)', () => {
+    const at = new Date(2026, 9, 2, 14, 5)
+    const res = resolvePlaceholders('{{today+14}} / {{today-2}} / {{today + 30}} / {{now}}', vehicles.rowIds[0]!, vehicles.gridId, at)
+    expect(res.text).toBe('Oct 16, 2026 / Sep 30, 2026 / Nov 1, 2026 / 2:05 pm')
+    expect(res.unknown ?? []).toEqual([])
+  })
+
   it('keep every older placeholder working', () => {
     expect(fill('{{client_name}}|{{case_manager_name}}|{{case_manager_org}}|{{today_date}}|{{dob}}|{{age}}|{{medicaid_cin}}|{{last_service}}').text)
       .toBe('2017 Civic|Dana Cole|Acme Auto|October 2, 2026|October 5, 2000|25|AB12345C|September 20, 2026')

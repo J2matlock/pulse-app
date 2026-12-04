@@ -11,7 +11,7 @@ import React, { useEffect, useId, useRef, useState } from 'react'
 import type { Snippet } from '../../shared/types'
 import { IPC } from '../../shared/ipc-channels'
 import { safeInvoke } from '../utils/safeInvoke'
-import { detectTrigger, expandVariables } from '../utils/snippetExpander'
+import { detectTrigger, expandVariables, toLetterPlaceholders } from '../utils/snippetExpander'
 import { SnippetMenu, caretRectInTextarea, handleSnippetMenuKey, menuFor, snippetStatusText, type CaretRect, type SnippetMenuState } from '../components/profile/SnippetMenu'
 import { useFeature } from './useFeature'
 import { useSettingsStore } from '../stores/settingsStore'
@@ -35,11 +35,13 @@ export interface SnippetBox {
   menu: React.ReactNode
 }
 
-export function useSnippetBox({ value, setValue, name }: {
+export function useSnippetBox({ value, setValue, name, letterTemplate = false }: {
   value: string
   setValue: (v: string) => void
   /** Fills {name} in a snippet; left as typed when there's no record */
   name?: string | null
+  /** A letter template: {today}, {now} and {name} become the letter's placeholders, filled in when each letter is made */
+  letterTemplate?: boolean
 }): SnippetBox {
   const snippetsOn = useFeature('snippets')
   const dateFormat = useSettingsStore(s => s.dateFormat)
@@ -72,7 +74,7 @@ export function useSnippetBox({ value, setValue, name }: {
     const before = value.slice(0, cursor)
     const match = detectTrigger(before)
     if (!match) return
-    const expanded = expandVariables(snippet.expansion, name ?? undefined, { dateFormat, clockFormat })
+    const expanded = letterTemplate ? toLetterPlaceholders(snippet.expansion) : expandVariables(snippet.expansion, name ?? undefined, { dateFormat, clockFormat })
     setValue(before.slice(0, -match.trigger.length) + expanded + value.slice(cursor))
     close()
     const at = before.length - match.trigger.length + expanded.length

@@ -10,9 +10,9 @@ Object.defineProperty(window, 'api', { value: { invoke: mockInvoke, on: vi.fn(()
 import { useSnippetBox } from '../../../src/renderer/hooks/useSnippetBox'
 import { useWorkspaceStore } from '../../../src/renderer/stores/workspaceStore'
 
-function Box({ name, onEscape }: { name?: string; onEscape?: () => void }): React.ReactElement {
+function Box({ name, onEscape, letterTemplate }: { name?: string; onEscape?: () => void; letterTemplate?: boolean }): React.ReactElement {
   const [value, setValue] = useState('')
-  const snippet = useSnippetBox({ value, setValue, name })
+  const snippet = useSnippetBox({ value, setValue, name, letterTemplate })
   return (
     <div onKeyDown={e => { if (e.key === 'Escape') onEscape?.() }}>
       <textarea aria-label="Text" value={value} {...snippet.boxProps}
@@ -61,6 +61,20 @@ describe('useSnippetBox', () => {
     // With the menu closed, Esc is the box's again
     fireEvent.keyDown(box, { key: 'Escape' })
     expect(onEscape).toHaveBeenCalledTimes(1)
+  })
+
+  it("in a letter template, a snippet's {name} and dates become the letter's own placeholders, filled in when each letter is made", async () => {
+    mockInvoke.mockImplementation((channel: string) => Promise.resolve(channel === 'snippet:get-all'
+      ? { ok: true, data: [{ id: 1, trigger_text: 'ack', expansion: 'On {today} we received your request, {name}. Reply by {today+14} ({now}). Dear {{name}}, {client_name}', category: null }] }
+      : { ok: true, data: null }))
+    render(<Box letterTemplate />)
+    const box = screen.getByLabelText('Text') as HTMLTextAreaElement
+    fireEvent.focus(box)
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('snippet:get-all'))
+    type(box, '/ack')
+    await screen.findByTestId('snippet-menu')
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(box.value).toBe('On {{today}} we received your request, {{name}}. Reply by {{today+14}} ({{now}}). Dear {{name}}, {{name}}'))
   })
 
   it('with Snippets switched off, "/" is just a slash and nothing is read', async () => {
