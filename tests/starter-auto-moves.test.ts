@@ -41,7 +41,11 @@ const file = () => JSON.parse(readFileSync(FIXTURE, 'utf8')) as Record<string, u
 let dir: string
 beforeAll(() => { dir = mkdtempSync(join(tmpdir(), 'pulse-auto-moves-file-')) })
 afterAll(() => { rmSync(dir, { recursive: true, force: true }) })
-beforeEach(() => { testDb = createTestDb() })
+beforeEach(() => {
+  testDb = createTestDb()
+  // Moves by themselves only run with Stages and board switched on (off in a blank workspace)
+  testDb.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify({ stages: true }))
+})
 afterEach(() => { cleanupTestDb(testDb) })
 
 const write = (data: unknown) => { const p = join(dir, `f-${Math.random().toString(36).slice(2)}.pulse`); writeFileSync(p, JSON.stringify(data)); return p }

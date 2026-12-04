@@ -6,7 +6,8 @@
   "description": "Lockers whose board moves a rented locker to Past due when its rent date passes or its second notice comes due, and back to Rented when nothing is owed; renters show the next rent due among their lockers. Made up, for tests.",
   "icon": "box",
   "suggestedFeatures": {
-    "links": true
+    "links": true,
+    "stages": true
   },
   "lists": [
     {

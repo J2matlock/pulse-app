@@ -52,8 +52,43 @@ beforeEach(() => {
   OVERDUE.columnId = due
   PAID.columnId = owed
   rows.forEach((r, i) => t.db.prepare('UPDATE rows SET display_name = ? WHERE id = ?').run(`Unit ${i + 1}`, r))
+  setStages(true)
 })
 afterEach(() => cleanupTestDb(t))
+
+function setStages(on: boolean): void {
+  t.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify({ stages: on }))
+}
+
+describe('with "Stages and board" switched off', () => {
+  beforeEach(() => {
+    setMoves([OVERDUE])
+    put(rows[0]!, status, 'Rented'); put(rows[0]!, due, addDays(TODAY, -3))
+    put(rows[2]!, status, 'Rented'); put(rows[2]!, due, addDays(TODAY, 2))
+  })
+
+  it('moves nothing, stamps no date, writes no note, adds no checklist and logs nothing', () => {
+    setStages(false)
+    expect(runAutoMoves()).toEqual({ moved: 0, rowIds: [], gridIds: [] })
+    expect(cell(rows[0]!, status)).toBe('Rented')
+    expect(cell(rows[0]!, stamp)).toBeNull()
+    expect(notes(rows[0]!)).toEqual([])
+    expect(t.db.prepare('SELECT COUNT(*) AS n FROM checklist_items WHERE row_id = ?').get(rows[0])).toEqual({ n: 0 })
+    expect(recentAutoMoves().total).toBe(0)
+  })
+
+  it('switched back on, moves only what a rule would move now, not what came and went while it was off', () => {
+    setStages(false)
+    runAutoMoves()
+    // Overdue while it was off, then paid up (a new date in the future) before it came back
+    put(rows[2]!, due, addDays(TODAY, -1))
+    runAutoMoves()
+    put(rows[2]!, due, addDays(TODAY, 30))
+    setStages(true)
+    expect(runAutoMoves().rowIds).toEqual([rows[0]])
+    expect(cell(rows[2]!, status)).toBe('Rented')
+  })
+})
 
 describe('when a deadline becomes overdue', () => {
   beforeEach(() => {

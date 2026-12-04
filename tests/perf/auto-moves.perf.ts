@@ -49,6 +49,8 @@ function time(label: string, fn: () => unknown, runs = 3): number {
 beforeAll(() => {
   t = createTestDb()
   seed = seedWorkspace(t.db, { records: 5000, customColumns: 40 })
+  // Moves by themselves only run with Stages and board switched on
+  t.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify({ stages: true }))
   stageCol = Number(t.db.prepare("INSERT INTO columns (grid_id, name, column_type, position, config) VALUES (?, 'Stage', 'dropdown', 99, ?)")
     .run(seed.gridId, JSON.stringify({ options: ['Open', 'Late', 'Closed'] })).lastInsertRowid)
   const put = t.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)')

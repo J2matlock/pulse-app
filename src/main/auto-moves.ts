@@ -21,7 +21,7 @@
  */
 import { getDb, registerCloseHook } from './database'
 import { logger } from './logger'
-import { word } from './vocab'
+import { featureOn, word } from './vocab'
 import { moveStage, undoStageMove, usableAutoMoves, saveStageConfig, StageError } from './stages'
 import { loadDeadlines, type DeadlineItem } from './deadlines'
 import { WorkedOutBuilder, columnValueSql } from './worked-out'
@@ -123,6 +123,10 @@ export function runAutoMoves(opts: { today?: string; gridIds?: number[] } = {}):
   const db = getDb()
   const today = opts.today ?? localDateString()
   const out: AutoMovesRun = { moved: 0, rowIds: [], gridIds: [] }
+  // Switched off, Stages only hides: nothing moves, stamps dates, writes notes or adds checklists.
+  // The ledger is left alone, so switching it back on moves only what a rule would move now,
+  // not every cause that came and went in between.
+  if (!featureOn('stages')) return out
   for (const stageCol of stageColumnsWithMoves(db, opts.gridIds)) {
     const n = db.transaction(() => passForList(db, stageCol, today))()
     if (n.length) {

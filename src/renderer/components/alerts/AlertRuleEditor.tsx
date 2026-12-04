@@ -14,6 +14,7 @@ import type { ParsedAlertRule, AlertThreshold } from '../../../shared/types'
 import { resolveAlertColor } from '../../utils/alertColors'
 import { toRuleInterval, hasInterval, describeInterval, type RuleInterval } from '../../../shared/ruleInterval'
 import { useVocab } from '../../hooks/useVocab'
+import { useFeature } from '../../hooks/useFeature'
 import { useGridStore } from '../../stores/gridStore'
 import { draftFromRule, draftToConfig, draftToCondition, type RuleDraft } from './ruleDraft'
 import { useRuleList } from './useRuleList'
@@ -275,6 +276,7 @@ export function AlertRuleEditor({ rule, columnId, onClose }: Props): React.React
   const [error, setError] = useState<string | null>(null)
   // Moves on the board this column's rule makes (6b-3); null = not touched, nothing to save
   const [autoMoves, setAutoMoves] = useState<AutoMove[] | null>(null)
+  const stagesOn = useFeature('stages')
 
   /** Save the board moves for the rule's column; false (with the problem shown) when they couldn't be */
   async function saveAutoMoves(): Promise<boolean> {
@@ -549,7 +551,8 @@ export function AlertRuleEditor({ rule, columnId, onClose }: Props): React.React
         </MoreSettings>
 
         {/* On a list with a board: the record moves by itself when this becomes overdue (6b-3) */}
-        {!ruleList.loading && ownColumnId !== undefined && (
+        {/* Hidden with Stages off: the moves are kept as they are (autoMoves stays null) */}
+        {!ruleList.loading && ownColumnId !== undefined && stagesOn && (
           <AutoMoveRuleFields columns={columns} columnId={ownColumnId} disabled={isSystem}
             steps={draft.kind === 'sequence' ? draft.seqSteps.map(s => s.label.trim()) : null} onChange={setAutoMoves} />
         )}

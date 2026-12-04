@@ -79,6 +79,7 @@ export default function DashboardView(): React.ReactElement {
   const gettingStarted = useGettingStarted()
   const tabsRef = useRef<HTMLDivElement>(null)
   const lettersOn = useFeature('letters')
+  const stagesOn = useFeature('stages')
   const openGridId = useGridStore(s => s.activeGridId)
   const allGrids = useGridStore(s => s.grids)
   const [pickingLettersList, setPickingLettersList] = useState(false)
@@ -783,8 +784,9 @@ export default function DashboardView(): React.ReactElement {
         {/* When the last copy outside this computer was made, or a reminder with one button (6d) */}
         <BackupPlaceLine />
 
-        {/* Records that moved along their board by themselves since the person last looked (6b-3) */}
-        <AutoMovesLine />
+        {/* Records that moved along their board by themselves since the person last looked (6b-3);
+            with Stages off nothing moves, so there's nothing to say */}
+        {stagesOn && <AutoMovesLine />}
 
         {/* The full card while a workspace is new; one line under the counts once most steps are done (UX D-02) */}
         {!gettingStarted.compact && <GettingStartedCard state={gettingStarted} />}
