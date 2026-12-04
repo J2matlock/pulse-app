@@ -735,6 +735,29 @@ describe('COLUMN_DEPENDENTS', () => {
     const other = await invoke(IPC.COLUMN_DEPENDENTS, inspected) as { ok: true; data: string[] }
     expect(other.data).toEqual(['Form "Move out" on "Renters"'])
   })
+
+  it("lists letters whose {{table: …}} names the column, on either end of the link, and not a same-named column of another list", async () => {
+    const db = testDb.db
+    const units = seedGrid(db, { name: 'Units', columnCount: 2, rowCount: 0, columnTypes: ['text', 'currency'] })
+    const renters = seedGrid(db, { name: 'Renters', columnCount: 3, rowCount: 0, columnTypes: ['text', 'link', 'date'] })
+    const [, balance] = units.columnIds as [number, number]
+    const [renterName, linkCol, movedIn] = renters.columnIds as [number, number, number]
+    db.prepare("UPDATE columns SET name = 'Balance due' WHERE id = ?").run(balance)
+    db.prepare("UPDATE columns SET name = 'Name' WHERE id = ?").run(renterName)
+    db.prepare("UPDATE columns SET name = 'Moved in' WHERE id = ?").run(movedIn)
+    const typeId = Number(db.prepare("INSERT INTO link_types (from_grid_id, to_grid_id, label_forward, label_backward, cardinality) VALUES (?, ?, 'Unit', 'Renters', 'many_to_one')").run(renters.gridId, units.gridId).lastInsertRowid)
+    db.prepare("UPDATE columns SET name = 'Unit', config = ? WHERE id = ?").run(JSON.stringify({ link_type_id: typeId, direction: 'forward' }), linkCol)
+    db.prepare("INSERT INTO letter_templates (name, content, is_system) VALUES ('Unit roll', ?, 0)").run('{{table: Renters | show Name | sort Moved in newest first | then Balance due as Owed}}')
+    db.prepare("INSERT INTO letter_templates (name, content, is_system) VALUES ('Names only', ?, 0)").run('{{table: Renters | show Name}}')
+
+    // A column of the linked list the table shows or sorts by, and one of the letter's own list under it
+    expect((await invoke(IPC.COLUMN_DEPENDENTS, movedIn) as { ok: true; data: string[] }).data).toEqual(['Letter "Unit roll"'])
+    expect((await invoke(IPC.COLUMN_DEPENDENTS, renterName) as { ok: true; data: string[] }).data).toEqual(['Letter "Names only"', 'Letter "Unit roll"'])
+    expect((await invoke(IPC.COLUMN_DEPENDENTS, balance) as { ok: true; data: string[] }).data).toEqual(['Letter "Unit roll"'])
+    // Units' own first column is named "Name" too, but the tables mean the renters'
+    db.prepare("UPDATE columns SET name = 'Name' WHERE id = ?").run(units.columnIds[0])
+    expect((await invoke(IPC.COLUMN_DEPENDENTS, units.columnIds[0]) as { ok: true; data: string[] }).data).toEqual([])
+  })
 })
 
 describe('COLUMN_SET_NAME', () => {

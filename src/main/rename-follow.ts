@@ -213,6 +213,16 @@ function renamedTable(ref: Extract<PlaceholderRef, { kind: 'table' }>, ownGrid: 
   return changed ? b : null
 }
 
+/**
+ * Whether a table block names this column (of list `column.gridId`) anywhere: shown, picked by,
+ * sorted, totalled, a line under it. The same reading a rename of the column uses, so the
+ * column's delete warning and a rename can't disagree about which tables use it.
+ */
+export function tableNamesColumn(ref: Extract<PlaceholderRef, { kind: 'table' }>, ownGrid: number, column: { id: number; gridId: number; name: string }): boolean {
+  const probe: Renamed = { kind: 'column', columnId: column.id, gridId: column.gridId, from: column.name, to: '\u0000' }
+  return renamedTable(ref, ownGrid, [probe], { lists: [], scope: placeholderScope, columnName: () => undefined }) !== null
+}
+
 /** The placeholder with the renames applied, as a whole `{{…}}`; null when it isn't about what's renamed */
 function renamedPlaceholder(ref: PlaceholderRef, ownGrid: number, renames: Renamed[], ctx: LetterCtx): string | null {
   switch (ref.kind) {

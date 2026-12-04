@@ -11,6 +11,7 @@ import { word } from './vocab'
 import { NOT_TRASHED_ROW, liveGrid } from '../shared/liveRecords'
 import { FORM_CLEAR_PREFIX, FORM_MOVE_PREFIX } from '../shared/forms'
 import { placeholderKeys, placeholderRef, placeholderScope, type PlaceholderRef, type PlaceholderScope } from './placeholders'
+import { tableNamesColumn } from './rename-follow'
 
 /** Keys that hold a column id but don't end in "columnId" */
 const EXTRA_REF_KEYS = new Set(['fromcolumnmonth'])
@@ -55,7 +56,7 @@ const quote = (s: string) => `"${s}"`
  */
 export function columnDependents(columnId: number): string[] {
   const db = getDb()
-  const col = db.prepare('SELECT id, grid_id FROM columns WHERE id = ?').get(columnId) as { id: number; grid_id: number } | undefined
+  const col = db.prepare('SELECT id, grid_id, name FROM columns WHERE id = ?').get(columnId) as { id: number; grid_id: number; name: string } | undefined
   if (!col) return []
   const out: string[] = []
 
@@ -121,7 +122,7 @@ export function columnDependents(columnId: number): string[] {
     if (jsonRefersToColumn(f.fields, columnId) || formsBySetting.has(f.id)) out.push(`Form ${quote(f.name)}${onList(f.grid_id)}`)
   }
 
-  for (const name of lettersUsingColumn(columnId, col.grid_id)) out.push(`Letter ${quote(name)}`)
+  for (const name of lettersUsingColumn(col)) out.push(`Letter ${quote(name)}`)
   return out
 }
 
@@ -137,9 +138,11 @@ function refReads(ref: PlaceholderRef | undefined, columnId: number): boolean {
 
 /**
  * Letters with a placeholder that reads the column: {{field:…}} and the like on a letter
- * for its own list, {{linked:Label.Column}} on a letter for a list linked to it.
+ * for its own list, {{linked:Label.Column}} on a letter for a list linked to it, and a
+ * {{table: …}} that names it (shown, picked by, totalled, or a line under the table).
  */
-function lettersUsingColumn(columnId: number, gridId: number): string[] {
+function lettersUsingColumn(column: { id: number; grid_id: number; name: string }): string[] {
+  const { id: columnId, grid_id: gridId } = column
   const db = getDb()
   const letters = db.prepare('SELECT name, content FROM letter_templates ORDER BY name').all() as Array<{ name: string; content: string | null }>
   if (letters.length === 0) return []
@@ -153,6 +156,8 @@ function lettersUsingColumn(columnId: number, gridId: number): string[] {
       const ref = placeholderRef(key, scope(list.id))
       // A column placeholder means this column only on a letter for its own list
       if (ref?.kind === 'column' || (ref?.kind === 'if' && ref.inner.kind === 'column')) return list.id === gridId && refReads(ref, columnId)
+      // A table names columns by name; read as a rename of this column would read it
+      if (ref?.kind === 'table') return tableNamesColumn(ref, list.id, { id: columnId, gridId, name: column.name })
       return refReads(ref, columnId)
     }))
     if (reads) out.push(l.name)
