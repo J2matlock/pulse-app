@@ -113,4 +113,22 @@ describe('Checklist tick failures', () => {
     expect(toastError).toHaveBeenCalledWith(expect.stringMatching(/couldn't tick off "Call landlord"/))
     expect(screen.getByRole('checkbox', { name: 'Mark complete' })).toBeTruthy()
   })
+
+  it('sends the due date it shows, and changes nothing when the item was already ticked off elsewhere', async () => {
+    const toastPlain = vi.mocked((await import('react-hot-toast')).default)
+    let loads = 0
+    mockInvoke.mockImplementation((channel: string) => {
+      if (channel === 'checklist:get') { loads++; return Promise.resolve({ ok: true, data: [makeItem({ id: 1, title: 'Monthly visit', due_date: '2026-12-01', recurrence_rule: '{"every":1,"unit":"month"}' })] }) }
+      if (channel === 'checklist:update-item') return Promise.resolve({ ok: true, data: { sysLogId: null, repeat: null, stale: true } })
+      return Promise.resolve({ ok: true, data: [] })
+    })
+    render(<Checklist rowId={10} clientName="Test Client" />)
+    const box = await screen.findByRole('checkbox', { name: 'Mark complete' })
+    const loaded = loads
+    await act(async () => { fireEvent.click(box) })
+    expect(mockInvoke).toHaveBeenCalledWith('checklist:update-item', 1, expect.objectContaining({ is_completed: 1 }), { expectedDue: '2026-12-01' })
+    expect(toastPlain).toHaveBeenCalledWith('"Monthly visit" was already ticked off')
+    // Shown again as it now is
+    expect(loads).toBeGreaterThan(loaded)
+  })
 })

@@ -207,15 +207,24 @@ export function Checklist({ rowId, clientName, focusAddRef }: Props) {
       ? { ...i, is_completed: isCompleted ? 1 : 0, completed_at: now }
       : i
     ))
+    // A tick goes with the due date it was shown with, as in Focus mode and Tasks, so the same item
+    // ticked off somewhere else at the same moment is done (or moved on) once, not twice
     const res = await safeInvoke(IPC.CHECKLIST_UPDATE_ITEM, id, {
       is_completed: isCompleted ? 1 : 0,
       completed_at: now,
-    })
+    }, isCompleted && prevItem ? { expectedDue: prevItem.due_date ?? null } : undefined)
     if (!res.ok) {
       // Put the tick back as it was, so the list doesn't show something that wasn't saved (audit L-28)
       setItems(prev => prev.map(i => i.id === id ? { ...i, is_completed: prevCompleted, completed_at: prevCompletedAt } : i))
       setRecentlyCheckedIds(prev => { const next = new Set(prev); next.delete(id); return next })
       toast.error(`We couldn't ${isCompleted ? 'tick off' : 'reopen'} "${itemTitle}" — try again`)
+      return
+    }
+    if (res.data.stale) {
+      // Already ticked off elsewhere: nothing changed here, so show the item as it now is
+      setRecentlyCheckedIds(prev => { const next = new Set(prev); next.delete(id); return next })
+      toast(`"${itemTitle}" was already ticked off`)
+      pulseEvents.emit('checklist:changed', { rowId })
       return
     }
     const sysLogId = res.data.sysLogId
