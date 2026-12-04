@@ -69,7 +69,7 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
     fits: ['You can filter any list or build reports filtering by a specific tag.'],
   },
   'list-color-rules': {
-    why: ['Highlight high-balance accounts, military checks, or VIP flags with instant cell colors so eye-scans catch exceptions immediately.'],
+    why: ['Highlight high balances, overdue returns, or VIP flags with instant cell colors so eye-scans catch exceptions immediately.'],
     mistakes: ['Putting ten bright colors on one table makes everything blend together — save strong red/amber colors for urgent issues.'],
   },
   'list-copy-color-rules': {
@@ -231,7 +231,7 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
     ],
   },
   'dl-kind-after': {
-    why: ['Use Days After rules when a step depends on how long ago something happened — like a 5-day late fee, 14-day overlock, or 90-day maintenance check.'],
+    why: ['Use Days After rules when a step depends on how long ago something happened — like a reminder 7 days after a loan, a call 14 days after a lesson, or a 90-day maintenance check.'],
   },
   'dl-kind-from': {
     why: ['Track how often something should repeat from its last completion date (like Quarterly Septic Pump or Annual Safety Drill).'],

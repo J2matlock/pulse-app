@@ -721,9 +721,9 @@ export const COLUMN_TOPICS: HelpTopic[] = [
     id: 'col-summary-next-due',
     area: 'columns',
     title: 'Show the next due date of a deadline on the linked {record:many}',
-    intro: 'Under "Show", "The next due date of a deadline" shows the soonest date any linked {record} is due under a deadline column, like the next rent due among a renter\'s units. It is worked out by the same deadline rules as everywhere else: each {record}\'s own rule, "only when", done dates and extensions. Overdue ones count; paused and finished ones don\'t. It can have a deadline rule of its own and be used in reports and letters like any date.',
+    intro: 'Under "Show", "The next due date of a deadline" shows the soonest date any linked {record} is due under a deadline column, like the next service due among a customer\'s bikes. It is worked out by the same deadline rules as everywhere else: each {record}\'s own rule, "only when", done dates and extensions. Overdue ones count; paused and finished ones don\'t. It can have a deadline rule of its own and be used in reports and letters like any date.',
     steps: ['Open the summary column\'s "How it\'s worked out…" (or add a "Summary of linked {record:many}" column).', 'Under "Show", choose "The next due date of a deadline".', 'Under "The next due date of", choose a column of the linked {list} that has a deadline rule.'],
-    asks: ['show the next due date from the linked list', 'earliest deadline among linked records', 'when is the next one due across all linked', 'next rent due among the units of a renter'],
+    asks: ['show the next due date from the linked list', 'earliest deadline among linked records', 'when is the next one due across all linked', 'next service due among the bikes of a customer'],
     words: ['next due', 'soonest', 'earliest deadline', 'next deadline', 'linked deadlines'],
     screens: ['grid'],
     feature: 'links',
@@ -735,7 +735,7 @@ export const COLUMN_TOPICS: HelpTopic[] = [
     ], step(label('Show'), 'Under "Show", choose "The next due date of a deadline".', 'That reveals the deadline column picker under it.', 'Now "The next due date of" appears.'), step(label('The next due date of'), 'Choose the deadline under "The next due date of".', 'The soonest due date among the linked {record:many} is shown.', 'The date appears in the column.')],
     sections: {
       options: [
-        { label: 'The next due date of a deadline', does: 'Shows the soonest date any linked {record} is due under a deadline column.', when: 'The next rent due among a renter\'s units, the next review among a family\'s children.', elsewhere: 'It can have a deadline rule of its own and is used in reports, letters and exports like any date.' },
+        { label: 'The next due date of a deadline', does: 'Shows the soonest date any linked {record} is due under a deadline column.', when: 'The next service due among a customer\'s bikes, the next review among a family\'s children.', elsewhere: 'It can have a deadline rule of its own and is used in reports, letters and exports like any date.' },
         { label: 'The next due date of', does: 'Which deadline column of the linked {list} it looks at.', when: 'Always: only columns with a deadline rule are offered.', not: 'Paused and finished deadlines, archived {record:many} and those in the Trash don\'t count.' },
       ],
     },
