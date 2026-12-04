@@ -163,7 +163,9 @@ export function StageSettingsDialog({ column, onClose }: { column: Column; onClo
                       </select>
                     </label>
                     <p className="sm:col-span-3 text-sm text-slate-600 dark:text-slate-300">
-                      Moving back here again won't add checklist items that are still open, or change a date that's already filled in.
+                      {o.onEnter?.restamp
+                        ? "Moving back here again won't add checklist items that are still open; the date is filled in again each time."
+                        : "Moving back here again won't add checklist items that are still open, or change a date that's already filled in."}
                     </p>
                   </div>
                 )}
