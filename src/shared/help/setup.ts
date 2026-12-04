@@ -202,6 +202,10 @@ export function scanLetterPlaceholders(content: string): { placeholders: string[
     const low = key.toLowerCase()
     if (low === 'name' || low === 'client_name') { add(placeholders, 'record name'); continue }
     if (low === 'today' || low === 'today:long' || low === 'today_date') { add(placeholders, "today's date"); continue }
+    // {{today+14}}, {{today - 2}} and {{now}}: worked out on the day the letter is made
+    const offset = /^today\s*([+-])\s*(\d{1,4})$/.exec(low)
+    if (offset) { add(placeholders, `the date ${offset[2]} ${offset[2] === '1' ? 'day' : 'days'} ${offset[1] === '+' ? 'after' : 'before'} the letter is made`); continue }
+    if (low === 'now') { add(placeholders, 'the time the letter is made'); continue }
     if (low === 'dob') { add(placeholders, 'date of birth'); continue }
     if (PROFILE_PLACEHOLDER_LABELS[low]) { add(placeholders, PROFILE_PLACEHOLDER_LABELS[low]!); continue }
     const prefixed = /^(field|deadline|used|left|linked):(.+)$/i.exec(key)
@@ -365,7 +369,8 @@ export function setupTopics(s: SetupSummary): HelpTopic[] {
         : r.kind === 'quota' ? 'It shows on the dashboard as it runs low or its end date comes near.'
           : 'It turns yellow, orange and red as it comes near, and shows on the dashboard.'
       const ruleFits = [
-        r.when ? `Applies ${r.when}.` : '',
+        // A blank in the column "only when" tests never hides a deadline (deadlineEngine's conditionBlank)
+        r.when ? `Applies ${r.when}. A ${l.one} whose column there is blank still counts, so nothing is missed.` : '',
         r.timing ? `Color timing: ${r.timing}.` : '',
         r.autoMove ? `Board auto-move: ${r.autoMove}` : '',
       ].filter(Boolean)

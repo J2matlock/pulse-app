@@ -18,7 +18,7 @@ vi.mock('../src/main/logger', () => ({ logger: { info: () => {}, warn: () => {},
 
 import { setupSummary } from '../src/main/help-setup'
 import { listTemplateTips } from '../src/main/template-tips'
-import { runtimeTopicProblems, setupTopics, tipTopic, TIP_TOPIC_PREFIX } from '../src/shared/help/setup'
+import { runtimeTopicProblems, scanLetterPlaceholders, setupTopics, tipTopic, TIP_TOPIC_PREFIX } from '../src/shared/help/setup'
 import { HELP_TOPICS } from '../src/shared/help/topics'
 import { buildIndex, rankTopics } from '../src/shared/help/rank'
 import { topicDocs } from '../src/shared/help/search'
@@ -120,6 +120,51 @@ describe('this setup, from the workspace', () => {
     expect(rule.related).not.toContain('dl-done')
     expect(topics.some(x => x.title === 'The Payments for the treasurer file for your bookkeeper (Ledger)')).toBe(true)
     expect(topics.flatMap(x => runtimeTopicProblems(x, s).map(p => `${x.id}: ${p}`))).toEqual([])
+  })
+
+  it('says automatic moves wait while Stages is off, and a stage adds no checklist while Checklists are off', async () => {
+    const { applyStarter } = await import('../src/main/starters')
+    expect(applyStarter({ filePath: join(__dirname, 'fixtures/templates/storage-auto-moves.pulse') }, { lists: ['lockers', 'renters'], applyWords: false, applyFeatures: true, sampleData: false }).warnings).toEqual([])
+    const lockers = t.db.prepare("SELECT id FROM grids WHERE name = 'Lockers'").get() as { id: number }
+    const status = t.db.prepare("SELECT id, config FROM columns WHERE grid_id = ? AND name = 'Status'").get(lockers.id) as { id: number; config: string }
+    const cl = Number(t.db.prepare("INSERT INTO checklist_templates (name, items) VALUES ('Move-out steps', '[]')").run().lastInsertRowid)
+    const cfg = JSON.parse(status.config) as { stage: { options: Array<{ value: string; onEnter?: Record<string, unknown> }> } }
+    for (const o of cfg.stage.options) if (o.value === 'Vacant') o.onEnter = { ...o.onEnter, checklistTemplateId: cl }
+    t.db.prepare('UPDATE columns SET config = ? WHERE id = ?').run(JSON.stringify(cfg), status.id)
+    const setFeatures = (f: Record<string, boolean>) => t.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify(f))
+
+    setFeatures({ stages: true, links: true, checklists: true })
+    const on = setupSummary()
+    const onLockers = on.lists.find(l => l.name === 'Lockers')!
+    expect(onLockers.rules.find(r => r.autoMove)!.autoMove).not.toMatch(/switched off/)
+    expect(onLockers.stage!.stages.find(x => x.value === 'Vacant')!.onEnter).toContain('adds the checklist Move-out steps')
+    expect(on.checklists.find(c => c.name === 'Move-out steps')!.addedWhen.length).toBe(1)
+
+    setFeatures({ stages: false, links: true, checklists: false })
+    const off = setupSummary()
+    const offLockers = off.lists.find(l => l.name === 'Lockers')!
+    const moving = offLockers.rules.find(r => r.autoMove)!
+    expect(moving.autoMove).toMatch(/Nothing moves by itself while Stages and board is switched off\.$/)
+    expect(offLockers.stage!.moves!.at(-1)).toMatch(/Nothing moves by itself while Stages and board is switched off\.$/)
+    expect(offLockers.stage!.stages.find(x => x.value === 'Vacant')!.onEnter).toContain('would add the checklist Move-out steps (Checklists are switched off)')
+    expect(off.checklists.find(c => c.name === 'Move-out steps')!.addedWhen).toEqual([])
+    const rule = setupTopics(off).find(x => x.id === `setup:rule:lockers:${moving.column.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`)!
+    expect(rule.intro).toContain('switched off')
+  })
+
+  it("names a letter's date and time placeholders as what they print", () => {
+    expect(scanLetterPlaceholders('{{today+14}} {{today - 2}} {{now}} {{today}}').placeholders)
+      .toEqual(['the date 14 days after the letter is made', 'the date 2 days before the letter is made', 'the time the letter is made', "today's date"])
+  })
+
+  it('says a record whose "only when" column is blank still counts', async () => {
+    const { applyStarter } = await import('../src/main/starters')
+    expect(applyStarter({ filePath: join(__dirname, 'fixtures/templates/second-round-rules.pulse') }, { lists: ['subs', 'policies'], applyWords: false, applyFeatures: true, sampleData: false }).warnings).toEqual([])
+    const s = setupSummary()
+    const list = s.lists.find(l => l.rules.some(r => r.when))!
+    const r = list.rules.find(x => x.when)!
+    const topic = setupTopics(s).find(x => x.id.includes(':rule:') && x.title.startsWith(`When ${r.column} comes due`))!
+    expect(topic.sections?.fits?.join(' ')).toContain('is blank still counts')
   })
 
   it("keeps a template's full guide whole, finds its own answers first, and saves it and a note written here into the file (kiln fixture)", async () => {

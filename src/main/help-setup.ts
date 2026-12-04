@@ -13,6 +13,7 @@ import { alsoList, alsoPhrase, choicesPhrase, clearPhrase, movePhrase, onPhrase,
 import { formulaText } from '../shared/formula'
 import { formulaColumns, formulaConfigOf, isWorkedOutType, summaryConfigOf } from '../shared/workedOut'
 import { parseVocab, resolveVocab } from '../shared/vocab'
+import { FEATURES } from '../shared/features'
 import {
   describeThresholds, scanLetterPlaceholders, summarizeReportConfig,
   type SetupList, type SetupSummary, type SetupWorkedOut,
@@ -22,7 +23,7 @@ import { listReports, otherReportLists, reportFields } from './report-builder'
 import { getLetterTemplates } from './templates'
 import { letterTemplateFits } from './letter-fit'
 import { listActivityTypes } from './activity-types'
-import { workspaceVocab } from './vocab'
+import { featureOn, workspaceVocab } from './vocab'
 import { listPresets } from './bookkeeper-export'
 import { workedOutInfo } from './worked-out-setup'
 import { DESTINATIONS } from '../shared/bookkeeper'
@@ -58,9 +59,13 @@ export function setupSummary(): SetupSummary {
   const wordsOf = (gridId: number) => resolveVocab(workspace, parseVocab(gridById.get(gridId)?.vocab ?? null)).record
   const checklistNames = new Map((db.prepare('SELECT id, name, description FROM checklist_templates').all() as Array<{ id: number; name: string; description: string | null }>).map(c => [c.id, c]))
   const noteKinds = new Map(listActivityTypes(true).map(t => [t.key, t.label]))
+  // Nothing moves by itself while Stages is off, and nothing adds a checklist while Checklists are (auto-moves.ts, stage-enter)
+  const stagesOn = featureOn('stages')
+  const checklistsOn = featureOn('checklists')
+  const stagesOffWords = stagesOn ? '' : ` Nothing moves by itself while ${FEATURES.find(f => f.key === 'stages')!.label} is switched off.`
   const addedWhen = new Map<number, string[]>()
   const addWhen = (id: unknown, why: string) => {
-    if (typeof id !== 'number' || !checklistNames.has(id)) return
+    if (!checklistsOn || typeof id !== 'number' || !checklistNames.has(id)) return
     addedWhen.set(id, [...(addedWhen.get(id) ?? []), why])
   }
 
@@ -73,7 +78,9 @@ export function setupSummary(): SetupSummary {
       const onEnter: string[] = []
       const e = o.onEnter
       if (e?.checklistTemplateId && checklistNames.has(e.checklistTemplateId)) {
-        onEnter.push(`adds the checklist ${checklistNames.get(e.checklistTemplateId)!.name}`)
+        onEnter.push(checklistsOn
+          ? `adds the checklist ${checklistNames.get(e.checklistTemplateId)!.name}`
+          : `would add the checklist ${checklistNames.get(e.checklistTemplateId)!.name} (Checklists are switched off)`)
         addWhen(e.checklistTemplateId, `when a ${w.one} on ${gr.name} moves to ${o.value}`)
       }
       if (e?.stampColumnId && colById.has(e.stampColumnId)) onEnter.push(`fills in today's date in ${colById.get(e.stampColumnId)!.name}${e.restamp ? ', replacing one already there' : ''}`)
@@ -125,7 +132,7 @@ export function setupSummary(): SetupSummary {
           column: c.name,
           ...(m.when === 'step' && engine.kind === 'sequence' ? { step: (engine.config as SequenceConfig | null)?.steps?.[m.step]?.label } : {}),
           record: w.one,
-        })).join(' ')
+        })).join(' ') + stagesOffWords
         : undefined
       rules.push({
         column: c.name, rule: rule.name, summary: ruleSummary(rule, nameOf), kind: engine.kind,
@@ -199,7 +206,7 @@ export function setupSummary(): SetupSummary {
       stage: stageCol && stageCfg ? {
         column: stageCol.name, stages,
         // Moves by themselves, in the words the board's settings use
-        ...(stageCfg.autoMoves?.length ? { moves: stageCfg.autoMoves.map(m => describeAutoMove(m, { column: colById.get(m.columnId)?.name ?? 'a column that was removed', record: w.one })) } : {}),
+        ...(stageCfg.autoMoves?.length ? { moves: [...stageCfg.autoMoves.map(m => describeAutoMove(m, { column: colById.get(m.columnId)?.name ?? 'a column that was removed', record: w.one })), ...(stagesOffWords ? [stagesOffWords.trim()] : [])] } : {}),
       } : null,
       rules, forms,
       // Saved "Export for your bookkeeper…" choices, with where each one goes
