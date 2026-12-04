@@ -40,7 +40,7 @@ const RULE_OPTIONS: OptionHelp[] = [
   { label: 'Days allowed while the date is empty', does: 'The days after "Allow" under the tick: how long the date may stay empty before it is late, counted from the day the {record} was added or from a date column you choose.', when: 'When there is a grace period, like 30 days to get the licence on file.', not: 'Left at 0, it is late from the day the {record} was added.' },
   { label: 'Rule name', does: 'The name the rule is listed under, and shown on the dashboard.', when: 'Name it for what is due, like ‘Licence renewal’.' },
   { label: 'Which columns get this change?', does: 'When the rule is used by several columns, chooses which ones change.', when: 'When you edit a rule several columns share.', not: 'Columns you leave out keep the old rule.' },
-  { label: 'Move on the board by itself', does: 'On {a list} with a board: when the date becomes overdue (or a step comes due), the {record} moves to the {stage} you choose, only from the {stage:many} ticked under "Only when it is now in".', when: 'When an overdue date always means the same move, like a rented unit going to Past due.', elsewhere: 'It moves the way a drag does: the {stage}\'s checklist and date happen too. A {activity} says why, and the dashboard lists it with an Undo.', not: 'It never moves the same {record} twice for the same due date, so moving it back yourself sticks until the next due date passes.' },
+  { label: 'Move on the board by itself', does: 'On {a list} with a board: when the date becomes overdue (or a step comes due), the {record} moves to the {stage} you choose, only from the {stage:many} ticked under "Only when it is now in".', when: 'When an overdue date always means the same move, like a rented unit going to Past due.', elsewhere: 'It moves the way a drag does: the {stage}\'s checklist and date happen too. A {activity} says why, and the dashboard lists it with an Undo.', not: 'It never moves the same {record} twice for the same due date, so moving it back yourself sticks until the next due date passes. While Stages and board are switched off in Settings, nothing moves by itself.' },
 ]
 
 export const DEADLINE_TOPICS: HelpTopic[] = [
@@ -638,7 +638,7 @@ export const DEADLINE_TOPICS: HelpTopic[] = [
     id: 'dl-reminders',
     area: 'deadlines',
     title: 'Get a reminder each morning',
-    intro: 'A desktop notification at a set time says how much is due, counted like the dashboard (deadlines, follow-ups, tasks and checklist items): "3 due today, 1 overdue". It never shows names.',
+    intro: 'A desktop notification at a set time says how much is due, counted like the dashboard (deadlines, follow-ups, tasks and checklist items): "3 due today, 1 overdue". It never shows names, and times are written on the same 12- or 24-hour clock as the rest of Pulse.',
     steps: ['Go to Settings > "Deadlines & reminders".', 'Under "Reminders", turn on "Desktop notification at a set time" and choose a time.', 'Click "Send a test reminder" to check it works.'],
     asks: ['remind me every morning', 'desktop notification', 'daily reminder of what is due', 'pop up reminder'],
     words: ['notification', 'reminder', 'morning', 'alarm', 'popup'],
@@ -653,7 +653,7 @@ export const DEADLINE_TOPICS: HelpTopic[] = [
     area: 'deadlines',
     title: 'Keep reminders coming with the window closed',
     intro: 'With "Keep Pulse running in the background" on, closing the window backs up and locks Pulse, and it keeps running next to the clock so reminders still come. After the computer restarts, Pulse can\'t see your data until you unlock it once: at your daily reminder time it only says to unlock, and counts and appointment reminders begin after that.',
-    steps: ['Go to Settings > "Deadlines & reminders".', 'Turn on "Keep Pulse running in the background".', 'Optionally turn on "Open Pulse when I sign in to this computer".'],
+    steps: ['Go to Settings > "Deadlines & reminders" and open "Running in the background".', 'Turn on "Keep Pulse running in the background".', 'Optionally turn on "Open Pulse when I sign in to this computer".', 'To close it for good, right-click the Pulse icon next to the clock and choose "Quit".'],
     asks: ['remind me when pulse is closed', 'run in the background', 'keep pulse running', 'start pulse when the computer starts'],
     words: ['background', 'tray', 'startup', 'closed', 'running'],
     screens: ['settings'],
@@ -661,5 +661,9 @@ export const DEADLINE_TOPICS: HelpTopic[] = [
     go: settings('alerts'),
     needs: [],
     guide: [tabStep('alerts', 'Deadlines & reminders', 'Running in the background is set here.'), step(label('Keep Pulse running in the background'), 'Turn on "Keep Pulse running in the background".', 'Reminders keep coming after the window closes.', 'Pulse locks and stays next to the clock.', settings('alerts'))],
+    sections: {
+      fits: ['The icon next to the clock shows the same counts as the daily reminder, never names. Click a reminder while Pulse is locked and it opens what the reminder was about once you unlock.'],
+      not: ['With Reminders switched off in Settings > "Words & features", no reminders arrive; "Running in the background" still shows while it is on, so you can switch it off there, and the icon stops showing counts.'],
+    },
   },
 ]

@@ -154,7 +154,10 @@ export const LETTER_TOPICS: HelpTopic[] = [
         { label: '{{linked:…}}', does: 'A column of the {record} at the other end of a link, like {{linked:Owner.Phone}}.', when: 'When the detail belongs to the linked {record}.', not: 'Only where each has just one at the other end.' },
         { label: '{{my_name}}', does: 'Your name, title, organization, phone and email, from Settings > Profile.', when: 'For the signature.' },
         { label: '{{today}}', does: 'Today\'s date.', when: 'At the top of the letter.' },
+        { label: '{{today+14}}', does: 'A date that many days from the day the letter is made; {{today-7}} counts back.', when: 'For ‘please reply by …’.' },
+        { label: '{{now}}', does: 'The time the letter is made, like 2:05 pm.', when: 'On a receipt or a visit record.' },
       ],
+      fits: ['A snippet typed into a letter template becomes these placeholders, so its dates are worked out when each letter is made, not when the template was written.'],
     },
   },
   {

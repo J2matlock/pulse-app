@@ -48,7 +48,7 @@ export const COLUMN_TOPICS: HelpTopic[] = [
         'Chose the wrong type: change it in the column\'s settings, or add the column again with the right type.',
         'Added one too many: move it to the Trash from its menu; the Trash page lists deleted columns so it can come back.',
       ],
-      not: ['It doesn\'t fill in anything for the {record:many} already there: the new column starts empty.'],
+      not: ['It doesn\'t fill in anything for the {record:many} already there: the new column starts empty.', 'A column\'s name can\'t have { or } in it, because letters use those to mark the details they fill in.'],
       related: ['add a dropdown column', 'add a date that comes due', 'move a column'],
       options: [
         { label: 'Text', does: 'A short piece of text, like a name.', when: 'For anything that isn\'t a date, number or a fixed choice.' },
@@ -181,7 +181,7 @@ export const COLUMN_TOPICS: HelpTopic[] = [
         { label: 'Link settings…', does: 'The link\'s names and how many each side can have.', when: 'On a link column, to rename or change the link.' },
         { label: 'Update from {activity:many}', does: 'Sets this date to the day of {a activity} of the kinds you pick.', when: 'For ‘Last visit’ or ‘Last call’ dates, so you never type them.', elsewhere: 'Such a date counts toward {requirement:many} on a day with no {activity}.' },
         { label: 'Keep a history of changes', does: 'Writes every change to this column into the {record}\'s {activity:many} as a "Change" entry.', when: 'For a status or date whose changes you need to show later.', elsewhere: 'Changes show in the {activityLog} (choose "Column changes only" to see just those) and in the Change history PDF.', not: 'It starts from now: earlier changes aren\'t added, though each cell\'s own history (View history) is kept anyway.' },
-        { label: 'When marked done, add checklist', does: 'Adds a checklist to the {record} each time this deadline is marked done.', when: 'When finishing one thing always starts the same steps.' },
+        { label: 'When marked done, add checklist', does: 'Adds a checklist to the {record} each time this deadline is marked done.', when: 'When finishing one thing always starts the same steps.', not: 'While Checklists are switched off in Settings nothing is added; the choice is kept for when they are back on.' },
         { label: 'What this column is for', does: 'A sentence on what the column holds or what to type in it.', when: 'When others fill the {list} in, or a column\'s name alone could mean two things.', elsewhere: 'It shows when you point at the column\'s name, under the value on each {record}\'s page, and on forms where the question has no help of its own.' },
         { label: 'Start new {record:many} with', does: 'A value every new {record} starts with: the day it\'s added, a choice, ticked, a number or text.', when: 'When most new {record:many} start the same way, like a status of New.', not: 'It never replaces a value already there, and summary and calculated columns can\'t have one.' },
       ],
