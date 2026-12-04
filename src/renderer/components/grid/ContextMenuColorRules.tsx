@@ -3,6 +3,7 @@ import { Palette, Trash2, Pencil } from 'lucide-react'
 import type { GridRow, Column, CellFormatRule } from '../../../shared/types'
 // Through the panel's module, as the menu always has (tests stub it there)
 import { evalCellFormat } from './CellConditionalFormatPanel'
+import { numericRuleColumns } from './cellFormatRules'
 import { withComputedValues } from '../../utils/computedColumns'
 import { useAlertStore } from '../../stores/alertStore'
 import { useGridStore } from '../../stores/gridStore'
@@ -58,13 +59,15 @@ export function ContextMenuColorRules({
     // Age and Days-until compare the number the cell shows
     // Their date may be a hidden column
     const rowOriginal = withComputedValues(cmRow, columns, useAlertStore.getState().rules, [...columns, ...useGridStore.getState().hiddenColumns])
+    const numericIds = numericRuleColumns([...columns, ...useGridStore.getState().hiddenColumns])
     for (const col of columns) {
+      const numeric = { ids: numericIds, self: col.id }
       if (col.id !== contextMenu.colId) {
         const otherCellRules = cellFormats.get(`${contextMenu.rowId}_${col.id}`) ?? []
         const highlightRules = otherCellRules.filter(r => r.highlightRow)
         if (highlightRules.length > 0) {
           const selfVal = rowOriginal[`col_${col.id}`] ?? null
-          const matched = evalCellFormat(highlightRules, selfVal, rowOriginal, rowMap)
+          const matched = evalCellFormat(highlightRules, selfVal, rowOriginal, rowMap, numeric)
           if (matched) {
             rowHighlightSources.push({ colId: col.id, colName: col.name, rules: otherCellRules, matchedRule: matched, isColumnLevel: false })
             continue
@@ -75,7 +78,7 @@ export function ContextMenuColorRules({
       const colHighlight = colFmt.filter(r => r.highlightRow)
       if (colHighlight.length > 0) {
         const selfVal = rowOriginal[`col_${col.id}`] ?? null
-        const matched = evalCellFormat(colHighlight, selfVal, rowOriginal, rowMap)
+        const matched = evalCellFormat(colHighlight, selfVal, rowOriginal, rowMap, numeric)
         if (matched) {
           rowHighlightSources.push({ colId: col.id, colName: col.name, rules: colFmt, matchedRule: matched, isColumnLevel: true })
         }

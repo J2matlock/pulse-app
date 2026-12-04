@@ -13,7 +13,7 @@ import type { Column, GridRow, CellFormatRule, CellFormatOperator, FilterOperato
 import { buildTableColumns } from '../../../../src/renderer/components/grid/gridTableColumns'
 import { matchFilter } from '../../../../src/renderer/utils/filterMatch'
 import { OPERATOR_LABELS } from '../../../../src/renderer/components/grid/filterOptions'
-import { evalCellFormat, operatorsForType, colorRuleType } from '../../../../src/renderer/components/grid/cellFormatRules'
+import { evalCellFormat, operatorsForType, colorRuleType, numericRuleColumns } from '../../../../src/renderer/components/grid/cellFormatRules'
 import { useGridGrouping } from '../../../../src/renderer/hooks/useGridGrouping'
 import { rowMatchesSearch } from '../../../../src/renderer/utils/searchMatch'
 import { LINK_FIELD_SEP, LINK_ITEM_SEP } from '../../../../src/shared/links'
@@ -170,5 +170,24 @@ describe('every column type', () => {
     expect(evalCellFormat([rule('100')], '$1,200', rows[0]!, new Map())).not.toBeNull()
     expect(evalCellFormat([rule('1300')], '$1,200', rows[0]!, new Map())).toBeNull()
     expect(evalCellFormat([rule('40')], 'J-0042', rows[0]!, new Map())).not.toBeNull()
+  })
+
+  it('"Equals" on a money or number column compares amounts; on a text column it compares the text', () => {
+    const numeric = numericRuleColumns(columns)
+    const money = id('currency'), text = id('text')
+    expect(numeric.has(money)).toBe(true)
+    expect(numeric.has(text)).toBe(false)
+    const rule = (operator: CellFormatOperator, value: string, sourceColumnId?: number) =>
+      ({ id: 'r', sourceType: sourceColumnId ? 'same_row_column' : 'self', sourceColumnId, operator, value } as CellFormatRule)
+    const on = (self: number) => ({ ids: numeric, self })
+    expect(evalCellFormat([rule('equals', '1200')], '1200.00', rows[0]!, new Map(), on(money))).not.toBeNull()
+    expect(evalCellFormat([rule('equals', '$1,200')], '1200', rows[0]!, new Map(), on(money))).not.toBeNull()
+    expect(evalCellFormat([rule('not_equals', '1,200.00')], '1200', rows[0]!, new Map(), on(money))).toBeNull()
+    expect(evalCellFormat([rule('not_equals', '1200')], '1300', rows[0]!, new Map(), on(money))).not.toBeNull()
+    // Text stays text: "007" isn't "7"
+    expect(evalCellFormat([rule('equals', '7')], '007', rows[0]!, new Map(), on(text))).toBeNull()
+    // A rule on another column of the record reads that column's kind
+    const row = { ...rows[0]!, [`col_${money}`]: '1200.00' } as GridRow
+    expect(evalCellFormat([rule('equals', '1200', money)], 'anything', row, new Map(), on(text))).not.toBeNull()
   })
 })

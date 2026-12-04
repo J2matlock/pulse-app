@@ -72,6 +72,13 @@ function asNumber(text: string): number {
   return isNaN(n) ? autoNumberValue(text) ?? NaN : n
 }
 
+const NUMERIC_RULE_TYPES = new Set(['number', 'age_from_dob', 'calculated_days'])
+
+/** Columns whose color rules compare amounts, so "Equals 1200" matches a stored "1200.00" or "$1,200" */
+export function numericRuleColumns(columns: ReadonlyArray<{ id: number; column_type: string; config: string | null }>): Set<number> {
+  return new Set(columns.filter(c => NUMERIC_RULE_TYPES.has(colorRuleType(c))).map(c => c.id))
+}
+
 export function operatorsForType(colType: string): OpDef[] {
   if (colType === 'number' || colType === 'age_from_dob' || colType === 'calculated_days') return NUMBER_OPS
   if (colType === 'date') return DATE_OPS
@@ -105,7 +112,9 @@ export function evalCellFormat(
   rules: CellFormatRule[],
   selfValue: string | null,
   rowOriginal: GridRow,
-  rowMap: Map<number, GridRow>
+  rowMap: Map<number, GridRow>,
+  /** Columns that hold amounts (numericRuleColumns), and the cell's own: Equals compares those as numbers */
+  numeric?: { ids: ReadonlySet<number>; self: number },
 ): CellFormatRule | null {
   if (rules.length === 0) return null
 
@@ -134,11 +143,14 @@ export function evalCellFormat(
 
     const num  = asNumber(value)
     const rNum = asNumber(rule.value)
+    // On a money or number column "1200", "1,200.00" and "$1200" are the same amount
+    const sourceId = rule.sourceType === 'self' || rule.sourceColumnId == null ? numeric?.self : rule.sourceColumnId
+    const sameAmount = sourceId !== undefined && !!numeric?.ids.has(sourceId) && !isNaN(num) && !isNaN(rNum) ? num === rNum : null
     let match = false
 
     switch (rule.operator) {
-      case 'equals':                match = value === rule.value; break
-      case 'not_equals':            match = value !== rule.value; break
+      case 'equals':                match = sameAmount ?? value === rule.value; break
+      case 'not_equals':            match = sameAmount === null ? value !== rule.value : !sameAmount; break
       case 'contains':              match = value.toLowerCase().includes(rule.value.toLowerCase()); break
       case 'not_contains':          match = !value.toLowerCase().includes(rule.value.toLowerCase()); break
       case 'starts_with':           match = value.toLowerCase().startsWith(rule.value.toLowerCase()); break

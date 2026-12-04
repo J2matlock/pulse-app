@@ -5,6 +5,7 @@ import { BADGE_WIDTH as ACUITY_BADGE_WIDTH } from './AcuityBadge'
 import type { GridRow, Column, ParsedAlertRule, CellFormatRule, AcuityLevel } from '../../../shared/types'
 import { isNotTypedColumnType } from '../../../shared/types'
 import { deadlineCellInfo, rowHighlightStyle, applyCellFormat } from './gridCellStyle'
+import { numericRuleColumns } from './cellFormatRules'
 import { withComputedValues } from '../../utils/computedColumns'
 import { CellEditor, type NavDirection } from './CellEditor'
 import { pushDiscardedTyping } from '../../utils/discardedTyping'
@@ -146,9 +147,11 @@ export const SortableRow = React.memo(function SortableRow({
   const rowOriginal = row.original as GridRow
   // Highlight rules on Age and Days-until compare the number the cell shows (bug sweep S5)
   const evalRow = useMemo(() => withComputedValues(rowOriginal, columns, alertRuleMap, allColumns ?? columns), [rowOriginal, columns, allColumns, alertRuleMap, deadlineContext]) // eslint-disable-line react-hooks/exhaustive-deps -- deadlineContext: done flags and counts change what Days-until shows
+  // Color rules on amounts compare numbers ("Equals 1200" matches 1,200.00), their source column may be hidden
+  const numericIds = useMemo(() => numericRuleColumns(allColumns ?? columns), [allColumns, columns])
   const rowFormatStyle = useMemo<React.CSSProperties>(
-    () => rowHighlightStyle({ hasAnyHighlightRules, highlightColumnIds, cellFormats, parsedColumnConfigs, evalRow, rowMap, rowId }),
-    [hasAnyHighlightRules, highlightColumnIds, cellFormats, parsedColumnConfigs, evalRow, rowMap, rowId],
+    () => rowHighlightStyle({ hasAnyHighlightRules, highlightColumnIds, cellFormats, parsedColumnConfigs, evalRow, rowMap, rowId, numericIds }),
+    [hasAnyHighlightRules, highlightColumnIds, cellFormats, parsedColumnConfigs, evalRow, rowMap, rowId, numericIds],
   )
 
   const isArchived = row.original.is_active === 0
@@ -375,7 +378,7 @@ export const SortableRow = React.memo(function SortableRow({
             cellFmtRules: cellFormats.get(`${rowId}_${colId}`) ?? [],
             colFmtRules: parsedColumnConfigs.get(col.id)?.conditionalFormat ?? [],
             fmtValue: (evalRow[`col_${colId}`] as string | null | undefined) ?? null,
-            evalRow, rowMap, rowFormatStyle,
+            evalRow, rowMap, rowFormatStyle, numeric: { ids: numericIds, self: colId },
           })
         }
 

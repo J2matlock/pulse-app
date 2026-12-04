@@ -98,7 +98,7 @@ export function deadlineCellInfo(
 }
 
 /** The whole-record highlight: the first highlight rule that matches, cell rules before column rules */
-export function rowHighlightStyle({ hasAnyHighlightRules, highlightColumnIds, cellFormats, parsedColumnConfigs, evalRow, rowMap, rowId }: {
+export function rowHighlightStyle({ hasAnyHighlightRules, highlightColumnIds, cellFormats, parsedColumnConfigs, evalRow, rowMap, rowId, numericIds }: {
   hasAnyHighlightRules: boolean
   highlightColumnIds: Set<number>
   cellFormats: Map<string, CellFormatRule[]>
@@ -107,15 +107,18 @@ export function rowHighlightStyle({ hasAnyHighlightRules, highlightColumnIds, ce
   evalRow: GridRow
   rowMap: Map<number, GridRow>
   rowId: number
+  /** Columns whose rules compare amounts (numericRuleColumns) */
+  numericIds?: ReadonlySet<number>
 }): React.CSSProperties {
   const style: React.CSSProperties = {}
   if (!hasAnyHighlightRules || highlightColumnIds.size === 0) return style
   for (const colId of highlightColumnIds) {
     try {
       const selfVal = evalRow[`col_${colId}`] ?? null
+      const numeric = numericIds ? { ids: numericIds, self: colId } : undefined
       const cellFmtRules = (cellFormats.get(`${rowId}_${colId}`) ?? []).filter(r => r.highlightRow)
       if (cellFmtRules.length > 0) {
-        const cellMatch = evalCellFormat(cellFmtRules, selfVal, evalRow, rowMap)
+        const cellMatch = evalCellFormat(cellFmtRules, selfVal, evalRow, rowMap, numeric)
         if (cellMatch && (cellMatch.bgColor || cellMatch.borderColor)) {
           if (cellMatch.bgColor) style.backgroundColor = cellMatch.bgColor
           if (cellMatch.textColor) style.color = cellMatch.textColor
@@ -127,7 +130,7 @@ export function rowHighlightStyle({ hasAnyHighlightRules, highlightColumnIds, ce
       if (colFmtRaw.length > 0) {
         const colHighlightRules = colFmtRaw.filter((r: CellFormatRule) => r.highlightRow)
         if (colHighlightRules.length > 0) {
-          const colMatch = evalCellFormat(colHighlightRules, selfVal, evalRow, rowMap)
+          const colMatch = evalCellFormat(colHighlightRules, selfVal, evalRow, rowMap, numeric)
           if (colMatch && (colMatch.bgColor || colMatch.borderColor)) {
             if (colMatch.bgColor) style.backgroundColor = colMatch.bgColor
             if (colMatch.textColor) style.color = colMatch.textColor
@@ -145,19 +148,21 @@ export function rowHighlightStyle({ hasAnyHighlightRules, highlightColumnIds, ce
  * A cell without a deadline color: its own highlight rule, else its column's, else the
  * record's highlight. Writes into `cellStyle`; returns the cell's extra class.
  */
-export function applyCellFormat(cellStyle: React.CSSProperties, cellExtraClass: string, { cellFmtRules, colFmtRules, fmtValue, evalRow, rowMap, rowFormatStyle }: {
+export function applyCellFormat(cellStyle: React.CSSProperties, cellExtraClass: string, { cellFmtRules, colFmtRules, fmtValue, evalRow, rowMap, rowFormatStyle, numeric }: {
   cellFmtRules: CellFormatRule[]
   colFmtRules: CellFormatRule[]
   fmtValue: string | null
   evalRow: GridRow
   rowMap: Map<number, GridRow>
   rowFormatStyle: React.CSSProperties
+  /** Columns whose rules compare amounts, and this cell's column */
+  numeric?: { ids: ReadonlySet<number>; self: number }
 }): string {
-  let fmtMatch = evalCellFormat(cellFmtRules, fmtValue, evalRow, rowMap)
+  let fmtMatch = evalCellFormat(cellFmtRules, fmtValue, evalRow, rowMap, numeric)
 
   if (!fmtMatch) {
     if (colFmtRules.length > 0) {
-      fmtMatch = evalCellFormat(colFmtRules, fmtValue, evalRow, rowMap)
+      fmtMatch = evalCellFormat(colFmtRules, fmtValue, evalRow, rowMap, numeric)
     }
   }
 
