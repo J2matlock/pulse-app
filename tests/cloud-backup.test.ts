@@ -72,6 +72,8 @@ const FAKE_ZIP = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.fr
 const recordOffsiteMock = vi.fn()
 /** What the next backup holds */
 const backupBytes = vi.hoisted(() => ({ current: null as Buffer | null }))
+/** The largest backup Pulse makes or restores */
+const backupLimit = vi.hoisted(() => ({ bytes: 4 * 1024 * 1024 * 1024 }))
 
 vi.mock('../src/main/backup', () => ({
   writePulseBackup: vi.fn(async (dest: string) => { writeFileSync(dest, backupBytes.current ?? FAKE_ZIP) }),
@@ -81,6 +83,7 @@ vi.mock('../src/main/backup', () => ({
     return { lists: 4, records: 88, notes: 240, files: 6 }
   }),
   recordOffsiteBackup: (...args: unknown[]) => recordOffsiteMock(...args),
+  maxBackupBytes: () => backupLimit.bytes,
 }))
 
 import {
@@ -91,6 +94,7 @@ import {
   downloadCloudBackupForRestore,
   forgetCloudBackupForErase,
   getCloudBackupStatus,
+  noteCloudBackupDbClosed,
   resetCloudBackupStoreForTest,
   setCloudTuningForTest,
   setGoogleTokensForTest,
@@ -142,6 +146,7 @@ describe('Cloud Backup (Google Drive)', () => {
     chunkHook = null
     downloadPace = null
     backupBytes.current = null
+    backupLimit.bytes = 4 * 1024 * 1024 * 1024
     authState.unlocked = true
     appState.packaged = false
     chromiumNet.impl = null
@@ -521,7 +526,35 @@ describe('Cloud Backup (Google Drive)', () => {
     })
   })
 
+  it('a download may be as large as any backup Pulse makes, and no larger', async () => {
+    backupBytes.current = PAYLOAD_1MIB
+    setGoogleTokensForTest({ clientId: 'test-client-id', accessToken: 'test-access-token' })
+    await uploadCloudBackupNow()
+    // The download limit follows the backup limit, not a smaller one of its own
+    backupLimit.bytes = 2 * 1024 * 1024
+    const dl = await downloadCloudBackupForRestore({ provider: 'google_drive' })
+    expect(readFileSync(dl.filePath).equals(PAYLOAD_1MIB)).toBe(true)
+    discardCloudRestoreDownloads()
+    backupLimit.bytes = 512 * 1024
+    await expect(downloadCloudBackupForRestore({ provider: 'google_drive' })).rejects.toThrow(/larger than Pulse allows/)
+  })
+
   describe('while Pulse is locked', () => {
+    it('an upload under way stops at the next chunk once Pulse locks, and reports no error', async () => {
+      backupBytes.current = PAYLOAD_1MIB
+      setCloudTuningForTest({ chunkBytes: CHUNK, retryDelayMs: 5 })
+      chunkHook = (range) => {
+        // Pulse locks while the first chunk is on its way
+        if (range.startsWith('bytes 0-')) { authState.unlocked = false; noteCloudBackupDbClosed() }
+        return undefined
+      }
+      setGoogleTokensForTest({ clientId: 'test-client-id', accessToken: 'test-access-token' })
+      const st = await uploadCloudBackupNow()
+      expect(chunkPuts).toHaveLength(1)
+      expect(st.lastError).toBeNull()
+      expect(driveFiles).toHaveLength(0)
+    })
+
     it('the daily tick does nothing and reports nothing', async () => {
       setGoogleTokensForTest({ clientId: 'test-client-id', accessToken: 'test-access-token' })
       authState.unlocked = false

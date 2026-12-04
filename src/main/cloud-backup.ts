@@ -26,7 +26,7 @@ import { getPortableDataDir } from './database'
 import { privateStoreOptions, tightenStore, ensurePrivateDir } from './private-files'
 import { getDbKey, isUnlocked } from './auth'
 import { logger } from './logger'
-import { openBackupWithSecret, recordOffsiteBackup, verifyBackup, writePulseBackup } from './backup'
+import { maxBackupBytes, openBackupWithSecret, recordOffsiteBackup, verifyBackup, writePulseBackup } from './backup'
 import { trustedPastMs } from './backup-own-copies'
 import type { SecondPlaceTestResult } from '../shared/backupPlace'
 import { BUILT_IN_GOOGLE_CLIENT_ID, DIRECT_DRIVE_BACKUP, DIRECT_DRIVE_OFF_MESSAGE } from '../shared/directDriveBackup'
@@ -55,7 +55,6 @@ const GOOGLE_DRIVE_FOLDER_NAME = 'Pulse Encrypted Backups'
 const GOOGLE_DRIVE_KEEP = 5
 const OAUTH_TIMEOUT_MS = 180_000
 const MAX_JSON_RESPONSE_BYTES = 2 * 1024 * 1024
-const MAX_BACKUP_DOWNLOAD_BYTES = 512 * 1024 * 1024
 const TEMP_DIR_NAME = 'tmp-cloud-backup'
 const RESTORE_FILE = /^restore-.*\.pulse-backup$/
 /** "Erase everything" waits at most this long for Google */
@@ -650,11 +649,13 @@ async function uploadProgress(sessionUrl: string, size: number): Promise<'done' 
  * retried after a pause, from wherever Drive says it got to, so a slow or
  * patchy line still finishes; only a run of failures on one chunk gives up.
  */
-async function sendChunks(sessionUrl: string, file: string, size: number): Promise<void> {
+async function sendChunks(sessionUrl: string, file: string, size: number, lockedSince: () => boolean): Promise<void> {
   let offset = 0
   let failures = 0
   let lastError: CloudBackupError = new CloudBackupError(UPLOAD_FAILED)
   while (offset < size) {
+    // Nothing uploads while Pulse is locked: stop at the next chunk, not when the file is done
+    if (lockedSince()) throw new CloudBackupLockedError(LOCKED)
     const end = Math.min(offset + tuning.chunkBytes, size)
     let res: HttpResult | null = null
     try {
@@ -700,7 +701,7 @@ async function sendChunks(sessionUrl: string, file: string, size: number): Promi
   if (await uploadProgress(sessionUrl, size).catch(() => null) !== 'done') throw lastError
 }
 
-async function uploadToGoogleDrive(file: string, size: number): Promise<void> {
+async function uploadToGoogleDrive(file: string, size: number, lockedSince: () => boolean): Promise<void> {
   const session = await storedSession()
   const name = `${ownCopyPrefix()}${stamp()}.pulse-backup`
   let folderId = await ensureGoogleDriveFolder(session)
@@ -712,7 +713,7 @@ async function uploadToGoogleDrive(file: string, size: number): Promise<void> {
     started = await startResumableUpload(session, folderId, name, size)
   }
   if (!started.sessionUrl) throw new CloudBackupError(UPLOAD_FAILED)
-  await sendChunks(started.sessionUrl, file, size)
+  await sendChunks(started.sessionUrl, file, size, lockedSince)
 
   // Keep this computer's newest GOOGLE_DRIVE_KEEP; another computer's copies are never touched
   try {
@@ -750,7 +751,8 @@ async function downloadLatestFromGoogleDrive(destFile: string, session: DriveSes
     const dlRes = await httpRequest(`${driveApiBase}/files/${encodeURIComponent(newest.id)}?alt=media`, {
       method: 'GET',
       headers: { authorization: `Bearer ${session.accessToken}` },
-      maxBytes: MAX_BACKUP_DOWNLOAD_BYTES,
+      // As large as any backup Pulse makes (and uploads), so every copy can come back
+      maxBytes: maxBackupBytes(),
       idleTimeoutMs: tuning.downloadIdleMs,
       toFile: destFile,
     })
@@ -900,10 +902,11 @@ export function uploadCloudBackupNow(): Promise<CloudBackupStatus> {
       throw new CloudBackupError('Connect Google Drive first.')
     }
     let tmp: string | null = null
+    const closedAtStart = closedCount
     try {
       const built = await buildVerifiedBackupFile()
       tmp = built.file
-      await uploadToGoogleDrive(built.file, built.sizeBytes)
+      await uploadToGoogleDrive(built.file, built.sizeBytes, () => closedCount !== closedAtStart)
       const now = new Date().toISOString()
       s.set('lastUploadISO', now)
       s.set('lastUploadBytes', built.sizeBytes)

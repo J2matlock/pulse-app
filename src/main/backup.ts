@@ -203,7 +203,8 @@ export const MAX_BACKUP_BYTES = (LIMIT_MB_RANGE.max + 512) * 1024 * 1024
 let _maxBackupBytesOverride: number | null = null
 /** Tests only: pretend the limit is this many bytes (null puts it back). */
 export function setMaxBackupBytesForTests(n: number | null): void { _maxBackupBytesOverride = n }
-function maxBackupBytes(): number { return _maxBackupBytesOverride ?? MAX_BACKUP_BYTES }
+/** The largest backup Pulse makes or restores (Google Drive downloads use it too) */
+export function maxBackupBytes(): number { return _maxBackupBytesOverride ?? MAX_BACKUP_BYTES }
 function tooBigToRestore(): string { return `This backup is larger than ${formatBytes(maxBackupBytes())}, so Pulse won't restore it.` }
 
 /** A .db entry at the archive root (no directories, no traversal, no drive letters). */
