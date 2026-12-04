@@ -2,7 +2,9 @@ import React from 'react'
 import { Archive, ChevronRight, RotateCcw } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { IPC } from '../../../shared/ipc-channels'
-import { safeInvoke } from '../../utils/safeInvoke'
+import toast from 'react-hot-toast'
+import { safeInvoke, mustInvoke } from '../../utils/safeInvoke'
+import { useUndoStore } from '../../stores/undoStore'
 import { pulseEvents } from '../../events'
 import { LoadingOverlay } from '../../components/shared/LoadingSpinner'
 import type { ArchivedRow } from './types'
@@ -22,12 +24,35 @@ export function RecentlyArchivedTab({
   const { t } = useVocab(null)
   const tFor = useVocabByList()
 
-  async function handleReactivate(id: number) {
-    const result = await safeInvoke(IPC.ROW_UNARCHIVE, id)
-    if (!result.ok) return
-    onReactivated(id)
+  async function handleUnarchive(row: ArchivedRow) {
+    const word = tFor(row.grid_id)('record')
+    const result = await safeInvoke(IPC.ROW_UNARCHIVE, row.id)
+    if (!result.ok) {
+      toast.error(`We couldn't unarchive the ${word} — try again`)
+      return
+    }
+    onReactivated(row.id)
     // The dashboard and its cards reload: its deadlines and the counts come back
     pulseEvents.emit('records:archive-changed')
+    const name = row.client_name ?? `Unnamed ${word}`
+    // The same step the list makes for its own Unarchive, so Undo works from here too
+    useUndoStore.getState().pushWithToast({
+      id: crypto.randomUUID(),
+      description: `"${name}" unarchived`,
+      timestamp: Date.now(),
+      category: 'structural',
+      icon: 'user-plus',
+      contextLabel: name,
+      contextId: row.id,
+      undo: async () => {
+        await mustInvoke(IPC.ROW_ARCHIVE, row.id, row.archived_reason ?? undefined)
+        pulseEvents.emit('records:archive-changed')
+      },
+      redo: async () => {
+        await mustInvoke(IPC.ROW_UNARCHIVE, row.id)
+        pulseEvents.emit('records:archive-changed')
+      },
+    })
   }
 
   return (
@@ -88,14 +113,14 @@ export function RecentlyArchivedTab({
                 </div>
                 <span className="text-sm text-slate-500 dark:text-slate-400 flex-shrink-0 tabular-nums">{archivedLabel}</span>
                 <button
-                  onClick={() => void handleReactivate(row.id)}
+                  onClick={() => void handleUnarchive(row)}
                   className="hit-44 flex items-center gap-1.5 text-base text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-200 flex-shrink-0 focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500 rounded-sm px-2 py-1"
                   style={{ minHeight: 36 }}
-                  title={`Reactivate this ${tFor(row.grid_id)('record')}`}
-                  aria-label={`Reactivate this ${tFor(row.grid_id)('record')}`}
+                  title={`Unarchive this ${tFor(row.grid_id)('record')}`}
+                  aria-label={`Unarchive this ${tFor(row.grid_id)('record')}`}
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  Reactivate
+                  Unarchive
                 </button>
                 <button
                   onClick={() => navigate(`/profile/${row.id}?gridId=${row.grid_id}`)}

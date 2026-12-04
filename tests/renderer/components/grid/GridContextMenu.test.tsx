@@ -280,7 +280,7 @@ describe('GridContextMenu', () => {
     expect(props.onDuplicateRow).toHaveBeenCalledWith(1)
   })
 
-  it('shows Reactivate client instead of Archive for archived rows', () => {
+  it('shows Unarchive client instead of Archive for archived rows', () => {
     const archivedRow = { ...makeRow(1), is_active: 0 } as unknown as GridRow
     const props = makeProps({
       rows: [archivedRow],
@@ -288,7 +288,7 @@ describe('GridContextMenu', () => {
       rowById: new Map([[1, archivedRow]]),
     })
     render(<GridContextMenu {...props} />)
-    expect(screen.getByText('Reactivate client')).toBeTruthy()
+    expect(screen.getByText('Unarchive client')).toBeTruthy()
     expect(screen.queryByText('Archive client')).toBeNull()
   })
 })

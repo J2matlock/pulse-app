@@ -25,7 +25,7 @@ export function DashboardCards({ summary, whatsDue, recentlyArchived, customizin
   summary: React.ReactNode
   /** The deadline tabs: What's due, Overdue, Next 7 days, Next 30 days */
   whatsDue: React.ReactNode
-  /** Archived records with Reactivate, from the dashboard's own load */
+  /** Archived records with Unarchive, from the dashboard's own load */
   recentlyArchived: React.ReactNode
   customizing: boolean
   onDoneCustomizing: () => void

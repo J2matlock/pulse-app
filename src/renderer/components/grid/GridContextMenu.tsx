@@ -339,7 +339,7 @@ export function GridContextMenu({
             onClick={() => onUnarchiveRow(contextMenu.rowId)}
           >
             <RotateCcw className="w-4 h-4" />
-            Reactivate {t('record')}
+            Unarchive {t('record')}
           </button>
         ) : (
           <button
