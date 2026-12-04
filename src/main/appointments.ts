@@ -143,7 +143,12 @@ export function restoreAppointments(snap: ApptSnapshot): void {
  * names) so the next calendar file can send them as cancelled; otherwise
  * Outlook or Google keeps showing them.
  */
-export interface RemovedAppointment { id: number; start_at: string; end_at: string | null; all_day: number; removed: string }
+export interface RemovedAppointment {
+  id: number; start_at: string; end_at: string | null; all_day: number; removed: string
+  /** 1 for an event (no record), 0 for a record's appointment; missing in entries kept before it was written */
+  event?: number
+}
+// purge-hooks.ts writes here too (REMOVED_APPOINTMENTS_KEY), for a record's appointments deleted with it
 const REMOVED_KEY = 'calendar_removed_appointments'
 const REMOVED_DAYS = 30
 const REMOVED_MAX = 5000
@@ -161,7 +166,7 @@ function removeAppointments(ids: number[]): void {
   const gone: RemovedAppointment[] = []
   for (let i = 0; i < ids.length; i += 500) {
     const chunk = ids.slice(i, i + 500)
-    gone.push(...(db.prepare(`SELECT id, start_at, end_at, all_day FROM appointments WHERE status = 'scheduled' AND id IN (${chunk.map(() => '?').join(',')})`)
+    gone.push(...(db.prepare(`SELECT id, start_at, end_at, all_day, row_id IS NULL AS event FROM appointments WHERE status = 'scheduled' AND id IN (${chunk.map(() => '?').join(',')})`)
       .all(...chunk) as Array<Omit<RemovedAppointment, 'removed'>>).map(a => ({ ...a, removed: today })))
     db.prepare(`DELETE FROM appointments WHERE id IN (${chunk.map(() => '?').join(',')})`).run(...chunk)
   }

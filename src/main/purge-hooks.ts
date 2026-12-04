@@ -27,6 +27,7 @@ export function purgeRecordLeftovers(db: Database, rowIds: number[]): void {
   if (!rowIds.length) return
   const del = (marks: string) => db.prepare(`DELETE FROM appointment_series WHERE json_extract(template, '$.row_id') IN (${marks})`)
   inChunks(rowIds, (chunk, marks) => { del(marks).run(...chunk) })
+  rememberPurgedAppointments(db, rowIds)
   // A form's note that it was used on a record ("form_used:<formId>:<rowId>", FORM_USED_PREFIX in shared/forms.ts)
   const gone = new Set(rowIds)
   const used = (db.prepare("SELECT key FROM settings WHERE substr(key, 1, 10) = 'form_used:'").all() as Array<{ key: string }>)
@@ -71,6 +72,33 @@ export function pruneAfterPurge(db: Database, rowIds: number[]): void {
   const exists = db.prepare('SELECT 1 FROM report_definitions WHERE id = ?')
   const next = ids.filter(id => typeof id === 'number' && exists.get(id))
   if (next.length !== ids.length) db.prepare("UPDATE settings SET value = ? WHERE key = 'dashboard_reports'").run(JSON.stringify(next))
+}
+
+/** REMOVED_KEY in appointments.ts (this module has no imports) */
+const REMOVED_APPOINTMENTS_KEY = 'calendar_removed_appointments'
+
+/**
+ * A record's appointments go with it (foreign key). While it sat in the Trash, a calendar
+ * file sent its scheduled and cancelled ones as cancelled; remember them as removed, as
+ * appointments.ts does for one deleted by hand, so the next file still cancels them in a
+ * calendar that imported them, instead of dropping them without a word.
+ */
+function rememberPurgedAppointments(db: Database, rowIds: number[]): void {
+  const now = new Date()
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  const gone: Array<{ id: number; start_at: string; end_at: string | null; all_day: number; removed: string; event: number }> = []
+  inChunks(rowIds, (chunk, marks) => {
+    gone.push(...(db.prepare(`SELECT id, start_at, end_at, all_day FROM appointments WHERE status IN ('scheduled', 'cancelled') AND row_id IN (${marks}) ORDER BY id`)
+      .all(...chunk) as Array<{ id: number; start_at: string; end_at: string | null; all_day: number }>).map(a => ({ ...a, removed: today, event: 0 })))
+  })
+  if (gone.length === 0) return
+  const raw = (db.prepare('SELECT value FROM settings WHERE key = ?').get(REMOVED_APPOINTMENTS_KEY) as { value: string } | undefined)?.value
+  let kept: unknown[] = []
+  try { const v = raw ? JSON.parse(raw) as unknown : []; kept = Array.isArray(v) ? v : [] } catch { kept = [] }
+  const ids = new Set(gone.map(g => g.id))
+  // appointments.ts keeps the newest 5000 and drops those past 30 days on its next write and on every read
+  const next = [...kept.filter(r => !ids.has((r as { id?: unknown }).id as number)), ...gone].slice(-5000)
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(REMOVED_APPOINTMENTS_KEY, JSON.stringify(next))
 }
 
 /** NOTE_DRAFT_PREFIX in shared/noteDraft.ts (this module has no imports) */

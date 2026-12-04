@@ -113,7 +113,9 @@ export function loadIcsItems(opts: IcsOptions = {}): IcsItem[] {
       WHERE a.start_at >= ? AND a.start_at <= ? AND (a.status = 'cancelled' OR (a.status = 'scheduled' AND NOT ${OPEN_RECORD_SQL})) AND (? = 1 OR a.row_id IS NULL)
     `).all(from, `${to}T99:99`, apptsOn) as Array<{ id: number; start_at: string; end_at: string | null; all_day: number; event?: number }>
     // Removed ones keep only their times: they're all sent as cancelled (harmless for ones never exported)
-    for (const a of [...gone, ...removedAppointments().filter(r => r.start_at >= from && r.start_at <= `${to}T99:99`)]) {
+    // A record's removed appointment, like its live ones, only with Appointments on
+    const removed = removedAppointments().filter(r => r.start_at >= from && r.start_at <= `${to}T99:99` && (apptsOn === 1 || r.event !== 0))
+    for (const a of [...gone, ...removed]) {
       cancelled.push({
         uid: `appointment-${a.id}@pulse`, date: a.start_at.slice(0, 10), summary: `Cancelled: ${'event' in a && a.event ? 'Event' : word('appointment', { cap: true })}`, cancelled: true,
         ...(a.all_day ? allDayEnd(a.start_at, a.end_at) : { start: a.start_at, end: a.end_at }),

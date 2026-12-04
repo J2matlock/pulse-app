@@ -293,6 +293,8 @@ async function readAll(): Promise<Record<string, unknown>> {
     'column dependents (format rules)': columnDependents(seed.customColumnIds[0]!),
     'change-type preview': previewTypeChange(seed.customColumnIds[0]!, 'number'),
     'ICS items': loadIcsItems({}),
+    // With Appointments on, a trashed record's appointments go out as cancelled, and still do once it's deleted for good
+    'ICS items (appointments on)': await withAppointmentsOn(async () => loadIcsItems({})),
     "what's due rows (print)": loadDueRows(90, { includeAppointments: true }),
     'batch print records': batchRowIds({ gridId: g }),
     'audit trail': loadAuditTrail({}),
