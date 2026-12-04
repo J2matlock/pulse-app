@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import React from 'react'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 
@@ -10,6 +10,12 @@ Object.defineProperty(window, 'api', { value: { invoke: mockInvoke, on: () => ()
 vi.mock('lucide-react', async () => (await import('../../lucideMock')).lucideMock)
 const toastMock = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }))
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), toastMock) }))
+/** Pulse 4.0 ships with direct Google Drive off; the Drive tests switch it on, the 4.0 tests leave it off */
+const drive = vi.hoisted(() => ({ on: true }))
+vi.mock('../../../../src/shared/directDriveBackup', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../src/shared/directDriveBackup')>()
+  return { ...actual, get DIRECT_DRIVE_BACKUP() { return drive.on } }
+})
 
 import { CloudBackupPanel } from '../../../../src/renderer/components/settings/CloudBackupPanel'
 import { IPC } from '../../../../src/shared/ipc-channels'
@@ -85,5 +91,35 @@ describe('Cloud backup (Settings)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Forget the app key' }))
     await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith(IPC.CLOUD_BACKUP_DISCONNECT, { forgetAppKey: true }))
     await waitFor(() => expect(screen.queryByTestId('cloud-backup-key-kept')).toBeNull())
+  })
+})
+
+describe('Pulse 4.0: no direct Google Drive, only a synced folder', () => {
+  beforeEach(() => { drive.on = false })
+  afterEach(() => { drive.on = true })
+
+  it('offers no sign-in, app key or Drive status, and never asks main about a connection', async () => {
+    current = { ...off, appKeySaved: true, googleClientConfigured: true }
+    render(<CloudBackupPanel />)
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith(IPC.CLOUD_BACKUP_DETECT_FOLDERS))
+    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.CLOUD_BACKUP_STATUS)
+    const text = document.body.textContent ?? ''
+    expect(text).not.toMatch(/Sign in to Google Drive|OAuth|app key|Test cloud backup|Turn off|Cloud backup \(Google Drive\)/)
+    expect(screen.queryByTestId('cloud-backup-key-kept')).toBeNull()
+    expect(screen.queryByTestId('cloud-backup-active')).toBeNull()
+  })
+
+  it('explains the synced-folder way plainly and offers the folders it finds', async () => {
+    mockInvoke.mockImplementation((channel: string) => {
+      if (channel === IPC.CLOUD_BACKUP_DETECT_FOLDERS) return Promise.resolve({ ok: true, data: [{ service: 'Google Drive', path: '/home/me/Google Drive' }, { service: 'Dropbox', path: '/home/me/Dropbox' }] })
+      if (channel === IPC.CLOUD_BACKUP_USE_SYNC_FOLDER) return Promise.resolve({ ok: true, data: { error: null } })
+      return Promise.resolve({ ok: true, data: null })
+    })
+    render(<CloudBackupPanel />)
+    expect(screen.getByRole('heading', { name: 'Keep a copy in the cloud' })).toBeTruthy()
+    expect(screen.getByText(/doesn't sign in to Google Drive, OneDrive or Dropbox itself/).textContent).toMatch(/keep a copy of your units off this computer.*that app uploads it/)
+    fireEvent.click(await screen.findByRole('button', { name: 'Use Google Drive folder on this computer' }))
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith(IPC.CLOUD_BACKUP_USE_SYNC_FOLDER, '/home/me/Google Drive'))
+    expect(screen.getByRole('button', { name: 'Use Dropbox folder' })).toBeTruthy()
   })
 })

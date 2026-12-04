@@ -11,6 +11,9 @@
  *   - Nothing uploads until someone connects Google Drive in Settings: signing in
  *     only to download a backup for a restore keeps the tokens in memory and
  *     writes nothing here.
+ *   - Direct Google Drive is switched off by DIRECT_DRIVE_BACKUP (false in 4.0):
+ *     every function that would reach Google refuses, and a connection an
+ *     earlier build stored is forgotten at the next unlock (checkCloudBackup).
  */
 import { createHash, randomBytes } from 'crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, unlinkSync, writeSync } from 'fs'
@@ -26,6 +29,7 @@ import { logger } from './logger'
 import { openBackupWithSecret, recordOffsiteBackup, verifyBackup, writePulseBackup } from './backup'
 import { trustedPastMs } from './backup-own-copies'
 import type { SecondPlaceTestResult } from '../shared/backupPlace'
+import { BUILT_IN_GOOGLE_CLIENT_ID, DIRECT_DRIVE_BACKUP, DIRECT_DRIVE_OFF_MESSAGE } from '../shared/directDriveBackup'
 import type {
   CloudBackupProvider,
   CloudBackupStatus,
@@ -174,7 +178,7 @@ function decryptSecret(encoded: string | undefined): string | null {
 }
 
 function defaultGoogleClientId(override?: string): string {
-  return (override?.trim() || getStore().get('googleClientId') || process.env.PULSE_GOOGLE_CLIENT_ID || '').trim()
+  return (override?.trim() || getStore().get('googleClientId') || process.env.PULSE_GOOGLE_CLIENT_ID || BUILT_IN_GOOGLE_CLIENT_ID).trim()
 }
 
 function defaultGoogleClientSecret(override?: string): string {
@@ -410,7 +414,19 @@ export function prepareSyncFolder(dir: string): string {
   return dir
 }
 
+/** What the status says while direct Google Drive is switched off (the store isn't opened, so no file is made) */
+const DRIVE_OFF_STATUS: CloudBackupStatus = {
+  provider: 'none', accountLabel: null, googleClientConfigured: false, appKeySaved: false,
+  autoDaily: false, lastUploadISO: null, lastUploadBytes: null, lastError: null,
+}
+
+/** Refuse anything that would reach Google while direct Google Drive is switched off */
+function refuseWhileDriveOff(): void {
+  if (!DIRECT_DRIVE_BACKUP) throw new CloudBackupError(DIRECT_DRIVE_OFF_MESSAGE)
+}
+
 export function getCloudBackupStatus(): CloudBackupStatus {
+  if (!DIRECT_DRIVE_BACKUP) return { ...DRIVE_OFF_STATUS }
   const s = getStore()
   const provider = activeProvider(s)
   const accountLabel = provider === 'google_drive'
@@ -837,6 +853,7 @@ async function signInToGoogle(clientId: string, clientSecret: string): Promise<G
  * uploads the first backup.
  */
 export async function connectGoogleDrive(input: ConnectGoogleInput = {}): Promise<CloudBackupStatus> {
+  refuseWhileDriveOff()
   const clientId = defaultGoogleClientId(input.clientId)
   const clientSecret = defaultGoogleClientSecret(input.clientSecret)
   if (!clientId) {
@@ -874,6 +891,7 @@ export function setGoogleTokensForTest(opts: { clientId: string; accessToken: st
 }
 
 export function uploadCloudBackupNow(): Promise<CloudBackupStatus> {
+  if (!DIRECT_DRIVE_BACKUP) return Promise.reject(new CloudBackupError(DIRECT_DRIVE_OFF_MESSAGE))
   if (inFlight) return inFlight
   inFlight = (async (): Promise<CloudBackupStatus> => {
     const s = getStore()
@@ -911,6 +929,11 @@ export function uploadCloudBackupNow(): Promise<CloudBackupStatus> {
 
 /** Daily automatic cloud backup tick while Pulse is open and unlocked (never throws). */
 export async function checkCloudBackup(): Promise<void> {
+  if (!DIRECT_DRIVE_BACKUP) {
+    // Nothing uploads; a tester's connection from an earlier build goes at this unlock
+    await forgetStoredDriveConnection()
+    return
+  }
   const s = getStore()
   if (activeProvider(s) === 'none' || s.get('autoDaily') === false) return
   // On the lock screen there is nothing to back up yet, and nothing to report
@@ -927,6 +950,7 @@ export async function checkCloudBackup(): Promise<void> {
 
 export async function testCloudBackup(secret: string): Promise<SecondPlaceTestResult> {
   const atISO = new Date().toISOString()
+  if (!DIRECT_DRIVE_BACKUP) return { ok: false, atISO, backupPath: null, madeAt: null, contents: null, error: DIRECT_DRIVE_OFF_MESSAGE }
   const s = getStore()
   if (activeProvider(s) !== 'google_drive') {
     return { ok: false, atISO, backupPath: null, madeAt: null, contents: null, error: 'Connect Google Drive first.' }
@@ -958,6 +982,7 @@ export async function testCloudBackup(secret: string): Promise<SecondPlaceTestRe
  * followed by "Start blank") never switches on automatic uploads.
  */
 export async function downloadCloudBackupForRestore(input: DownloadRestoreInput = {}): Promise<{ filePath: string }> {
+  refuseWhileDriveOff()
   // One downloaded copy at a time: a retry replaces the last one
   discardCloudRestoreDownloads()
   const destFile = join(tempDir(), `restore-${Date.now()}-${randomBytes(4).toString('hex')}.pulse-backup`)
@@ -1037,6 +1062,27 @@ export async function disconnectCloudBackup(input: DisconnectInput = {}): Promis
     s.delete('googleClientSecretEnc')
   }
   return { status: getCloudBackupStatus(), accessRevoked }
+}
+
+/**
+ * While direct Google Drive is switched off, a connection an earlier build
+ * stored is forgotten the way "Turn off" forgets it: Pulse's access is
+ * cancelled at Google (best effort) and the tokens leave the store. The app key
+ * stays, as it does after "Turn off"; copies already in Drive are left alone.
+ * An install that never connected has no store file, and none is made.
+ */
+export async function forgetStoredDriveConnection(): Promise<void> {
+  try {
+    if (!cloudStore && !existsSync(join(getPortableDataDir(), 'pulse-cloud-backup.json'))) return
+    const s = getStore()
+    const connected = activeProvider(s) === 'google_drive' || !!s.get('googleRefreshTokenEnc') || !!s.get('googleAccessTokenEnc')
+    if (!connected) return
+    const revoked = await revokeStoredTokens()
+    forgetConnection(s)
+    logger.info('cloud-backup', `Forgot the stored Google Drive connection: this build has no direct Google Drive backup (access ${revoked ? 'cancelled' : 'not confirmed cancelled'} at Google)`)
+  } catch (err) {
+    logger.warn('cloud-backup', 'Could not forget the stored Google Drive connection', err)
+  }
 }
 
 /**

@@ -6,6 +6,7 @@ import type { CloudBackupStatus, CloudDisconnectResult, DetectedSyncFolder } fro
 import type { SecondPlaceTestResult } from '../../../shared/backupPlace'
 import { parseDbTimestamp } from '../../../shared/dates'
 import { formatBytes } from '../../../shared/attachments'
+import { DIRECT_DRIVE_BACKUP } from '../../../shared/directDriveBackup'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { friendlyError } from '../../utils/friendlyError'
 import { pulseEvents } from '../../events'
@@ -16,6 +17,8 @@ const when = (iso: string): string =>
   parseDbTimestamp(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 
 const DRIVE_COPIES_STAY = 'The copies already in your Google Drive stay there until you delete them in Google Drive.'
+
+const PASSWORD_NOTE = 'Each copy carries your password and recovery key in locked form, so it is only as safe as your password: choose a long one. A copy made before you changed your password still opens with the old password.'
 
 export function CloudBackupPanel(): React.ReactElement {
   const { t } = useVocab(null)
@@ -31,11 +34,12 @@ export function CloudBackupPanel(): React.ReactElement {
   const [googleKeyHint, setGoogleKeyHint] = useState(false)
 
   const reload = useCallback(async () => {
+    // Without direct Google Drive in this build there is no connection to ask about
     const [st, f] = await Promise.all([
-      safeInvoke<CloudBackupStatus>(IPC.CLOUD_BACKUP_STATUS),
+      DIRECT_DRIVE_BACKUP ? safeInvoke<CloudBackupStatus>(IPC.CLOUD_BACKUP_STATUS) : Promise.resolve(null),
       safeInvoke<DetectedSyncFolder[]>(IPC.CLOUD_BACKUP_DETECT_FOLDERS),
     ])
-    if (st.ok) setStatus(st.data)
+    if (st?.ok) setStatus(st.data)
     if (f.ok) setFolders(f.data)
   }, [])
 
@@ -127,6 +131,60 @@ export function CloudBackupPanel(): React.ReactElement {
   const provider = status?.provider ?? 'none'
   const gdriveFolder = folders.find(f => f.service === 'Google Drive')
 
+  const folderChoices = (
+    <>
+      {gdriveFolder && (
+        <PrimaryButton
+          className="w-full justify-center"
+          onClick={() => void pickDetectedFolder(gdriveFolder)}
+          busy={busy === `folder:${gdriveFolder.service}`}
+          icon={<HardDrive className="w-4 h-4" />}
+        >
+          Use Google Drive folder on this computer
+        </PrimaryButton>
+      )}
+      {folders.filter(f => f.service !== 'Google Drive').length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {folders.filter(f => f.service !== 'Google Drive').map(f => (
+            <SecondaryButton
+              key={f.service}
+              size="compact"
+              busy={busy === `folder:${f.service}`}
+              onClick={() => void pickDetectedFolder(f)}
+              icon={<HardDrive className="w-4 h-4" />}
+            >
+              Use {f.service} folder
+            </SecondaryButton>
+          ))}
+        </div>
+      )}
+      {folders.length === 0 && (
+        <p className="text-sm text-slate-600 dark:text-slate-300 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 p-3">
+          No synced cloud folder was detected automatically. Install Google Drive for Desktop, OneDrive, or Dropbox — or click <strong>Choose a folder…</strong> above under <em>A second place for backups</em> to pick any synced folder or USB drive.
+        </p>
+      )}
+    </>
+  )
+
+  // Pulse 4.0: no sign-in to Google Drive, only the synced-folder route
+  if (!DIRECT_DRIVE_BACKUP) {
+    return (
+      <section aria-labelledby="cloud-backup-heading" data-testid="cloud-backup-panel" className="space-y-4">
+        <div className="space-y-1">
+          <h3 id="cloud-backup-heading" className="text-xl font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+            <Cloud className="w-5 h-5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+            Keep a copy in the cloud
+          </h3>
+          <p className="max-w-prose text-base text-slate-700 dark:text-slate-200">
+            Pulse doesn&apos;t sign in to Google Drive, OneDrive or Dropbox itself. To keep a copy of your {t('record', { many: true })} off this computer, use a folder that one of them already keeps in sync here: Pulse saves an encrypted backup there each day while it&apos;s open, and that app uploads it. No sign-in or key is needed, and the service can&apos;t read the backup without your password or recovery key.
+          </p>
+          <p className="max-w-prose text-sm text-slate-600 dark:text-slate-300">{PASSWORD_NOTE}</p>
+        </div>
+        <div className="space-y-2 max-w-xl">{folderChoices}</div>
+      </section>
+    )
+  }
+
   return (
     <section
       aria-labelledby="cloud-backup-heading"
@@ -141,9 +199,7 @@ export function CloudBackupPanel(): React.ReactElement {
         <p className="max-w-prose text-base text-slate-700 dark:text-slate-200">
           Optional automatic offsite backup straight from Pulse. Every backup is encrypted with AES-256 on this computer before it is uploaded — Google cannot read your {t('record', { many: true })} without your Pulse password or recovery key.
         </p>
-        <p className="max-w-prose text-sm text-slate-600 dark:text-slate-300">
-          Each copy carries your password and recovery key in locked form, so it is only as safe as your password: choose a long one. A copy made before you changed your password still opens with the old password.
-        </p>
+        <p className="max-w-prose text-sm text-slate-600 dark:text-slate-300">{PASSWORD_NOTE}</p>
       </div>
 
       {provider === 'google_drive' && status && (
@@ -231,36 +287,7 @@ export function CloudBackupPanel(): React.ReactElement {
             </p>
           </div>
           <div className="space-y-2">
-            {gdriveFolder && (
-              <PrimaryButton
-                className="w-full justify-center"
-                onClick={() => void pickDetectedFolder(gdriveFolder)}
-                busy={busy === `folder:${gdriveFolder.service}`}
-                icon={<HardDrive className="w-4 h-4" />}
-              >
-                Use Google Drive folder on this computer
-              </PrimaryButton>
-            )}
-            {folders.filter(f => f.service !== 'Google Drive').length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {folders.filter(f => f.service !== 'Google Drive').map(f => (
-                  <SecondaryButton
-                    key={f.service}
-                    size="compact"
-                    busy={busy === `folder:${f.service}`}
-                    onClick={() => void pickDetectedFolder(f)}
-                    icon={<HardDrive className="w-4 h-4" />}
-                  >
-                    Use {f.service} folder
-                  </SecondaryButton>
-                ))}
-              </div>
-            )}
-            {folders.length === 0 && (
-              <p className="text-sm text-slate-600 dark:text-slate-300 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 p-3">
-                No synced cloud folder was detected automatically. Install Google Drive for Desktop, OneDrive, or Dropbox — or click <strong>Choose a folder…</strong> above under <em>A second place for backups</em> to pick any synced folder or USB drive.
-              </p>
-            )}
+            {folderChoices}
 
             {status?.appKeySaved && (
               <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-2" data-testid="cloud-backup-key-kept">

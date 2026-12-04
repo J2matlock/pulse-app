@@ -312,7 +312,7 @@ export function BackupSection({ saveSetting, onGoToSection }: BackupSectionProps
         <SecondPlacePanel mode="settings" />
       </div>
 
-      {/* Optional direct cloud backup: Google Drive */}
+      {/* Synced cloud folders (and direct Google Drive in a build that has it) */}
       <div className="pt-4 border-t border-slate-200 dark:border-slate-700">
         <CloudBackupPanel />
       </div>

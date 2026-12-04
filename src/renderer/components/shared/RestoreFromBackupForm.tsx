@@ -9,6 +9,7 @@ import { PasswordStrength } from './PasswordStrength'
 import { checkNewPassword } from '../../../shared/passwordPolicy'
 import { parseDbOpenFailure, dbOpenFailureText } from '../../../shared/dbOpen'
 import { PRODUCT_NAME } from '../../../shared/constants'
+import { DIRECT_DRIVE_BACKUP } from '../../../shared/directDriveBackup'
 import { SecondaryButton } from '../ui/Button'
 
 /** Main's words as they are, except an open-failure code, which becomes a sentence (F-031) */
@@ -172,7 +173,13 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
           <FolderOpen className="w-5 h-5 flex-shrink-0" />
           <span className="truncate">{fileName || 'Choose a .pulse-backup file…'}</span>
         </button>
-        <div className="mt-2">
+        {/* Pulse 4.0 has no direct Google Drive: a synced folder's copy is chosen like any file */}
+        {!DIRECT_DRIVE_BACKUP && (
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-300" data-testid="restore-synced-folder-hint">
+            Backups in a folder that Google Drive, OneDrive or Dropbox keeps in sync: install that app on this computer, let it finish syncing, then choose the newest .pulse-backup file in that folder.
+          </p>
+        )}
+        {DIRECT_DRIVE_BACKUP && <div className="mt-2">
           <button
             type="button"
             className="hit-44 inline-flex items-center gap-1 text-sm font-medium text-blue-700 dark:text-blue-300 hover:underline"
@@ -221,7 +228,7 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
               </div>
             </div>
           )}
-        </div>
+        </div>}
       </div>
 
       <div>

@@ -4,6 +4,7 @@ import { IPC } from '../../../shared/ipc-channels'
 import type { SecondPlaceReminder, SecondPlaceStatus } from '../../../shared/backupPlace'
 import { MS_PER_DAY } from '../../../shared/constants'
 import { parseDbTimestamp } from '../../../shared/dates'
+import { DIRECT_DRIVE_BACKUP } from '../../../shared/directDriveBackup'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { useVocab } from '../../hooks/useVocab'
 import { SecondaryButton } from '../ui/Button'
@@ -56,8 +57,8 @@ export function BackupPlaceLine(): React.ReactElement | null {
     )
   }
 
-  // The folder copy worked (or there's no folder) but the Google Drive upload didn't
-  const cloudFailed = status.reminder === 'failed' && !status.lastError && !!status.cloudError
+  // The folder copy worked (or there's no folder) but the Google Drive upload didn't (never in a build without it)
+  const cloudFailed = DIRECT_DRIVE_BACKUP && status.reminder === 'failed' && !status.lastError && !!status.cloudError
   const days = status.lastOffsiteISO ? Math.max(0, Math.floor((Date.now() - parseDbTimestamp(status.lastOffsiteISO).getTime()) / MS_PER_DAY)) : null
   const TEXT: Record<SecondPlaceReminder, string> = {
     none: `Your ${t('record', { many: true })} are only on this computer. Choose a second place for backups, like a USB drive or a folder your cloud service keeps in sync.`,

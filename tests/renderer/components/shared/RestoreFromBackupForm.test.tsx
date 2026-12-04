@@ -8,6 +8,12 @@ const invoke = vi.fn()
 Object.defineProperty(window, 'api', { value: { invoke, on: () => () => {} }, writable: true, configurable: true })
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }))
 vi.mock('lucide-react', async () => (await import('../../lucideMock')).lucideMock)
+/** Pulse 4.0 ships with direct Google Drive off; the Drive tests switch it on, the 4.0 tests leave it off */
+const drive = vi.hoisted(() => ({ on: true }))
+vi.mock('../../../../src/shared/directDriveBackup', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../src/shared/directDriveBackup')>()
+  return { ...actual, get DIRECT_DRIVE_BACKUP() { return drive.on } }
+})
 
 import { RestoreFromBackupForm } from '../../../../src/renderer/components/shared/RestoreFromBackupForm'
 
@@ -84,5 +90,19 @@ describe('RestoreFromBackupForm', () => {
     expect(screen.getByText('restore-1-aa.pulse-backup')).toBeTruthy()
     unmount()
     expect(invoke).toHaveBeenCalledWith('cloud-backup:discard-download')
+  })
+
+  it('Pulse 4.0: no Google Drive download, only how to pick the copy a synced folder holds', async () => {
+    drive.on = false
+    try {
+      const { unmount } = render(<RestoreFromBackupForm onCancel={vi.fn()} onRestored={vi.fn()} />)
+      expect(screen.queryByRole('button', { name: /Google Drive/ })).toBeNull()
+      expect(document.body.textContent).not.toMatch(/OAuth|app key/)
+      expect(screen.getByTestId('restore-synced-folder-hint').textContent).toMatch(/Google Drive, OneDrive or Dropbox keeps in sync.*choose the newest \.pulse-backup file/)
+      unmount()
+      expect(invoke).not.toHaveBeenCalledWith('cloud-backup:discard-download')
+    } finally {
+      drive.on = true
+    }
   })
 })

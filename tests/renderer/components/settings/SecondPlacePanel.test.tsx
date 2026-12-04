@@ -10,6 +10,12 @@ Object.defineProperty(window, 'api', { value: { invoke: mockInvoke, on: () => ()
 vi.mock('lucide-react', async () => (await import('../../lucideMock')).lucideMock)
 const toastMock = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }))
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), toastMock) }))
+/** Pulse 4.0 ships with direct Google Drive off; the Drive tests switch it on, the 4.0 tests leave it off */
+const drive = vi.hoisted(() => ({ on: true }))
+vi.mock('../../../../src/shared/directDriveBackup', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../src/shared/directDriveBackup')>()
+  return { ...actual, get DIRECT_DRIVE_BACKUP() { return drive.on } }
+})
 
 import { SecondPlacePanel } from '../../../../src/renderer/components/settings/SecondPlacePanel'
 import { BackupPlaceLine } from '../../../../src/renderer/components/dashboard/BackupPlaceLine'
@@ -162,6 +168,20 @@ describe('The dashboard line and Google Drive', () => {
     await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith(IPC.CLOUD_BACKUP_UPLOAD_NOW))
     await waitFor(() => expect(screen.queryByTestId('backup-place-reminder')).toBeNull())
     expect(toastMock.success).toHaveBeenCalledWith('A new encrypted backup is in your Google Drive.')
+  })
+
+  it('Pulse 4.0: never offers "Try Google Drive again", even if an old Drive error came through', async () => {
+    drive.on = false
+    try {
+      current = { ...chosen, reminder: 'failed', cloudError: 'Google Drive sign-in expired.' }
+      render(<BackupPlaceLine />)
+      const line = await screen.findByTestId('backup-place-reminder')
+      expect(line.textContent).not.toMatch(/Google Drive/)
+      expect(screen.queryByRole('button', { name: 'Try Google Drive again' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+    } finally {
+      drive.on = true
+    }
   })
 })
 

@@ -16,6 +16,12 @@ const chromiumNet = {
   impl: null as null | ((url: string) => Promise<Response>),
 }
 const appState = vi.hoisted(() => ({ packaged: false }))
+/** Pulse 4.0 ships with direct Google Drive off; these tests keep the code working with it on, and check the off build too */
+const drive = vi.hoisted(() => ({ on: true }))
+vi.mock('../src/shared/directDriveBackup', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/shared/directDriveBackup')>()
+  return { ...actual, get DIRECT_DRIVE_BACKUP() { return drive.on } }
+})
 const authState = vi.hoisted(() => ({ unlocked: true }))
 
 vi.mock('electron', () => ({
@@ -92,6 +98,7 @@ import {
   uploadCloudBackupNow,
   wipeCloudBackupTemp,
 } from '../src/main/cloud-backup'
+import { DIRECT_DRIVE_OFF_MESSAGE } from '../src/shared/directDriveBackup'
 
 const PAYLOAD_1MIB = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(1024 * 1024 - 4, 7)])
 const CHUNK = 256 * 1024
@@ -589,6 +596,65 @@ describe('Cloud Backup (Google Drive)', () => {
       writeFileSync(join(temp, 'test-1-cc.pulse-backup'), FAKE_ZIP)
       expect(wipeCloudBackupTemp()).toBe(3)
       expect(readdirSync(temp)).toEqual([])
+    })
+  })
+
+  describe('in a build without direct Google Drive (Pulse 4.0)', () => {
+    const storeFile = join(testRoot, 'pulse-cloud-backup.json')
+    beforeEach(() => { drive.on = false })
+    afterEach(() => { drive.on = true })
+
+    it('a stored connection is forgotten at the next unlock the way "Turn off" forgets it, and nothing uploads', async () => {
+      setGoogleTokensForTest({ clientId: 'test-client-id', accessToken: 'test-access-token', refreshToken: 'stored-refresh-token' })
+      await checkCloudBackup()
+      expect(revokeRequests).toEqual(['stored-refresh-token'])
+      expect(tokenRequests).toHaveLength(0)
+      expect(sessions.size).toBe(0)
+      expect(chunkPuts).toHaveLength(0)
+      expect(driveFiles).toHaveLength(0)
+      const stored = JSON.parse(readFileSync(storeFile, 'utf8')) as Record<string, unknown>
+      expect(stored.provider).toBe('none')
+      expect(stored.googleRefreshTokenEnc).toBeUndefined()
+      expect(stored.googleAccessTokenEnc).toBeUndefined()
+      expect(stored.googleAccountLabel).toBeUndefined()
+      // As after "Turn off", the app key stays
+      expect(stored.googleClientId).toBe('test-client-id')
+
+      // Nothing left to cancel at the next tick
+      await checkCloudBackup()
+      expect(revokeRequests).toHaveLength(1)
+    })
+
+    it('offline, the stored sign-in is still forgotten', async () => {
+      setGoogleTokensForTest({ clientId: 'test-client-id', accessToken: 'test-access-token', refreshToken: 'stored-refresh-token' })
+      process.env.PULSE_GOOGLE_REVOKE_URL = 'http://127.0.0.1:9/revoke'
+      await checkCloudBackup()
+      const stored = JSON.parse(readFileSync(storeFile, 'utf8')) as Record<string, unknown>
+      expect(stored.provider).toBe('none')
+      expect(stored.googleRefreshTokenEnc).toBeUndefined()
+    })
+
+    it('an install that never connected goes nowhere and gets no store file', async () => {
+      requestCount = 0
+      await checkCloudBackup()
+      expect(requestCount).toBe(0)
+      expect(existsSync(storeFile)).toBe(false)
+      expect(getCloudBackupStatus().provider).toBe('none')
+      expect(existsSync(storeFile)).toBe(false)
+    })
+
+    it('connecting, uploading, testing and downloading refuse without reaching Google', async () => {
+      await expect(connectGoogleDrive({ clientId: 'someone-elses-app' })).rejects.toThrow(DIRECT_DRIVE_OFF_MESSAGE)
+      setGoogleTokensForTest({ clientId: 'test-client-id', accessToken: 'test-access-token', refreshToken: 'stored-refresh-token' })
+      requestCount = 0
+      await expect(uploadCloudBackupNow()).rejects.toThrow(DIRECT_DRIVE_OFF_MESSAGE)
+      expect((await testCloudBackup('right-password')).error).toBe(DIRECT_DRIVE_OFF_MESSAGE)
+      await expect(downloadCloudBackupForRestore({ provider: 'google_drive', googleClientId: 'someone-elses-app' })).rejects.toThrow(DIRECT_DRIVE_OFF_MESSAGE)
+      expect(requestCount).toBe(0)
+      // The second place and its reminders see no Google Drive at all
+      const st = getCloudBackupStatus()
+      expect(st.provider).toBe('none')
+      expect(st.lastError).toBeNull()
     })
   })
 
