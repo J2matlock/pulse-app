@@ -174,6 +174,24 @@ describe('WordsEditor', () => {
       })))
     })
 
+    it('a template file\'s words for appointments and stages can be changed while those features are on', async () => {
+      const appointment = { one: 'drop-off', many: 'drop-offs', article: 'a' as const }
+      setWords({ appointment }, {}, { ...EXISTING_FEATURES, appointments: false, stages: false })
+      const { unmount } = render(<WordsEditor />)
+      expect(screen.queryByLabelText('Appointments: one')).toBeNull()
+      expect(screen.queryByLabelText('Stages: one')).toBeNull()
+      unmount()
+      setWords({ appointment }, {}, { ...EXISTING_FEATURES, appointments: true, stages: true })
+      render(<WordsEditor />)
+      expect(screen.getByLabelText('Appointments: one').closest('details')).toBe(more())
+      expect(screen.getByLabelText('Stages: one').closest('details')).toBe(more())
+      expect((screen.getByLabelText('Appointments: one') as HTMLInputElement).value).toBe('drop-off')
+      fireEvent.change(screen.getByLabelText('Appointments: one'), { target: { value: 'visit' } })
+      fireEvent.change(screen.getByLabelText('Appointments: more than one'), { target: { value: 'visits' } })
+      save()
+      await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith(IPC.WORKSPACE_UPDATE, { vocab: { appointment: { one: 'visit', many: 'visits', article: 'a' } } }))
+    })
+
     it('turning the Contacts page on brings its words back under "More words"', () => {
       setWords(HUMAN_SERVICES_VOCAB, {}, { ...EXISTING_FEATURES, contactsDirectory: false })
       render(<WordsEditor />)

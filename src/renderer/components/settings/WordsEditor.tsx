@@ -15,7 +15,7 @@ import { MoreSettings } from './MoreSettings'
 import { pulseEvents } from '../../events'
 
 /**
- * The words people can change, in the order they matter. (Appointments and stages arrive with their features.)
+ * The words people can change, in the order they matter. (`archive` has no row: no screen uses it.)
  * `more`: under "More words" (most people keep them); `feature`: only shown while that feature is on (Q1c).
  * A hidden word is still stored and saved as it is.
  */
@@ -28,6 +28,8 @@ const ROWS: Array<{ key: VocabKey; label: string; hint: string; more?: true; fea
   { key: 'contactDirectory', label: 'Contacts page', hint: 'The page that lists them', more: true, feature: 'contactsDirectory' },
   { key: 'requirement', label: 'Requirements', hint: 'How many calls or visits each one needs in a period', more: true, feature: 'requirements' },
   { key: 'priority', label: 'Priority', hint: 'How much attention each one needs', more: true, feature: 'priority' },
+  { key: 'appointment', label: 'Appointments', hint: 'Times booked on the calendar', more: true, feature: 'appointments' },
+  { key: 'stage', label: 'Stages', hint: 'The steps on a board, like New or Done', more: true, feature: 'stages' },
   { key: 'worker', label: 'Your role', hint: 'Used on letters and reports', more: true },
 ]
 

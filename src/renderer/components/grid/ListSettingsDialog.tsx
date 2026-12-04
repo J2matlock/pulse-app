@@ -8,7 +8,7 @@ import toast from 'react-hot-toast'
 import { IPC } from '../../../shared/ipc-channels'
 import type { GridSettingsPatch } from '../../../shared/ipc-contract'
 import { isPersonKind, type Column, type Grid, type GridRow, type RecordKind } from '../../../shared/types'
-import { guessArticle, resolveVocab, VOCAB_WORD_MAX, type Vocab } from '../../../shared/vocab'
+import { guessArticle, resolveVocab, VOCAB_WORD_MAX, type Vocab, type VocabKey } from '../../../shared/vocab'
 import { DISPLAY_FORMAT_MAX, renderDisplayFormat } from '../../../shared/displayFormat'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { friendlyError } from '../../utils/friendlyError'
@@ -63,6 +63,8 @@ export function ListSettingsDialog({ gridId, onClose, onOpenRequirements }: Prop
   const [many, setMany] = useState('')
   const [format, setFormat] = useState('')
   const [acuity, setAcuity] = useState(false)
+  // Words a template file gave this list besides the record word (its notes, its contacts…)
+  const [dropOthers, setDropOthers] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
@@ -88,7 +90,11 @@ export function ListSettingsDialog({ gridId, onClose, onOpenRequirements }: Prop
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gridId])
 
-  const workspaceRecord = resolveVocab(workspaceVocab).record
+  const workspaceWords = resolveVocab(workspaceVocab)
+  const workspaceRecord = workspaceWords.record
+  const otherWords = (Object.keys(listVocab ?? {}) as VocabKey[])
+    .filter(k => k !== 'record' && listVocab?.[k])
+    .map(k => ({ key: k, own: listVocab![k]!.many, usual: workspaceWords[k].many }))
   // The kind most lists here hold: a list that holds something else has had it chosen on purpose
   const grids = useGridStore(s => s.grids)
   const usualKind = useMemo(() => {
@@ -146,7 +152,7 @@ export function ListSettingsDialog({ gridId, onClose, onOpenRequirements }: Prop
 
     // The list's own words may hold more than the record word (from a template file); keep the rest
     const curVocab: Partial<Vocab> = listVocab ?? {}
-    const others: Partial<Vocab> = { ...curVocab }
+    const others: Partial<Vocab> = dropOthers ? {} : { ...curVocab }
     delete others.record
     const nextVocab: Partial<Vocab> = ownWords
       ? { ...others, record: { one: one.trim(), many: many.trim(), article: guessArticle(one) } }
@@ -267,6 +273,18 @@ export function ListSettingsDialog({ gridId, onClose, onOpenRequirements }: Prop
                       <label htmlFor="list-settings-many" className="block text-base text-slate-700 dark:text-slate-200 mb-1">More than one</label>
                       <input id="list-settings-many" className="input w-full" maxLength={VOCAB_WORD_MAX} value={many} onChange={e => setMany(e.target.value)} />
                     </div>
+                  </div>
+                )}
+                {/* A template file can give a list its own words for more than its records; nothing else edits them */}
+                {otherWords.length > 0 && (
+                  <div className="space-y-1">
+                    <p className="text-base text-slate-700 dark:text-slate-200">
+                      This {t('list')} also has its own words: {otherWords.map(w => `${w.own} (instead of ${w.usual})`).join(', ')}.
+                    </p>
+                    <label className="flex items-center gap-2 text-base text-slate-700 dark:text-slate-200 cursor-pointer" style={{ minHeight: 44 }}>
+                      <input type="checkbox" className="w-5 h-5" checked={dropOthers} onChange={e => setDropOthers(e.target.checked)} />
+                      Use the workspace words for these too
+                    </label>
                   </div>
                 )}
               </fieldset>

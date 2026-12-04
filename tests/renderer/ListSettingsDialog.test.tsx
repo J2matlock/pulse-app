@@ -119,6 +119,16 @@ describe('List settings', () => {
     expect(settingsCalls()).toEqual([{ vocab: { record: { one: 'truck', many: 'trucks', article: 'a' } } }])
   })
 
+  it("names the other words a template gave the list, and can hand them back to the workspace's", async () => {
+    const record = { one: 'unit', many: 'units', article: 'a' as const }
+    setWords(GENERIC_VOCAB, { 3: { record, activity: { one: 'service log', many: 'service logs', article: 'a' } } })
+    await open()
+    expect(screen.getByText(/also has its own words: service logs \(instead of notes\)/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Use the workspace words for these too' }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })) })
+    expect(settingsCalls()).toEqual([{ vocab: { record } }])
+  })
+
   it('a save main refuses with developer text shows a plain sentence (Q-054)', async () => {
     for (const error of ['Invalid ID', 'READ_ONLY']) {
       invoke.mockImplementationOnce(async (channel: string) => channel === IPC.GRID_SETTINGS_UPDATE ? { ok: false, error } : { ok: true, data: full })
