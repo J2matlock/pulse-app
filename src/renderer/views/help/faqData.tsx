@@ -88,7 +88,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'gs-workspace-share',
     question: 'Can I share my setup with a coworker?',
-    answer: 'Yes. Go to Settings > Words & features, open "More settings" at the bottom and click "Save my setup as a template file\u2026" under "Share my whole setup". The template file holds your {list:many}, columns, choices, deadline rules, checklists, forms, letters, saved reports (up to 20; the ready-made ones Pulse makes again are left out unless you changed or pinned them), help notes and words \u2014 never your {record:many}, {activity:many} or anything about you. Anything typed into the setup itself goes with it, though, such as a name in a letter, a help note or a dropdown choice, so check those first. Your coworker opens Pulse first and clicks "Open a template file\u2026" on the first screen or in Settings > Words & features.',
+    answer: 'Yes. Go to Settings > Words & features, open "More settings" at the bottom and click "Save my setup as a template file\u2026" under "Share my whole setup". The template file holds your {list:many}, columns, choices, deadline rules, checklists, forms, letters, saved reports (up to 20; the ready-made ones Pulse makes again are left out unless you changed or pinned them), help notes and words \u2014 never your {record:many}, {activity:many}, the files kept on them or anything about you. Anything typed into the setup itself goes with it, though, such as a name in a letter, a help note or a dropdown choice, so check those first. Your coworker opens Pulse first and clicks "Open a template file\u2026" on the first screen or in Settings > Words & features.',
     category: 'getting-started',
     keywords: ['coworker', 'colleague', 'team', 'copy my setup'],
   },
@@ -749,21 +749,21 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'files-add',
     question: 'How do I keep documents and photos with {a record}?',
-    answer: 'On {a record}\'s page, open the Files section and click "Add files…", or drag files from your computer onto it. To attach a file to {a activity}, click the paperclip under it. PDFs, pictures, Word, Excel and text files can be added, up to 15 MB each; programs and scripts are refused. Click a file to open it, give it a description, save a copy somewhere else, or remove it (you can undo this). To see how many files each {record} has in the {list}, add a column of the type "Files (how many)".',
+    answer: 'On {a record}\'s page, open the Files section and click "Add files…", or drag files from your computer onto it. To attach a file to {a activity}, click the paperclip under it. You can add PDFs, pictures (PNG, JPEG, GIF, WebP, HEIC), Word, Excel and PowerPoint files, OpenDocument text and spreadsheets, plain text, CSV and RTF files, up to 15 MB each and 50 at a time; programs, scripts, zip files and web pages are refused, whatever their name says. A file that is already on the {record} asks before it is added again. Click a file to open it; the buttons beside it save a copy somewhere else, rename it or give it a description, or remove it (Undo on the message brings it back). To see how many files each {record} has in the {list}, add a column of the type "Files (how many)".',
     category: 'client-profiles',
     feature: 'attachments',
   },
   {
     id: 'files-safety',
     question: 'Are attached files safe? What about files I open?',
-    answer: 'Files are stored inside your encrypted Pulse data, so they\'re protected by your password and included in your backups. When you open one, Pulse puts a temporary copy on your computer so another program can show it. That copy is deleted after a few minutes, and always when Pulse locks or closes, though the program that shows the file may keep its own copy or a recent-files entry. A copy you save with "Save a copy" is not encrypted, so keep it somewhere safe. The handoff packet lists {a record}\'s files and can include pictures as pages.',
+    answer: 'Files are stored inside your encrypted Pulse data, so they\'re protected by your password and included in your backups. When you open one, Pulse puts a temporary copy on your computer so another program can show it. That copy is deleted after a few minutes, and always when Pulse locks or closes (if the other program still has it open, it goes the next time Pulse locks or starts), though the program that shows the file may keep its own copy or a recent-files entry. Changes you make in that program aren\'t saved back into Pulse: save them as a new file and add it. A copy you save with "Save a copy" is not encrypted, so keep it somewhere safe. A template file made with "Save my setup as a template file…" never holds files. The handoff packet lists {a record}\'s files and can include pictures as pages.',
     category: 'security-backups',
     feature: 'attachments',
   },
   {
     id: 'files-room',
     question: 'How much room can files use, and how do I clear them out?',
-    answer: 'Settings → Data → Files shows how many files you have and how much room they use, and lets you set the limit (1,000 MB unless you change it). Removed files go to the Trash, where you can restore them or delete them for good; they\'re deleted for good after 30 days. "Remove files in the Trash now" frees the room straight away. CSV exports don\'t include files.',
+    answer: 'Settings → Data → Files shows how many files you have and how much room they use, and lets you set the limit (1,000 MB unless you change it). The room counts files in the Trash, and the files of {record:many} in the Trash, until they are deleted for good. Removed files go to the Trash, where you can restore them or delete them for good; they\'re deleted for good after 30 days. "Remove files in the Trash now" frees the room straight away, after asking, since it can\'t be undone. Files are part of every backup, so a lot of them makes backups bigger and slower. CSV exports don\'t include files.',
     category: 'security-backups',
     feature: 'attachments',
   },

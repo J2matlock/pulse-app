@@ -485,7 +485,7 @@ export const TEMPLATE_TOPICS: HelpTopic[] = [
     id: 'tpl-share-setup',
     area: 'templates',
     title: 'Share your whole setup as a template file',
-    intro: 'A template file holds your {list:many}, columns, deadline rules, checklists, forms, letters, saved reports, the dashboard\'s cards, words, feature switches, the month your year starts in, your template\'s help tips and your own help notes, never your {record:many} or {activity:many}.',
+    intro: 'A template file holds your {list:many}, columns, deadline rules, checklists, forms, letters, saved reports, the dashboard\'s cards, words, feature switches, the month your year starts in, your template\'s help tips and your own help notes, never your {record:many}, {activity:many} or the files kept on them.',
     steps: ['Go to Settings > "Words & features".', 'Open "More settings" and click "Save my setup as a template file…".', 'Read the message that follows: "Not in the file" lists anything a template file has no place for.', 'Your coworker opens it with "Open a template file…".'],
     asks: ['share my setup', 'save my setup as a template', 'give a coworker my setup', 'copy my setup to another computer'],
     words: ['share', 'template', 'setup', 'coworker', 'export setup'],
