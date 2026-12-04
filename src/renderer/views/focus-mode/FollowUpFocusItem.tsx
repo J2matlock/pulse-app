@@ -2,7 +2,7 @@ import React from 'react'
 import { Check } from 'lucide-react'
 import { PrimaryButton } from '../../components/ui/Button'
 import type { FocusFollowUp } from './types'
-import { ymdLocalDate } from '../../../shared/dates'
+import { shortYmd } from '../../../shared/dates'
 
 export const FollowUpFocusItem = React.memo(function FollowUpFocusItem({ followUp, celebrating, onComplete, onNavigate }: {
   followUp: FocusFollowUp
@@ -10,7 +10,7 @@ export const FollowUpFocusItem = React.memo(function FollowUpFocusItem({ followU
   onComplete: () => void
   onNavigate: () => void
 }): React.ReactElement {
-  const dueDateStr = ymdLocalDate(followUp.followUpDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+  const dueDateStr = shortYmd(followUp.followUpDate)
   const daysLabel = followUp.daysUntil < 0
     ? `${Math.abs(followUp.daysUntil)} day${Math.abs(followUp.daysUntil) === 1 ? '' : 's'} overdue`
     : followUp.daysUntil === 0

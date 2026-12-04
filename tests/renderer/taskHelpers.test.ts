@@ -16,4 +16,14 @@ describe('due dates on tasks and checklist items', () => {
     expect(dueDateBadge('2027-01-05')!.text).toMatch(/2027/)
     expect(dueDateBadge(null)).toBeNull()
   })
+
+  it("write the date the app's way whatever the computer's language is", () => {
+    const spy = vi.spyOn(Date.prototype, 'toLocaleDateString').mockReturnValue('14. Okt.')
+    try {
+      expect(dueDateLabel('2026-11-30')!.date).toBe('Nov 30')
+      expect(dueDateLabel('2027-01-05')!.date).toBe('Jan 5, 2027')
+    } finally {
+      spy.mockRestore()
+    }
+  })
 })

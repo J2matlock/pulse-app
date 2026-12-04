@@ -3,7 +3,7 @@ import { Check } from 'lucide-react'
 import { PrimaryButton } from '../../components/ui/Button'
 import type { UrgentChecklistItem } from './types'
 import { useVocabByList } from '../../hooks/useVocab'
-import { ymdLocalDate } from '../../../shared/dates'
+import { shortYmd } from '../../../shared/dates'
 
 export const ChecklistFocusItem = React.memo(function ChecklistFocusItem({ item, celebrating, onComplete, onNavigate }: {
   item: UrgentChecklistItem
@@ -13,7 +13,7 @@ export const ChecklistFocusItem = React.memo(function ChecklistFocusItem({ item,
 }): React.ReactElement {
   const tFor = useVocabByList()
   const dueDateLabel = item.due_date
-    ? ymdLocalDate(item.due_date!).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    ? shortYmd(item.due_date!)
     : null
 
   return (

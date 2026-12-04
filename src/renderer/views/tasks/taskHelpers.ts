@@ -1,6 +1,6 @@
 import type { CaseloadTask, TaskPriority } from '../../../shared/types'
 import { MS_PER_DAY, DAYS_THIS_WEEK } from '../../../shared/constants'
-import { localDateString } from '../../../shared/dates'
+import { localDateString, shortDate } from '../../../shared/dates'
 
 export const PRIORITY_ORDER: Record<TaskPriority, number> = { urgent: 0, high: 1, normal: 2, low: 3 }
 
@@ -26,9 +26,9 @@ function dueDateParts(dateStr: string): { date: string; diffDays: number } {
   today.setHours(0, 0, 0, 0)
   const due = new Date(dateStr + 'T00:00:00')
   const diffDays = Math.round((due.getTime() - today.getTime()) / MS_PER_DAY)
-  const opts: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' }
-  if (due.getFullYear() !== today.getFullYear()) opts.year = 'numeric'
-  return { date: due.toLocaleDateString(undefined, opts), diffDays }
+  // The app's own short date, as on the dashboard and in Focus mode, not the computer's language
+  const full = shortDate(due)
+  return { date: due.getFullYear() === today.getFullYear() ? full.slice(0, full.lastIndexOf(',')) : full, diffDays }
 }
 
 export type DueUrgency = 'overdue' | 'today' | 'soon' | 'later'
