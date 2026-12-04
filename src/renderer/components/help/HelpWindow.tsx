@@ -10,7 +10,7 @@ import { useHelpStore, findTopic, type HelpRect } from '../../stores/helpStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useVocab } from '../../hooks/useVocab'
 import { isOn } from '../../../shared/features'
-import { suggestFeature, suggestionMessage } from '../../../shared/featureSuggestions'
+import { helpOffer, suggestionMessage } from '../../../shared/featureSuggestions'
 import type { HelpScreen } from '../../../shared/help/types'
 import { IconButton } from '../ui/Button'
 import { LAYER } from '../ui/layers'
@@ -63,8 +63,8 @@ export function HelpWindow(): React.ReactElement | null {
 
   const searching = query.trim().length > 0
   const suggested = useMemo(
-    () => searching ? suggestFeature({ trigger: 'help', query, fill: f }, k => !isOn(features, k)) : null,
-    [searching, query, f, features],
+    () => searching ? helpOffer(query, f, hits.find(h => !h.readyMade)?.topic.feature, k => !isOn(features, k)) : null,
+    [searching, query, f, features, hits],
   )
   const pipMood = (
     pipFlash ? pipFlash :

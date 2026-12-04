@@ -217,3 +217,13 @@ export function suggestFeature(input: SuggestionInput, isOff: (k: FeatureKey) =>
   }
   return best
 }
+
+/**
+ * The help box's one-line "Turn on" offer: the best answer's own feature when that is switched
+ * off (the person asked how to do something that needs it), else a feature the question's words
+ * name. Asking "track the miles I drive" offers Mileage whichever words were used.
+ */
+export function helpOffer(query: string, fill: (s: string) => string, bestAnswerFeature: FeatureKey | undefined, isOff: (k: FeatureKey) => boolean): FeatureKey | null {
+  if (bestAnswerFeature && isOff(bestAnswerFeature) && FEATURES.find(f => f.key === bestAnswerFeature)?.available) return bestAnswerFeature
+  return suggestFeature({ trigger: 'help', query, fill }, isOff)
+}

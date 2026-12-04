@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { FEATURE_SUGGESTIONS, SUGGESTION_TRIGGERS, suggestFeature, suggestionMessage, type SuggestionInput } from '../src/shared/featureSuggestions'
+import { FEATURE_SUGGESTIONS, SUGGESTION_TRIGGERS, helpOffer, suggestFeature, suggestionMessage, type SuggestionInput } from '../src/shared/featureSuggestions'
 import { FEATURES, type FeatureKey } from '../src/shared/features'
 import { fillVocab, GENERIC_VOCAB, HUMAN_SERVICES_VOCAB } from '../src/shared/vocab'
 import { toRuleInterval } from '../src/shared/ruleInterval'
@@ -138,5 +138,18 @@ describe('suggestFeature: Help search', () => {
     expect(suggestFeature(help('password'), allOff)).toBeNull()
     expect(suggestFeature(help('how do I'), allOff)).toBeNull()
     expect(suggestFeature(help('mileage'), offOnly('timeTracking'))).toBeNull()
+  })
+})
+
+describe('helpOffer', () => {
+  it('offers the best answer\'s own feature when it is switched off, whatever words were used', () => {
+    expect(helpOffer('relate jobs to the customer', humanFill, 'links', offOnly('links'))).toBe('links')
+    expect(helpOffer('store a copy of the agreement', humanFill, 'attachments', allOff)).toBe('attachments')
+  })
+
+  it('falls back to the question\'s words when the best answer needs nothing switched off', () => {
+    expect(helpOffer('mileage', humanFill, undefined, allOff)).toBe('mileage')
+    expect(helpOffer('mileage', humanFill, 'links', offOnly('mileage'))).toBe('mileage')
+    expect(helpOffer('password', humanFill, undefined, allOff)).toBeNull()
   })
 })

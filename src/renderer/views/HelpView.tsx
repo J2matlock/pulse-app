@@ -14,7 +14,7 @@ import { useWorkspaceStore } from '../stores/workspaceStore'
 import { useHelpStore } from '../stores/helpStore'
 import { pulseEvents } from '../events'
 import { isOn } from '../../shared/features'
-import { suggestFeature, suggestionMessage } from '../../shared/featureSuggestions'
+import { helpOffer, suggestionMessage } from '../../shared/featureSuggestions'
 import { HELP_TOPICS } from '../../shared/help/topics'
 import { HELP_AREAS, HELP_AREA_LABELS, type HelpTopic } from '../../shared/help/types'
 import { PurposeLine } from '../components/shared/PurposeLine'
@@ -60,8 +60,8 @@ export default function HelpView(): React.ReactElement {
 
   // A search for a switched-off feature says so first, with a way to turn it on (Q1b)
   const suggested = useMemo(
-    () => searching ? suggestFeature({ trigger: 'help', query, fill: f }, k => !isOn(features, k)) : null,
-    [searching, query, f, features],
+    () => searching ? helpOffer(query, f, hits.find(h => !h.readyMade)?.topic.feature, k => !isOn(features, k)) : null,
+    [searching, query, f, features, hits],
   )
 
   const isOff = (topic: HelpTopic) => !!topic.feature && !isOn(features, topic.feature)
