@@ -16,22 +16,9 @@ import { Dialog } from '../ui/Dialog'
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
 import { useVocab } from '../../hooks/useVocab'
 import { friendlyError } from '../../utils/friendlyError'
-import { useGridStore } from '../../stores/gridStore'
+import { followRenamedChoice } from '../../stores/gridStore'
 
 interface Row { key: number; original: string | null; value: string }
-
-/** The filter on screen follows a renamed choice, as the saved filters and views do */
-function followActiveFilters(columnId: number, renames: Record<string, string>): void {
-  const { activeFilters } = useGridStore.getState()
-  let changed = false
-  const next = activeFilters.map(f => {
-    const to = f.columnId === columnId ? renames[f.value] : undefined
-    if (to === undefined) return f
-    changed = true
-    return { ...f, value: to }
-  })
-  if (changed) useGridStore.setState({ activeFilters: next })
-}
 
 interface Props {
   column: Column
@@ -90,15 +77,15 @@ export function EditOptionsDialog({ column, onClose, onSaved }: Props): React.Re
     const followed = renames.filter(r => updateRecords || !(usage[r.original!] ?? 0))
     const forward = Object.fromEntries(followed.map(r => [r.original!, r.value.trim()]))
     const backward = Object.fromEntries(followed.map(r => [r.value.trim(), r.original!]))
-    followActiveFilters(column.id, forward)
+    followRenamedChoice(column.id, forward)
     useUndoStore.getState().pushWithToast({
       id: crypto.randomUUID(),
       description: `Changed the choices for "${column.name}"`,
       timestamp: Date.now(),
       category: 'structural',
       icon: 'list',
-      undo: async () => { await mustInvoke(IPC.COLUMN_SET_OPTIONS, column.id, { options: before, renames: back, updateRecords: carried }); followActiveFilters(column.id, backward); await onSaved(0) },
-      redo: async () => { await mustInvoke(IPC.COLUMN_SET_OPTIONS, column.id, { options, renames: Object.fromEntries(renames.map(r => [r.original!, r.value.trim()])), updateRecords: carried }); followActiveFilters(column.id, forward); await onSaved(0) },
+      undo: async () => { await mustInvoke(IPC.COLUMN_SET_OPTIONS, column.id, { options: before, renames: back, updateRecords: carried }); followRenamedChoice(column.id, backward); await onSaved(0) },
+      redo: async () => { await mustInvoke(IPC.COLUMN_SET_OPTIONS, column.id, { options, renames: Object.fromEntries(renames.map(r => [r.original!, r.value.trim()])), updateRecords: carried }); followRenamedChoice(column.id, forward); await onSaved(0) },
     })
     await onSaved(res.data.updated)
     onClose()

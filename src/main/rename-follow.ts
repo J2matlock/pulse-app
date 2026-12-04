@@ -69,7 +69,6 @@ const STORES = {
   setting: { table: 'settings', key: 'key', field: 'value' },
   view: { table: 'saved_views', key: 'id', field: 'config' },
   filter: { table: 'saved_filters', key: 'id', field: 'filter_config' },
-  listFilter: { table: 'grids', key: 'id', field: 'filter_config' },
   tip: { table: 'template_tips', key: 'id', field: 'guide' },
 } as const
 type Store = keyof typeof STORES
@@ -454,8 +453,6 @@ function planChoices(renames: Array<Extract<Renamed, { kind: 'choice' }>>, out: 
     }
     for (const r of db.prepare('SELECT id, config FROM saved_views WHERE grid_id = ?').all(gridId) as Array<{ id: number; config: string }>) jsonChange(out, 'view', r.id, r.config, 'view', choices)
     for (const r of db.prepare('SELECT id, filter_config FROM saved_filters WHERE grid_id = ?').all(gridId) as Array<{ id: number; filter_config: string }>) jsonChange(out, 'filter', r.id, r.filter_config, 'filter', choices)
-    const g = db.prepare('SELECT filter_config FROM grids WHERE id = ?').get(gridId) as { filter_config: string | null } | undefined
-    jsonChange(out, 'listFilter', gridId, g?.filter_config ?? null, 'filter', choices)
     const groups = db.prepare('SELECT value FROM settings WHERE key = ?').get(`custom_groups_${gridId}`) as { value: string } | undefined
     jsonChange(out, 'setting', `custom_groups_${gridId}`, groups?.value ?? null, 'group', choices)
     for (const c of db.prepare('SELECT id, conditional_format FROM columns WHERE grid_id = ?').all(gridId) as Array<{ id: number; conditional_format: string | null }>) {

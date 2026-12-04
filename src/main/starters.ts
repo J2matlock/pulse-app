@@ -171,7 +171,6 @@ function setupLeftOut(db: ReturnType<typeof getDb>, gridIds: number[]): string[]
   if (hidden) out.push(`Hidden columns (${hidden}): they are in the file, and show on the other computer.`)
   if (count(`SELECT COUNT(*) AS n FROM columns WHERE ${inLists} AND conditional_format IS NOT NULL AND TRIM(conditional_format) NOT IN ('', '[]', '{}', 'null')`, ...gridIds)) out.push('Color rules')
   const views = count(`SELECT COUNT(*) AS n FROM saved_views WHERE ${inLists}`, ...gridIds) + count(`SELECT COUNT(*) AS n FROM saved_filters WHERE ${inLists}`, ...gridIds)
-    + count(`SELECT COUNT(*) AS n FROM grids WHERE id IN (${gridIds.map(() => '?').join(',')}) AND filter_config IS NOT NULL AND TRIM(filter_config) NOT IN ('', '[]', '{}', 'null')`, ...gridIds)
     + count(`SELECT COUNT(*) AS n FROM settings WHERE key IN (${gridIds.map(() => '?').join(',')}) AND TRIM(value) NOT IN ('', '[]', '{}', 'null')`, ...gridIds.map(id => `custom_groups_${id}`))
   if (views) out.push('Saved views, filters and groups')
   if (count('SELECT COUNT(*) AS n FROM snippets')) out.push('Snippets')

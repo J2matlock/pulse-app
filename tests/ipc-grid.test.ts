@@ -276,6 +276,13 @@ describe('GRID_UPDATE', () => {
     expect(result.error).toContain('No valid fields')
   })
 
+  it("doesn't write the list's filter_config, which nothing reads", async () => {
+    const { gridId } = seedGrid(testDb.db)
+    const result = await invoke(IPC.GRID_UPDATE, gridId, { filter_config: '[{"columnId":1}]' }) as { ok: false; error: string }
+    expect(result.ok).toBe(false)
+    expect((testDb.db.prepare('SELECT filter_config FROM grids WHERE id = ?').get(gridId) as { filter_config: string }).filter_config).toBe('[]')
+  })
+
   it('rejects oversized sort_config', async () => {
     const { gridId } = seedGrid(testDb.db)
     const result = await invoke(IPC.GRID_UPDATE, gridId, { sort_config: 'x'.repeat(500_001) }) as { ok: false }

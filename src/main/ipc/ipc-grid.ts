@@ -184,12 +184,14 @@ export function registerGridHandlers(): void {
 
   define(IPC.GRID_UPDATE, [idArg(), z.custom<Partial<Grid>>()], (gridId, updates) => {
     if (!updates || typeof updates !== 'object' || Array.isArray(updates)) return fail('Invalid payload')
-    const stringFields = ['sort_config', 'filter_config', 'column_order', 'name', 'description'] as const
+    // grids.filter_config is left as it is: nothing reads it (a list's filter on screen lives in the window,
+    // saved ones in saved_filters), so it isn't written either
+    const stringFields = ['sort_config', 'column_order', 'name', 'description'] as const
     for (const field of stringFields) {
       const val = (updates as Record<string, unknown>)[field]
       if (val !== undefined && typeof val === 'string' && val.length > 500_000) return fail(`${field} value too large`)
     }
-    const allowed = ['name', 'description', 'sort_config', 'filter_config',
+    const allowed = ['name', 'description', 'sort_config',
       'column_order', 'frozen_columns', 'row_height', 'show_gridlines', 'show_row_numbers', 'show_alternating_rows'] as const
     const result = buildSafeSetClause(updates as Record<string, unknown>, allowed, ["updated_at = datetime('now')"])
     if (!result) return fail('No valid fields to update')

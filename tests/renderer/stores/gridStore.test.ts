@@ -15,7 +15,7 @@ vi.mock('react-hot-toast', () => ({ default: { error: vi.fn() } }))
 // Mock crypto.randomUUID
 vi.stubGlobal('crypto', { randomUUID: () => 'test-uuid-' + Math.random().toString(36).slice(2) })
 
-import { useGridStore } from '../../../src/renderer/stores/gridStore'
+import { useGridStore, followRenamedChoice, rememberedFilters } from '../../../src/renderer/stores/gridStore'
 import { useUndoStore } from '../../../src/renderer/stores/undoStore'
 import { IPC } from '../../../src/shared/ipc-channels'
 import type { GridRow, Column, Grid } from '../../../src/shared/types'
@@ -139,6 +139,25 @@ describe('gridStore', () => {
       expect(useGridStore.getState()).toMatchObject({ activeFilters: [], searchQuery: '', groupByColumnId: null, showStarredOnly: false })
       await useGridStore.getState().loadGrid(1)
       expect(useGridStore.getState()).toMatchObject({ activeFilters: [{ columnId: 11, operator: 'equals', value: 'Text' }], searchQuery: 'smith', groupByColumnId: 12, showStarredOnly: true })
+      mockInvoke.mockReset()
+    })
+
+    it("a renamed choice follows into another list's remembered filters, not only the one on screen", async () => {
+      const full = (id: number, colIds: number[]) => ({
+        ok: true,
+        data: { grid: { id, name: `L${id}`, sort_config: '[]' }, columns: colIds.map(c => makeColumn(c, `C${c}`)), hiddenColumns: [], rows: [], acuityLevels: [], cellFormats: [], rowTagsMap: {}, savedViews: [], customGroups: '[]' },
+      })
+      mockInvoke.mockImplementation(async (channel: string, id: number) => channel === 'grid:get-full' ? full(id, id === 1 ? [11, 12] : [21]) : { ok: true, data: null })
+      await useGridStore.getState().loadGrid(1)
+      useGridStore.setState({ activeFilters: [{ columnId: 11, operator: 'equals', value: 'Scheduled' }, { columnId: 12, operator: 'equals', value: 'Scheduled' }] })
+      await useGridStore.getState().loadGrid(2)
+      useGridStore.setState({ activeFilters: [{ columnId: 21, operator: 'equals', value: 'Scheduled' }] })
+      // e.g. Undo of a rename on list 1's column 11, pressed while list 2 is open
+      followRenamedChoice(11, { Scheduled: 'Booked' })
+      expect(rememberedFilters(1)!.map(f => f.value)).toEqual(['Booked', 'Scheduled'])
+      expect(useGridStore.getState().activeFilters.map(f => f.value)).toEqual(['Scheduled'])
+      await useGridStore.getState().loadGrid(1)
+      expect(useGridStore.getState().activeFilters.map(f => f.value)).toEqual(['Booked', 'Scheduled'])
       mockInvoke.mockReset()
     })
 

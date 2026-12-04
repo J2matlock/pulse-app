@@ -1,7 +1,7 @@
 import { isWorkedOutType } from '../../shared/workedOut'
 import type { WorkedOutInfo } from '../../shared/ipc-contract'
 import { create } from 'zustand'
-import type { Grid, Column, GridRow, SortConfig, CellFormat, CellFormatRule, AcuityLevel, CustomGroupDef } from '../../shared/types'
+import type { Grid, Column, GridRow, SortConfig, CellFormat, CellFormatRule, AcuityLevel, CustomGroupDef, ColumnFilter } from '../../shared/types'
 import { ROW_TAG_COLUMN_ID, ANY_DEADLINE_COLUMN_ID } from '../../shared/types'
 import { IPC } from '../../shared/ipc-channels'
 import { useUndoStore } from './undoStore'
@@ -355,6 +355,34 @@ export const useGridStore = create<GridState>((set, get) => ({
   },
 
 }))
+
+/**
+ * A choice of a column was renamed (and its rules followed): filters on that column follow it,
+ * on screen and in each list's remembered view, so a list left open on another screen (or an
+ * Undo pressed after switching lists) doesn't come back filtering on a name nobody has.
+ */
+export function followRenamedChoice(columnId: number, renames: Record<string, string>): void {
+  const follow = (filters: ColumnFilter[]): ColumnFilter[] | null => {
+    let changed = false
+    const next = filters.map(f => {
+      if (f.columnId !== columnId || !Object.prototype.hasOwnProperty.call(renames, f.value)) return f
+      changed = true
+      return { ...f, value: renames[f.value]! }
+    })
+    return changed ? next : null
+  }
+  const active = follow(useGridStore.getState().activeFilters)
+  if (active) useGridStore.setState({ activeFilters: active })
+  for (const [id, view] of _listViews) {
+    const next = follow(view.activeFilters)
+    if (next) _listViews.set(id, { ...view, activeFilters: next })
+  }
+}
+
+/** The filters a list not on screen comes back with */
+export function rememberedFilters(gridId: number): ColumnFilter[] | undefined {
+  return _listViews.get(gridId)?.activeFilters
+}
 
 // Locked: drop the open list's records (A24-11). The list and its view settings stay,
 // so unlocking reloads the same list (GridView sees loadedGridId is null)
