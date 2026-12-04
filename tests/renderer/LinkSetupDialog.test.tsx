@@ -75,9 +75,10 @@ describe('setting up a link', () => {
     expect(onClose).toHaveBeenCalled()
   })
 
+  // Main answers LINK_SETUP with { type, columnIds }: the id is the new link type's
   it('adds the count column on the parent list with the column-create arguments in order', async () => {
     invoke.mockImplementation(async (channel: string) => {
-      if (channel === 'links:setup') return { ok: true, data: { id: 11 } }
+      if (channel === 'links:setup') return { ok: true, data: { type: { id: 11 }, columnIds: [41, 42] } }
       if (channel === 'links:types-get-all') return { ok: true, data: [] }
       return { ok: true, data: {} }
     })
@@ -93,7 +94,7 @@ describe('setting up a link', () => {
   it('says so when the count column could not be added, and still closes (the link is made)', async () => {
     const toast = (await import('react-hot-toast')).default as unknown as { error: ReturnType<typeof vi.fn> }
     invoke.mockImplementation(async (channel: string) => {
-      if (channel === 'links:setup') return { ok: true, data: { id: 11 } }
+      if (channel === 'links:setup') return { ok: true, data: { type: { id: 11 }, columnIds: [41, 42] } }
       if (channel === 'column:create') return { ok: false, error: 'Invalid ID' }
       if (channel === 'links:types-get-all') return { ok: true, data: [] }
       return { ok: true, data: {} }

@@ -114,7 +114,7 @@ export function LinkSetupDialog(props: Props): React.ReactElement {
     try {
       let resolvedTargetId = targetId
       if (creatingNewList) {
-        const created = await safeInvoke<number>(IPC.GRID_CREATE, newListName.trim())
+        const created = await safeInvoke(IPC.GRID_CREATE, newListName.trim())
         if (!created.ok) { toast.error(friendlyError(created.error)); return }
         resolvedTargetId = created.data
         await useGridStore.getState().loadGridList()
@@ -127,14 +127,15 @@ export function LinkSetupDialog(props: Props): React.ReactElement {
         : { from_grid_id: thisGridId, to_grid_id: resolvedTargetId, label_forward: forward, label_backward: backward, cardinality: savedCardinality }
 
       const res = editing
-        ? await safeInvoke<LinkType>(IPC.LINK_TYPE_SAVE, { ...input, id: editing.id, to_grid_id: editing.to_grid_id })
-        : await safeInvoke<LinkType>(IPC.LINK_SETUP, input, { showOnOther: reversed ? true : showOnOther, logChanges })
+        ? await safeInvoke(IPC.LINK_TYPE_SAVE, { ...input, id: editing.id, to_grid_id: editing.to_grid_id })
+        : await safeInvoke(IPC.LINK_SETUP, input, { showOnOther: reversed ? true : showOnOther, logChanges })
       if (!res.ok) { toast.error(friendlyError(res.error)); return }
 
-      if (!editing && addRollupCount && (cardinality === 'many_to_one' || cardinality === 'one_to_many') && res.data?.id) {
+      // A new link answers with { type, columnIds }: the count column counts that link type
+      if (!editing && addRollupCount && (cardinality === 'many_to_one' || cardinality === 'one_to_many') && 'type' in res.data) {
         const parentGridId = reversed ? thisGridId : resolvedTargetId
         const summaryConfig = JSON.stringify({
-          summary: { link_type_id: res.data.id, direction: 'backward', show: 'count' },
+          summary: { link_type_id: res.data.type.id, direction: 'backward', show: 'count' },
         })
         const col = await safeInvoke(IPC.COLUMN_CREATE, parentGridId, childCountLabel, 'summary', summaryConfig)
         // The link is already made, so the dialog still closes; saying so keeps a second Save from adding it twice
@@ -148,7 +149,7 @@ export function LinkSetupDialog(props: Props): React.ReactElement {
 
   async function askDelete() {
     if (!editing) return
-    const res = await safeInvoke<number>(IPC.LINK_TYPE_COUNT, editing.id)
+    const res = await safeInvoke(IPC.LINK_TYPE_COUNT, editing.id)
     setConfirmDelete(res.ok ? res.data : 0)
   }
 
