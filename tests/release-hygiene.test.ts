@@ -12,6 +12,7 @@ import { readdirSync, readFileSync, statSync, existsSync } from 'fs'
 import { execFileSync } from 'child_process'
 import { join, relative } from 'path'
 import { WINDOWS_BUILD_SIGNED } from '../src/shared/buildSigning'
+import { BUILT_IN_GOOGLE_CLIENT_ID, DIRECT_DRIVE_BACKUP } from '../src/shared/directDriveBackup'
 import { updateText } from '../src/renderer/utils/platformText'
 import { SECURITY_SUMMARY_TEXT } from '../src/renderer/components/shared/SecuritySummaryDialog'
 import { DIY_SECTIONS } from '../src/shared/help/topics/diySections'
@@ -151,9 +152,10 @@ describe('release hygiene: nothing personal or private in the public repo', () =
 })
 
 describe('release hygiene: what the documents say about the network matches the code', () => {
-  // Pulse goes online on its own only for the update check; direct Google Drive
-  // backup uploads the encrypted backup once someone connects it, and its sign-in
-  // listens on 127.0.0.1. Post-quantum key exchange depends on the server.
+  // Pulse goes online on its own only for the update check. Direct Google Drive
+  // backup is switched off by DIRECT_DRIVE_BACKUP (false in 4.0), so the documents
+  // say it isn't there; a synced folder's own app does any uploading.
+  // Post-quantum key exchange depends on the server.
   const CLAIM_FILES = [
     'README.md', 'TERMS.md', 'PRIVACY.md', 'SECURITY.md', 'AGENTS.md',
     'plans/SECURITY_ARCHITECTURE_BRIEF.md', 'plans/security-review/security-at-a-glance.md',
@@ -201,12 +203,40 @@ describe('release hygiene: what the documents say about the network matches the 
     expect(hits).toEqual([])
   })
 
-  it('the legal pages and the security summary mention direct Google Drive backup', () => {
-    for (const rel of ['TERMS.md', 'PRIVACY.md', 'SECURITY.md', 'README.md']) {
+  it('the legal pages and the security summary say what this build does with Google Drive', () => {
+    const docs = ['TERMS.md', 'PRIVACY.md', 'SECURITY.md', 'README.md', 'AGENTS.md', 'plans/SECURITY_ARCHITECTURE_BRIEF.md', 'plans/security-review/security-at-a-glance.md']
+    for (const rel of docs) {
       expect(readFileSync(join(ROOT, rel), 'utf8'), rel).toMatch(/Google Drive/)
     }
     expect(SECURITY_SUMMARY_TEXT).toMatch(/Google Drive/)
-    expect(SECURITY_SUMMARY_TEXT).toMatch(/127\.0\.0\.1/)
+    if (DIRECT_DRIVE_BACKUP) {
+      expect(SECURITY_SUMMARY_TEXT).toMatch(/127\.0\.0\.1/)
+      return
+    }
+    // Off: every public document says so, and nothing offers to connect it
+    for (const rel of docs) {
+      expect(readFileSync(join(ROOT, rel), 'utf8'), rel).toMatch(/direct Google Drive backup[^.\n]{0,80}\bis not in Pulse 4\.0/i)
+    }
+    const offers = [
+      /optional(?:ly)?,? direct Google Drive/i,
+      /\bif (?:the user|you|someone|the organization) connects?\b[^.\n]{0,60}Google Drive/i,
+      /\bconnect(?:s|ed)? (?:it |Pulse )?(?:straight |directly )?to (?:your |their |the user's )?(?:own )?Google Drive/i,
+      /Sign in to Google Drive/,
+      /127\.0\.0\.1/,
+    ]
+    const hits: string[] = []
+    for (const { rel, content } of claimTexts()) {
+      for (const re of offers) {
+        const m = re.exec(content)
+        if (m) hits.push(`${rel}: "${m[0]}"`)
+      }
+    }
+    expect(hits).toEqual([])
+  })
+
+  it('direct Google Drive backup is switched on only in a build that ships a Google client ID', () => {
+    // Without one, the only way to use it is registering your own Google Cloud project
+    expect(DIRECT_DRIVE_BACKUP && BUILT_IN_GOOGLE_CLIENT_ID.trim() === '').toBe(false)
   })
 })
 

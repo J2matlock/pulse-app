@@ -30,7 +30,7 @@ export const RELEASES: ReleaseEntry[] = [
       'Luminous Bliss theme option in Settings → Appearance alongside Light, Dark, and System',
       'Cleaner toolbar with direct Table and Board tabs, one-click board setup, and one-click column choices and link settings',
       'Itemised letter tables, conditional lines, and ready-to-import bookkeeper exports (QuickBooks Online and plain CSV)',
-      'A second backup destination (USB drive or synced folder), optional encrypted Google Drive backup, memory-hard scrypt key wrapping, and immediate lock on sleep',
+      'A second backup destination (a USB drive, or a folder Google Drive, OneDrive or Dropbox keeps in sync), memory-hard scrypt key wrapping, and immediate lock on sleep',
       'Pulse 3 can\'t open backups made by Pulse 4, or a computer\'s sign-in once Pulse 4 has unlocked it, and says "Incorrect password" if you try: use Pulse 4 on every computer that shares backups',
     ],
   },
