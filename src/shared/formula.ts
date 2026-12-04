@@ -242,9 +242,18 @@ function prec(n: FormulaNode): number {
   return n.t === 'bin' ? PREC[n.op] : 3
 }
 
+/** A number as it would be typed: never "1e-7", which the tokenizer can't read back */
+function numberText(v: number): string {
+  const s = String(v)
+  const e = /^(-?)(\d)(?:\.(\d+))?e([-+]\d+)$/.exec(s)
+  if (!e) return s
+  const decimals = (e[3]?.length ?? 0) - Number(e[4])
+  return decimals > 0 ? v.toFixed(Math.min(100, decimals)) : s
+}
+
 function render(n: FormulaNode, ref: (id: number) => string, op: (o: FormulaOp) => string): string {
   switch (n.t) {
-    case 'num': return String(n.v)
+    case 'num': return numberText(n.v)
     case 'col': return ref(n.id)
     case 'today': return 'today'
     case 'neg': { const a = render(n.a, ref, op); return prec(n.a) < 3 ? `-(${a})` : `-${a}` }
@@ -252,8 +261,9 @@ function render(n: FormulaNode, ref: (id: number) => string, op: (o: FormulaOp) 
       const p = PREC[n.op]
       const a = render(n.a, ref, op)
       let b = render(n.b, ref, op)
-      // Same level on the right keeps its brackets: a − (b − c), a ÷ (b × c)
-      if (prec(n.b) < p || (prec(n.b) === p && (n.op === '-' || n.op === '/'))) b = `(${b})`
+      // Anything of the same level on the right keeps its brackets, so the text reads back as
+      // the same calculation: a + (b − c) is not (a + b) − c when b − c is the days between two dates
+      if (prec(n.b) <= p) b = `(${b})`
       return `${prec(n.a) < p ? `(${a})` : a} ${op(n.op)} ${b}`
     }
     default: { const never: never = n; return never }
