@@ -301,6 +301,10 @@ export function registerAppHandlers(): void {
     // The window's own storage (outside the data folder on Windows): the cached
     // workspace words and measure names, and other small window preferences
     try { await session.defaultSession.clearStorageData({ storages: ['localstorage'] }) } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET clear window storage', err) }
+    // The browser engine's caches sit beside it (pages and scripts of the app itself):
+    // nothing of the person's, but "everything Pulse keeps" should leave none of it
+    try { await session.defaultSession.clearCache() } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET clear cache', err) }
+    try { await session.defaultSession.clearCodeCaches({}) } catch (err) { logNonFatal('ipc-app', 'APP_FACTORY_RESET clear code caches', err) }
     // Say plainly what couldn't be removed (another program holding a file), rather than "everything"
     const leftBehind = whatEraseLeftBehind(dbPath, dataDir, leftovers)
     if (leftBehind.length > 0) {

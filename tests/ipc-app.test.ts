@@ -23,6 +23,8 @@ const mockAppRelaunch = vi.fn()
 const mockAppExit = vi.fn()
 const mockGetVersion = vi.fn(() => '1.2.3')
 const mockClearStorage = vi.fn(async (_o: unknown) => {})
+const mockClearCache = vi.fn(async () => {})
+const mockClearCodeCaches = vi.fn(async (_o: unknown) => {})
 
 /** Runs `fn` as if on another operating system and processor, then puts both back */
 async function onPlatform<T>(platform: NodeJS.Platform, arch: string, fn: () => Promise<T>): Promise<T> {
@@ -80,7 +82,7 @@ vi.mock('electron', () => ({
   },
   protocol: { registerSchemesAsPrivileged: () => {}, handle: () => {} },
   net: { fetch: async () => new Response() },
-  session: { defaultSession: { webRequest: { onHeadersReceived: () => {} }, clearStorageData: (o: unknown) => mockClearStorage(o) } },
+  session: { defaultSession: { webRequest: { onHeadersReceived: () => {} }, clearStorageData: (o: unknown) => mockClearStorage(o), clearCache: () => mockClearCache(), clearCodeCaches: (o: unknown) => mockClearCodeCaches(o) } },
   safeStorage: { isEncryptionAvailable: () => false, encryptString: (s: string) => Buffer.from(s), decryptString: (b: Buffer) => b.toString() },
 }))
 
@@ -507,6 +509,9 @@ describe('APP_FACTORY_RESET', () => {
     expect(lockedSnapshot()).toBeNull()
     expect(wasSavedByPulse('/tmp/pulse-test-app/Jane Doe.pdf')).toBe(false)
     expect(mockClearStorage).toHaveBeenCalledWith({ storages: ['localstorage'] })
+    // and the browser engine's caches beside it
+    expect(mockClearCache).toHaveBeenCalled()
+    expect(mockClearCodeCaches).toHaveBeenCalled()
     // Background mode is left before the database closes, so its close hook keeps nothing
     expect(lifecycle.calls.indexOf('stopScheduledBackup')).toBeLessThan(lifecycle.calls.lastIndexOf('closeDatabase'))
   })

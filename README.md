@@ -80,7 +80,7 @@ Every capability below is unlocked in the free app and can be mixed, matched, or
 
 Get the latest release from the [releases page](https://github.com/J2matlock/pulse-releases/releases/latest) or [baringasoft.com](https://baringasoft.com).
 
-- **Windows 10/11:** download `PULSE.exe` and run it. It is portable: your encrypted data stays in a `PulseData` folder beside it. Releases are not code-signed with a paid Microsoft certificate, so Windows Defender SmartScreen may show **"Windows protected your PC"** the first time you open it—click **More info → Run anyway** (you can verify your download against `SHA256SUMS.txt` or inspect and build the open-source code yourself).
+- **Windows 10/11:** download `PULSE.exe` and run it. It is portable: your encrypted data stays in a `PulseData` folder beside it (Windows also keeps a small folder of window settings and cache, with none of your records in it, under `%APPDATA%\baringasoft-pulse`). Releases are not code-signed with a paid Microsoft certificate, so Windows Defender SmartScreen may show **"Windows protected your PC"** the first time you open it—click **More info → Run anyway** (you can verify your download against `SHA256SUMS.txt` or inspect and build the open-source code yourself).
 - **Linux:** download the AppImage, mark it executable (`chmod +x`), and run it—or build from source below.
 - **macOS:** macOS 13 (Ventura) or newer (build from source with `npm run package:mac`).
 
