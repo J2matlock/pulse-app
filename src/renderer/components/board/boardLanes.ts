@@ -2,7 +2,7 @@
  * The board's lanes (W06 §3): which records show, in which stage, in what
  * order. Pure, so the board and its tests agree.
  */
-import type { Column, ColumnFilter, GridRow, ParsedAlertRule } from '../../../shared/types'
+import { takesDeadlineRule, type Column, type ColumnFilter, type GridRow, type ParsedAlertRule } from '../../../shared/types'
 import type { StageConfig, StageOption } from '../../../shared/stages'
 import { DEFAULT_HIDE_DONE_DAYS } from '../../../shared/stages'
 import { parseDbTimestamp } from '../../../shared/dates'
@@ -59,7 +59,9 @@ export function cardDueText(due: NearestDeadline): string {
 export function nearestDeadline(row: GridRow, columns: Column[], rules: ParsedAlertRule[]): NearestDeadline | null {
   let best: NearestDeadline | null = null
   for (const c of columns) {
-    if (c.column_type !== 'date' && c.column_type !== 'deadline') continue
+    // Every column type a rule can sit on, as the list and the dashboard read them: a summary too
+    // (the next due date across linked records), whose worked-out value the row already holds
+    if (!takesDeadlineRule(c.column_type)) continue
     let ruleId: number | undefined
     try { ruleId = (JSON.parse(c.config || '{}') as { alert_rule_id?: number }).alert_rule_id } catch { continue }
     const rule = ruleId !== undefined ? rules.find(r => r.id === ruleId) : undefined

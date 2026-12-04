@@ -16,7 +16,7 @@ const invoke = vi.fn(async (channel: string, ..._args: unknown[]) => {
 Object.defineProperty(window, 'api', { value: { invoke, on: () => () => {} }, writable: true, configurable: true })
 
 import { BoardView } from '../../src/renderer/components/board/BoardView'
-import { buildLanes, cardDueText, visibleRows } from '../../src/renderer/components/board/boardLanes'
+import { buildLanes, cardDueText, nearestDeadline, visibleRows } from '../../src/renderer/components/board/boardLanes'
 import { useGridStore } from '../../src/renderer/stores/gridStore'
 import { useAlertStore } from '../../src/renderer/stores/alertStore'
 import { localDateString } from '../../src/shared/dates'
@@ -117,6 +117,17 @@ describe('the board', () => {
   it('says a used-up quota is used up, not "Due today" (R1)', () => {
     const res = { due: '2026-12-31', state: 'overdue', daysUntil: 0, estimated: false, detail: '12 of 12 used', label: 'All 12 used', usedUp: true }
     expect(cardDueText({ daysUntil: 0, column: columns[2]!, rule: {} as never, result: res as never })).toBe('Promised: All 12 used')
+  })
+
+  it('a card shows a deadline whose rule sits on a summary column, as the list and the dashboard do', () => {
+    const rule = { id: 5, name: 'Promised', description: null, is_system: 0, interval_days: null, created_at: '', thresholds: [{ daysBefore: 0, bgClass: '#dc2626', label: 'Late' }] } as never
+    const summary = { id: 9, grid_id: 1, name: 'Next visit due', column_type: 'summary', config: JSON.stringify({ alert_rule_id: 5, summary: { show: 'next_due' } }) } as Column
+    const row = { row_id: 1, col_9: '2020-01-01', is_starred: 0 } as unknown as GridRow
+    const due = nearestDeadline(row, [summary], [rule])
+    expect(due?.column.name).toBe('Next visit due')
+    expect(due!.daysUntil).toBeLessThan(0)
+    // A column type no rule can sit on is still left alone, whatever its settings say
+    expect(nearestDeadline({ row_id: 1, col_9: '2020-01-01' } as unknown as GridRow, [{ ...summary, column_type: 'text' } as Column], [rule])).toBeNull()
   })
 
   it('remembers board mode in saved views', () => {
