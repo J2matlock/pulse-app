@@ -709,7 +709,7 @@ export interface IPCContract {
   'setup-template:export':  { args: [gridId: number, destPath: string];                                                  return: true }
   'setup-template:export-saved': { args: [templateId: number, destPath: string];                                       return: true }
   'documents:batch-preview': { args: [templateId: number | null, target: Record<string, unknown>]; return: { count: number; unknown: string[]; error?: string; problems?: Array<{ placeholder: string; message: string }> } }
-  'import:undo':             { args: [gridId: number, rowIds: number[], extra?: { createdColumnIds?: number[]; createdLinkedRowIds?: number[] }]; return: { moved: number; deletedColumns?: number; deletedLinkedRows?: number } }
+  'import:undo':             { args: [gridId: number, rowIds: number[], extra?: { createdColumnIds?: number[]; createdLinkedRowIds?: number[] }]; return: { moved: number; deletedColumns?: number; deletedLinkedRows?: number; linksPutBack?: number } }
   'setup-template:apply':   { args: [pulseJson: string, mode: 'new' | 'existing', gridId?: number, saveToLibrary?: boolean]; return: { gridId: number; notes: string[] } }
   'setup-template:delete':  { args: [id: number];                                                                        return: LibraryDeleteResult }
   'letter-template:get-all':    { args: [];                                                                              return: LetterTemplate[] }

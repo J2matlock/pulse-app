@@ -11,6 +11,8 @@ import { trashColumn } from './list-trash'
 import { keepSamplesUntouched } from './sample-marks'
 import { refreshDisplayNames } from './display-names'
 import { canNameRecords } from '../shared/types'
+import { putBackLinks, removeLink } from './links'
+import type { LinkRef } from '../shared/links'
 
 export interface ImportUndoRecord {
   gridId: number
@@ -22,6 +24,8 @@ export interface ImportUndoRecord {
   configs: Array<{ columnId: number; before: string | null; after: string }>
   /** The list's name format, when putting first and last names together set it */
   displayFormat?: { before: string | null; after: string }
+  /** Links the import's own replaced where a record holds only one, in the order it made them */
+  replacedLinks?: Array<{ added: LinkRef; removed: LinkRef[] }>
 }
 
 export class ImportUndoError extends Error {}
@@ -41,7 +45,7 @@ export function rememberImport(rec: ImportUndoRecord): void {
   lastImports.set(rec.gridId, rec)
 }
 
-export interface ImportUndoResult { moved: number; deletedColumns?: number; deletedLinkedRows?: number }
+export interface ImportUndoResult { moved: number; deletedColumns?: number; deletedLinkedRows?: number; linksPutBack?: number }
 
 /**
  * Undo the list's last import. Only what that import made is touched; ids in
@@ -65,11 +69,24 @@ export function undoImport(gridId: number, rowIds: number[], extra?: { createdCo
   let moved = 0
   let deletedColumns = 0
   let deletedLinkedRows = 0
+  let linksPutBack = 0
   db.transaction(() => {
     const trash = db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND grid_id = ? AND deleted_at IS NULL")
     for (const id of rows) moved += trash.run(id, gridId).changes
     const trashAnywhere = db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL")
     for (const id of linkedRowIds) deletedLinkedRows += trashAnywhere.run(id).changes
+
+    // Links the import replaced where a record holds only one come back: the import's link from a
+    // record now in the Trash gives up the place first. Newest first, so a link the import replaced
+    // twice ends as it was before; a link someone made since is never replaced (putBackLinks).
+    // Amounts a form carried over them follow (form-carry.ts).
+    const undone = new Set([...rows, ...linkedRowIds])
+    const made = new Set([...rec.newRowIds, ...rec.createdLinkedRowIds])
+    for (const r of [...(rec.replacedLinks ?? [])].reverse()) {
+      if (!undone.has(r.added.fromRowId) && !undone.has(r.added.toRowId)) continue
+      removeLink(r.added.typeId, r.added.fromRowId, r.added.toRowId, { quiet: true })
+      linksPutBack += putBackLinks(r.removed.filter(l => !made.has(l.fromRowId) && !made.has(l.toRowId)))
+    }
 
     // Columns go to the column Trash with their values, as a deleted column does
     keepSamplesUntouched(db, gridId, () => {
@@ -110,5 +127,5 @@ export function undoImport(gridId: number, rowIds: number[], extra?: { createdCo
   lastImports.delete(gridId)
   for (const colId of [...colIds, ...rec.configs.map(c => c.columnId)]) invalidateColumnCache(colId)
   if (deletedColumns > 0) invalidateGridStmtCache()
-  return { moved, ...(deletedColumns > 0 ? { deletedColumns } : {}), ...(deletedLinkedRows > 0 ? { deletedLinkedRows } : {}) }
+  return { moved, ...(deletedColumns > 0 ? { deletedColumns } : {}), ...(deletedLinkedRows > 0 ? { deletedLinkedRows } : {}), ...(linksPutBack > 0 ? { linksPutBack } : {}) }
 }

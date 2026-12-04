@@ -64,6 +64,8 @@ vi.mock('../src/main/database', async () => {
     ...actual,
     getDb: () => testDb.db,
     cachedStmt: (_key: string, sql: string) => testDb.db.prepare(sql),
+    upsertCell: (rowId: number, columnId: number, value: string | null) => testDb.db.prepare(`INSERT INTO cells (row_id, column_id, value, updated_at) VALUES (?, ?, ?, datetime('now'))
+      ON CONFLICT(row_id, column_id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).run(rowId, columnId, value),
   }
 })
 
@@ -78,7 +80,8 @@ import { IPC } from '../src/shared/ipc-channels'
 import { isNameHeader } from '../src/shared/listWords'
 import { parseImportFile, autoMatchColumns, executeImport, detectHeaderRow, clearImportCache } from '../src/main/import'
 import { markSampleRows } from '../src/main/sample-data'
-import { setupLink } from '../src/main/links'
+import { setupLink, addLink } from '../src/main/links'
+import { rememberCarry } from '../src/main/form-carry'
 import { applyDateRules } from '../src/main/starters'
 import { registerExportHandlers } from '../src/main/ipc/ipc-export'
 import { listDeletedColumns } from '../src/main/list-trash'
@@ -687,6 +690,39 @@ describe('6. Full IMPORT_UNDO cleanup (created columns & created linked rows)', 
     const undoRes = await invokeIpc(IPC.IMPORT_UNDO, households.gridId, result.newRowIds, { createdLinkedRowIds: result.createdLinkedRowIds }) as { ok: boolean }
     expect(undoRes.ok).toBe(true)
     expect(names()).toEqual([])
+  })
+
+  it('puts back a one-only link the import replaced, with the amount a form carried over it, and frees the slot the import took', async () => {
+    const renters = makeGrid('Renters', [{ name: 'Renter', isName: true }, { name: 'Paid', type: 'currency' }])
+    const unitsGrid = makeGrid('Units', [{ name: 'Unit', isName: true }, { name: 'Balance', type: 'currency' }])
+    const { type, columnIds: linkColIds } = setupLink(
+      { from_grid_id: renters.gridId, to_grid_id: unitsGrid.gridId, label_forward: 'Unit', label_backward: 'Renter', cardinality: 'one_to_one' },
+      { showOnOther: false, logChanges: false },
+    )
+    const bob = insertSeedRow(renters.gridId, [{ colId: renters.columnIds[0]!, value: 'Bob' }, { colId: renters.columnIds[1]!, value: '100' }], 0)
+    const a12 = insertSeedRow(unitsGrid.gridId, [{ colId: unitsGrid.columnIds[0]!, value: 'A-12' }, { colId: unitsGrid.columnIds[1]!, value: '200' }], 0)
+    addLink(type.id, bob, a12)
+    // Bob's payment form took 100 off A-12 (300 → 200)
+    rememberCarry(bob, { form: 1, from: renters.columnIds[1]!, how: 'subtract', link: linkColIds[0]!, to: unitsGrid.columnIds[1]! }, a12, -100)
+    const balance = () => (testDb.db.prepare('SELECT value FROM cells WHERE row_id = ? AND column_id = ?').get(a12, unitsGrid.columnIds[1]!) as { value: string }).value
+    const links = () => testDb.db.prepare('SELECT from_row_id AS f, to_row_id AS t FROM record_links WHERE link_type_id = ? ORDER BY id').all(type.id)
+
+    const csvPath = writeCsv('renters.csv', 'Renter,Unit\nJane,A-12\n')
+    const preview = await parseImportFile(csvPath)
+    const result = await executeImport({
+      gridId: renters.gridId, filePath: csvPath, cleanData: true, duplicateStrategy: 'none',
+      columnMappings: [{ sourceIndex: 0, action: renters.columnIds[0]! }, { sourceIndex: 1, action: linkColIds[0]! }],
+    }, preview)
+    const [jane] = result.newRowIds as [number]
+    expect(links()).toEqual([{ f: jane, t: a12 }])
+    expect(Number(balance())).toBe(300)
+    expect(result.warnings.join(' ')).toMatch(/replaced/)
+
+    const undoRes = await invokeIpc(IPC.IMPORT_UNDO, renters.gridId, result.newRowIds) as { ok: boolean; data: { moved: number; linksPutBack?: number } }
+    expect(undoRes).toEqual({ ok: true, data: { moved: 1, linksPutBack: 1 } })
+    expect(links()).toEqual([{ f: bob, t: a12 }])
+    expect(Number(balance())).toBe(200)
+    expect(testDb.db.prepare('SELECT deleted_at FROM rows WHERE id = ?').get(jane)).toEqual({ deleted_at: expect.any(String) })
   })
 
   it('takes back the choices and Board lanes it added to existing columns', async () => {

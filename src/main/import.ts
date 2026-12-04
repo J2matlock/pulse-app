@@ -28,7 +28,7 @@ import { isNameHeader, looksNonNameHeader } from '../shared/listWords'
 import { hasDisplayFormat, isLastNameColumnName, refreshDisplayNames } from './display-names'
 import { assignAutoNumbers, bumpAutoNumbersPastValues } from './auto-number'
 import { addLink, createLinkedRecord, getLinkType, otherGridOf } from './links'
-import { holdsOne, linkColumnSpecs, type LinkDirection } from '../shared/links'
+import { holdsOne, linkColumnSpecs, type LinkChange, type LinkDirection } from '../shared/links'
 import { LIVE_ROW, NOT_TRASHED_ROW, notTrashedRow } from '../shared/liveRecords'
 import { columnTraits } from '../shared/columnTraits'
 import { MAX_STAGES, stageConfigOf } from '../shared/stages'
@@ -1515,6 +1515,14 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
     // records of the same file instead of making them a second time.
     const linkCols = new Map<number, { typeId: number; direction: LinkDirection; single: boolean; otherGridId: number; label: string; byName: Map<string, number>; unmatched: Set<string> }>()
     const createdLinkedRowIds: number[] = []
+    // Links a new one replaced where a record holds only one: Undo this import puts them back
+    const replacedLinks: NonNullable<ImportUndoRecord['replacedLinks']> = []
+    const replacedPerColumn = new Map<number, number>()
+    const replacing = (srcIdx: number, change: LinkChange) => {
+      if (!change.added || change.removed.length === 0) return
+      replacedLinks.push({ added: change.added, removed: change.removed })
+      replacedPerColumn.set(srcIdx, (replacedPerColumn.get(srcIdx) ?? 0) + change.removed.length)
+    }
     const pendingLinks: Array<{ rowId: number; srcIdx: number; raw: string; line: number }> = []
     const readLinkTargets = () => {
       for (const [srcIdx, info] of colMap.entries()) {
@@ -1554,14 +1562,15 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
         const key = name.toLowerCase()
         let target = lc.byName.get(key)
         if (target === undefined && options.createMissingLinks) {
-          target = createLinkedRecord(lc.typeId, lc.direction, rowId, name, { quiet: true }).rowId
+          const made = createLinkedRecord(lc.typeId, lc.direction, rowId, name, { quiet: true })
+          target = made.rowId
+          replacing(srcIdx, made.change)
           createdLinkedRowIds.push(target)
           lc.byName.set(key, target)
           continue
         }
         if (target === undefined) { lc.unmatched.add(name); continue }
-        if (lc.direction === 'forward') addLink(lc.typeId, rowId, target, { quiet: true })
-        else addLink(lc.typeId, target, rowId, { quiet: true })
+        replacing(srcIdx, lc.direction === 'forward' ? addLink(lc.typeId, rowId, target, { quiet: true }) : addLink(lc.typeId, target, rowId, { quiet: true }))
       }
     }
 
@@ -1782,7 +1791,8 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
   currentRow = null
   db.exec('COMMIT')
   began = false
-  rememberImport({ gridId, newRowIds, createdColumnIds, createdLinkedRowIds, configs: changedConfigs, ...(displayFormatChange ? { displayFormat: displayFormatChange } : {}) })
+  rememberImport({ gridId, newRowIds, createdColumnIds, createdLinkedRowIds, configs: changedConfigs, ...(displayFormatChange ? { displayFormat: displayFormatChange } : {}),
+    ...(replacedLinks.length ? { replacedLinks } : {}) })
 
   for (const colId of new Set([...createdColumnIds, ...updatedConfigColIds])) {
     invalidateColumnCache(colId)
@@ -1807,6 +1817,10 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
     const names = [...lc.unmatched]
     const shown = names.slice(0, 5).map(n => `"${n}"`).join(', ') + (names.length > 5 ? `, and ${names.length - 5} more` : '')
     warnings.push(`${names.length} name${names.length === 1 ? '' : 's'} in "${headers[srcIdx] ?? lc.label}" didn't match anyone, so ${names.length === 1 ? 'it wasn\'t' : 'they weren\'t'} linked: ${shown}.`)
+  }
+  for (const [srcIdx, n] of replacedPerColumn) {
+    const label = headers[srcIdx] ?? linkCols.get(srcIdx)?.label ?? `Column ${srcIdx + 1}`
+    warnings.push(`"${label}" from the file replaced ${n} link${n === 1 ? '' : 's'} that ${n === 1 ? 'was' : 'were'} already there, since that link holds only one. Undo this import puts ${n === 1 ? 'it' : 'them'} back.`)
   }
   // Clear cache after import to free memory
   clearImportCache()
