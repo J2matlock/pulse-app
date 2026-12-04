@@ -56,6 +56,7 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       { keys: ['End'], description: 'Jump to the last column on this line' },
       { keys: ['Enter'], description: 'Start editing the cell' },
       { keys: ['F2'], description: 'Start editing the cell' },
+      { keys: ['Mod', 'Enter'], description: "Open the {record}'s page (or Shift+Enter)", handledIn: 'components/grid/gridKeyboardNav.ts' },
       { keys: ['Escape'], description: 'Cancel the edit' },
       { keys: ['Space'], description: 'On a deadline: mark it done or extend it' },
       { keys: ['Shift', 'Space'], description: 'Select or unselect the {record}, for bulk actions' },
@@ -72,6 +73,18 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       { keys: ['Alt', '←'], description: 'Previous {record}', handledIn: 'views/ProfileView.tsx' },
       { keys: ['Alt', '→'], description: 'Next {record}', handledIn: 'views/ProfileView.tsx' },
       { keys: ['Mod', 'Enter'], description: 'Save the {activity} you are writing', handledIn: 'components/profile/CaseLog.tsx' },
+    ],
+  },
+  {
+    title: 'Calendar',
+    shortcuts: [
+      { keys: ['M'], description: 'Show a month', handledIn: 'views/CalendarView.tsx' },
+      { keys: ['W'], description: 'Show a week', handledIn: 'views/CalendarView.tsx' },
+      { keys: ['D'], description: 'Show a day', handledIn: 'views/CalendarView.tsx' },
+      { keys: ['A'], description: 'Show the list (Agenda)', handledIn: 'views/CalendarView.tsx' },
+      { keys: ['T'], description: 'Go to today', handledIn: 'views/CalendarView.tsx' },
+      { keys: ['N'], description: 'Add something on the chosen day', handledIn: 'views/CalendarView.tsx' },
+      { keys: ['Arrow keys'], description: 'Move between days in the month view (Enter opens the day)' },
     ],
   },
   {
