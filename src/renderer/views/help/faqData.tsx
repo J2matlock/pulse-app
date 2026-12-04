@@ -88,7 +88,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'gs-workspace-share',
     question: 'Can I share my setup with a coworker?',
-    answer: 'Yes. Go to Settings > Words & features, open "More settings" at the bottom and click "Save my setup as a template file\u2026" under "Share my whole setup". The template file holds your {list:many}, columns, choices, deadline rules, checklists, forms, letters, saved reports, help notes and words \u2014 never your {record:many}, {activity:many} or anything about you. Anything typed into the setup itself goes with it, though, such as a name in a letter, a help note or a dropdown choice, so check those first. Your coworker opens Pulse first and clicks "Open a template file\u2026" on the first screen or in Settings > Words & features.',
+    answer: 'Yes. Go to Settings > Words & features, open "More settings" at the bottom and click "Save my setup as a template file\u2026" under "Share my whole setup". The template file holds your {list:many}, columns, choices, deadline rules, checklists, forms, letters, saved reports (up to 20; the ready-made ones Pulse makes again are left out unless you changed or pinned them), help notes and words \u2014 never your {record:many}, {activity:many} or anything about you. Anything typed into the setup itself goes with it, though, such as a name in a letter, a help note or a dropdown choice, so check those first. Your coworker opens Pulse first and clicks "Open a template file\u2026" on the first screen or in Settings > Words & features.',
     category: 'getting-started',
     keywords: ['coworker', 'colleague', 'team', 'copy my setup'],
   },
@@ -863,7 +863,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'reports-our-year',
     question: 'Our year starts in July. Can reports count by that year instead of January to December?',
-    answer: 'Yes. Go to Settings > Appearance, open "More settings" and choose the month under "Our year starts in". Reports then split by year and by quarter from that month, labelled with the months they cover (Jul 2026 – Jun 2027, Q1 (Jul – Sep 2026)), and "This year", "Last year", "Year to date" and "This quarter" follow it too; so do "this year" in summary columns, the sentence above a report\'s preview, its card, its PDF and its CSV. Months, weeks and days don\'t change. A template file can suggest the month: it is used when you set up a new workspace with it, and otherwise left as you chose. "Save my setup as a template file…" keeps it, and also keeps your saved reports and the template\'s help tips.',
+    answer: 'Yes. Go to Settings > Appearance, open "More settings" and choose the month under "Our year starts in". Reports then split by year and by quarter from that month, labelled with the months they cover (Jul 2026 – Jun 2027, Q1 (Jul – Sep 2026)), and "This year", "Last year", "Year to date" and "This quarter" follow it too; so do "this year" in summary columns, the sentence above a report\'s preview, its card, its PDF and its CSV. Months, weeks and days don\'t change. A template file can suggest the month: it is used when you set up a new workspace with it, and otherwise left as you chose. "Save my setup as a template file…" keeps it, along with your saved reports (up to 20) and the template\'s help tips.',
     category: 'import-export',
   },
 

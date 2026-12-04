@@ -497,6 +497,7 @@ export const TEMPLATE_TOPICS: HelpTopic[] = [
       not: [
         'A template file has no place for color rules, saved views, filters and groups, snippets, {contact} categories and their extra details, or letter descriptions. Pulse names the ones you have under "Not in the file"; hidden columns go in the file and show on the other computer.',
         'Anything typed into the setup itself goes with it, such as a name in a letter, a help note or a dropdown choice.',
+        'A file holds at most 20 reports. The ready-made reports Pulse makes for a {list} by itself are left out unless you changed or pinned them, since opening the file makes them again; any report still over the limit is named under "Not in the file".',
       ],
     },
   },
