@@ -6,7 +6,7 @@
 
 ### Where the data lives
 - On the worker's computer: one encrypted file, plus encrypted backups in folders the worker chooses.
-- There are no accounts and no telemetry. Pulse sends no client information to BaringaSoft or anyone else, and nothing leaves the computer unencrypted. A backup goes to a cloud folder only if the worker picks one as the second place for backups; that copy is encrypted, and the sync service, not Pulse, copies it. The worker's own Google Drive gets a backup only if they connect it directly (see below).
+- There are no accounts and no telemetry. Pulse sends no client information to BaringaSoft or anyone else, and nothing leaves the computer unencrypted. A backup goes to a cloud folder only if the worker picks one as the second place for backups; that copy is encrypted, and the sync service, not Pulse, copies it. Pulse doesn't sign in to any cloud service itself.
 - A computer that used attached documents in Pulse version 1 may still hold those old files, unencrypted. Settings → Security says so, shows where they are and can remove them; "Erase everything" removes them too.
 
 ### How it's protected
@@ -22,8 +22,8 @@
 ### What it connects to
 On its own, only one thing, over HTTPS, and it sends no client data:
 - **Update check:** it reads a version number from our public release page. Nothing is sent. It can be turned off in Settings → About.
-- **Direct Google Drive backup (off unless connected):** an advanced option in Settings → Backup that needs the organization's own Google OAuth app. Once connected, Pulse uploads the encrypted backup file to that Google Drive about once a day while it is unlocked; sign-in happens in the web browser, with a short-lived listener on the computer only (127.0.0.1). Google can't read the file without the password or recovery key; each copy carries the key locked by both, so it is only as safe as the password. Turning it off or erasing Pulse cancels Pulse's access, but copies already in Google Drive stay until they are deleted there.
-- Connections use Chromium's TLS 1.3, with hybrid post-quantum key exchange when the server supports it.
+- **No direct cloud sign-in:** direct Google Drive backup (Pulse signing in to Google Drive itself) is not in Pulse 4.0. A copy reaches Google Drive, OneDrive or Dropbox only through a folder that service's app syncs, already encrypted.
+- The update check uses Chromium's standard TLS 1.3; post-quantum key exchange is used only when the server supports it, and Pulse doesn't enforce it.
 - **Unsigned Windows builds:** Windows releases are not signed with a paid Microsoft certificate, so Microsoft SmartScreen may warn on first open ("More info" → "Run anyway"). Every release publishes `SHA256SUMS.txt` checksums alongside the public source code.
 
 ### Records integrity

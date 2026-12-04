@@ -8,7 +8,7 @@ This page explains what BaringaSoft LLC ("we" or "us") collects, and what we don
 
 ## 1. Data you store in Pulse
 
-Everything you enter into Pulse (names, notes, deadlines, appointments, forms, attached files and anything else) is stored on your computer, in an encrypted database (SQLCipher, AES-256). Its backups are encrypted too. Pulse sends none of it to BaringaSoft, and none of it leaves your computer unencrypted. A backup goes to a cloud folder only if you pick one (a folder Dropbox, OneDrive or a similar service syncs) as the second place for backups, and then your sync service copies that encrypted backup, not Pulse. The only other way a backup leaves your computer is the optional direct Google Drive backup in section 2.
+Everything you enter into Pulse (names, notes, deadlines, appointments, forms, attached files and anything else) is stored on your computer, in an encrypted database (SQLCipher, AES-256). Its backups are encrypted too. Pulse sends none of it to BaringaSoft, and none of it leaves your computer unencrypted. A backup goes to a cloud folder only if you pick one (a folder Dropbox, OneDrive or a similar service syncs) as the second place for backups, and then your sync service copies that encrypted backup, not Pulse. Pulse itself never uploads a backup.
 
 One exception for computers that used Pulse version 1: documents attached there were kept as ordinary files, not encrypted. If any are still on the computer, Settings → Security says so, shows where they are and can remove them.
 
@@ -22,10 +22,11 @@ Because Pulse never sends your data to us, you're responsible for:
 
 ## 2. When Pulse goes online
 
-By default, Pulse never sends your data anywhere. It goes online only in two optional situations you control:
+Pulse never sends your data anywhere. On its own it goes online for one thing only, and you can turn it off:
 
 - **Optional update check** (can be turned off in Settings → About): reads a small public file on GitHub that says what the newest version is. It sends nothing about you or your data. Like any web request, it lets GitHub see your computer's IP address; GitHub's privacy statement covers that.
-- **Optional direct Google Drive backup** (off by default; an advanced option in Settings → Backup that needs your own Google OAuth app, because Pulse doesn't include one): if you connect it, you sign in to Google in your web browser, and Pulse listens briefly on this computer only (`127.0.0.1`) for Google's answer. Pulse then uploads only your AES-256 encrypted `.pulse-backup` file to your own Google Drive, about once a day while Pulse is unlocked until you turn it off, keeps the newest few copies this computer made there and removes its older ones (it never touches copies another computer made), and downloads one when you test or restore a backup. The connection uses TLS 1.3, with hybrid post-quantum `X25519MLKEM768` key exchange when Google's servers support it. Neither BaringaSoft nor Google can open or read the contents without your Pulse password or recovery key, so each copy is only as strong as your password. When you turn it off, or erase Pulse, Pulse signs out of Google Drive and asks Google to cancel its access; the copies already in your Google Drive stay there until you delete them. If you download a backup from Google Drive to restore it without connecting Google Drive in Settings, Pulse signs in for that one download, saves no sign-in and cancels it afterwards. Most people don't need this: a synced folder (section 1) gets an encrypted copy off the computer without Pulse going online.
+
+Direct Google Drive backup (Pulse signing in to Google Drive itself) is not in Pulse 4.0. To keep a copy in Google Drive, OneDrive or Dropbox, choose a folder that service's app syncs on your computer as the second place for backups (section 1): Pulse writes the encrypted backup there and that app uploads it. If an earlier test build was signed in to Google Drive, Pulse 4.0 forgets that sign-in the next time you unlock it and asks Google to cancel its access; copies already in your Google Drive stay there until you delete them.
 
 When you download Pulse, the file comes from GitHub, so GitHub's privacy statement applies to the download.
 

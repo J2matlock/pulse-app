@@ -45,7 +45,7 @@ src/
     auth.ts                # Password verification, key wrapping (scrypt; PBKDF2 for older slots), recovery keys
     private-files.ts       # Owner-only modes for the stores (0600) and data folder (0700)
     backup.ts              # Three-layer backup system + key envelope / restore on a new computer
-    cloud-backup.ts        # Optional direct Google Drive backup (OAuth PKCE loopback + Drive REST; store pulse-cloud-backup; IPC in ipc/ipc-cloud-backup.ts)
+    cloud-backup.ts        # Synced-folder detection + direct Google Drive backup, switched off in 4.0 by DIRECT_DRIVE_BACKUP (src/shared/directDriveBackup.ts); IPC in ipc/ipc-cloud-backup.ts
     column-cache.ts        # In-memory column metadata cache shared by cell writes, import and template updates
     logger.ts              # Structured logging
     contacts.ts            # Provider CRUD + vCard parse/emit
@@ -180,8 +180,8 @@ IPC handlers are split across `src/main/ipc/ipc-*.ts` files by domain and regist
 - All file paths from user input validated via `assertSafePath()` in `ipc-utils.ts`
 - IPC handlers use `secureWrap()` which validates sender frame origin and catches errors
 - Write operations guarded by `enforceWritable()` to prevent writes to locked/closed DB
-- `connect-src 'self'` CSP — renderer cannot make external network requests; the main process makes the update check and, once connected, the Google Drive backup (see Internet Connectivity)
-- Google Drive backup: packaged builds ignore the `PULSE_GOOGLE_*` endpoint overrides (test-only) and refuse any non-https URL, the resumable session URL included; turning it off, a one-off restore sign-in and "Erase everything" revoke Pulse's Google token (best effort); nothing uploads while locked
+- `connect-src 'self'` CSP — renderer cannot make external network requests; the main process makes the update check (see Internet Connectivity)
+- Direct Google Drive backup is not in Pulse 4.0: `DIRECT_DRIVE_BACKUP` (`src/shared/directDriveBackup.ts`) is false, so no sign-in UI renders, the daily upload never runs and every direct-Drive IPC handler refuses; a sign-in stored by an earlier build is forgotten (token revoked best effort) at the next unlock. The code stays and keeps its tests (run with the constant mocked on): packaged builds ignore the `PULSE_GOOGLE_*` endpoint overrides and refuse non-https URLs. `tests/release-hygiene.test.ts` fails if the constant is true while `BUILT_IN_GOOGLE_CLIENT_ID` is empty
 - A key envelope or credential slot from a later Pulse (`v` > 1, or an `s2:`… prefix) says "made by a newer version of Pulse", never "Incorrect password" (`src/main/key-format.ts`). Pulse 4 keeps writing `v: 1` because Pulse 3 would call a `v: 2` envelope damaged; a later format change raises `v` or takes the next `sN:` prefix
 - All permissions denied (camera, mic, geolocation, etc.)
 - Passwords >72 bytes pre-hashed with SHA-256 before bcrypt (standard prehash pattern)
@@ -263,7 +263,7 @@ Uses `better-sqlite3-multiple-ciphers` (NOT `@journeyapps/sqlcipher`). See Decis
 - **Don't skip error handling on IPC calls.** Every invoke needs a try/catch.
 - **Don't use thin/hairline borders on the grid.** Chunky, visible borders.
 - **Don't auto-restart for updates.** Ever.
-- **Don't add network requests beyond the update check and the opt-in Google Drive backup.** This is an offline app.
+- **Don't add network requests beyond the update check.** This is an offline app. (Direct Google Drive backup is switched off in 4.0; turning it back on is a release decision, see Internet Connectivity.)
 - **An appointment with no record is an event.** Events have their own Calendar layer and stay on (calendar, reminders, .ics) with the Appointments feature off; gate record appointments with `a.row_id IS NULL OR <feature on>`, not the whole table. Deadline due dates set from the Calendar go through `storedDateForDue()` (`src/shared/deadlineInverse.ts`), which checks itself against the engine.
 - **After `npm install` or dependency changes, rebuild native modules for Electron:** `npx electron-rebuild -f -w better-sqlite3-multiple-ciphers`. With the Node-API module (13.x) this is a no-op, but if the app launches and password setup/unlock silently fails, a native module built for the wrong ABI is still the first thing to check. `electron-rebuild` needs a `node-abi` that knows the Electron version; it's pinned under `overrides` in package.json, so bump it when bumping Electron.
 - **Every migration MUST update `schema_version`.** End every migration with `db.prepare("UPDATE app_meta SET value = '<N>' WHERE key = 'schema_version'").run()`. Without this, the migration re-runs on every launch, non-idempotent statements (like `ALTER TABLE ADD COLUMN`) fail, `openDatabase()` dies, and the app looks like it rejects the password. Guard `ALTER TABLE ADD COLUMN` with a `pragma_table_info` check since it has no `IF NOT EXISTS`. Tables, indexes, triggers and views are made only in migrations: `tests/migration-guards.test.ts` fails on DDL anywhere else in `src/main` (TEMP tables and the runner's `app_meta` bootstrap aside). Register the migration in `src/main/migration-list.ts` (not `database.ts`); `tests/helpers.ts` derives `LATEST_SCHEMA_VERSION` from that list. Never edit a shipped migration — add a new one.
@@ -365,6 +365,7 @@ When implementation deviates from the spec, document it here:
 | 2026-12-03 | `plans/` in the public repo holds only six design documents (`BUILD_PLAN.md`, `Pulse_Complete_Spec.md`, `UPGRADE_PLAN.md`, `PERF_NOTES.md`, `SECURITY_ARCHITECTURE_BRIEF.md`, `security-review/security-at-a-glance.md`); everything else there is git-ignored, and `plans/progress.md` is a local untracked log. `tests/release-hygiene.test.ts` fails on any other tracked `plans/` file and scans every tracked file for personal addresses, home-folder paths, co-author trailers and tool names | Audit reports, studies and the progress log held private details that don't belong in a public repo. |
 | 2026-12-03 | Commits to this repo use the account's GitHub no-reply address (repo-local `user.email`) and carry no co-author trailers; `main`'s history was rewritten to that address | The repo is public, and commit metadata published a personal address. |
 | 2026-12-03 | The test runner skips `**/worktrees/**` (`vitest.config.ts`) | Copies of the repo kept in local worktree folders were collected and run as part of the suite. |
+| 2026-12-03 | Direct Google Drive backup is not in Pulse 4.0: one build constant, `DIRECT_DRIVE_BACKUP = false` (`src/shared/directDriveBackup.ts`), hides every sign-in, download and "Try Google Drive again" control, stops the daily upload, makes the direct-Drive IPC handlers answer one refusal (channels and contract entries kept) and forgets a stored sign-in at the next unlock as "Turn off" does. The synced-folder route (Settings → Backup) is the supported way to a cloud copy. The code and its tests stay | No Google OAuth client ID ships, so using it meant registering your own Google Cloud project: almost nobody could, so it couldn't be exercised or supported. A 4.0 build now goes online on its own only for the update check. |
 
 Communication Style
 
@@ -391,12 +392,9 @@ Unions are defined from `as const` lists (`RULE_KINDS`, `PERIODS`, `COLUMN_TYPES
 - `unhandledCase(x)` (compile-time only, returns) followed by the existing safe fallback wherever the value may be stored (DB rows, saved views/reports, settings, a backup from a newer version). Never throw on stored data.
 
 ### Internet Connectivity
-This is an offline-first app. On its own, Pulse makes one network call:
-1. **Update check** — GET to GitHub releases JSON (read-only, no data sent; can be turned off in Settings → About)
+This is an offline-first app. Pulse 4.0 makes one network call on its own, and no other:
+1. **Update check** — GET to GitHub releases JSON (read-only, no data sent; can be turned off in Settings → About). It uses Chromium's `net.fetch` (TLS 1.3; post-quantum key exchange only when the server offers it, which Pulse doesn't enforce).
 
-One more is opt-in:
-2. **Direct Google Drive backup** (`src/main/cloud-backup.ts`, `ipc/ipc-cloud-backup.ts`) — off until the user connects it with their own Google OAuth client ID (none ships in the app; the usual route is a synced folder, where Pulse only writes a file and the sync app uploads it). Sign-in is OAuth PKCE in the system browser with a short-lived listener on 127.0.0.1 (`oauth2.googleapis.com` for tokens and revoke); after that Pulse uploads the encrypted `.pulse-backup` file (with its key envelope) to the user's Drive about once a day while unlocked, as resumable 4 MiB chunks with retries (`www.googleapis.com/upload/drive/v3`), never while locked. Copies are named per install: Pulse keeps this computer's newest 5 and never touches another computer's. It downloads one for test or restore (`www.googleapis.com/drive/v3`); a restore's "Download from Google Drive" without a Settings connection signs in for that download only, stores nothing and revokes the token afterwards. Turning it off and "Erase everything" revoke Pulse's token; copies already in Drive stay until the user deletes them there.
-
-Both use Chromium's `net.fetch`: TLS 1.3, with hybrid post-quantum X25519MLKEM768 when the server offers it (the server decides; Pulse doesn't enforce it).
+Direct Google Drive backup is not in Pulse 4.0. `src/main/cloud-backup.ts` and `ipc/ipc-cloud-backup.ts` stay, but `DIRECT_DRIVE_BACKUP` in `src/shared/directDriveBackup.ts` is false because no Google OAuth client ID ships (using it meant registering your own Google Cloud project). While it is false nothing reaches Google, with one exception: an install that an earlier build signed in to Google Drive has that sign-in forgotten at the next unlock, and its token revoked best effort (`forgetStoredDriveConnection`). The supported way to keep a copy in the cloud is a synced folder: Pulse writes the encrypted `.pulse-backup` file into a folder Google Drive, OneDrive or Dropbox syncs (Settings → Backup, "A second place for backups" / "Keep a copy in the cloud"), and that app uploads it. Bringing direct Drive back needs a shipped client ID in `BUILT_IN_GOOGLE_CLIENT_ID`, the constant set true, and the help, security summary and public documents rewritten.
 
 The update check uses an 8-second timeout. The renderer's CSP enforces `connect-src 'self'` — it cannot make external requests. All permissions (camera, mic, geolocation) are denied. No database contents ever leave the app unencrypted.

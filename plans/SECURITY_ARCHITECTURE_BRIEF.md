@@ -21,8 +21,8 @@ Pulse is a **100% offline desktop application** for caseload management. It is d
 - No automatic updates (installing an update is always manual)
 - No data synchronization
 - On its own, Pulse makes one kind of outbound call: an update check once each time Pulse is unlocked (GET of a public version file on GitHub; no data sent, GitHub sees only the computer's IP address). It can be turned off in Settings → About.
-- Optional direct Google Drive backup, off until the user connects it with their own Google OAuth app (none ships in Pulse): sign-in in the system browser (OAuth PKCE, with a short-lived listener bound to 127.0.0.1), then uploads of the client-side encrypted `.pulse-backup` file to the user's own Drive about once a day while unlocked, and downloads for test or restore. Google cannot read the file without the password or recovery key.
-- Connections use Chromium's TLS 1.3, with hybrid post-quantum key exchange (X25519MLKEM768) when the server supports it.
+- Direct Google Drive backup (Pulse signing in to Google Drive itself) is not in Pulse 4.0: no sign-in is offered and nothing uploads. An off-site copy goes through a folder a sync app (Google Drive, OneDrive, Dropbox) keeps in sync; Pulse only writes the encrypted `.pulse-backup` file there.
+- The update check uses Chromium's standard TLS 1.3; post-quantum key exchange is used only when the server supports it, and Pulse doesn't enforce it.
 
 ### Data Flow
 
@@ -30,7 +30,7 @@ Pulse is a **100% offline desktop application** for caseload management. It is d
 User --> Application (Electron) --> Local Encrypted SQLite Database --> User's Machine Only
 ```
 
-All data remains on the user's device. There is no server component. The only ways data leaves the device through the application are files the user saves (exports, PDFs, backups to a folder they choose) and, if the user connects it, the encrypted backup uploaded to their own Google Drive.
+All data remains on the user's device. There is no server component. The only ways data leaves the device through the application are files the user saves (exports, PDFs, backups to a folder they choose). A backup in a synced cloud folder is uploaded by that folder's own sync app, already encrypted.
 
 ### Platform Support
 
@@ -167,7 +167,7 @@ BaringaSoft is not a covered entity, and because it never creates, receives, mai
 - **Integrity (164.312(c)):** SHA-256 backup verification, parameterized queries preventing injection
 - **Audit Controls (164.312(b)):** Change tracking and activity timeline for all data modifications
 
-These technical controls satisfy encryption, access control, and integrity requirements without introducing the transmission risks that trigger most HIPAA enforcement actions (the optional direct Google Drive backup sends only the encrypted backup file, and only if the organization connects it).
+These technical controls satisfy encryption, access control, and integrity requirements without introducing the transmission risks that trigger most HIPAA enforcement actions.
 
 ### FERPA (Family Educational Rights and Privacy Act)
 
@@ -175,7 +175,7 @@ Because Pulse stores all data locally and sends nothing unencrypted, education r
 
 ### 42 CFR Part 2 (Substance Use Disorder Records)
 
-Part 2's strict re-disclosure prohibitions make offline architecture ideal for SUD records. Pulse's local-only design means substance use disorder data is never transmitted in readable form (the optional direct Google Drive backup carries only the encrypted backup file). Combined with AES-256 encryption and mandatory authentication, this architecture provides the strongest possible technical barrier against unauthorized disclosures.
+Part 2's strict re-disclosure prohibitions make offline architecture ideal for SUD records. Pulse's local-only design means substance use disorder data is never transmitted in readable form. Combined with AES-256 encryption and mandatory authentication, this architecture provides the strongest possible technical barrier against unauthorized disclosures.
 
 ### State Data Breach Notification Laws
 
@@ -252,7 +252,7 @@ A complete CycloneDX 1.6 SBOM (`sbom.json`) is available upon request or include
 ## 7. Frequently Asked Questions
 
 **Q: Does the application phone home?**
-A: On its own, only one kind of request is made: an update check once each time Pulse is unlocked (reads a public version file; nothing is sent). It sends no PHI or personally identifiable information, and it can be turned off. If the user connects direct Google Drive backup (it needs their own Google OAuth app), Pulse also uploads the encrypted backup file to that Drive.
+A: On its own, only one kind of request is made: an update check once each time Pulse is unlocked (reads a public version file; nothing is sent). It sends no PHI or personally identifiable information, and it can be turned off. Pulse doesn't sign in to Google Drive or any other cloud service; a synced folder's own app uploads any backup put there.
 
 **Q: Where is my data stored?**
 A: In a single encrypted SQLite database file on your local machine, in the standard application data directory for your operating system (e.g., `%APPDATA%` on Windows, `~/.config` on Linux).
