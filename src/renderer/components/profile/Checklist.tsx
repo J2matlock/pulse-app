@@ -21,6 +21,7 @@ import {
 import { dndAccessibility } from '../../utils/dndAnnouncements'
 import { IPC } from '../../../shared/ipc-channels'
 import type { ChecklistItem as ChecklistItemType, ChecklistTemplate, ChecklistPriority, ChecklistGroup } from '../../../shared/types'
+import { readChecklistTemplateItems } from '../../../shared/checklistTemplateItems'
 import { ChecklistItem, CompletedChecklistItem } from './ChecklistItem'
 import { ChecklistToolbar } from './ChecklistToolbar'
 import { GroupPicker } from '../shared/GroupPicker'
@@ -922,18 +923,13 @@ function emptyDraft(): TemplateDraft {
 }
 
 function templateToDraft(tpl: ChecklistTemplate): TemplateDraft {
-  let rawItems: Array<{ title?: string; priority?: string }> = []
-  try { rawItems = JSON.parse(tpl.items) } catch { /* ignore */ }
   return {
     name: tpl.name,
     description: tpl.description ?? '',
     isRecurring: tpl.is_recurring === 1,
     recurrenceDays: tpl.recurrence_days?.toString() ?? '30',
-    items: rawItems.map((it, i) => ({
-      key: String(i),
-      title: it.title ?? '',
-      priority: (it.priority as ChecklistPriority) ?? 'normal',
-    })),
+    // Both stored shapes: the editor's own { title, priority } and a template file's plain text
+    items: readChecklistTemplateItems(tpl.items).map((it, i) => ({ key: String(i), title: it.title, priority: it.priority })),
   }
 }
 

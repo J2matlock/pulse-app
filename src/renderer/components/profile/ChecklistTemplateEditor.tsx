@@ -30,6 +30,7 @@ import { dndAccessibility } from '../../utils/dndAnnouncements'
 import { IPC } from '../../../shared/ipc-channels'
 import type { ChecklistTemplate, ChecklistPriority } from '../../../shared/types'
 import { safeInvoke } from '../../utils/safeInvoke'
+import { readChecklistTemplateItems } from '../../../shared/checklistTemplateItems'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -156,17 +157,10 @@ function nextId(): string {
 }
 
 function parseItems(itemsJson: string): TemplateItem[] {
-  try {
-    const parsed = JSON.parse(itemsJson) as Array<{ title: string; priority?: string }>
-    if (!Array.isArray(parsed) || parsed.length === 0) return [{ id: nextId(), title: '', priority: 'normal' }]
-    return parsed.map(it => ({
-      id: nextId(),
-      title: it.title ?? '',
-      priority: (it.priority as ChecklistPriority) ?? 'normal',
-    }))
-  } catch {
-    return [{ id: nextId(), title: '', priority: 'normal' }]
-  }
+  // Both stored shapes: the editor's own { title, priority } and a template file's plain text
+  const items = readChecklistTemplateItems(itemsJson)
+  if (items.length === 0) return [{ id: nextId(), title: '', priority: 'normal' }]
+  return items.map(it => ({ id: nextId(), title: it.title, priority: it.priority }))
 }
 
 const NAME_REQUIRED = 'Give the template a name.'
