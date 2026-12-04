@@ -7,6 +7,10 @@ import { flushPendingEdits } from '../utils/flushPendingEdits'
 
 const FLUSH_SETTLE_MS = 150
 
+// Activity is heard on the way down, so a press or key the help window or a menu keeps to
+// itself (stopPropagation) still counts: someone stepping through a guide isn't idle
+const HEARD = { capture: true, passive: true } as const
+
 /**
  * Auto-lock on inactivity + Ctrl+L manual lock shortcut.
  * Registers activity listeners and locks after autoLockMinutes of idle time.
@@ -53,14 +57,14 @@ export function useAutoLock(
     }
 
     const events = ['mousedown', 'keydown', 'touchstart', 'wheel'] as const
-    events.forEach(ev => window.addEventListener(ev, resetTimer, { passive: true }))
-    window.addEventListener('pointermove', throttledResetTimer, { passive: true })
+    events.forEach(ev => window.addEventListener(ev, resetTimer, HEARD))
+    window.addEventListener('pointermove', throttledResetTimer, HEARD)
     resetTimer()
 
     return () => {
       clearTimeout(timer)
-      events.forEach(ev => window.removeEventListener(ev, resetTimer))
-      window.removeEventListener('pointermove', throttledResetTimer)
+      events.forEach(ev => window.removeEventListener(ev, resetTimer, HEARD))
+      window.removeEventListener('pointermove', throttledResetTimer, HEARD)
     }
   }, [isLocked, isPasswordSetup, autoLockMinutes])
 
@@ -77,9 +81,9 @@ export function useAutoLock(
       safeInvoke(IPC.AUTH_ACTIVITY_PING).catch(() => {/* ignore */})
     }
     const events = ['mousedown', 'keydown', 'touchstart', 'wheel', 'pointermove'] as const
-    events.forEach(ev => window.addEventListener(ev, ping, { passive: true }))
+    events.forEach(ev => window.addEventListener(ev, ping, HEARD))
     ping()
-    return () => events.forEach(ev => window.removeEventListener(ev, ping))
+    return () => events.forEach(ev => window.removeEventListener(ev, ping, HEARD))
   }, [isPasswordSetup])
 
   // Listen for main-process force-lock (fallback if renderer is unresponsive)

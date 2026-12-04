@@ -104,6 +104,25 @@ describe('useAutoLock', () => {
     expect(mockLock).not.toHaveBeenCalled()
   })
 
+  it('counts presses and keys that the help window keeps to itself', () => {
+    renderHook(() => useAutoLock(false, true, 5))
+    const helpLayer = document.createElement('div')
+    const keep = (e: Event) => e.stopPropagation()
+    helpLayer.addEventListener('mousedown', keep)
+    helpLayer.addEventListener('keydown', keep)
+    document.body.appendChild(helpLayer)
+    try {
+      vi.advanceTimersByTime(4 * 60 * 1000)
+      helpLayer.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      vi.advanceTimersByTime(4 * 60 * 1000)
+      helpLayer.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true }))
+      vi.advanceTimersByTime(4 * 60 * 1000)
+      expect(mockLock).not.toHaveBeenCalled()
+    } finally {
+      helpLayer.remove()
+    }
+  })
+
   it('Ctrl+L triggers lock immediately', () => {
     renderHook(() => useAutoLock(false, true, 5))
 
