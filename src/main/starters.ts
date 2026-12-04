@@ -143,6 +143,8 @@ const toKey = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '-')
  * The dashboard cards that show, in their order, as a file gives them; none
  * when nobody arranged the dashboard (the other computer keeps its defaults).
  * Stored as that plain list (from a file) or as { order, hidden } (arranged here).
+ * The other computer shows the listed cards first; cards not listed keep their
+ * defaults there (parseLayout), so a card hidden here but on by default shows.
  */
 function portableDashboardCards(db: ReturnType<typeof getDb>): string[] {
   const raw = (db.prepare("SELECT value FROM settings WHERE key = 'dashboard_layout'").get() as { value: string } | undefined)?.value

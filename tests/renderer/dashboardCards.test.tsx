@@ -36,10 +36,14 @@ describe('dashboard layout', () => {
     expect(layoutToSave(r).hidden).toEqual(['summary', 'recentActivity'])
   })
 
-  it('reads a starter\'s plain list as "show these, in this order"', () => {
+  it('reads a template file\'s plain list as "show these first, in this order"; other cards keep their defaults', () => {
     const r = resolveLayout(parseLayout(JSON.stringify(['recentActivity', 'summary'])), all)
-    // "What's due" is never hidden by an old list; it goes after the counts (D-21)
-    expect(r.filter(c => c.on).map(c => c.def.key)).toEqual(['recentActivity', 'summary', 'whatsDue'])
+    // "What's due" goes after the counts (D-21); cards the file doesn't name, on by default
+    // (or added after the file was saved), still show, and off-by-default ones stay off
+    expect(r.filter(c => c.on).map(c => c.def.key)).toEqual(['recentActivity', 'summary', 'whatsDue',
+      ...CARD_DEFS.filter(d => d.defaultOn && !['recentActivity', 'summary', 'whatsDue'].includes(d.key)).map(d => d.key)])
+    // A file that doesn't list "Recently archived" leaves it on
+    expect(resolveLayout(parseLayout(JSON.stringify(['summary', 'whatsDue'])), all).find(c => c.def.key === 'recentlyArchived')!.on).toBe(true)
     expect(parseLayout('nope')).toBeNull()
   })
 })

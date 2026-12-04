@@ -23,6 +23,7 @@ import { listForms } from '../src/main/forms'
 import { parseStarter, type Starter } from '../src/shared/starters/schema'
 import { templateSource, readTemplate } from './templateFixtures'
 import { planStarterUpdate } from '../src/main/starter-update'
+import { parseLayout, resolveLayout } from '../src/renderer/views/dashboard/cards/layout'
 
 let dir: string
 beforeEach(() => { testDb = createTestDb(); dir = mkdtempSync(join(tmpdir(), 'pulse-round-trip-')) })
@@ -250,6 +251,23 @@ describe('"Save my setup"', () => {
     applyStarter(templateSource('library'), { lists: ['books', 'members', 'desk-log'], applyWords: false, applyFeatures: false, sampleData: false })
     testDb.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('dashboard_layout', ?)").run(JSON.stringify({ order: ['missingInfo', 'summary', 'whatsDue', 'nonsense!'], hidden: ['summary'] }))
     expect(exportWorkspaceStarter().dashboardCards).toEqual(['missingInfo', 'whatsDue'])
+  })
+
+  it('on the other computer, cards the file does not list keep their defaults (a card offered after arranging, like "Running low")', () => {
+    applyStarter(templateSource('library'), { lists: ['books', 'members', 'desk-log'], applyWords: false, applyFeatures: false, sampleData: false })
+    // Arranged before any quota rule existed, so "Running low" isn't in the saved order
+    testDb.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('dashboard_layout', ?)").run(JSON.stringify({ order: ['summary', 'whatsDue'], hidden: [] }))
+    const cards = exportWorkspaceStarter().dashboardCards!
+    testDb.db.prepare("DELETE FROM settings WHERE key = 'dashboard_layout'").run()
+    applyStarter(fileSource({
+      pulse_template: '2.0', type: 'workspace', id: 'with-cards', version: 1, name: 'Cards', description: 'Renters', icon: 'users', dashboardCards: cards,
+      lists: [{ key: 'renters', name: 'Renters', kind: 'person', columns: [{ name: 'Name', column_type: 'text', position: 0, is_name_column: 1 }] }],
+    }), { lists: ['renters'], applyWords: false, applyFeatures: true, sampleData: false })
+    const stored = (testDb.db.prepare("SELECT value FROM settings WHERE key = 'dashboard_layout'").get() as { value: string }).value
+    const resolved = resolveLayout(parseLayout(stored), def => def.needsRuleKind !== 'meter')
+    expect(resolved.find(c => c.def.key === 'quotas')!.on).toBe(true)
+    expect(resolved.find(c => c.def.key === 'recentlyArchived')!.on).toBe(true)
+    expect(resolved.slice(0, 2).map(c => c.def.key)).toEqual(['summary', 'whatsDue'])
   })
 
   it('says plainly what a template file has no place for', () => {

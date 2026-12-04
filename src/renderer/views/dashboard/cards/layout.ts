@@ -38,11 +38,11 @@ export function parseLayout(raw: string | null | undefined): SavedLayout | null 
   if (!raw) return null
   try {
     const v = JSON.parse(raw) as unknown
-    // Older or suggested layouts may be a plain list of the cards to show
+    // A template file's (or an older) layout is a plain list of cards to show, in order. It sets
+    // only those: a card it doesn't list keeps its default, so cards that are on by default, or
+    // offered after the file was saved (a quota rule added later, a newer Pulse), still show
     if (Array.isArray(v)) {
-      const order = v.filter((x): x is string => typeof x === 'string')
-      // The deadline list is never hidden by an older list of cards
-      return { order, hidden: CARD_DEFS.map(c => c.key).filter(k => !order.includes(k) && k !== 'whatsDue') }
+      return { order: v.filter((x): x is string => typeof x === 'string'), hidden: [] }
     }
     if (v && typeof v === 'object') {
       const o = v as { order?: unknown; hidden?: unknown }
