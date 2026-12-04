@@ -11,6 +11,7 @@ Object.defineProperty(window, 'api', { value: { invoke, on: () => () => {} }, wr
 
 import { StageSettingsDialog } from '../../src/renderer/components/stages/StageSettingsDialog'
 import { useGridStore } from '../../src/renderer/stores/gridStore'
+import { useWorkspaceStore } from '../../src/renderer/stores/workspaceStore'
 import { IPC } from '../../src/shared/ipc-channels'
 import type { Column } from '../../src/shared/types'
 import { setWords } from './vocabFixture'
@@ -37,6 +38,24 @@ describe('stage settings', () => {
       options: [{ value: 'Working' }, { value: 'New' }, { value: 'Picked up', done: true, onEnter: { stampColumnId: 6 } }],
       hideDoneAfterDays: 14,
     })
+  })
+
+  it('with Checklists switched off has no checklist to add, and keeps the one chosen for when it is back on', async () => {
+    const withChecklist = { ...column, config: JSON.stringify({ options: [{ label: 'New', color: '#000000' }, { label: 'Picked up', color: '#000000' }],
+      stage: { options: [{ value: 'New' }, { value: 'Picked up', done: true, onEnter: { checklistTemplateId: 9 } }] } }) } as Column
+    useWorkspaceStore.setState(s => ({ features: { ...s.features, checklists: false } }))
+    try {
+      render(<StageSettingsDialog column={withChecklist} onClose={vi.fn()} />)
+      const items = within(screen.getByRole('list', { name: 'Stages' })).getAllByRole('listitem')
+      fireEvent.click(within(items[1]!).getByRole('button', { name: /When moved here/ }))
+      expect(within(items[1]!).queryByText('Add a checklist')).toBeNull()
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })) })
+      expect(invoke).toHaveBeenCalledWith(IPC.STAGE_CONFIG_SAVE, 5, expect.objectContaining({
+        options: [{ value: 'New' }, { value: 'Picked up', done: true, onEnter: { checklistTemplateId: 9 } }],
+      }))
+    } finally {
+      useWorkspaceStore.setState(s => ({ features: { ...s.features, checklists: true } }))
+    }
   })
 
   it('turns off hiding finished cards with a checkbox, not a 0 (S-26)', async () => {

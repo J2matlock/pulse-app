@@ -1,6 +1,6 @@
 /** Stages (W06 commit 1): which column is the stage, its settings, and logging turned on. */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { createTestDb, cleanupTestDb, seedGrid, type TestDb } from './helpers'
+import { createTestDb, cleanupTestDb, seedGrid, setDbFeatures, type TestDb } from './helpers'
 
 let t: TestDb
 vi.mock('../src/main/database', () => ({ getDb: () => t.db, cachedStmt: (_k: string, sql: string) => t.db.prepare(sql) }))
@@ -96,6 +96,15 @@ describe('moving a record to a stage', () => {
     expect(notes()).toEqual([{ content: 'Status changed to "In progress"', log_type: 'system' }])
     expect(t.db.prepare('SELECT old_value, new_value FROM cell_history WHERE row_id = ? AND column_id = ?').all(rowId, status)).toEqual([{ old_value: null, new_value: 'In progress' }])
     expect(moveStage(rowId, status, 'In progress').changed).toBe(false)
+  })
+
+  it('with Checklists switched off adds no checklist items, and the stage still has its checklist when it comes back on', () => {
+    setDbFeatures(t.db, { checklists: false })
+    expect(moveStage(rowId, status, 'Done').checklistItemIds).toEqual([])
+    expect(t.db.prepare('SELECT COUNT(*) FROM checklist_items').pluck().get()).toBe(0)
+    setDbFeatures(t.db, { checklists: true })
+    moveStage(rowId, status, 'In progress')
+    expect(moveStage(rowId, status, 'Done').checklistItemIds).toHaveLength(2)
   })
 
   it('runs the stage\'s on-enter actions', () => {

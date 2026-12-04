@@ -14,6 +14,7 @@ import { safeInvoke } from '../../utils/safeInvoke'
 import { Dialog } from '../ui/Dialog'
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
 import { useVocab } from '../../hooks/useVocab'
+import { useFeature } from '../../hooks/useFeature'
 import { useActivityTypes, ACTIVITY_SWATCH } from '../../hooks/useActivityTypes'
 import { useGridStore } from '../../stores/gridStore'
 import { DoneChecklistPicker } from '../grid/DoneChecklistPicker'
@@ -32,6 +33,7 @@ export function initialStageOptions(column: Column): StageOption[] {
 
 export function StageSettingsDialog({ column, onClose }: { column: Column; onClose: () => void }): React.ReactElement {
   const { t } = useVocab()
+  const checklistsOn = useFeature('checklists')
   const { active: noteTypes } = useActivityTypes()
   const columns = useGridStore(s => s.columns)
   const hiddenColumns = useGridStore(s => s.hiddenColumns)
@@ -130,10 +132,13 @@ export function StageSettingsDialog({ column, onClose }: { column: Column; onClo
                 </div>
                 {open === i && (
                   <div className="pl-2 grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <div>
-                      <span className="block text-sm text-slate-600 dark:text-slate-300 mb-1">Add a checklist</span>
-                      <DoneChecklistPicker value={o.onEnter?.checklistTemplateId ?? null} onChange={id => patchEnter(i, { checklistTemplateId: id ?? undefined })} />
-                    </div>
+                    {/* Checklists switched off: hidden, and kept as chosen for when they're back on */}
+                    {checklistsOn && (
+                      <div>
+                        <span className="block text-sm text-slate-600 dark:text-slate-300 mb-1">Add a checklist</span>
+                        <DoneChecklistPicker value={o.onEnter?.checklistTemplateId ?? null} onChange={id => patchEnter(i, { checklistTemplateId: id ?? undefined })} />
+                      </div>
+                    )}
                     <div>
                       <label className="block">
                         <span className="block text-sm text-slate-600 dark:text-slate-300 mb-1">Fill in today's date in</span>

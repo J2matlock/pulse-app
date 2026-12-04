@@ -1,14 +1,18 @@
 /** Adding a checklist template's items to a record (CHECKLIST_APPLY_TEMPLATE, stage on-enter actions). */
 import { getDb } from './database'
+import { featureOn } from './vocab'
 
 export class ChecklistApplyError extends Error {}
 
 /**
  * Returns the new checklist item ids. With `skipOpen`, items from this
  * template that the record still has open aren't added again (a record
- * that comes back to a stage, audit S-15).
+ * that comes back to a stage, audit S-15). With Checklists switched off it
+ * adds nothing: a stage or a deadline's Done that names a checklist keeps
+ * it, and adds it again once Checklists is back on.
  */
 export function applyChecklistTemplate(rowId: number, templateId: number, groupId: number | null = null, opts: { skipOpen?: boolean } = {}): number[] {
+  if (!featureOn('checklists')) return []
   const db = getDb()
   const template = db.prepare('SELECT items, is_recurring, recurrence_days FROM checklist_templates WHERE id = ?').get(templateId) as { items: string; is_recurring: number | null; recurrence_days: number | null } | undefined
   if (!template) throw new ChecklistApplyError("That checklist template isn't there any more.")

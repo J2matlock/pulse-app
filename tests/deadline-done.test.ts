@@ -1,6 +1,6 @@
 /** "Done" for one-off dates and one-step Done (Decision E1, audit 5.3: D-06, D-23, L-25). */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { createTestDb, cleanupTestDb, seedGrid, createEmptyEncryptedDb, allMigrations, type TestDb } from './helpers'
+import { createTestDb, cleanupTestDb, seedGrid, setDbFeatures, createEmptyEncryptedDb, allMigrations, type TestDb } from './helpers'
 import { evaluate, engineRuleFrom } from '../src/shared/deadlineEngine'
 import { localDateString } from '../src/shared/dates'
 
@@ -70,6 +70,13 @@ describe('marking done in main', () => {
     undoMarkDone(rowId, yearly, res)
     expect(value(yearly)).toBe('2025-09-01')
     expect((t.db.prepare('SELECT COUNT(*) AS n FROM checklist_items').get() as { n: number }).n).toBe(0)
+  })
+
+  it('with Checklists switched off, Done adds no checklist items', () => {
+    setDbFeatures(t.db, { checklists: false })
+    const tpl = (t.db.prepare('SELECT id FROM checklist_templates LIMIT 1').get() as { id: number }).id
+    expect(markDone(rowId, yearly, { kind: 'repeat' }, tpl).checklistItemIds).toEqual([])
+    expect(t.db.prepare('SELECT COUNT(*) FROM checklist_items').pluck().get()).toBe(0)
   })
 
   it('says when a business-day rule is next due as the lists do: off the weekend and holidays (F-025)', () => {
