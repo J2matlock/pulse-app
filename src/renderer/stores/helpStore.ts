@@ -170,6 +170,8 @@ export const useHelpStore = create<HelpStore>((set, get) => ({
   openTopic: (id, section) => {
     if (!findTopic(id)) return
     set({ open: true, minimized: false, topicId: id, section: section ?? null })
+    // Opened from outside the window (Explain these options, Ctrl+K): after an unlock nothing else has read the setup
+    void get().loadRuntime()
   },
   noteSectionOpened: (kind) => {
     const opens = { ...get().sectionOpens, [kind]: (get().sectionOpens[kind] ?? 0) + 1 }

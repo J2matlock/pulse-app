@@ -217,6 +217,25 @@ describe('the help box', () => {
     expect(win.textContent).toContain("What it doesn't do")
   })
 
+  it('a topic opened from outside the help window (Explain these options, Ctrl+K) reads the setup first, so it doesn\'t ask for things already there', async () => {
+    // Just after an unlock nothing has read the setup yet
+    useHelpStore.setState({ setup: { lists: [], reports: [], checklists: [], letters: [] }, runtimeTopics: [] })
+    const invoke = window.api.invoke as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => channel === 'help:setup-summary'
+      ? { ok: true, data: { lists: [{ name: 'Members', kind: 'person', one: 'member', many: 'members', description: null, columns: ['Name', 'Renewal'], stage: null, rules: [{ column: 'Renewal', rule: 'Yearly', summary: 'every year' }], forms: [], dates: ['Renewal'], records: 3 }], reports: [], checklists: [], letters: [] } }
+      : { ok: true, data: [] })
+    try {
+      render(<App><ExplainOptions topic="dl-add-rule" /></App>)
+      fireEvent.click(screen.getByRole('button', { name: 'Explain these options' }))
+      await settle()
+      const win = screen.getByRole('dialog', { name: 'How do I…?' })
+      expect(win.querySelector('[data-help-needs]')).toBeNull()
+      expect(useHelpStore.getState().setup.lists.map(l => l.name)).toEqual(['Members'])
+    } finally {
+      invoke.mockImplementation(async () => ({ ok: true, data: [] }))
+    }
+  })
+
   it('deadline recipes give the settings and a worked example, with a way to try them', async () => {
     render(<App />)
     act(() => useHelpStore.getState().openTopic('dl-recipes'))
