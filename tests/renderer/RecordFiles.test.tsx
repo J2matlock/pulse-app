@@ -158,7 +158,8 @@ describe('the keyboard in Files', () => {
 describe('files on a note', () => {
   it('lists them and attaches more to that note', async () => {
     render(<NoteFiles rowId={4} noteId={9} files={[file(2, 'damage.png', 'image/png', { case_log_id: 9 }) as never]} canAttach />)
-    expect(screen.getByRole('button', { name: /damage.png \(240 KB\)/ })).toBeTruthy()
+    // 32 px tall to sit in a line of text, with the 44 px click area around it
+    expect(screen.getByRole('button', { name: /damage.png \(240 KB\)/ }).className).toMatch(/\bhit-44\b/)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Attach a file to this /  })) })
     expect(invoke).toHaveBeenCalledWith('attachments:add', 4, { caseLogId: 9 })
   })
