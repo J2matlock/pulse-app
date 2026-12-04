@@ -59,7 +59,7 @@ export function BackgroundSection({ remindersOff = false }: { remindersOff?: boo
             <span>
               <span className="block text-base font-medium text-slate-800 dark:text-slate-100">Open Pulse when I sign in to this computer</span>
               <span className="block text-sm text-slate-600 dark:text-slate-300">
-                {settings.trayMode ? 'It starts quietly in the tray, locked, until you open it.' : 'It opens to the lock screen.'}
+                {settings.trayMode ? 'It starts quietly in the tray, locked, until you open it. Until you unlock it once, it can\'t count what\'s due: at your reminder time it only says to unlock.' : 'It opens to the lock screen.'}
               </span>
               {settings.portable && (
                 <span className="block text-sm text-amber-700 dark:text-amber-300 mt-1">

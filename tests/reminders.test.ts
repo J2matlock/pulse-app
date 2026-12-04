@@ -18,9 +18,15 @@ vi.mock('electron', () => ({
   app: { getPath: () => '/tmp', isPackaged: false },
 }))
 vi.mock('../src/main/database', () => ({ getDb: () => { if (dbClosed) throw new Error('Database is not open'); return t.db }, cachedStmt: (_k: string, sql: string) => t.db.prepare(sql) }))
+const prefStore: Record<string, unknown> = {}
+vi.mock('../src/main/prefs', () => ({ prefs: () => ({
+  get: (k: string, d?: unknown) => (k in prefStore ? prefStore[k] : d),
+  set: (k: string, v: unknown) => { prefStore[k] = v },
+  delete: (k: string) => { delete prefStore[k] },
+}) }))
 vi.mock('../src/main/logger', () => ({ logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } }))
 
-import { dailyDue, dailySummaryText, reminderTick, setReminderSettings, getReminderSettings, reminderPatchSchema, DEFAULT_REMINDERS, apptRemindersDue, apptReminderText, resetSentAppointments, lockedReminders, snapshotForLock, setLockedSnapshot, lockedSnapshot, focusWindow, setReminderShowGate, takePendingReminderRoute, type ApptForReminder } from '../src/main/reminders'
+import { dailyDue, dailySummaryText, reminderTick, setReminderSettings, getReminderSettings, reminderPatchSchema, DEFAULT_REMINDERS, apptRemindersDue, apptReminderText, resetSentAppointments, lockedReminders, snapshotForLock, setLockedSnapshot, lockedSnapshot, focusWindow, setReminderShowGate, takePendingReminderRoute, wakeSnapshot, type ApptForReminder } from '../src/main/reminders'
 import { localDateFromToday, localDateString } from '../src/shared/dates'
 
 const at = (h: number, m = 0, day = 2) => new Date(2026, 9, day, h, m)
@@ -271,5 +277,52 @@ describe('clicking a reminder', () => {
     release()
     await done
     expect(events).toEqual(['show', 'open /dashboard'])
+  })
+})
+
+describe('started at sign-in, locked, never unlocked (no key, so nothing to count)', () => {
+  const clear = () => { for (const k of Object.keys(prefStore)) delete prefStore[k] }
+  beforeEach(() => { t = createTestDb(); shown.length = 0; resetSentAppointments(); clear() })
+  afterEach(() => { cleanupTestDb(t); dbClosed = false; resetSentAppointments(); clear() })
+
+  const turnOn = (time = '08:30') => {
+    t.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify({ notifications: true }))
+    t.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('reminders_daily_enabled', 'true'), ('reminders_daily_time', ?)").run(time)
+  }
+
+  it('keeps only the time and the day it last went off outside the database, never counts or names', () => {
+    turnOn()
+    reminderTick(at(7, 0))
+    expect(prefStore.reminderWake).toEqual({ time: '08:30', lastDaily: '' })
+    reminderTick(at(8, 31))
+    expect(prefStore.reminderWake).toEqual({ time: '08:30', lastDaily: '2026-10-02' })
+    // Turning notifications off forgets it
+    t.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify({ notifications: false }))
+    reminderTick(at(9, 0))
+    expect(prefStore.reminderWake).toBeUndefined()
+  })
+
+  it('says once, at the daily time, to unlock to see what is due', () => {
+    prefStore.trayMode = true
+    prefStore.reminderWake = { time: '08:30', lastDaily: '2026-10-01' }
+    dbClosed = true
+    expect(reminderTick(at(8, 29))).toEqual([])
+    expect(reminderTick(at(8, 31))).toEqual(["Unlock to see what's due today."])
+    expect(reminderTick(at(9, 0))).toEqual([])
+    expect(shown).toEqual(["Unlock to see what's due today."])
+    // A restart later the same day doesn't say it again
+    expect(prefStore.reminderWake).toEqual({ time: '08:30', lastDaily: '2026-10-02' })
+    resetSentAppointments()
+    expect(reminderTick(at(10, 0))).toEqual([])
+  })
+
+  it('stays quiet when the reminder is off, or outside background mode', () => {
+    dbClosed = true
+    prefStore.trayMode = true
+    expect(reminderTick(at(8, 31))).toEqual([])
+    prefStore.trayMode = false
+    prefStore.reminderWake = { time: '08:30', lastDaily: '' }
+    expect(wakeSnapshot()).toBeNull()
+    expect(reminderTick(at(8, 31))).toEqual([])
   })
 })

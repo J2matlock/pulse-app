@@ -3,14 +3,17 @@
  * and a heads-up before each appointment, shown as system notifications
  * while Pulse is open and unlocked.
  *
- * Nothing runs while locked: the database is closed and the counts can't be
- * read. The daily summary never contains names; appointment reminders show
+ * While locked the database is closed and nothing can be counted: in
+ * background mode reminders use what was kept at lock time (memory only), and
+ * after a start at sign-in, before any unlock, only the daily time is known,
+ * so all it says then is to unlock. The daily summary never contains names; appointment reminders show
  * initials (or a thing's name) only when the person turns names on. The
  * schedule checks are pure so they can be tested without timers.
  */
 import { Notification, BrowserWindow } from 'electron'
 import { z } from 'zod'
 import { getDb } from './database'
+import { prefs } from './prefs'
 import { logger } from './logger'
 import { logNonFatal } from './ipc/ipc-utils'
 import { word, workspaceFeatures } from './vocab'
@@ -69,7 +72,9 @@ export function setReminderSettings(patch: z.infer<typeof reminderPatchSchema>):
   if (patch.dailyTime !== undefined) save.run(KEYS.dailyTime, patch.dailyTime)
   if (patch.apptLeadMinutes !== undefined) save.run(KEYS.apptLead, String(patch.apptLeadMinutes))
   if (patch.showNames !== undefined) save.run(KEYS.showNames, String(patch.showNames))
-  return getReminderSettings()
+  const result = getReminderSettings()
+  syncReminderWake(isOn(workspaceFeatures(), 'notifications'), result, readSetting(KEYS.lastDaily))
+  return result
 }
 
 function isPastTime(now: Date, hhmm: string): boolean {
@@ -210,11 +215,14 @@ export function snapshotForLock(now = new Date()): LockedSnapshot | null {
     // Events remind even with the Appointments feature off
     const upcoming = upcomingAppointments(now, apptsOn)
     const times = (event: boolean) => [...new Set(upcoming.filter(a => !!a.event === event).map(a => a.start_at))]
+    const settings = getReminderSettings()
+    const lastDaily = readSetting(KEYS.lastDaily) ?? null
+    syncReminderWake(isOn(features, 'notifications'), settings, lastDaily)
     return {
       date: today,
       counts: { ...dueNowCounts(today), ...todaysAppointments(today) },
-      settings: getReminderSettings(),
-      lastDaily: readSetting(KEYS.lastDaily) ?? null,
+      settings,
+      lastDaily,
       notificationsOn: isOn(features, 'notifications'),
       apptsOn,
       apptTimes: times(false),
@@ -253,6 +261,54 @@ export function lockedReminders(now: Date, snap: LockedSnapshot, sent: Set<strin
     }
   }
   return out
+}
+
+// ── Started locked, with nothing captured (a start at sign-in) ───────────────
+// Without the key nothing can be counted, so all there is to say at the daily
+// time is to unlock. What that needs (the time, and the day it last went off)
+// is kept outside the database: no counts, names or appointment times.
+
+const YMD = /^\d{4}-\d{2}-\d{2}$/
+
+/** Keep the copy in step with the settings (written only when it changes) */
+function syncReminderWake(notificationsOn: boolean, settings: ReminderSettings, lastDaily: string | null | undefined): void {
+  try {
+    const want = notificationsOn && settings.dailyEnabled ? { time: settings.dailyTime, lastDaily: lastDaily && YMD.test(lastDaily) ? lastDaily : '' } : null
+    const have = prefs().get('reminderWake')
+    if (!want) { if (have !== undefined) prefs().delete('reminderWake'); return }
+    if (have?.time !== want.time || have.lastDaily !== want.lastDaily) prefs().set('reminderWake', want)
+  } catch (err) { logNonFatal('reminders', 'keep the reminder time for a locked start', err) }
+}
+
+/**
+ * What a locked start in background mode can remind of: the daily time only,
+ * worded "Unlock to see what's due today." (no date, so no counts). Null when
+ * that reminder or notifications are off, or outside background mode.
+ */
+export function wakeSnapshot(): LockedSnapshot | null {
+  try {
+    if (prefs().get('trayMode', false) !== true) return null
+    const w = prefs().get('reminderWake')
+    if (!w || typeof w.time !== 'string' || !reminderPatchSchema.shape.dailyTime.safeParse(w.time).success) return null
+    return {
+      date: '', counts: { dueToday: 0, overdue: 0, appointments: 0 },
+      settings: { ...DEFAULT_REMINDERS, dailyEnabled: true, dailyTime: w.time },
+      lastDaily: typeof w.lastDaily === 'string' && YMD.test(w.lastDaily) ? w.lastDaily : null,
+      notificationsOn: true, apptsOn: false, apptTimes: [], eventTimes: [], clock: '12h',
+      words: { one: '', many: '', oneCap: '', manyCap: '' },
+    }
+  } catch (err) {
+    logNonFatal('reminders', 'read the reminder time for a locked start', err)
+    return null
+  }
+}
+
+/** The summary went off while locked: remember the day, so a restart today doesn't repeat it */
+function wakeSent(day: string): void {
+  try {
+    const w = prefs().get('reminderWake')
+    if (w && w.lastDaily !== day) prefs().set('reminderWake', { ...w, lastDaily: day })
+  } catch (err) { logNonFatal('reminders', 'remember the locked reminder', err) }
 }
 
 /** After unlocking: keep a summary sent while locked from being sent again */
@@ -307,8 +363,12 @@ function show(body: string, route: string): boolean {
 /** One check; returns what it sent, for tests and logs. */
 export function reminderTick(now = new Date()): string[] {
   if (!dbOpen()) {
+    // Never unlocked since starting (at sign-in, in background mode): only the time is known
+    if (!locked) locked = wakeSnapshot()
     if (!locked) return []
+    const before = locked.lastDaily
     const due = lockedReminders(now, locked, sentAppts)
+    if (locked.lastDaily && locked.lastDaily !== before) wakeSent(locked.lastDaily)
     for (const r of due) show(r.text, r.route)
     return due.map(r => r.text)
   }
@@ -316,9 +376,12 @@ export function reminderTick(now = new Date()): string[] {
   try {
     absorbLockedSnapshot(now)
     const features = workspaceFeatures()
-    if (!isOn(features, 'notifications')) return []
     const settings = getReminderSettings()
-    if (dailyDue(now, settings, readSetting(KEYS.lastDaily))) {
+    const lastDaily = readSetting(KEYS.lastDaily)
+    const daily = isOn(features, 'notifications') && dailyDue(now, settings, lastDaily)
+    syncReminderWake(isOn(features, 'notifications'), settings, daily ? localDateString(now) : lastDaily)
+    if (!isOn(features, 'notifications')) return []
+    if (daily) {
       // Mark first, so a failure can't repeat the notification every minute
       getDb().prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(KEYS.lastDaily, localDateString(now))
       const text = dailySummaryText({ ...dueNowCounts(localDateString(now)), ...todaysAppointments(localDateString(now)) })

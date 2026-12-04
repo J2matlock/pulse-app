@@ -652,7 +652,7 @@ export const DEADLINE_TOPICS: HelpTopic[] = [
     id: 'dl-background',
     area: 'deadlines',
     title: 'Keep reminders coming with the window closed',
-    intro: 'With "Keep Pulse running in the background" on, closing the window backs up and locks Pulse, and it keeps running next to the clock so reminders still come.',
+    intro: 'With "Keep Pulse running in the background" on, closing the window backs up and locks Pulse, and it keeps running next to the clock so reminders still come. After the computer restarts, Pulse can\'t see your data until you unlock it once: at your daily reminder time it only says to unlock, and counts and appointment reminders begin after that.',
     steps: ['Go to Settings > "Deadlines & reminders".', 'Turn on "Keep Pulse running in the background".', 'Optionally turn on "Open Pulse when I sign in to this computer".'],
     asks: ['remind me when pulse is closed', 'run in the background', 'keep pulse running', 'start pulse when the computer starts'],
     words: ['background', 'tray', 'startup', 'closed', 'running'],

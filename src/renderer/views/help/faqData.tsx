@@ -782,7 +782,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'background-mode',
     question: 'Can Pulse remind me about things when its window is closed?',
-    answer: 'Yes. In Settings → Deadlines & reminders, turn on "Keep Pulse running in the background". Closing the window then backs up and locks Pulse, and it keeps running next to the clock, where you can open it, lock it or quit. While it\'s locked, reminders show only counts and times, never names. You can also turn on "Open Pulse when I sign in" (Windows and Mac) so reminders start without opening it yourself.',
+    answer: 'Yes. In Settings → Deadlines & reminders, turn on "Keep Pulse running in the background". Closing the window then backs up and locks Pulse, and it keeps running next to the clock, where you can open it, lock it or quit. While it\'s locked, reminders show only counts and times, never names. You can also turn on "Open Pulse when I sign in" (Windows and Mac) so it starts in the tray. Until you unlock it once after the computer starts, Pulse can\'t see your data: at your daily reminder time it only says to unlock, and counts and appointment reminders begin after that.',
     category: 'tips-shortcuts',
   },
   // ── Updating a setup from a newer template file (6c) ──

@@ -19,6 +19,12 @@ export interface Prefs {
   openAtLogin: boolean
   /** S-4: the release the person chose to skip on the update banner */
   skippedUpdateVersion?: string
+  /**
+   * The daily reminder's time and the day it last went off, kept only while it and
+   * notifications are on, so a start at sign-in (no key, nothing counted) can still
+   * say "unlock to see what's due" at that time. Never counts or names.
+   */
+  reminderWake?: { time: string; lastDaily: string }
 }
 
 let store: Store<Prefs> | null = null
