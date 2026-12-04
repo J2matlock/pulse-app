@@ -35,3 +35,26 @@ describe('useMatchedRecords', () => {
     expect(names('Elm')).toEqual([1])
   })
 })
+
+describe('useMatchedRecords reads money and phone numbers as the list search does', () => {
+  const cols = [
+    { id: 1, grid_id: 3, name: 'Name', column_type: 'text', is_name_column: 1, config: '{}' },
+    { id: 4, grid_id: 3, name: 'Phone', column_type: 'phone', config: '{}' },
+    { id: 5, grid_id: 3, name: 'Balance', column_type: 'currency', config: '{}' },
+  ] as Column[]
+  const people = [
+    { row_id: 1, col_1: 'Ada', col_4: '(555) 555-0113', col_5: '' },
+    { row_id: 2, col_1: 'Bo', col_4: '', col_5: '1200' },
+  ] as unknown as GridRow[]
+  const found = (query: string) => renderHook(() => useMatchedRecords(query, people, cols)).result.current.map(r => r.row_id)
+
+  it('finds a phone number by its digits', () => {
+    expect(found('5550113')).toEqual([1])
+  })
+
+  it('finds an amount written plain, with a dollar sign or with commas', () => {
+    expect(found('1200')).toEqual([2])
+    expect(found('$1,200')).toEqual([2])
+    expect(found('$1,200.00')).toEqual([2])
+  })
+})

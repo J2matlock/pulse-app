@@ -115,6 +115,22 @@ describe('contact info added on the record page', () => {
     expect((await invoke(IPC.SEARCH_CLIENTS_CROSS_GRID, '65-43') as any).data.map((r: { clientName: string }) => r.clientName)).toEqual(['Maria'])
   })
 
+  it('searching every list finds a phone number by its digits and an amount however it is written, as the list\'s own search does', async () => {
+    const { rowIds, columnIds } = seedGrid(testDb.db, { rowCount: 2, columnCount: 3 })
+    testDb.db.prepare("UPDATE columns SET column_type = 'phone' WHERE id = ?").run(columnIds[1])
+    testDb.db.prepare("UPDATE columns SET column_type = 'currency' WHERE id = ?").run(columnIds[2])
+    testDb.db.prepare("UPDATE rows SET display_name = 'Maria' WHERE id = ?").run(rowIds[0])
+    testDb.db.prepare("UPDATE rows SET display_name = 'Robert' WHERE id = ?").run(rowIds[1])
+    testDb.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(rowIds[0], columnIds[1], '(555) 555-0113')
+    testDb.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(rowIds[1], columnIds[2], '1200')
+    const found = async (q: string) => ((await invoke(IPC.SEARCH_CLIENTS_CROSS_GRID, q)) as any).data.map((r: { clientName: string }) => r.clientName)
+    expect(await found('5550113')).toEqual(['Maria'])
+    expect(await found('555-0113')).toEqual(['Maria'])
+    expect(await found('1200')).toEqual(['Robert'])
+    expect(await found('$1,200')).toEqual(['Robert'])
+    expect(await found('$1,200.00')).toEqual(['Robert'])
+  })
+
   it('is exported to CSV as "Other contact info"', async () => {
     const { gridId, rowIds, columnIds } = seedGrid(testDb.db, { rowCount: 2, columnCount: 1 })
     testDb.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(rowIds[0], columnIds[0], 'Maria')

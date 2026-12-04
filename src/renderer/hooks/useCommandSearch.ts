@@ -3,9 +3,8 @@ import type { Column, GridRow } from '../../shared/types'
 import { IPC } from '../../shared/ipc-channels'
 import { safeInvoke } from '../utils/safeInvoke'
 import { getClientName } from '../utils/clientName'
-import { SEARCHABLE_TYPES } from '../utils/searchMatch'
-import { linkValueText } from '../../shared/links'
-import { cellText } from '../../shared/cellText'
+import { SEARCHABLE_TYPES, cellMatchesSearch, shownCellText } from '../utils/searchMatch'
+import { searchTerms } from '../../shared/searchTerms'
 
 // The command palette's record search: the open list by name, and other lists through main
 
@@ -40,28 +39,25 @@ export function useMatchedRecords(query: string, rows: GridRow[], columns: Colum
     () => columns.filter(c => c.is_name_column !== 1 && SEARCHABLE_TYPES.has(c.column_type)),
     [columns],
   )
-  // Names are worked out once per list change, not for every record on every keystroke
+  // Names and shown text are worked out once per list change, not for every record on every keystroke
   const named = useMemo(() => rows.map(row => ({
     row,
     name: getClientName(row, columns, ''),
-    otherText: searchableCols
-      .map(c => {
-        const raw = row[`col_${c.id}` as keyof GridRow]
-        if (typeof raw !== 'string' || raw === '') return ''
-        return c.column_type === 'link' ? linkValueText(raw) : cellText(c.column_type, raw)
-      })
-      .filter(v => v.length > 0),
+    cells: searchableCols.flatMap(c => {
+      const raw = row[`col_${c.id}` as keyof GridRow]
+      return typeof raw === 'string' && raw !== '' ? [{ col: c, raw, shown: shownCellText(c, raw) }] : []
+    }),
   })), [rows, columns, searchableCols])
   return useMemo(() => {
     const q = query.trim()
     if (!q) return []
-    const qLower = q.toLowerCase()
+    const terms = searchTerms(q)
     return named
-      .map(({ row, name, otherText }) => {
+      .map(({ row, name, cells }) => {
         const nameScore = name ? fuzzyMatch(q, name) : 0
         if (nameScore > 0) return { row, score: nameScore + 100 }
-        // Direct substring match on address, phone, unit #, notes, etc.
-        const fieldHit = otherText.some(v => v.toLowerCase().includes(qLower))
+        // Address, unit #, notes…, a phone number by its digits and an amount however written, as the list's search
+        const fieldHit = cells.some(c => cellMatchesSearch(c.col, c.raw, c.shown, terms))
         return { row, score: fieldHit ? 50 : 0 }
       })
       .filter(r => r.score > 0)

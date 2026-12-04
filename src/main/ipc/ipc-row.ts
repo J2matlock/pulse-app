@@ -24,6 +24,7 @@ import { carryKind } from '../../shared/columnCarry'
 import { trackSampleRows } from '../sample-marks'
 import { columnOptionLabels } from '../../shared/stages'
 import { convertValue, valueReading, type ValueReading } from '../column-type'
+import { containsPattern, phoneDigitsSql, searchTerms } from '../../shared/searchTerms'
 
 // ── IPC payload size limits ────────────────────────────────────────────────
 const MAX_REORDER_ROWS = 5000
@@ -724,7 +725,11 @@ export function registerRowHandlers(): void {
     // 0 is no list, so nothing is left out
     const exclude = Number.isSafeInteger(excludeGridId) && (excludeGridId as number) > 0 ? excludeGridId as number : 0
     const pattern = `%${search.replace(/[%_\\]/g, '\\$&')}%`
-    const rows = cachedStmt('row_search_cross_grid_excl_v4', `
+    // A phone number by its digits and an amount however it's written, as the list's own search (shared/searchTerms.ts)
+    const terms = searchTerms(search)
+    const digits = terms.digits ? containsPattern(terms.digits) : null
+    const amount = terms.amount ? containsPattern(terms.amount) : null
+    const rows = cachedStmt('row_search_cross_grid_excl_v5', `
       SELECT r.id as rowId, r.grid_id as gridId, g.name as gridName,
              r.display_name AS clientName
       FROM rows r
@@ -744,11 +749,13 @@ export function registerRowHandlers(): void {
             WHERE cv.row_id = r.id
               AND c.is_visible = 1
               AND c.column_type IN ('text', 'number', 'dropdown', 'phone', 'email', 'url', 'status', 'address', 'currency', 'tag', 'auto_number')
-              AND cv.value IS NOT NULL AND cv.value LIKE ? ESCAPE '\\'
+              AND cv.value IS NOT NULL AND (cv.value LIKE ? ESCAPE '\\'
+                OR (c.column_type = 'phone' AND ${phoneDigitsSql('cv.value')} LIKE ? ESCAPE '\\')
+                OR (c.column_type IN ('number', 'currency') AND cv.value LIKE ? ESCAPE '\\'))
           ))
       ORDER BY CASE WHEN r.display_name LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END, r.display_name
       LIMIT 20 OFFSET ?
-    `).all(exclude, pattern, pattern, pattern, pattern, pattern, safeOffset)
+    `).all(exclude, pattern, pattern, pattern, pattern, digits, amount, pattern, safeOffset)
     return ok(rows)
   })
   // "Add a reason…" on the Undo toast after archiving (Q4): the reason is saved on the
@@ -801,23 +808,37 @@ export function registerRowHandlers(): void {
     const q = query.trim()
     const none = { count: 0, firstRowId: null, firstName: null }
     if (!q) return ok({ trashed: none, archived: none })
-    const like = `%${q.replace(/[\\%_]/g, c => `\\${c}`)}%`
+    const like = containsPattern(q)
+    // What the list's own search reads: shown columns only (never a hidden SSN), a phone number by
+    // its digits and an amount however it's written (shared/searchTerms.ts)
+    const terms = searchTerms(q)
+    const digits = terms.digits ? containsPattern(terms.digits) : null
+    const amount = terms.amount ? containsPattern(terms.amount) : null
     const types = SEARCHED_TYPES.map(() => '?').join(', ')
-    const find = (where: string, newestFirst: string) => getDb().prepare(`
-      SELECT r.id, r.display_name AS name FROM rows r
+    const matches = (where: string) => `
+      FROM rows r
       WHERE r.grid_id = ? AND ${where} AND (
         r.display_name LIKE ? ESCAPE '\\'
         OR EXISTS (SELECT 1 FROM cells c JOIN columns col ON col.id = c.column_id
-          WHERE c.row_id = r.id AND (col.is_name_column = 1 OR col.column_type IN (${types})) AND c.value LIKE ? ESCAPE '\\')
+          WHERE c.row_id = r.id AND (col.is_name_column = 1 OR (col.is_visible = 1 AND col.column_type IN (${types})))
+            AND (c.value LIKE ? ESCAPE '\\'
+              OR (col.column_type = 'phone' AND ${phoneDigitsSql('c.value')} LIKE ? ESCAPE '\\')
+              OR (col.column_type IN ('number', 'currency') AND c.value LIKE ? ESCAPE '\\')))
         OR EXISTS (SELECT 1 FROM row_tags rt JOIN tags t ON t.id = rt.tag_id WHERE rt.row_id = r.id AND t.name LIKE ? ESCAPE '\\')
-      )
-      ORDER BY ${newestFirst} DESC, r.id DESC LIMIT 50
-    `).all(gridId, like, ...SEARCHED_TYPES, like, like) as Array<{ id: number; name: string | null }>
-    const sum = (rows: Array<{ id: number; name: string | null }>) =>
-      ({ count: rows.length, firstRowId: rows[0]?.id ?? null, firstName: rows[0]?.name?.trim() || null })
+      )`
+    const args = [gridId, like, ...SEARCHED_TYPES, like, digits, amount, like]
+    // Every match counted; only the newest one's name goes back
+    const find = (where: string, newestFirst: string) => {
+      const db = getDb()
+      const { n } = db.prepare(`SELECT COUNT(*) AS n ${matches(where)}`).get(...args) as { n: number }
+      const first = n > 0
+        ? db.prepare(`SELECT r.id, r.display_name AS name ${matches(where)} ORDER BY ${newestFirst} DESC, r.id DESC LIMIT 1`).get(...args) as { id: number; name: string | null } | undefined
+        : undefined
+      return { count: n, firstRowId: first?.id ?? null, firstName: first?.name?.trim() || null }
+    }
     return ok({
-      trashed: sum(find(`NOT (${notTrashedRow('r')})`, 'r.deleted_at')),
-      archived: sum(find(archivedRow('r'), 'r.archived_at')),
+      trashed: find(`NOT (${notTrashedRow('r')})`, 'r.deleted_at'),
+      archived: find(archivedRow('r'), 'r.archived_at'),
     })
   })
 }

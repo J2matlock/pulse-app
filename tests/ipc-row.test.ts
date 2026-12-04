@@ -1235,6 +1235,33 @@ describe('IPC Row — ROW_SEARCH_ELSEWHERE (persona study R3)', () => {
     expect((await search(gridId, 'karl')).data.trashed.count).toBe(1)
   })
 
+  it('never reports a match found only in a hidden column, which the list\'s search can\'t show', async () => {
+    const { gridId, columnIds } = seedGrid(testDb.db, { rowCount: 0, columnCount: 2 })
+    testDb.db.prepare("UPDATE columns SET column_type = 'text', is_visible = 0 WHERE id = ?").run(columnIds[1])
+    const r = home(gridId, columnIds[0]!, 'Maria Lopez', 'archived')
+    testDb.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(r, columnIds[1], '123-45-6789')
+    expect((await search(gridId, '123-45')).data.archived.count).toBe(0)
+    testDb.db.prepare('UPDATE columns SET is_visible = 1 WHERE id = ?').run(columnIds[1])
+    expect((await search(gridId, '123-45')).data.archived.count).toBe(1)
+  })
+
+  it('counts every match, not only the first 50', async () => {
+    const { gridId, columnIds } = seedGrid(testDb.db, { rowCount: 0, columnCount: 1 })
+    for (let i = 0; i < 60; i++) home(gridId, columnIds[0]!, `Garcia ${i}`, 'trashed')
+    expect((await search(gridId, 'garcia')).data.trashed.count).toBe(60)
+  })
+
+  it('finds a phone number by its digits and an amount however it is written', async () => {
+    const { gridId, columnIds } = seedGrid(testDb.db, { rowCount: 0, columnCount: 3 })
+    testDb.db.prepare("UPDATE columns SET column_type = 'phone' WHERE id = ?").run(columnIds[1])
+    testDb.db.prepare("UPDATE columns SET column_type = 'currency' WHERE id = ?").run(columnIds[2])
+    const r = home(gridId, columnIds[0]!, 'Maria Lopez', 'archived')
+    testDb.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(r, columnIds[1], '(555) 555-0113')
+    testDb.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(r, columnIds[2], '1200')
+    expect((await search(gridId, '5550113')).data.archived.count).toBe(1)
+    expect((await search(gridId, '$1,200')).data.archived.count).toBe(1)
+  })
+
   it('treats % and _ as plain characters', async () => {
     const { gridId, columnIds } = seedGrid(testDb.db, { rowCount: 0, columnCount: 1 })
     home(gridId, columnIds[0]!, 'Plain name', 'trashed')
