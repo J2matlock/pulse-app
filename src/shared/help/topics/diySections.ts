@@ -40,16 +40,16 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
           '2. Sort Paid Through ascending.',
           '3. Save the current view as Overdue Active.',
         ],
-        example: ['Clicking Overdue Active shows the oldest unpaid customer right at row 1.'],
+        example: ['Clicking Overdue Active shows the oldest unpaid customer right at the top.'],
       },
     ],
   },
   'list-group': {
-    why: ['Group rows visually by Status, Building, or Crew so you see subtotals and counts per group without building a formal report.'],
+    why: ['Group {record:many} visually by Status, Building, or Crew so you see subtotals and counts per group without building a formal report.'],
     not: ['Grouping changes screen layout temporarily; it does not move data or modify any record.'],
   },
   'list-find-replace': {
-    why: ['Fix a misspelled vendor name, updated area code, or old category label across dozens of rows in seconds instead of cell by cell.'],
+    why: ['Fix a misspelled vendor name, updated area code, or old category label across dozens of {record:many} in seconds instead of cell by cell.'],
     mistakes: ['Replacing short words like OR or IN without checking whole-cell match can rewrite words inside notes or addresses. Back up before large replacements.'],
   },
   'list-show-columns': {
@@ -69,7 +69,7 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
     fits: ['You can filter any list or build reports filtering by a specific tag.'],
   },
   'list-color-rules': {
-    why: ['Highlight high-balance accounts, military checks, or VIP flags with instant row or cell colors so eye-scans catch exceptions immediately.'],
+    why: ['Highlight high-balance accounts, military checks, or VIP flags with instant cell colors so eye-scans catch exceptions immediately.'],
     mistakes: ['Putting ten bright colors on one table makes everything blend together — save strong red/amber colors for urgent issues.'],
   },
   'list-copy-color-rules': {
@@ -86,7 +86,7 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
   },
   'list-restore-deleted-columns': {
     why: ['Rescue a column and all of its entered values immediately if someone accidentally deleted it while tidying up.'],
-    fits: ['Deleted columns stay recoverable from the restore list rather than vanishing permanently on click.'],
+    fits: ['A deleted column waits in the Trash with its values for 30 days, where it can be restored, rather than vanishing on click.'],
   },
   'list-density': {
     why: ['Switch to Compact rows to fit more tenants on screen at once, or Comfortable rows for easier clicking and reading.'],
@@ -126,7 +126,7 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
     mistakes: ['Never type dollar signs or words like approx inside a plain text field if you plan to add totals later; use a Number/Currency column instead.'],
   },
   'col-text': {
-    why: ['Store notes, gate codes, license plates, serial numbers, or free-form instructions that vary row by row.'],
+    why: ['Store notes, gate codes, license plates, serial numbers, or free-form instructions that differ from one entry to the next.'],
   },
   'col-contact-types': {
     why: ['Dedicated Phone, Email, and Address columns format numbers consistently and make one-click copy, mail, or contact-card lookup easy.'],
@@ -137,11 +137,11 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
     fits: ['Forms and Deadline rules can filter cleanly on Checked vs Unchecked conditions.'],
   },
   'col-tag': {
-    why: ['Allow multiple labels per row (such as Climate + Drive-Up + Autopay-Request) when a single dropdown choice is too narrow.'],
+    why: ['Allow multiple labels per {record} (such as Climate + Drive-Up + Autopay-Request) when a single dropdown choice is too narrow.'],
   },
   'col-auto-number': {
     why: ['Assign sequential Invoice Numbers, Permit IDs, or Work Order numbers automatically so two jobs never share the same number.'],
-    not: ['Auto-numbers stay fixed once generated so deleting an older row never renumbers everyone else\'s receipts.'],
+    not: ['Auto-numbers stay fixed once generated so deleting an older {record} never renumbers everyone else\'s receipts.'],
   },
   'col-age': {
     why: ['Automatically know a person\'s age from Date of Birth or how many years an asset has been in service without manually editing it every birthday.'],
@@ -159,7 +159,7 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
     why: ['Automatically stamp a Latest Contact or Last Inspection date column whenever a specific activity type is logged, eliminating double entry.'],
   },
   'col-summary-last-value': {
-    why: ['Pull the most recent meter reading, balance, or inspection outcome from a child Payments or Visits list straight onto the main record row.'],
+    why: ['Pull the most recent meter reading, balance, or inspection outcome from a child Payments or Visits list straight onto the main {record}.'],
   },
   'col-calc-blank-zero': {
     why: ['Keep balance formulas clean even for brand-new records that have no linked payments yet by treating blank amounts as $0 instead of blank.'],
@@ -184,21 +184,21 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
 
   // ── Records (8) ──────────────────────────────────────────────────────────────
   'rec-open': {
-    why: ['Click any row to open its full Profile page where long notes, linked payments, attachments, checklists, activity logs, and print letters live side by side.'],
+    why: ['Click the small icon at the left of {a record} to open its page where long notes, linked payments, attachments, checklists, activity logs, and print letters live side by side.'],
   },
   'rec-duplicate': {
     why: ['Speed up adding a second unit or family member who shares the same address, rate tier, or standard fields.'],
-    mistakes: ['Remember to change unique IDs, unit numbers, or names immediately on the copy so you do not confuse two identical rows.'],
+    mistakes: ['Remember to change unique IDs, unit numbers, or names immediately on the copy so you do not confuse two identical {record:many}.'],
   },
   'rec-move-list': {
     why: ['Shift someone from a Waiting List to Active Customers, or from Current Rentals to Past History, when they graduate between lists.'],
-    mistakes: ['Values carry across only into a column with the same name that can hold them (text that is not a date will not go into a date column); check whether list-specific columns differ before moving rows.'],
+    mistakes: ['Values carry across only into a column with the same name that can hold them (text that is not a date will not go into a date column); check whether list-specific columns differ before moving {record:many}.'],
   },
   'rec-unarchive': {
     why: ['Bring back a seasonal camper or returning tenant next spring with all of their prior notes, vehicle info, and payment history intact.'],
   },
   'rec-select-many': {
-    why: ['Select multiple rows at once to apply a tag, archive finished accounts in bulk, or generate batch letters and mailing labels.'],
+    why: ['Select several {record:many} at once to apply a tag, archive finished accounts in bulk, or generate batch letters and mailing labels.'],
   },
   'rec-cell-history': {
     why: ['See exactly when a rent rate, gate code, or status changed — and what value was there previously — if an entry looks surprising.'],
@@ -222,7 +222,7 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
       {
         goal: 'Add a 30-day warning before a permit expires',
         steps: [
-          '1. Right-click or open Settings on your Expiration Date column.',
+          '1. Click the ⋯ on your Expiration Date column\'s name (or right-click it).',
           '2. Choose Before a date arrives.',
           '3. Enter 30 days soon, 7 days urgent, and save.',
         ],
@@ -264,7 +264,7 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
 
   // ── Import / Export / Files / Tasks (15) ─────────────────────────────────────
   'import-match': {
-    why: ['Preview how each CSV or Excel column lines up with Pulse columns before importing a single row so dates and phones land in the right places.'],
+    why: ['Preview how each CSV or Excel column lines up with Pulse columns before importing anything so dates and phones land in the right places.'],
     mistakes: ['Check date formats and trim summary Total footer rows from your spreadsheet before confirming import.'],
   },
   'export-csv': {
@@ -278,7 +278,7 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
   },
   'file-add': {
     why: ['Store signed leases, driver license scans, insurance certificates, and photos directly inside Pulse\'s encrypted attachment store rather than loose Desktop folders.'],
-    not: ['Attached files stay encrypted inside your local Pulse data folder and are included in encrypted backups; they are never uploaded to the cloud.'],
+    not: ['Attached files stay encrypted inside your local Pulse data folder and are included in encrypted backups; Pulse itself never uploads them; if your second backup place is a folder a cloud service syncs, that service uploads the encrypted backup.'],
   },
   'file-open': {
     why: ['Open attached PDFs or photos right from a record\'s profile with your default viewer.'],
@@ -407,14 +407,14 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
     ],
   },
   'tpl-share-setup': {
-    why: ['Package your lists, columns, deadline rules, forms, letters, and reports (with zero private customer data or with safe sample data) as a portable .pulse file.'],
+    why: ['Package your lists, columns, deadline rules, forms, letters, and reports as a portable .pulse file, without any of your own records, notes or sample data.'],
   },
   'tpl-file-only': {
     why: ['Understand advanced pre-wired automation features (like multi-step board rules, sample-data removal metadata, and embedded license terms) included in ready-made .pulse systems.'],
   },
   'trash-vs-archive': {
     why: ['Use Archive when a renter moves out or a boat leaves for the winter (you may need their tax/history records later). Use Trash only for mistakes or duplicates.'],
-    mistakes: ['Deleting an old customer destroys linked payment and activity context; Archive keeps books clean while hiding them from active daily views.'],
+    mistakes: ['Deleting an old customer sends them to the Trash, where they are removed for good after 30 days with their notes; Archive keeps them and their history while hiding them from everyday views.'],
   },
   'key-shortcuts': {
     why: ['Press F1 for instant Help, Ctrl+K for the command palette, and Esc to close panels quickly without hunting menus.'],
