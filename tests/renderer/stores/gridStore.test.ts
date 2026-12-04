@@ -793,6 +793,30 @@ describe('gridStore', () => {
       // Should still show grid 2 data
       expect(useGridStore.getState().activeGridId).toBe(2)
     })
+
+    it('two quick switches right after Add open the last list clicked, even while the empty record is being removed', async () => {
+      let finishDiscard: (v: unknown) => void = () => {}
+      const gridData = (id: number) => ({
+        ok: true,
+        data: { grid: { id, name: `List ${id}`, sort_config: '[]' }, columns: [], hiddenColumns: [], rows: [], acuityLevels: [], cellFormats: [], rowTagsMap: {}, savedViews: [], customGroups: '[]' },
+      })
+      mockInvoke.mockImplementation((channel: string, id: number) => channel === IPC.ROW_DISCARD_IF_EMPTY
+        ? new Promise(r => { finishDiscard = r })
+        : Promise.resolve(gridData(id)))
+      // The record's page isn't open (profileOpenFor reads the hash)
+      Object.assign(window, { location: { hash: '#/grid' } })
+      useGridStore.setState({ activeGridId: 5, loadedGridId: 5, rows: [makeRow(9)], freshRow: { rowId: 9, gridId: 5, editing: false } } as never)
+
+      const toA = useGridStore.getState().loadGrid(1)
+      const toB = useGridStore.getState().loadGrid(2)
+      await toB
+      finishDiscard({ ok: true, data: true })
+      await toA
+
+      expect(useGridStore.getState().activeGridId).toBe(2)
+      expect(useGridStore.getState().loadedGridId).toBe(2)
+      mockInvoke.mockReset()
+    })
   })
 
   describe('updateRow', () => {

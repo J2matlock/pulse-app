@@ -156,9 +156,15 @@ export const useGridStore = create<GridState>((set, get) => ({
     // reloads only the list it belongs to. It's cleared on lock, restore and sample removal.
     // A record Add just made and nobody filled goes before the list is read again: switching
     // lists, coming back after a lock, any reload while none of its cells is open (R3)
-    const fresh = get().freshRow
-    if (fresh && (fresh.gridId !== gridId || !fresh.editing)) await get().discardIfUntouched(fresh.rowId)
+    // This call's turn is taken before anything is awaited: a list clicked while the empty
+    // record is still being removed is the one that opens, not this one
     const version = get()._loadVersion + 1
+    set({ _loadVersion: version })
+    const fresh = get().freshRow
+    if (fresh && (fresh.gridId !== gridId || !fresh.editing)) {
+      await get().discardIfUntouched(fresh.rowId)
+      if (get()._loadVersion !== version) return
+    }
     clearCellCoalescing()
     // Another list: put this one's filters, search and grouping away and bring back that one's (G-03)
     const prevGridId = get().activeGridId
