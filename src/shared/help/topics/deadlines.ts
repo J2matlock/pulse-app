@@ -638,7 +638,7 @@ export const DEADLINE_TOPICS: HelpTopic[] = [
     id: 'dl-reminders',
     area: 'deadlines',
     title: 'Get a reminder each morning',
-    intro: 'A desktop notification at a set time says how much is due, like "3 due today, 1 overdue". It never shows names.',
+    intro: 'A desktop notification at a set time says how much is due, counted like the dashboard (deadlines, follow-ups, tasks and checklist items): "3 due today, 1 overdue". It never shows names.',
     steps: ['Go to Settings > "Deadlines & reminders".', 'Under "Reminders", turn on "Desktop notification at a set time" and choose a time.', 'Click "Send a test reminder" to check it works.'],
     asks: ['remind me every morning', 'desktop notification', 'daily reminder of what is due', 'pop up reminder'],
     words: ['notification', 'reminder', 'morning', 'alarm', 'popup'],

@@ -14,7 +14,7 @@ import { getDb } from './database'
 import { logger } from './logger'
 import { logNonFatal } from './ipc/ipc-utils'
 import { word, workspaceFeatures } from './vocab'
-import { deadlineCounts } from './deadlines'
+import { dueNowCounts } from './export-planner'
 import { appointmentsToday } from './appointments'
 import { initials } from './export-ics'
 import { isOn } from '../shared/features'
@@ -92,7 +92,10 @@ function apptWords(): ApptWords {
   }
 }
 
-/** "3 due today, 1 overdue, 2 appointments"; null when there's nothing to say. Counts only, never names. */
+/**
+ * "3 due today, 1 overdue, 2 appointments"; null when there's nothing to say. Counts only, never names.
+ * Due today and overdue cover what the dashboard's tiles count (dueNowCounts).
+ */
 export function dailySummaryText(c: { dueToday: number; overdue: number; appointments?: number; events?: number }, words?: ApptWords): string | null {
   const parts: string[] = []
   if (c.dueToday > 0) parts.push(`${c.dueToday} due today`)
@@ -209,7 +212,7 @@ export function snapshotForLock(now = new Date()): LockedSnapshot | null {
     const times = (event: boolean) => [...new Set(upcoming.filter(a => !!a.event === event).map(a => a.start_at))]
     return {
       date: today,
-      counts: { ...deadlineCounts(today), ...todaysAppointments(today) },
+      counts: { ...dueNowCounts(today), ...todaysAppointments(today) },
       settings: getReminderSettings(),
       lastDaily: readSetting(KEYS.lastDaily) ?? null,
       notificationsOn: isOn(features, 'notifications'),
@@ -318,7 +321,7 @@ export function reminderTick(now = new Date()): string[] {
     if (dailyDue(now, settings, readSetting(KEYS.lastDaily))) {
       // Mark first, so a failure can't repeat the notification every minute
       getDb().prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(KEYS.lastDaily, localDateString(now))
-      const text = dailySummaryText({ ...deadlineCounts(localDateString(now)), ...todaysAppointments(localDateString(now)) })
+      const text = dailySummaryText({ ...dueNowCounts(localDateString(now)), ...todaysAppointments(localDateString(now)) })
       if (text) { show(text, '/dashboard'); out.push(text) }
     }
     if (settings.apptLeadMinutes > 0) {

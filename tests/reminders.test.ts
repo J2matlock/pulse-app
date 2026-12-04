@@ -88,6 +88,30 @@ describe('the reminder check', () => {
     expect(shown).toEqual(['1 due today, 1 overdue'])
   })
 
+  it('counts follow-ups, tasks and checklist items like the dashboard\'s tiles, not only deadlines', () => {
+    t.db.prepare('DELETE FROM cells').run()
+    t.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify({ notifications: true, tasks: true, checklists: true }))
+    t.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('reminders_daily_enabled', 'true'), ('reminders_daily_time', '00:00')").run()
+    const row = (t.db.prepare('SELECT id FROM rows LIMIT 1').get() as { id: number }).id
+    t.db.prepare("INSERT INTO case_log (row_id, content, log_type, follow_up_date) VALUES (?, 'Call back', 'note', ?)").run(row, localDateFromToday(-1))
+    t.db.prepare("INSERT INTO caseload_tasks (title, due_date) VALUES ('Order forms', ?)").run(localDateFromToday(0))
+    t.db.prepare("INSERT INTO caseload_tasks (title, due_date, snoozed_until) VALUES ('Later', ?, ?)").run(localDateFromToday(-2), localDateFromToday(2))
+    t.db.prepare("INSERT INTO checklist_items (row_id, title, due_date) VALUES (?, 'Consent form', ?)").run(row, localDateFromToday(-4))
+    const snap = snapshotForLock()!
+    expect(snap.counts).toMatchObject({ dueToday: 1, overdue: 2 })
+    expect(reminderTick(late())).toEqual(['1 due today, 2 overdue'])
+  })
+
+  it('leaves out tasks and checklist items when those features are off', () => {
+    t.db.prepare('DELETE FROM cells').run()
+    t.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('workspace_features', ?)").run(JSON.stringify({ notifications: true, tasks: false, checklists: false }))
+    t.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('reminders_daily_enabled', 'true'), ('reminders_daily_time', '00:00')").run()
+    const row = (t.db.prepare('SELECT id FROM rows LIMIT 1').get() as { id: number }).id
+    t.db.prepare("INSERT INTO caseload_tasks (title, due_date) VALUES ('Order forms', ?)").run(localDateFromToday(0))
+    t.db.prepare("INSERT INTO checklist_items (row_id, title, due_date) VALUES (?, 'Consent form', ?)").run(row, localDateFromToday(-4))
+    expect(reminderTick(late())).toEqual([])
+  })
+
   it('turning it on after today\'s time waits for tomorrow', () => {
     features(true)
     setReminderSettings({ dailyEnabled: true, dailyTime: '00:00' })

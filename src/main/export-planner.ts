@@ -133,6 +133,17 @@ export function loadDueRows(days: number, opts: WhatsDueOptions = {}): DueRow[] 
   return out.map(r => ({ ...r, what: r.what.length > 120 ? r.what.slice(0, 117) + '…' : r.what }))
 }
 
+/**
+ * Overdue and due today over everything the dashboard counts (deadlines,
+ * follow-ups, tasks, checklist items), counted the way its Overdue tile is:
+ * for the desktop reminder, the counts kept while locked and the tray.
+ */
+export function dueNowCounts(today: string = localDateString()): { overdue: number; dueToday: number } {
+  const rows = loadDueRows(0, { today })
+  const overdue = rows.filter(r => r.late).length
+  return { overdue, dueToday: rows.length - overdue }
+}
+
 /** "12 days late", "Today", "Tomorrow", "in 7 days"; a used-up quota is due "Now" */
 export function daysLeftText(r: Pick<DueRow, 'daysUntil' | 'late'>): string {
   const n = r.daysUntil
