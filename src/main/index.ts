@@ -402,6 +402,11 @@ app.whenReady().then(async () => {
   const contentSecurityPolicy =
     `default-src 'self'; ${scriptSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'`
 
+  // Keep the spellchecker from downloading dictionaries from Google (Windows/Linux).
+  // This is the first use of the session and must stay so, with nothing awaited
+  // before it: the download starts a moment after the session is made.
+  configureSpellchecker(session.defaultSession, process.platform)
+
   // Serve renderer files via custom app:// protocol instead of file:// (security checklist #18).
   // Prevents file:// from granting broad filesystem access if CSP is misconfigured.
   const rendererDir = resolve(join(__dirname, '../renderer'))
@@ -429,9 +434,6 @@ app.whenReady().then(async () => {
 
   // Also deny synchronous permission checks (clipboard-read, media, etc.)
   session.defaultSession.setPermissionCheckHandler(() => false)
-
-  // Keep the spellchecker from downloading dictionaries from Google (Windows/Linux)
-  configureSpellchecker(session.defaultSession, process.platform)
 
   // Also enforce CSP on http(s) responses (the dev server) — meta tag alone can be stripped in dev mode
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
