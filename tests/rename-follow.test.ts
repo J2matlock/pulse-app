@@ -304,6 +304,19 @@ describe('a renamed link', () => {
     await invoke(IPC.LINK_TYPE_SAVE, { id: renterLink, from_grid_id: S.units, to_grid_id: S.renters, label_forward: 'Renter', label_backward: 'Units', cardinality: 'many_to_one' })
     expect(stored()).toBe(bytes)
   })
+
+  it('a new name with { or } is refused (no placeholder could name it), and nothing changes', async () => {
+    const bytes = stored()
+    const res = await invoke(IPC.LINK_TYPE_SAVE, { id: renterLink, from_grid_id: S.units, to_grid_id: S.renters, label_forward: 'Renter {main}', label_backward: 'Units', cardinality: 'many_to_one' })
+    expect(res.ok).toBe(false)
+    expect(res.error).toMatch(/can't have \{ or \} in it/)
+    const made = await invoke(IPC.LINK_SETUP, { from_grid_id: S.units, to_grid_id: S.renters, label_forward: 'Co-signer', label_backward: '}}Guarantor', cardinality: 'many_to_many' }, {})
+    expect(made.ok).toBe(false)
+    expect(stored()).toBe(bytes)
+    // A name that already had them is kept as it is when the other one changes
+    t.db.prepare("UPDATE link_types SET label_backward = 'Units {old}' WHERE id = ?").run(renterLink)
+    expect((await invoke(IPC.LINK_TYPE_SAVE, { id: renterLink, from_grid_id: S.units, to_grid_id: S.renters, label_forward: 'Renter on file', label_backward: 'Units {old}', cardinality: 'many_to_one' })).ok).toBe(true)
+  })
 })
 
 describe('a renamed choice or stage', () => {

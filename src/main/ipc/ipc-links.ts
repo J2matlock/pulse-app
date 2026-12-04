@@ -38,6 +38,10 @@ function validInput(v: unknown): LinkTypeInput | null {
   }
 }
 
+/** A letter's placeholder can't hold { or }: a link named with them could never be filled in */
+const BRACES = /[{}]/
+const BRACES_IN_LINK_NAME = "A link's name can't have { or } in it, because letters use them around placeholders. Try ( ) instead."
+
 const define = handlersFor('ipc-links')
 const silentArg = z.object({ silent: z.boolean().optional() }, 'Invalid options').optional()
 
@@ -49,6 +53,9 @@ export function registerLinkHandlers(): void {
     if (!v) return fail('Invalid link settings')
     // Letters that name the link by either of its names follow a new name (rename-follow.ts)
     const current = v.id !== undefined ? getLinkType(v.id) : undefined
+    // A name it already has keeps working; a new one can't have { or }
+    const fresh = [v.label_forward, v.label_backward].filter((l, i) => l.trim() !== (i === 0 ? current?.label_forward : current?.label_backward))
+    if (fresh.some(l => BRACES.test(l))) return fail(BRACES_IN_LINK_NAME)
     const renamed: Renamed[] = []
     if (current) {
       const forward = v.label_forward.trim(), backward = v.label_backward.trim()
@@ -61,6 +68,7 @@ export function registerLinkHandlers(): void {
   define(IPC.LINK_SETUP, [z.unknown(), z.unknown()], (input, opts) => {
     const v = validInput(input)
     if (!v || v.id !== undefined) return fail('Invalid link settings')
+    if (BRACES.test(v.label_forward) || BRACES.test(v.label_backward)) return fail(BRACES_IN_LINK_NAME)
     const o = (opts && typeof opts === 'object' ? opts : {}) as Record<string, unknown>
     const res = action(() => setupLink(v, { showOnOther: o.showOnOther === true, logChanges: o.logChanges !== false }))
     if (res.ok) invalidateGridStmtCache()

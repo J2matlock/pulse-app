@@ -84,6 +84,10 @@ function resolveGridColumns(gridId: number, showArchived: boolean): {
 
 const define = handlersFor('ipc-grid')
 
+/** A letter's placeholder can't hold { or }: a column or link named with them could never be filled in */
+const BRACES = /[{}]/
+const BRACES_IN_COLUMN_NAME = "A column's name can't have { or } in it, because letters use them around placeholders. Try ( ) instead."
+
 export function registerGridHandlers(): void {
   // ── Grids ─────────────────────────────────────────────────────────────────
   define(IPC.GRID_GET_ALL, [], () => {
@@ -231,6 +235,7 @@ export function registerGridHandlers(): void {
   ], (gridId, name, columnType, config) => {
     if (!VALID_COLUMN_TYPES.has(columnType as never)) return fail(`Invalid column type: ${columnType}`)
     if (columnType === 'link') return fail(`Use "Link to another ${word('list', {}, gridId)}" to add a link column.`)
+    if (BRACES.test(name)) return fail(BRACES_IN_COLUMN_NAME)
     const db = getDb()
     // Two columns with one name can't be told apart in filters, reports or an import (B-14)
     const taken = db.prepare('SELECT name FROM columns WHERE grid_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?))').get(gridId, name) as { name: string } | undefined
@@ -314,6 +319,8 @@ export function registerGridHandlers(): void {
 
     const db = getDb()
     const before = db.prepare('SELECT grid_id, name, is_visible FROM columns WHERE id = ?').get(columnId) as { grid_id: number; name: string; is_visible: number } | undefined
+    // A name that already has them keeps working; a new one can't be given them
+    if (before && typeof updates.name === 'string' && updates.name !== before.name && BRACES.test(updates.name)) return fail(BRACES_IN_COLUMN_NAME)
     // Letters and report filters that name the column by name follow it (rename-follow.ts)
     const renamed = before && typeof updates.name === 'string' && updates.name !== before.name
       ? [{ kind: 'column' as const, columnId, gridId: before.grid_id, from: before.name, to: updates.name }] : []

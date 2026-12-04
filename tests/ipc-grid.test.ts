@@ -6,6 +6,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vite
 import type { Database } from 'better-sqlite3-multiple-ciphers'
 import { createTestDb, cleanupTestDb, seedGrid, type TestDb } from './helpers'
 import { IPC } from '../src/shared/ipc-channels'
+import { friendlyError } from '../src/renderer/utils/friendlyError'
 
 // ── Handler capture ──────────────────────────────────────────────────────────
 const handlers = new Map<string, (...args: unknown[]) => unknown>()
@@ -424,6 +425,19 @@ describe('COLUMN_UPDATE', () => {
     expect(result.ok).toBe(true)
     const col = testDb.db.prepare('SELECT name FROM columns WHERE id = ?').get(columnIds[1]) as { name: string }
     expect(col.name).toBe('Renamed')
+  })
+
+  it('refuses a new name with { or } (a letter placeholder could never name it); one that already has them keeps working', async () => {
+    const { gridId, columnIds } = seedGrid(testDb.db)
+    const made = await invoke(IPC.COLUMN_CREATE, gridId, 'Rent {monthly}', 'text') as { ok: false; error: string }
+    expect(made.ok).toBe(false)
+    expect(made.error).toMatch(/can't have \{ or \} in it/)
+    expect(friendlyError(made.error)).toBe(made.error)
+    const renamed = await invoke(IPC.COLUMN_UPDATE, columnIds[1], { name: 'Fee}}' }) as { ok: false; error: string }
+    expect(renamed.ok).toBe(false)
+    testDb.db.prepare("UPDATE columns SET name = 'Old {name}' WHERE id = ?").run(columnIds[1])
+    expect((await invoke(IPC.COLUMN_UPDATE, columnIds[1], { name: 'Old {name}', width: 220 }) as { ok: boolean }).ok).toBe(true)
+    expect((await invoke(IPC.COLUMN_UPDATE, columnIds[1], { name: 'Old (name)' }) as { ok: boolean }).ok).toBe(true)
   })
 
   it('rejects invalid column ID', async () => {
