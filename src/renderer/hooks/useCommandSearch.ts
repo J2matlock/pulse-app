@@ -32,8 +32,14 @@ export function fuzzyMatch(query: string, text: string): number {
   return qi === q.length ? score : 0
 }
 
-/** The open list's records matching by name or any visible text/address/phone/number field, best first (at most 8) */
-export function useMatchedRecords(query: string, rows: GridRow[], columns: Column[]): GridRow[] {
+/** How many of the open list's matches the palette lists before "N more" */
+export const PALETTE_RECORDS = 8
+
+/**
+ * The open list's records matching by name or any visible text/address/phone/number field, best
+ * first: the first PALETTE_RECORDS, and how many match in all (so the palette can say there are more)
+ */
+export function useMatchedRecords(query: string, rows: GridRow[], columns: Column[]): { rows: GridRow[]; total: number } {
   // The columns the list's own search looks in, read as shown: a link by its records' names, never their ids
   const searchableCols = useMemo(
     () => columns.filter(c => c.is_name_column !== 1 && SEARCHABLE_TYPES.has(c.column_type)),
@@ -50,9 +56,9 @@ export function useMatchedRecords(query: string, rows: GridRow[], columns: Colum
   })), [rows, columns, searchableCols])
   return useMemo(() => {
     const q = query.trim()
-    if (!q) return []
+    if (!q) return { rows: [], total: 0 }
     const terms = searchTerms(q)
-    return named
+    const matched = named
       .map(({ row, name, cells }) => {
         const nameScore = name ? fuzzyMatch(q, name) : 0
         if (nameScore > 0) return { row, score: nameScore + 100 }
@@ -62,9 +68,47 @@ export function useMatchedRecords(query: string, rows: GridRow[], columns: Colum
       })
       .filter(r => r.score > 0)
       .sort((a, b) => b.score - a.score)
-      .slice(0, 8)
-      .map(r => r.row)
+    return { rows: matched.slice(0, PALETTE_RECORDS).map(r => r.row), total: matched.length }
   }, [query, named])
+}
+
+/** Main sends at most this many of the other lists' matches */
+export const OTHER_LIST_RECORDS = 20
+
+/** A match nowhere live: archived, or in the Trash, in one list */
+export interface ElsewhereHint { gridId: number; gridName: string; where: 'archived' | 'trashed'; count: number; firstName: string | null }
+
+/**
+ * When the palette finds no record anywhere: which lists hold a match archived or in the Trash,
+ * asked of main (ROW_SEARCH_ELSEWHERE, as the list's own "No … found" does) 300ms after typing stops
+ */
+export function useElsewhereHints(query: string, grids: Array<{ id: number; name: string }>, enabled: boolean): ElsewhereHint[] {
+  const [hints, setHints] = useState<ElsewhereHint[]>([])
+  // Asked again when the lists themselves change, not for every new array holding the same ones
+  const gridsRef = useRef(grids)
+  gridsRef.current = grids
+  const gridsKey = grids.map(g => `${g.id}:${g.name}`).join('\n')
+  useEffect(() => {
+    setHints(prev => prev.length > 0 ? [] : prev)
+    const q = query.trim().slice(0, 200)
+    const lists = gridsRef.current
+    if (!enabled || q.length < 2 || lists.length === 0) return
+    let current = true
+    const timer = setTimeout(() => {
+      void Promise.all(lists.map(async (g): Promise<ElsewhereHint[]> => {
+        try {
+          const r = await safeInvoke(IPC.ROW_SEARCH_ELSEWHERE, g.id, q)
+          if (!r.ok) return []
+          const found: ElsewhereHint[] = []
+          if (r.data.archived.count > 0) found.push({ gridId: g.id, gridName: g.name, where: 'archived', count: r.data.archived.count, firstName: r.data.archived.firstName })
+          if (r.data.trashed.count > 0) found.push({ gridId: g.id, gridName: g.name, where: 'trashed', count: r.data.trashed.count, firstName: r.data.trashed.firstName })
+          return found
+        } catch { return [] }
+      })).then(all => { if (current) setHints(all.flat()) })
+    }, 300)
+    return () => { current = false; clearTimeout(timer) }
+  }, [query, gridsKey, enabled])
+  return hints
 }
 
 /**

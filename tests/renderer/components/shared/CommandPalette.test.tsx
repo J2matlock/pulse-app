@@ -45,11 +45,11 @@ vi.mock('zustand/react/shallow', () => ({ useShallow: (fn: Function) => fn }))
 // Explicit icon mocks — do NOT use Proxy (causes vitest deadlock)
 vi.mock('lucide-react', async () => (await import('../../lucideMock')).lucideMock)
 
-const gridReads = vi.hoisted(() => ({ n: 0, loadedGridId: 1 as number | null }))
+const gridReads = vi.hoisted(() => ({ n: 0, loadedGridId: 1 as number | null, rows: [] as unknown[], columns: [] as unknown[] }))
 vi.mock('../../../../src/renderer/stores/gridStore', () => ({
   useGridStore: Object.assign(
     (s: Function) => { gridReads.n++; return s({
-      rows: [], columns: [],
+      rows: gridReads.rows, columns: gridReads.columns,
       grids: [{ id: 1, name: 'Test Grid' }],
       activeGridId: 1,
       loadedGridId: gridReads.loadedGridId,
@@ -69,7 +69,7 @@ vi.mock('../../../../src/renderer/utils/clientName', () => ({
   getClientName: () => '',
 }))
 vi.mock('../../../../src/shared/ipc-channels', () => ({
-  IPC: { SEARCH_CLIENTS_CROSS_GRID: 'SEARCH_CLIENTS_CROSS_GRID' },
+  IPC: { SEARCH_CLIENTS_CROSS_GRID: 'SEARCH_CLIENTS_CROSS_GRID', ROW_SEARCH_ELSEWHERE: 'ROW_SEARCH_ELSEWHERE' },
 }))
 
 if (!(window as Record<string, unknown>).api) {
@@ -140,6 +140,29 @@ describe('CommandPalette', () => {
       await waitFor(() => expect(invoke).toHaveBeenCalledWith('SEARCH_CLIENTS_CROSS_GRID', 'Ann', 0, undefined))
       expect(invoke).not.toHaveBeenCalledWith('SEARCH_CLIENTS_CROSS_GRID', 'Ann', 0, 1)
     } finally { gridReads.loadedGridId = 1 }
+  })
+
+  it('says when more of the open list match than it lists, and offers the list\'s own search for them', () => {
+    gridReads.columns = [{ id: 2, grid_id: 1, name: 'Family', column_type: 'text', is_name_column: 0, config: '{}' }]
+    gridReads.rows = Array.from({ length: 9 }, (_, i) => ({ row_id: i + 1, col_2: 'Garcia' }))
+    try {
+      render(<CommandPalette open={true} onOpenChange={onOpenChange} />)
+      fireEvent.change(screen.getByRole('dialog').querySelector('input')!, { target: { value: 'Garcia' } })
+      expect(screen.getByText('1 more: search Test Grid for "Garcia"')).toBeTruthy()
+    } finally { gridReads.rows = []; gridReads.columns = [] }
+  })
+
+  it('with no record found anywhere, says when a match is archived or in the Trash', async () => {
+    const invoke = vi.mocked(window.api.invoke)
+    invoke.mockImplementation(async (channel: string) => channel === 'ROW_SEARCH_ELSEWHERE'
+      ? { ok: true, data: { archived: { count: 1, firstRowId: 4, firstName: 'Maria Lopez' }, trashed: { count: 0, firstRowId: null, firstName: null } } }
+      : { ok: true, data: [] })
+    render(<CommandPalette open={true} onOpenChange={onOpenChange} />)
+    fireEvent.change(screen.getByRole('dialog').querySelector('input')!, { target: { value: 'Maria' } })
+    await waitFor(() => expect(screen.getByText('Maria Lopez is archived')).toBeTruthy())
+    expect(invoke).toHaveBeenCalledWith('ROW_SEARCH_ELSEWHERE', 1, 'Maria')
+    invoke.mockReset()
+    invoke.mockResolvedValue({ ok: true, data: [] })
   })
 
   it('does not render when closed', () => {

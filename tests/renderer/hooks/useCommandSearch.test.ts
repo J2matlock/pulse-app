@@ -19,7 +19,7 @@ const rows = [
   { row_id: 2, col_1: 'Bo', col_2: link([9, 'Locker 12']), col_3: '' },
 ] as unknown as GridRow[]
 
-const names = (query: string) => renderHook(() => useMatchedRecords(query, rows, columns)).result.current.map(r => r.row_id)
+const names = (query: string) => renderHook(() => useMatchedRecords(query, rows, columns)).result.current.rows.map(r => r.row_id)
 
 describe('useMatchedRecords', () => {
   it('finds a record by a linked record\'s name', () => {
@@ -46,7 +46,7 @@ describe('useMatchedRecords reads money and phone numbers as the list search doe
     { row_id: 1, col_1: 'Ada', col_4: '(555) 555-0113', col_5: '' },
     { row_id: 2, col_1: 'Bo', col_4: '', col_5: '1200' },
   ] as unknown as GridRow[]
-  const found = (query: string) => renderHook(() => useMatchedRecords(query, people, cols)).result.current.map(r => r.row_id)
+  const found = (query: string) => renderHook(() => useMatchedRecords(query, people, cols)).result.current.rows.map(r => r.row_id)
 
   it('finds a phone number by its digits', () => {
     expect(found('5550113')).toEqual([1])

@@ -24,7 +24,7 @@ import { useEverydayMode } from '../../stores/everydayModeStore'
 import { isOn, type FeatureKey } from '../../../shared/features'
 import { useFormStore } from '../../stores/formStore'
 import { pulseEvents } from '../../events'
-import { fuzzyMatch, useCrossListSearch, useMatchedRecords } from '../../hooks/useCommandSearch'
+import { OTHER_LIST_RECORDS, fuzzyMatch, useCrossListSearch, useElsewhereHints, useMatchedRecords, type ElsewhereHint } from '../../hooks/useCommandSearch'
 import type { Form } from '../../../shared/forms'
 
 const NO_FORMS: Form[] = []
@@ -119,8 +119,30 @@ function PaletteBody({ onOpenChange, onFocusMode }: Omit<CommandPaletteProps, 'o
 
   const activeGrid = grids.find(g => g.id === activeGridId)
 
-  // Filter clients by name (full name: first + last)
-  const matchedClients = useMatchedRecords(query, rows, columns)
+  // Filter clients by name (full name: first + last): the first few, and how many match in all
+  const matched = useMatchedRecords(query, rows, columns)
+  const matchedClients = matched.rows
+  const moreHere = matched.total - matchedClients.length
+  // Nothing live matches anywhere: say where a match is archived or in the Trash, as the list's search does
+  const elsewhere = useElsewhereHints(query, grids, matched.total === 0 && crossGridResults.length === 0)
+
+  // "N more": the open list with this search in its own box, which shows every match
+  const showAllInList = useCallback(() => {
+    useGridStore.getState().setSearchQuery(query.trim())
+    navigate('/grid')
+    onOpenChange(false)
+  }, [query, navigate, onOpenChange])
+
+  const showElsewhere = useCallback(async (hint: ElsewhereHint) => {
+    const q = query.trim()
+    onOpenChange(false)
+    if (hint.where === 'trashed') { navigate(`/trash?q=${encodeURIComponent(q)}`); return }
+    const grid = useGridStore.getState()
+    if (grid.activeGridId === hint.gridId) grid.setShowArchived(true)
+    else { useGridStore.setState({ showArchived: true }); await grid.loadGrid(hint.gridId) }
+    useGridStore.getState().setSearchQuery(q)
+    navigate('/grid')
+  }, [query, navigate, onOpenChange])
 
   function runAndClose(fn: () => void) {
     fn()
@@ -287,6 +309,19 @@ function PaletteBody({ onOpenChange, onFocusMode }: Omit<CommandPaletteProps, 'o
                     </Command.Item>
                   )
                 })}
+                {moreHere > 0 && activeGrid && (
+                  <Command.Item
+                    value="client-more"
+                    onSelect={showAllInList}
+                    className="flex items-center gap-3 px-3 py-2 mx-1 cursor-pointer rounded-lg text-slate-700 dark:text-slate-200
+                               hover:bg-slate-100 dark:hover:bg-slate-700
+                               aria-selected:bg-slate-100 dark:aria-selected:bg-slate-700 aria-selected:ring-3 aria-selected:ring-inset aria-selected:ring-blue-500"
+                    style={{ minHeight: 44 }}
+                  >
+                    <Search className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+                    <span className="text-base">{`${moreHere.toLocaleString()} more: search ${activeGrid.name} for "${query.trim()}"`}</span>
+                  </Command.Item>
+                )}
               </Command.Group>
             )}
 
@@ -294,6 +329,9 @@ function PaletteBody({ onOpenChange, onFocusMode }: Omit<CommandPaletteProps, 'o
             {otherListResults.length > 0 && (
               <Command.Group heading={<span className="block px-3 py-1.5 text-sm font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide">
                   Other {t('list', { many: true, cap: true })}
+                  {crossGridResults.length >= OTHER_LIST_RECORDS && (
+                    <span className="block normal-case font-normal tracking-normal">The first {OTHER_LIST_RECORDS}: type more of the name to narrow them down</span>
+                  )}
                 </span>}>
                 {otherListResults.map(r => (
                   <Command.Item
@@ -316,6 +354,36 @@ function PaletteBody({ onOpenChange, onFocusMode }: Omit<CommandPaletteProps, 'o
                     </div>
                   </Command.Item>
                 ))}
+              </Command.Group>
+            )}
+
+            {/* No record found anywhere live: where a match is archived or in the Trash */}
+            {elsewhere.length > 0 && (
+              <Command.Group heading={<span className="block px-3 py-2 text-sm font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide">
+                  Archived or in the Trash
+                </span>}>
+                {elsewhere.map(h => {
+                  const who = `${h.firstName ?? `One ${t('record')} with no name`}${h.count > 1 ? ` and ${(h.count - 1).toLocaleString()} more` : ''}`
+                  const verb = h.count > 1 ? 'are' : 'is'
+                  return (
+                    <Command.Item
+                      key={`${h.where}-${h.gridId}`}
+                      value={`elsewhere-${h.where}-${h.gridId}`}
+                      onSelect={() => void showElsewhere(h)}
+                      className="flex items-center gap-3 px-3 py-2 mx-1 cursor-pointer rounded-lg
+                                 hover:bg-slate-100 dark:hover:bg-slate-700
+                                 aria-selected:bg-slate-100 dark:aria-selected:bg-slate-700 aria-selected:ring-3 aria-selected:ring-inset aria-selected:ring-blue-500"
+                      style={{ minHeight: 44 }}
+                    >
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-base text-slate-800 dark:text-slate-100 truncate">
+                          {h.where === 'archived' ? `${who} ${verb} archived` : `${who} ${verb} in the Trash`}
+                        </span>
+                        <span className="text-sm text-slate-500 dark:text-slate-400">{h.where === 'archived' ? `${h.gridName}: show archived ${t('record', { many: true })}` : `From ${h.gridName}: show the Trash`}</span>
+                      </div>
+                    </Command.Item>
+                  )
+                })}
               </Command.Group>
             )}
 
