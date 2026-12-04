@@ -424,8 +424,13 @@ export function ChecklistTemplateEditor({ open, template, onClose, onSaved }: Pr
                              focus:outline-hidden focus:ring-3 focus:ring-blue-500 focus:border-transparent
                              disabled:bg-slate-100 dark:disabled:bg-slate-700 disabled:cursor-not-allowed"
                 />
-                <span className="text-base text-slate-600 dark:text-slate-400">days after it's ticked off</span>
+                <span className="text-base text-slate-600 dark:text-slate-400">days after it was due</span>
               </div>
+            )}
+            {isRecurring && (
+              <p className="mt-2 ml-8 text-base text-slate-600 dark:text-slate-400">
+                It comes back once it's ticked off. One with no due date comes back that many days after it's ticked off.
+              </p>
             )}
           </div>
 

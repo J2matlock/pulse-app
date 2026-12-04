@@ -88,6 +88,14 @@ describe('dialogs are named by their headings (audit A06-22)', () => {
     await expectNoAxeViolations(document.body)
   })
 
+  it('a repeating checklist template says the next one is counted from the due date', () => {
+    const template = { id: 1, name: 'Monthly visit', description: null, items: '["Home visit"]', is_recurring: 1 as const, recurrence_days: 30, is_system: 0 as const, created_at: '2026-01-01' }
+    render(<ChecklistTemplateEditor open template={template} onClose={() => {}} onSaved={() => {}} />)
+    expect(screen.getByText('days after it was due')).toBeTruthy()
+    expect(screen.getByText(/One with no due date comes back that many days after it's ticked off/)).toBeTruthy()
+    expect(screen.queryByText("days after it's ticked off")).toBeNull()
+  })
+
   it('import template preview', async () => {
     const imported = { filePath: '/tmp/test.pulse', preview: { name: 'Test template', columnCount: 2, alertRuleCount: 0, checklistCount: 0, columns: [{ name: 'Due', column_type: 'date' }], warnings: [] } }
     render(<ImportPreviewModal imported={imported} grids={[]} onClose={() => {}} onApplied={() => {}} />)

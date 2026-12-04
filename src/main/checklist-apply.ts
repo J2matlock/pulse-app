@@ -22,7 +22,8 @@ export function applyChecklistTemplate(rowId: number, templateId: number, groupI
     throw new ChecklistApplyError('That checklist template is damaged. Make it again under Templates.')
   }
   const maxPos = (db.prepare('SELECT MAX(position) as p FROM checklist_items WHERE row_id = ?').get(rowId) as { p: number | null }).p ?? -1
-  // A repeating template ("every 30 days") makes repeating items: each comes back that many days after it's ticked off
+  // A repeating template ("every 30 days") makes repeating items: ticked off, each comes back due that
+  // many days after its last due date (after the tick, the first time, as it has no date yet)
   const days = template.is_recurring && template.recurrence_days && template.recurrence_days > 0 ? Math.min(Math.round(template.recurrence_days), 999) : null
   const rule = days ? JSON.stringify({ type: 'daily', interval: days }) : null
   const insert = db.prepare(`

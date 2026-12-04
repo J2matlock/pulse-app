@@ -1239,10 +1239,15 @@ export function TemplateManager({ onApply, onClose, title = 'Checklist templates
                                  bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100
                                  focus:outline-hidden focus:ring-3 focus:ring-blue-500"
                     />
-                    <span className="text-base text-slate-500 dark:text-slate-400">days after it's ticked off</span>
+                    <span className="text-base text-slate-500 dark:text-slate-400">days after it was due</span>
                   </div>
                 )}
               </div>
+              {draft.isRecurring && (
+                <p className="text-base text-slate-500 dark:text-slate-400">
+                  It comes back once it's ticked off. One with no due date comes back that many days after it's ticked off.
+                </p>
+              )}
 
               {/* Items */}
               <div>
