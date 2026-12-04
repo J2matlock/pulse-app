@@ -5,6 +5,7 @@ import { createTestDb, cleanupTestDb, seedGrid, type TestDb } from './helpers'
 let t: TestDb
 const shown: string[] = []
 const wins: unknown[] = []
+let dbClosed = false
 vi.mock('electron', () => ({
   Notification: class {
     static isSupported() { return true }
@@ -16,10 +17,10 @@ vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => wins },
   app: { getPath: () => '/tmp', isPackaged: false },
 }))
-vi.mock('../src/main/database', () => ({ getDb: () => t.db, cachedStmt: (_k: string, sql: string) => t.db.prepare(sql) }))
+vi.mock('../src/main/database', () => ({ getDb: () => { if (dbClosed) throw new Error('Database is not open'); return t.db }, cachedStmt: (_k: string, sql: string) => t.db.prepare(sql) }))
 vi.mock('../src/main/logger', () => ({ logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } }))
 
-import { dailyDue, dailySummaryText, reminderTick, setReminderSettings, getReminderSettings, reminderPatchSchema, DEFAULT_REMINDERS, apptRemindersDue, apptReminderText, resetSentAppointments, lockedReminders, snapshotForLock, setLockedSnapshot, lockedSnapshot, focusWindow, setReminderShowGate, type ApptForReminder } from '../src/main/reminders'
+import { dailyDue, dailySummaryText, reminderTick, setReminderSettings, getReminderSettings, reminderPatchSchema, DEFAULT_REMINDERS, apptRemindersDue, apptReminderText, resetSentAppointments, lockedReminders, snapshotForLock, setLockedSnapshot, lockedSnapshot, focusWindow, setReminderShowGate, takePendingReminderRoute, type ApptForReminder } from '../src/main/reminders'
 import { localDateFromToday, localDateString } from '../src/shared/dates'
 
 const at = (h: number, m = 0, day = 2) => new Date(2026, 9, day, h, m)
@@ -219,7 +220,23 @@ describe('clicking a reminder', () => {
   const events: string[] = []
   const fakeWindow = { isDestroyed: () => false, isMinimized: () => false, restore: () => {}, show: () => { events.push('show') }, focus: () => {}, webContents: { send: (_c: string, route: string) => { events.push(`open ${route}`) } } }
   beforeEach(() => { t = createTestDb(); events.length = 0; wins.length = 0; wins.push(fakeWindow) })
-  afterEach(() => { cleanupTestDb(t); wins.length = 0; setReminderShowGate(() => Promise.resolve()) })
+  afterEach(() => { cleanupTestDb(t); wins.length = 0; dbClosed = false; setReminderShowGate(() => Promise.resolve()) })
+
+  it('while locked, keeps where it was going for the window to ask once unlocked, once', async () => {
+    dbClosed = true
+    await focusWindow('/calendar?date=2026-10-02')
+    expect(events).toEqual(['show'])
+    dbClosed = false
+    expect(takePendingReminderRoute()).toBe('/calendar?date=2026-10-02')
+    expect(takePendingReminderRoute()).toBeNull()
+  })
+
+  it('forgets it on "Erase everything"', async () => {
+    dbClosed = true
+    await focusWindow('/dashboard')
+    resetSentAppointments()
+    expect(takePendingReminderRoute()).toBeNull()
+  })
 
   it('waits until a close to the tray has locked before showing the window', async () => {
     let release = () => {}

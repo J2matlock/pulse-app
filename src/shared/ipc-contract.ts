@@ -909,6 +909,7 @@ export interface IPCContract {
   'reminders:get':    { args: [];                                                              return: ReminderSettings }
   'reminders:set':    { args: [patch: Partial<ReminderSettings>];                              return: ReminderSettings }
   'reminders:test':   { args: [];                                                              return: true }
+  'reminders:pending-route': { args: [];                                                       return: string | null }
   'background:get':   { args: [];                                                              return: BackgroundSettings }
   'background:set':   { args: [patch: Partial<Pick<BackgroundSettings, 'trayMode' | 'openAtLogin'>>]; return: BackgroundSettings }
 

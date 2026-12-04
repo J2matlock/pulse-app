@@ -137,10 +137,15 @@ export function MainLayout({ children }: Props): React.ReactElement {
   }, [pathname, pageName])
 
   // A desktop reminder was clicked (W11): open what it was about
-  useEffect(() => window.api.on(IPC.REMINDER_OPEN, (route: unknown) => {
+  const openReminder = useCallback((route: unknown) => {
     if (route === '/dashboard' || route === '/settings') navigate(route)
     else if (typeof route === 'string' && /^\/calendar\?date=\d{4}-\d{2}-\d{2}$/.test(route)) navigate(route)
-  }), [navigate])
+  }, [navigate])
+  useEffect(() => window.api.on(IPC.REMINDER_OPEN, openReminder), [openReminder])
+  // One clicked while locked: main kept where it was going until now
+  useEffect(() => {
+    void safeInvoke(IPC.REMINDER_PENDING_ROUTE).then(res => { if (res.ok && res.data) openReminder(res.data) })
+  }, [openReminder])
 
   // Auto-collapse sidebar on narrow windows (< 1024px)
   // Only auto-collapses; never auto-expands to respect user preference

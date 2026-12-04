@@ -344,6 +344,8 @@ export const IPC = {
   REMINDERS_TEST: 'reminders:test',
   /** main → window: a reminder was clicked; open this route */
   REMINDER_OPEN: 'reminders:open',
+  /** The route of a reminder clicked while locked, asked for once after unlock (null: none) */
+  REMINDER_PENDING_ROUTE: 'reminders:pending-route',
   /** Background mode and start with the computer (W11 §3–4) */
   BACKGROUND_GET: 'background:get',
   BACKGROUND_SET: 'background:set',

@@ -197,6 +197,8 @@ let locked: LockedSnapshot | null = null
 
 /** Capture what reminders need before the database closes; null if it's already closed */
 export function snapshotForLock(now = new Date()): LockedSnapshot | null {
+  // Locking again: a route clicked before the last unlock is out of date
+  pendingRoute = null
   if (!dbOpen()) return null
   try {
     const today = localDateString(now)
@@ -276,7 +278,19 @@ export async function focusWindow(route: string): Promise<void> {
   if (win.isMinimized()) win.restore()
   win.show()
   win.focus()
+  // Locked: the page that would open it isn't there until unlock, so keep it to be asked for then
+  if (!dbOpen()) { pendingRoute = route; return }
   win.webContents.send(IPC.REMINDER_OPEN, route)
+}
+
+/** Where a reminder clicked while locked was going; memory only */
+let pendingRoute: string | null = null
+
+/** The route a reminder clicked while locked asked for, once (the window asks right after unlock) */
+export function takePendingReminderRoute(): string | null {
+  const r = pendingRoute
+  pendingRoute = null
+  return r
 }
 
 function show(body: string, route: string): boolean {
@@ -323,7 +337,7 @@ export function reminderTick(now = new Date()): string[] {
 }
 
 /** Forget which appointment reminders were shown and the counts kept at lock (tests, "Erase everything") */
-export function resetSentAppointments(): void { sentAppts.clear(); locked = null }
+export function resetSentAppointments(): void { sentAppts.clear(); locked = null; pendingRoute = null }
 
 /** A sample notification so people can check their system shows them. */
 export function sendTestReminder(): boolean {

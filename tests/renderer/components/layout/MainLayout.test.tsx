@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 
 const mockInvoke = vi.fn()
 Object.defineProperty(window, 'api', { value: { invoke: mockInvoke, on: () => () => {} }, writable: true })
@@ -43,6 +43,13 @@ describe('MainLayout', () => {
       return Promise.resolve({ ok: true, data: null })
     })
     vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  it('opens where a reminder clicked while locked was going, once unlocked', async () => {
+    mockInvoke.mockImplementation((channel: string) => Promise.resolve({ ok: true, data: channel === 'reminders:pending-route' ? '/calendar?date=2026-10-02' : null }))
+    function Where(): React.ReactElement { const l = useLocation(); return <p data-testid="where">{l.pathname + l.search}</p> }
+    render(<MemoryRouter initialEntries={['/grid']}><MainLayout><Where /></MainLayout></MemoryRouter>)
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/calendar?date=2026-10-02'))
   })
 
   it('keeps the sidebar and top bar when the page crashes', () => {
