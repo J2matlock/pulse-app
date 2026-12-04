@@ -11,12 +11,15 @@ import { useFeature } from '../../hooks/useFeature'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { ActivityTypesEditor } from './ActivityTypesEditor'
 import { MeasuresEditor } from './MeasuresEditor'
+import { useEverydayMode } from '../../stores/everydayModeStore'
 
 /** Settings → Case notes: kinds of notes, time and mileage tracking, note formats. */
 export function NotesSection(): React.ReactElement {
   const timeOn = useFeature('timeTracking')
   const mileageOn = useFeature('mileage')
   const measuresOn = useFeature('measures')
+  // The switches, your own numbers and formats are setup; the unit length and the mileage rate stay
+  const everyday = useEverydayMode()
   const updateWorkspace = useWorkspaceStore(s => s.update)
   // `t` is taken by the tracking settings below
   const { t: w } = useVocab(null)
@@ -52,7 +55,7 @@ export function NotesSection(): React.ReactElement {
   if (!t) return <p className="text-base text-slate-500 dark:text-slate-400">Loading…</p>
 
   // Same switches as Settings → Features
-  const toggle = (feature: 'timeTracking' | 'mileage' | 'measures', on: boolean, title: string, desc: string) => (
+  const toggle = (feature: 'timeTracking' | 'mileage' | 'measures', on: boolean, title: string, desc: string) => everyday ? null : (
     <label className="flex items-start gap-3 cursor-pointer select-none" style={{ minHeight: 44 }}>
       <input type="checkbox" checked={on} onChange={e => void setFeature(feature, e.target.checked)}
         className="mt-1 w-5 h-5 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-3 focus:ring-blue-500 flex-shrink-0" />
@@ -67,6 +70,7 @@ export function NotesSection(): React.ReactElement {
     <div className="space-y-6">
       <ActivityTypesEditor />
 
+      {(!everyday || timeOn || mileageOn) && (
       <section className="space-y-3 pt-4 border-t border-slate-200 dark:border-slate-700">
         <h2 className="text-xl font-semibold text-slate-800 dark:text-slate-100">Time and mileage</h2>
         {toggle('timeTracking', timeOn, `Record time on ${w('activity', { many: true })}`, `Adds a Minutes box to each ${w('activity')}. Monthly totals and service units appear under Reports → Totals…`)}
@@ -96,7 +100,13 @@ export function NotesSection(): React.ReactElement {
           </label>
         )}
       </section>
+      )}
 
+      {everyday ? (
+        <p className="pt-4 border-t border-slate-200 dark:border-slate-700 text-base text-slate-600 dark:text-slate-300" data-testid="notes-everyday-hidden">
+          The switches for time, mileage and your own numbers, and {w('activity')} formats, are hidden while Everyday mode is on.
+        </p>
+      ) : (<>
       <section className="space-y-3 pt-4 border-t border-slate-200 dark:border-slate-700">
         <h2 className="text-xl font-semibold text-slate-800 dark:text-slate-100">Your own numbers</h2>
         {toggle('measures', measuresOn, `Record your own numbers on ${w('activity', { many: true })}`, 'Like labor hours, parts cost or boxes delivered.')}
@@ -110,6 +120,7 @@ export function NotesSection(): React.ReactElement {
         </p>
         <button type="button" className="btn-secondary" onClick={() => void openFormats()}>Edit note formats…</button>
       </section>
+      </>)}
       {formats && <NoteFormatsDialog formats={formats} onClose={closeFormats} />}
     </div>
   )

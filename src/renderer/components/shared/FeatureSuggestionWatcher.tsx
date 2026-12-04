@@ -24,6 +24,7 @@ import { parseDbTimestamp } from '../../../shared/dates'
 import { useGridStore } from '../../stores/gridStore'
 import { useAlertStore } from '../../stores/alertStore'
 import { featureNow } from '../../hooks/useFeature'
+import { setupHidden } from '../../stores/everydayModeStore'
 import { useVocab } from '../../hooks/useVocab'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { pulseEvents } from '../../events'
@@ -103,6 +104,8 @@ function collectTriggers(): SuggestionInput[] {
 }
 
 function offer(key: FeatureKey): void {
+  // Turning a feature on is setup; Everyday mode doesn't offer it (and doesn't use up the offer)
+  if (setupHidden()) return
   showing = key
   offered.add(key)
   void readDismissedOffers().then(dismissed => {

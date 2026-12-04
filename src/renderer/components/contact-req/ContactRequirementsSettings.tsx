@@ -8,10 +8,14 @@ import { ContactRequirementsDialog } from './ContactRequirementsDialog'
 import type { ContactRequirement } from '../../../shared/types'
 import { requirementPhrase } from '../../../shared/contactRequirements'
 import { useVocab } from '../../hooks/useVocab'
+import { useEverydayMode } from '../../stores/everydayModeStore'
+import { EverydayReadOnlyNote } from '../help/everydayModeHelp'
 
 /** Settings → Deadlines: set up monthly contact requirements per caseload. */
 export function ContactRequirementsSettings(): React.ReactElement {
   const { t } = useVocab(null)
+  // Shown, not changed, in Everyday mode: requirements are setup
+  const everyday = useEverydayMode()
   const grids = useGridStore(useShallow(s => s.grids))
   const [reqs, setReqs] = useState<ContactRequirement[]>([])
   const [editing, setEditing] = useState<{ gridId: number; gridName: string } | null>(null)
@@ -38,14 +42,17 @@ export function ContactRequirementsSettings(): React.ReactElement {
               <span className="text-base text-slate-600 dark:text-slate-300 flex-1">
                 {mine.length === 0 ? 'Not set up' : mine.map(requirementPhrase).join(', ')}
               </span>
-              <button type="button" className="btn-compact-secondary" onClick={() => setEditing({ gridId: g.id, gridName: g.name })}>
-                {mine.length === 0 ? 'Set up…' : 'Change…'}
-              </button>
+              {!everyday && (
+                <button type="button" className="btn-compact-secondary" onClick={() => setEditing({ gridId: g.id, gridName: g.name })}>
+                  {mine.length === 0 ? 'Set up…' : 'Change…'}
+                </button>
+              )}
             </li>
           )
         })}
       </ul>
-      {editing && <ContactRequirementsDialog gridId={editing.gridId} gridName={editing.gridName} onClose={close} />}
+      {everyday && <EverydayReadOnlyNote />}
+      {editing && !everyday && <ContactRequirementsDialog gridId={editing.gridId} gridName={editing.gridName} onClose={close} />}
     </div>
   )
 }

@@ -9,6 +9,8 @@ import { useVocab } from '../../hooks/useVocab'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { FEATURE_PLACES } from '../../../shared/featurePlaces'
 import { SecondaryButton } from '../ui/Button'
+import { useEverydayMode } from '../../stores/everydayModeStore'
+import { refuseInEverydayMode } from '../help/everydayModeHelp'
 
 const DISMISSED_KEY = 'feature_offers_dismissed'
 
@@ -77,12 +79,16 @@ export function FeatureOffer({ feature, message, onDone, always = false, notDism
   const update = useWorkspaceStore(s => s.update)
   const { dismissed, dismiss } = useOfferDismissed(feature, always || notDismissed)
   const def = FEATURES.find(x => x.key === feature)
+  // Turning a feature on changes setup: in Everyday mode suggestions stay quiet, and the
+  // trace Settings keeps (always) answers "Turn on" with the shared Everyday mode line
+  const everyday = useEverydayMode()
 
   // notDismissed: shown at once, and gone as soon as "Not now" is clicked
   const turnedDown = always ? false : notDismissed ? dismissed === true : dismissed !== false
-  if (on || turnedDown || !def?.available) return null
+  if (on || turnedDown || !def?.available || (everyday && !always)) return null
 
   async function turnOn() {
+    if (refuseInEverydayMode()) return
     try {
       await update({ features: { [feature]: true } })
       toast.success(featureOnMessage(feature, f))

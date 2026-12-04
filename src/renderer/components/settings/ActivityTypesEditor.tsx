@@ -20,6 +20,8 @@ import { useActivityTypes, ACTIVITY_SWATCH } from '../../hooks/useActivityTypes'
 import { useActivityTypeStore } from '../../stores/activityTypeStore'
 import { useVocab } from '../../hooks/useVocab'
 import { friendlyError } from '../../utils/friendlyError'
+import { useEverydayMode } from '../../stores/everydayModeStore'
+import { EverydayReadOnlyNote } from '../help/everydayModeHelp'
 
 const COLOR_NAMES: Record<ActivityColor, string> = {
   slate: 'Gray', blue: 'Blue', green: 'Green', purple: 'Purple', orange: 'Orange', teal: 'Teal', amber: 'Yellow', red: 'Red',
@@ -99,6 +101,8 @@ function TypeRow({ type, onlyOne, onArchived }: { type: ActivityType; onlyOne: b
 export function ActivityTypesEditor(): React.ReactElement {
   const { t } = useVocab(null)
   const { active, all } = useActivityTypes()
+  // Note kinds are setup (reports and requirements count them): shown, not changed, in Everyday mode
+  const everyday = useEverydayMode()
   const archived = all.filter(type => type.is_archived)
   const [newLabel, setNewLabel] = useState('')
   const [adding, setAdding] = useState(false)
@@ -143,6 +147,17 @@ export function ActivityTypesEditor(): React.ReactElement {
       </p>
       {!loaded ? (
         <p className="text-base text-slate-500 dark:text-slate-400">Loading…</p>
+      ) : everyday ? (
+        <>
+          <ul className="flex flex-wrap gap-2" aria-label={`Kinds of ${t('activity', { many: true })}`}>
+            {active.map(type => (
+              <li key={type.id} className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-base text-slate-800 dark:text-slate-100">
+                {type.icon && <span aria-hidden>{type.icon}</span>}{type.label}
+              </li>
+            ))}
+          </ul>
+          <EverydayReadOnlyNote />
+        </>
       ) : (
         <>
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}

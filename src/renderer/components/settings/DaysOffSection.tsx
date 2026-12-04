@@ -15,6 +15,8 @@ import { useAlertStore } from '../../stores/alertStore'
 import { friendlyError } from '../../utils/friendlyError'
 import { MoreSettings } from './MoreSettings'
 import { EmptyState } from '../shared/EmptyState'
+import { useEverydayMode } from '../../stores/everydayModeStore'
+import { EverydayReadOnlyNote } from '../help/everydayModeHelp'
 
 /** A rule that moves off a day off, or counts working days ("10 school days"), is what makes days off matter */
 export function rulesUseDaysOff(rules: readonly { business_days?: number | null; rule_config?: string | null }[]): boolean {
@@ -36,6 +38,8 @@ export function DaysOffSection(): React.ReactElement {
   const [end, setEnd] = useState('')
   const year = new Date().getFullYear()
   const rules = useAlertStore(s => s.rules)
+  // Days off move every business-day deadline: shown, not changed, in Everyday mode
+  const everyday = useEverydayMode()
   // Days off do nothing until a rule skips them: a closed one-liner until then (Q1c)
   const matters = rulesUseDaysOff(rules) || calendar.holidays.length > 0
     || calendar.weekend.length !== 2 || !calendar.weekend.includes(0) || !calendar.weekend.includes(6)
@@ -72,13 +76,14 @@ export function DaysOffSection(): React.ReactElement {
           <div className="flex flex-wrap gap-x-4">
             {WEEKDAYS.map((name, d) => (
               <label key={d} className="flex items-center gap-2 text-base text-slate-700 dark:text-slate-200 cursor-pointer" style={{ minHeight: 44 }}>
-                <input type="checkbox" className="w-5 h-5" checked={calendar.weekend.includes(d)} onChange={() => toggleWeekday(d)} />
+                <input type="checkbox" className="w-5 h-5" checked={calendar.weekend.includes(d)} disabled={everyday} onChange={() => toggleWeekday(d)} />
                 {name}
               </label>
             ))}
           </div>
         </fieldset>
 
+        {everyday ? <EverydayReadOnlyNote /> : (<>
         <div className="flex flex-wrap items-end gap-2">
           <label className="text-base text-slate-700 dark:text-slate-200">
             <span className="block mb-1">Day off, or first day of a break</span>
@@ -95,22 +100,23 @@ export function DaysOffSection(): React.ReactElement {
           <button type="button" className="btn-compact-secondary" onClick={() => void addFederal(year)}>Add US federal holidays for {year}</button>
           <button type="button" className="btn-compact-secondary" onClick={() => void addFederal(year + 1)}>…for {year + 1}</button>
         </div>
+        </>)}
 
         {upcoming.length > 0 ? (
           <ul className="flex flex-wrap gap-2" aria-label="Days off">
             {upcoming.map(d => (
               <li key={d} className="flex items-center gap-1 pl-3 rounded-full bg-slate-100 dark:bg-slate-700 text-base text-slate-700 dark:text-slate-200">
                 {formatDue(d)}
-                <button type="button" aria-label={`Remove ${formatDue(d)}`} onClick={() => void save(calendar.holidays.filter(x => x !== d))}
+                {everyday ? <span className="w-3" aria-hidden="true" /> : <button type="button" aria-label={`Remove ${formatDue(d)}`} onClick={() => void save(calendar.holidays.filter(x => x !== d))}
                   className="hit-44 p-2 rounded-full text-slate-500 hover:text-red-600 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500">
                   <Trash2 className="w-4 h-4" />
-                </button>
+                </button>}
               </li>
             ))}
           </ul>
         ) : (
           <EmptyState size="panel" icon={<CalendarOff />} title="No days off added yet"
-            description="Add a day or a break above, and business-day deadlines skip it." />
+            description={everyday ? undefined : 'Add a day or a break above, and business-day deadlines skip it.'} />
         )}
       </MoreSettings>
     </section>

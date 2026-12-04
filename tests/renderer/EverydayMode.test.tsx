@@ -24,6 +24,14 @@ import { GridToolbar } from '../../src/renderer/components/grid/GridToolbar'
 import { useEverydayModeStore } from '../../src/renderer/stores/everydayModeStore'
 import { useGridStore } from '../../src/renderer/stores/gridStore'
 import { setWords, EXISTING_FEATURES } from './vocabFixture'
+import toast from 'react-hot-toast'
+import { cleanup } from '@testing-library/react'
+import { FeatureOffer } from '../../src/renderer/components/shared/FeatureOffer'
+import { NotesSection } from '../../src/renderer/components/settings/NotesSection'
+import { DaysOffSection } from '../../src/renderer/components/settings/DaysOffSection'
+import { ContactRequirementsSettings } from '../../src/renderer/components/contact-req/ContactRequirementsSettings'
+import { useActivityTypeStore } from '../../src/renderer/stores/activityTypeStore'
+import { useWorkspaceStore } from '../../src/renderer/stores/workspaceStore'
 
 beforeEach(() => {
   invoke.mockClear()
@@ -98,6 +106,42 @@ describe('Everyday mode (hide setup tools)', () => {
     for (const s of text) {
       expect(s).not.toMatch(/lock setup|setup locked|counter staff|staff can/i)
     }
+  })
+
+  it('feature offers stay quiet, and the trace Settings keeps answers "Turn on" with the Everyday mode line', async () => {
+    useEverydayModeStore.setState({ everydayMode: true, isLoaded: true })
+    const { container } = render(<FeatureOffer feature="timeTracking" notDismissed message="Turn on time?" />)
+    expect(container.textContent).toBe('')
+    cleanup()
+    render(<FeatureOffer feature="timeTracking" always message="Turn on time?" />)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Turn on' })) })
+    expect(invoke).not.toHaveBeenCalledWith('workspace:update', expect.anything())
+    expect(vi.mocked(toast)).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ id: 'everyday-mode-refused' }))
+  })
+
+  it('Settings shows note kinds, requirements and days off without ways to change them, and hides the note switches', async () => {
+    useEverydayModeStore.setState({ everydayMode: true, isLoaded: true })
+    useActivityTypeStore.setState({ types: [{ id: 1, key: 'visit', label: 'Home visit', icon: null, color: 'blue', position: 0, is_archived: 0 }], isLoaded: true } as never)
+    await act(async () => { render(<NotesSection />) })
+    expect(await screen.findByText('Home visit')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Add a kind/ })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: /Record time on/ })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: /Record mileage on/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /formats/ })).toBeNull()
+    expect(screen.getByTestId('notes-everyday-hidden')).toBeTruthy()
+    cleanup()
+
+    useWorkspaceStore.setState({ calendar: { holidays: ['2099-07-04'], weekend: [0, 6] } } as never)
+    render(<DaysOffSection />)
+    expect(screen.queryByRole('button', { name: 'Add' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Remove/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /federal holidays/ })).toBeNull()
+    expect((screen.getByRole('checkbox', { name: 'Saturday' }) as HTMLInputElement).disabled).toBe(true)
+    cleanup()
+
+    await act(async () => { render(<ContactRequirementsSettings />) })
+    expect(screen.getByText('Jobs')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Set up…|Change…/ })).toBeNull()
   })
 
   it('hides Add column and List settings in GridToolbar while keeping Add and Table | Board visible', () => {

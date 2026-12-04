@@ -9,6 +9,15 @@ import { normLabel } from './findTarget'
 export const EVERYDAY_MODE_HELP_TEXT =
   "Everyday mode is on: setup tools are hidden so they aren't changed by accident. Anyone can switch it off."
 
+/** Under a setup list Settings shows read-only in Everyday mode */
+export function EverydayReadOnlyNote(): React.ReactElement {
+  return (
+    <p className="text-base text-slate-600 dark:text-slate-300" data-testid="everyday-read-only">
+      Changing these is hidden while Everyday mode is on.
+    </p>
+  )
+}
+
 const SETUP_LOCKED_TOURS = new Set(['new-caseload', 'add-column'])
 
 const SETUP_LOCKED_LABELS = new Set([
