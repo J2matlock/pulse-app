@@ -55,6 +55,51 @@ describe('profile files', () => {
   })
 })
 
+describe('the keyboard in Files', () => {
+  const settle = () => act(async () => { await new Promise(r => setTimeout(r, 0)) })
+
+  it('renaming starts in the name box; Enter saves, Escape cancels, and the keyboard goes back to the file', async () => {
+    render(<RecordFiles rowId={4} />)
+    await settle()
+    const rename = screen.getByRole('button', { name: 'Rename or describe court-order.pdf' })
+    fireEvent.click(rename)
+    const name = screen.getByLabelText('File name')
+    expect(document.activeElement).toBe(name)
+    fireEvent.change(name, { target: { value: 'Court order' } })
+    fireEvent.keyDown(name, { key: 'Escape' })
+    await settle()
+    expect(screen.queryByLabelText('File name')).toBeNull()
+    expect(invoke).not.toHaveBeenCalledWith('attachments:describe', expect.anything(), expect.anything())
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Rename or describe court-order.pdf' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rename or describe court-order.pdf' }))
+    fireEvent.change(screen.getByLabelText('File name'), { target: { value: 'Court order' } })
+    await act(async () => { fireEvent.keyDown(screen.getByLabelText('File name'), { key: 'Enter' }) })
+    await settle()
+    expect(invoke).toHaveBeenCalledWith('attachments:describe', 1, { fileName: 'Court order', description: '' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Rename or describe court-order.pdf' }))
+  })
+
+  it('a rename that fails says why', async () => {
+    const toast = (await import('react-hot-toast')).default as unknown as { error: ReturnType<typeof vi.fn> }
+    toast.error.mockClear()
+    render(<RecordFiles rowId={4} />)
+    await settle()
+    invoke.mockImplementationOnce(async () => ({ ok: false, error: 'That file is no longer available.' }) as never)
+    fireEvent.click(screen.getByRole('button', { name: 'Rename or describe court-order.pdf' }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })) })
+    expect(toast.error).toHaveBeenCalledWith('That file is no longer available.')
+  })
+
+  it('after removing a file the keyboard goes to the next one, not to the top of the page', async () => {
+    render(<RecordFiles rowId={4} />)
+    await settle()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Remove court-order.pdf' })) })
+    await settle()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^damage\.png/ }))
+  })
+})
+
 describe('files on a note', () => {
   it('lists them and attaches more to that note', async () => {
     render(<NoteFiles rowId={4} noteId={9} files={[file(2, 'damage.png', 'image/png', { case_log_id: 9 }) as never]} canAttach />)
