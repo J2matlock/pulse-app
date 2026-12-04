@@ -14,11 +14,11 @@
 import type {
   Grid, Column, GridRow, AcuityLevel, CellFormat,
   AlertRule, AlertRuleUse, DeletedAlertRule, ChecklistItem, ChecklistTemplate, UrgentChecklistItem,
-  CaseLogEntry, ScrapNote,
+  CaseLogEntry, CreatedCaseLogEntry, ScrapNote, LetterTemplate,
   Snippet, CaseloadTask, DashboardStats,
   DeletedRow, AppInfo, SortConfig,
   Provider, ProviderCategory, ProviderInteraction, ProviderClientLink,
-  ProviderCustomField, ProviderCustomValue, ContactFilterParams,
+  ProviderCustomField, ContactFilterParams,
   SaveDialogResult, OpenDialogResult, RecordKind,
   ChecklistGroup, ChecklistDueItem, TaskGroup, NoteDateUpdate, NoteDateRevert, ContactRequirement, ContactStatusGrid, MissingInfoGrid,
 } from './types'
@@ -134,7 +134,7 @@ export interface GridGetResult {
 export interface GridGetFullResult extends GridGetResult {
   cellFormats: CellFormat[]
   rowTagsMap: Record<number, string[]>
-  savedViews: unknown[]
+  savedViews: SavedViewRecord[]
   customGroups: string | null
   tagsColSetting?: string | null
   viewModeSetting?: string | null
@@ -144,12 +144,132 @@ export interface GridGetFullResult extends GridGetResult {
   workedOut?: Record<number, WorkedOutInfo>
 }
 
+/** One deadline: the same fields the dashboard always had, plus the engine's result */
+export interface DeadlineItem extends DeadlineResult {
+  row_id: number
+  grid_id: number
+  grid_name: string
+  column_id: number
+  column_name: string
+  column_config: string
+  date_value: string
+  client_name: string | null
+  /** What the list holds (person/thing/job) */
+  record_kind: string | null
+  interval_days: number | null
+  interval_months: number | null
+  end_of_month: number | null
+  alert_thresholds: string | null
+  /** Same as `due`; the name the dashboard has always used */
+  effective_date: string | null
+  /** How the rule works (W05), so marking done can do the right thing */
+  rule_kind: RuleKind
+  /** The extension in effect, so it can be removed */
+  extension_id?: number
+  /** Meter rules: unit and readings, for the "current reading?" question */
+  meter?: MeterInfo
+  /** On a summary column: its date is worked out from linked records, so Done doesn't apply */
+  worked_out?: true
+  /** Missing because the date it counts from (another column) is empty: that column's name */
+  missing_column_name?: string
+}
+
+/** DASHBOARD_GET_FOLLOWUPS: a note's follow-up that isn't done yet */
+export interface FollowUpItem {
+  id: number
+  row_id: number
+  content: string
+  follow_up_date: string
+  grid_id: number
+  grid_name: string
+  client_name: string | null
+}
+
+/** DASHBOARD_GET_ALL: a recently archived record */
+export interface ArchivedItem {
+  id: number
+  grid_id: number
+  archived_at: string | null
+  archived_reason: string | null
+  grid_name: string
+  client_name: string | null
+}
+
+// ── letter-template:generate ──
+
+/** The Settings → Profile fields a letter can sign with */
+export type ProfileField = 'name' | 'title' | 'org' | 'phone' | 'email'
+
+export interface ResolveResult {
+  text: string
+  /** Placeholders that matched nothing, as typed */
+  unknown: string[]
+  /**
+   * Profile fields the document asked for that are blank in Settings → Profile
+   * (`{{my_name}}`, `{{case_manager_title}}`…), in the order met. The text
+   * shows "[your name]" in their place instead of a silent hole (C-05).
+   */
+  empty: ProfileField[]
+  /** Tables filled in, in the order met; each one's `text` is in `text` (a PDF draws them as tables) */
+  tables?: LetterTable[]
+  /** Why a table placeholder in `unknown` couldn't be filled in, in plain words */
+  problems?: Array<{ placeholder: string; message: string }>
+}
+
+/** backup:get-info */
+export interface BackupInfoResult {
+  layer1: { count: number; newest: string | null; oldest: string | null; dir: string }
+  /** Everything in Pulse's own backups folder, in bytes */
+  backupFolderBytes: number
+  /** Free space on the drive that holds that folder, in bytes; null when it can't be read */
+  backupDriveFreeBytes: number | null
+  lastAutoBackup: string | null
+  lastAutoBackupFailed: boolean
+  lastAutoBackupError: string | null
+  dbSize: number
+  totalClients: number
+  dbPath: string
+  autoBackupCount: number
+}
+
+/** backup:scheduled-get-config: the settings and what to say about the last run (the list of copies Pulse wrote stays in main) */
+export interface ScheduledBackupConfig {
+  enabled: boolean
+  intervalHours: number
+  destinationDir: string
+  lastRunISO: string | null
+  lastError?: string | null
+  lastAttemptISO?: string | null
+  lastPrune?: { removed: number; leftAlone: number; couldNotRemove: number } | null
+}
+
+/** setup-template:get-all — a list layout kept in the library */
+export interface SetupTemplate {
+  id: number
+  name: string
+  description: string | null
+  pulse_json: string  // JSON: PulseFile
+  is_system: 0 | 1
+  created_at: string
+}
+
+/** setup-template:import — what a .pulse file would set up */
+export interface PulseImportPreview {
+  name: string
+  description?: string
+  columnCount: number
+  alertRuleCount: number
+  checklistCount: number
+  columns: Array<{ name: string; column_type: string; degraded?: boolean }>
+  warnings: string[]
+}
+
 /** Return shape for dashboard:get-all */
 export interface DashboardAllResult {
   stats: DashboardStats
-  deadlines: unknown[]
-  followUps: unknown[]
-  archived: unknown[]
+  deadlines: DeadlineItem[]
+  followUps: FollowUpItem[]
+  archived: ArchivedItem[]
 }
 
 /** Cell history entry */
@@ -193,6 +313,73 @@ export interface CrossGridSearchResult {
 
 /** checklist:update-item — a repeating item ticked off came straight back, due again */
 export interface ChecklistRepeat { previousDue: string | null; nextDue: string }
+
+// ── import:detect-columns / import:file ──
+
+export interface ColumnMapping {
+  /** Index in import file headers */
+  sourceIndex: number
+  /** 'create' | 'skip' | number (existing column ID) */
+  action: 'create' | 'skip' | number
+  /** Name to use when action = 'create' */
+  newName?: string
+  /** Type to use when action = 'create' */
+  newType?: string
+}
+
+export interface ImportOptions {
+  gridId: number
+  /** File path to import */
+  filePath: string
+  /** For Excel: sheet name */
+  sheetName?: string
+  columnMappings: ColumnMapping[]
+  /** Duplicate detection strategy */
+  duplicateStrategy: 'none' | 'by_name' | 'by_column' | 'name_and_dob'
+  /** Column ID to use for 'by_column' dedup */
+  duplicateColumnId?: number
+  /** If true, auto-trim whitespace and normalize dates/phones */
+  cleanData: boolean
+  /** 0-based header row index. If omitted, auto-detect. */
+  headerRowIndex?: number
+  /** Turn "Smith, Jane" into "Jane Smith" in columns flagged lastFirstNames */
+  flipLastFirst?: boolean
+  /** Link columns (W04): add a record to the other list for names that match no one */
+  createMissingLinks?: boolean
+  /** Leave out rows hidden in the spreadsheet (AUDIT-127) */
+  skipHiddenRows?: boolean
+  /**
+   * Put a first-name and a last-name column together (UX-A-07): wherever the
+   * first-name column goes, it holds "Alice Johnson". The last-name column is
+   * imported or left out by its own mapping.
+   */
+  combineNames?: { firstIndex: number; lastIndex: number }
+}
+
+export interface ImportResult {
+  imported: number
+  skipped: number
+  warnings: string[]
+  /** Names of the rows skipped as duplicates, in file order */
+  skippedNames: string[]
+  /** The records this import added, so it can be undone (moved to Trash) */
+  newRowIds: number[]
+  /** Columns this import created on the list, so Undo can remove them */
+  createdColumnIds: number[]
+  /** Linked records this import created in other lists (createMissingLinks), so Undo can remove them */
+  createdLinkedRowIds: number[]
+  /** Where each imported file column went, so the summary can describe it and set up its dates */
+  columns: Array<{ sourceIndex: number; id: number; name: string; type: string; created: boolean }>
+  /** First and last names were put together into one name */
+  combinedNames: boolean
+  /** Columns whose "Smith, Jane" names were turned into "Jane Smith" */
+  flippedColumns: string[]
+  /** Date columns with cells like "TBD": kept as typed, so they have no date yet */
+  placeholderDates: Array<{ column: string; count: number; example: string }>
+  sheetName?: string
+  /** 0-based row the column names were on */
+  headerRow: number
+}
 
 /** import:file-preview — what Pulse found in a spreadsheet before importing it */
 export interface ImportFilePreview {
@@ -273,7 +460,7 @@ export interface IPCContract {
 
   // ── Column ──────────────────────────────────────────────────────────────
   /** config: a summary or calculated column's settings, checked before it's added */
-  'column:create':                  { args: [gridId: number, name: string, columnType: string, config?: string]; return: number | bigint }
+  'column:create':                  { args: [gridId: number, name: string, columnType: string, config?: string]; return: number }
   'column:update':                  { args: [columnId: number, updates: Partial<Column>];       return: true }
   'column:batch-update-visibility': { args: [updates: Array<{ columnId: number; isVisible: 0 | 1 }>]; return: true }
   'column:batch-update-widths':     { args: [updates: Array<{ columnId: number; width: number }>];     return: true }
@@ -295,7 +482,7 @@ export interface IPCContract {
   'column:set-options':             { args: [columnId: number, change: { options: string[]; renames?: Record<string, string>; updateRecords?: boolean }]; return: { updated: number } }
 
   // ── Row ─────────────────────────────────────────────────────────────────
-  'row:create':              { args: [gridId: number];                                                                    return: number | bigint }
+  'row:create':              { args: [gridId: number];                                                                    return: number }
   'row:update':              { args: [rowId: number, updates: Partial<{ is_starred: number }>]; return: true }
   'row:delete':              { args: [rowId: number];                                                                      return: true }
   'row:archive':             { args: [rowId: number, reason?: string];                                                     return: true }
@@ -303,7 +490,7 @@ export interface IPCContract {
   'row:archive-reason':      { args: [rowIds: number[], reason: string];                                                  return: { noteIds: number[] } }
   'row:locate':              { args: [rowId: number];                                                                      return: RowLocation | null }
   'row:reorder':             { args: [gridId: number, orderedIds: number[]];                                               return: true }
-  'row:duplicate':           { args: [rowId: number];                                                                      return: number | bigint }
+  'row:duplicate':           { args: [rowId: number];                                                                      return: number }
   'row:bulk-action':         { args: [action: 'archive' | 'unarchive' | 'delete' | 'restore', rowIds: number[]];           return: number }
   'row:hard-delete':         { args: [rowId: number];                                                                      return: true }
   'row:restore-deleted':     { args: [rowId: number];                                                                      return: true }
@@ -313,7 +500,7 @@ export interface IPCContract {
   'row:count-deleted':       { args: [];                                                                                   return: number }
   'row:get':                 { args: [gridId: number, rowId: number];                                                      return: GridRow }
   'row:move-to-grid':        { args: [rowId: number, targetGridId: number, putBack?: Omit<MovedAway, 'rowId'>];            return: MovedAway }
-  'row:copy-to-grid':        { args: [rowId: number, targetGridId: number];                                                return: number | bigint }
+  'row:copy-to-grid':        { args: [rowId: number, targetGridId: number];                                                return: number }
   'row:get-manual-contacts': { args: [rowId: number];                                                                      return: ManualContact[] }
   'row:set-manual-contacts': { args: [rowId: number, contacts: ManualContact[]];                                           return: true }
 
@@ -335,7 +522,7 @@ export interface IPCContract {
 
   // ── Alert Rules ─────────────────────────────────────────────────────────
   'alert-rule:get-all': { args: [];                                             return: AlertRule[] }
-  'alert-rule:create':  { args: [rule: Omit<AlertRule, 'id' | 'created_at'>];   return: number | bigint }
+  'alert-rule:create':  { args: [rule: Omit<AlertRule, 'id' | 'created_at'>];   return: number }
   'alert-rule:update':  { args: [id: number, updates: Partial<AlertRule>];      return: true }
   'alert-rule:delete':  { args: [id: number];                                   return: DeletedAlertRule }
   'alert-rule:restore': { args: [snapshot: DeletedAlertRule];                   return: number }
@@ -355,8 +542,8 @@ export interface IPCContract {
 
   // ── Checklist Templates ─────────────────────────────────────────────────
   'cl-template:get-all': { args: [];                                                       return: ChecklistTemplate[] }
-  'cl-template:create':  { args: [template: Omit<ChecklistTemplate, 'id' | 'created_at'>]; return: ChecklistTemplate }
-  'cl-template:update':  { args: [id: number, updates: Partial<ChecklistTemplate>];        return: true }
+  'cl-template:create':  { args: [template: Omit<ChecklistTemplate, 'id' | 'created_at' | 'is_system'>]; return: ChecklistTemplate }
+  'cl-template:update':  { args: [id: number, updates: Partial<ChecklistTemplate>];        return: ChecklistTemplate }
   'cl-template:delete':  { args: [id: number];                                             return: LibraryDeleteResult }
   'cl-template:export':  { args: [id: number, filePath: string];                           return: true }
   'cl-template:import':  { args: [filePath: string];                                       return: ChecklistTemplate }
@@ -365,7 +552,7 @@ export interface IPCContract {
   'case-log:get':                 { args: [rowId: number, includeSystem?: boolean, includeVoided?: boolean, limit?: number, offset?: number, opts?: CaseLogQuery]; return: CaseLogEntry[] }
   'case-log:count':               { args: [rowId: number, includeSystem?: boolean, includeVoided?: boolean, opts?: CaseLogQuery]; return: number }
   'case-log:counts':              { args: [rowId: number, includeSystem?: boolean, includeVoided?: boolean, opts?: CaseLogQuery]; return: CaseLogCounts }
-  'case-log:create':              { args: [rowId: number, content: string, logType: string, followUpDate: string | null, measures?: { minutes?: number | null; miles?: number | null; extra?: Record<string, number | null> | null }, occurredOn?: string | null]; return: CaseLogEntry }
+  'case-log:create':              { args: [rowId: number, content: string, logType: string, followUpDate: string | null, measures?: { minutes?: number | null; miles?: number | null; extra?: Record<string, number | null> | null }, occurredOn?: string | null]; return: CreatedCaseLogEntry }
   'case-log:update':              { args: [id: number, content: string];                     return: true }
   'case-log:delete':              { args: [id: number];                                      return: true }
   'case-log:toggle-pin':          { args: [id: number, pinned: boolean];                     return: true }
@@ -414,9 +601,9 @@ export interface IPCContract {
 
   // ── Dashboard ───────────────────────────────────────────────────────────
   'dashboard:get-all':       { args: [];  return: DashboardAllResult }
-  'dashboard:get-deadlines': { args: [];  return: unknown[] }
-  'dashboard:get-followups': { args: [];  return: unknown[] }
-  'dashboard:get-briefing': { args: []; return: { overdue: number; dueToday: number; dueThisWeek: number; followUpsDue: number; tasksDue: number; checklistDue: number } }
+  'dashboard:get-deadlines': { args: [];  return: DeadlineItem[] }
+  'dashboard:get-followups': { args: [];  return: FollowUpItem[] }
+  'dashboard:get-briefing': { args: []; return: { overdue: number; dueToday: number; dueThisWeek: number; followUpsDue: number; tasksDue: number; checklistDue: number; needsOutcome?: number; appointmentsToday?: number; eventsToday?: number; firstAppointment?: string | null } }
 
   // ── Auth & Security ─────────────────────────────────────────────────────
   'auth:setup-password':                { args: [password: string, hint: string];                                return: { cloudWarning: string | null } }
@@ -480,7 +667,7 @@ export interface IPCContract {
   'app:show-file-dialog':   { args: [options: Record<string, unknown>];   return: OpenDialogResult }
   'app:show-save-dialog':   { args: [options: Record<string, unknown>];   return: SaveDialogResult }
   'app:factory-reset':      { args: [password: string];                   return: true }
-  'app:check-for-updates':  { args: [opts?: { manual?: boolean }];        return: { available: boolean; version?: string; downloadUrl?: string; releaseNotes?: string; reason?: string; unreachable?: boolean } }
+  'app:check-for-updates':  { args: [opts?: { manual?: boolean }];        return: { available: boolean; version?: string; downloadUrl?: string; releaseNotes?: string; unreachable?: boolean; setupPending?: boolean } }
   /** The version the person chose to skip on the update banner, or null */
   'app:update-skipped-get': { args: [];                                   return: string | null }
   /** Skip a version on the update banner; null stops skipping. Returns what is now skipped. */
@@ -490,14 +677,14 @@ export interface IPCContract {
   // ── Backup ──────────────────────────────────────────────────────────────
   'backup:auto-list':            { args: [];                                return: Array<{ path: string; filename: string; timestamp: Date; sizeBytes: number }> }
   'backup:scheduled-run-now':    { args: [];                                return: { ran: boolean; destPath?: string; lastRunISO?: string | null; error?: string } }
-  'backup:manual-create':        { args: [destPath: string];                return: unknown }
+  'backup:manual-create':        { args: [destPath: string];                return: { destPath: string; sizeBytes: number } }
   'backup:restore-auto':         { args: [backupDbPath: string];            return: { safetyPath: string } }
   'backup:restore-file':         { args: [backupPath: string];              return: { safetyPath: string } }
   'backup:restore-other':        { args: [backupPath: string, secret: string, newPassword: string, hint: string]; return: { safetyPath: string } }
   'backup:preview':              { args: [backupPath: string];              return: { gridCount: number; rowCount: number; schemaVersion: number; madeAt: string | null; appVersion: string | null } }
-  'backup:get-info':             { args: [];                                return: unknown }
+  'backup:get-info':             { args: [];                                return: BackupInfoResult }
   'backup:verify':               { args: [backupPath: string];              return: { valid: boolean; error?: string; schemaVersion?: number; tableCount?: number; otherPulse?: boolean } }
-  'backup:scheduled-get-config': { args: [];                                return: unknown }
+  'backup:scheduled-get-config': { args: [];                                return: ScheduledBackupConfig }
   'backup:scheduled-set-config': { args: [config: object]; return: true }
   'backup:get-status':           { args: [];                                return: BackupStatusResult }
 
@@ -507,25 +694,25 @@ export interface IPCContract {
   'export:pdf-grid':          { args: [options: Record<string, unknown>];  return: true }
   'export:supervisor-report': { args: [options: Record<string, unknown>];  return: true }
   'export:pdf-contact':       { args: [providerId: number];               return: string | null }
-  'export:pdf-directory':     { args: [filterParams: Record<string, unknown>]; return: string | null }
-  'import:file':              { args: [options: Record<string, unknown>];  return: unknown }
+  'export:pdf-directory':     { args: [filterParams: ContactFilterParams]; return: string | null }
+  'import:file':              { args: [options: ImportOptions];  return: ImportResult }
   'import:file-preview':      { args: [filePath: string, sheetIndex?: number, headerRowIndex?: number]; return: ImportFilePreview }
-  'import:detect-columns':    { args: [gridId: number, headers: string[], types?: Array<{ index: number; detectedType: string }>]; return: unknown }
+  'import:detect-columns':    { args: [gridId: number, headers: string[], types?: Array<{ index: number; detectedType: string }>]; return: ColumnMapping[] }
 
   // ── Templates ───────────────────────────────────────────────────────────
-  'setup-template:get-all': { args: [];                                                                                  return: unknown[] }
-  'setup-template:import':  { args: [filePath: string];                                                                  return: { pulse: unknown; preview: unknown } }
+  'setup-template:get-all': { args: [];                                                                                  return: SetupTemplate[] }
+  'setup-template:import':  { args: [filePath: string];                                                                  return: { pulse: unknown; preview: PulseImportPreview } }
   'setup-template:export':  { args: [gridId: number, destPath: string];                                                  return: true }
   'setup-template:export-saved': { args: [templateId: number, destPath: string];                                       return: true }
   'documents:batch-preview': { args: [templateId: number | null, target: Record<string, unknown>]; return: { count: number; unknown: string[]; error?: string; problems?: Array<{ placeholder: string; message: string }> } }
   'import:undo':             { args: [gridId: number, rowIds: number[], extra?: { createdColumnIds?: number[]; createdLinkedRowIds?: number[] }]; return: { moved: number; deletedColumns?: number; deletedLinkedRows?: number } }
   'setup-template:apply':   { args: [pulseJson: string, mode: 'new' | 'existing', gridId?: number, saveToLibrary?: boolean]; return: { gridId: number; notes: string[] } }
   'setup-template:delete':  { args: [id: number];                                                                        return: LibraryDeleteResult }
-  'letter-template:get-all':    { args: [];                                                                              return: unknown[] }
+  'letter-template:get-all':    { args: [];                                                                              return: LetterTemplate[] }
   'letter-template:create':     { args: [name: string, description: string | null, content: string];                     return: number }
   'letter-template:update':     { args: [id: number, updates: { name?: string; description?: string | null; content?: string }]; return: true }
   'letter-template:delete':     { args: [id: number];                                                                    return: LibraryDeleteResult }
-  'letter-template:generate':   { args: [templateId: number, rowId: number, gridId: number];                             return: string }
+  'letter-template:generate':   { args: [templateId: number, rowId: number, gridId: number];                             return: ResolveResult }
   'letter-template:for-record': { args: [rowId: number, gridId: number];                                                 return: LetterTemplateFit[] }
   'letter-template:for-list':   { args: [gridId: number];                                                                return: LetterTemplateFit[] }
   'letter-template:export-pdf': { args: [opts: { text: string; tables?: LetterTable[] }];                                return: string | null }
@@ -579,7 +766,7 @@ export interface IPCContract {
   'contacts:get-custom-fields':         { args: [categoryId: number];                                                                   return: ProviderCustomField[] }
   'contacts:create-custom-field':       { args: [categoryId: number, fieldName: string, fieldType: string];                             return: ProviderCustomField }
   'contacts:delete-custom-field':       { args: [fieldId: number];                                                                      return: { token: string | null; values: number } }
-  'contacts:get-custom-values':         { args: [providerId: number];                                                                   return: ProviderCustomValue[] }
+  'contacts:get-custom-values':         { args: [providerId: number];                                                                   return: Array<{ custom_field_id: number; value: string }> }
   'contacts:save-custom-value':         { args: [providerId: number, customFieldId: number, value: string | null];                      return: true }
   'contacts:import-vcf':                { args: [filePath: string];                                                                     return: Array<Partial<Provider>> }
   'contacts:confirm-import-vcf':        { args: [providers: Array<Partial<Provider>>];                                                  return: { count: number; ids: number[] } }
@@ -640,7 +827,7 @@ export interface IPCContract {
   'deadlines:progress-reanchor':  { args: [rowId: number, columnId: number, from: string, to: string];                return: number }
   'deadlines:mark-done':          { args: [rowId: number, columnId: number, choice: DoneChoice, checklistTemplateId?: number | null, doneOn?: string | null]; return: MarkDoneResult }
   'deadlines:mark-done-undo':     { args: [rowId: number, columnId: number, snap: Omit<MarkDoneResult, 'sysLogId'>];  return: true }
-  'deadlines:extend':             { args: [rowId: number, columnId: number, newDue: string, reason: string];          return: { id: number; sysLogId: number } }
+  'deadlines:extend':             { args: [rowId: number, columnId: number, newDue: string, reason: string];          return: { id: number; sysLogId: number; replacedIds: number[] } }
   'deadlines:extension-revoke':   { args: [extensionId: number];                                                      return: { rowId: number; sysLogId: number } }
   'deadlines:extension-restore':  { args: [extensionId: number, active: boolean];                                     return: true }
 

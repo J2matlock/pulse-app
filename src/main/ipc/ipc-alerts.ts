@@ -82,7 +82,7 @@ export function registerAlertHandlers(): void {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
     `).run(rule.name, rule.description ?? null, 0, rule.thresholds, rule.interval_days ?? null, rule.interval_months || null, rule.end_of_month ? 1 : 0,
       (f.kind as string | undefined) ?? 'interval', (f.rule_config as string | null | undefined) ?? null, (f.rule_condition as string | null | undefined) ?? null, (f.business_days as number | undefined) ?? 0)
-    return ok(result.lastInsertRowid)
+    return ok(Number(result.lastInsertRowid))
   }, { write: true })
 
   define(IPC.ALERT_RULE_UPDATE, [idArg(), z.custom<Partial<AlertRule>>(isObject, 'Invalid rule')], (id, updates) => {

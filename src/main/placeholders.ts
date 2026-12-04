@@ -27,6 +27,7 @@ import { parseNumberCell } from '../shared/numbers'
 // ── Tables of linked records ({{table: … }}, letter-table.ts) ──
 import { LetterTableLoader, readTable, tableContext, type TableContext } from './letter-table'
 import { isTableKey, type LetterTable, type TableBlock } from '../shared/letterTable'
+import type { ProfileField, ResolveResult } from '../shared/ipc-contract'
 
 interface Col { id: number; grid_id: number; name: string; column_type: string; is_name_column: number; config: string | null }
 
@@ -85,24 +86,7 @@ const sourceOf = (config: string | null): number | null => {
 const snake = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
 const norm = (s: string) => s.trim().toLowerCase()
 
-/** The Settings → Profile fields a letter can sign with */
-export type ProfileField = 'name' | 'title' | 'org' | 'phone' | 'email'
-
-export interface ResolveResult {
-  text: string
-  /** Placeholders that matched nothing, as typed */
-  unknown: string[]
-  /**
-   * Profile fields the document asked for that are blank in Settings → Profile
-   * (`{{my_name}}`, `{{case_manager_title}}`…), in the order met. The text
-   * shows "[your name]" in their place instead of a silent hole (C-05).
-   */
-  empty: ProfileField[]
-  /** Tables filled in, in the order met; each one's `text` is in `text` (a PDF draws them as tables) */
-  tables?: LetterTable[]
-  /** Why a table placeholder in `unknown` couldn't be filled in, in plain words */
-  problems?: Array<{ placeholder: string; message: string }>
-}
+export type { ProfileField, ResolveResult }
 
 /** `{{my_name}}` / `{{case_manager_name}}` → the profile field it reads, and the hole shown when it's blank */
 const MY_FIELDS: Record<string, { field: ProfileField; hole: string }> = {

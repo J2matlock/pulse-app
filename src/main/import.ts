@@ -33,6 +33,7 @@ import { LIVE_ROW, NOT_TRASHED_ROW, notTrashedRow } from '../shared/liveRecords'
 import { columnTraits } from '../shared/columnTraits'
 import { MAX_STAGES, stageConfigOf } from '../shared/stages'
 import { rememberImport, type ImportUndoRecord } from './import-undo'
+import type { ColumnMapping, ImportOptions, ImportResult } from '../shared/ipc-contract'
 
 const STATUS_COLORS = ['#22c55e', '#3b82f6', '#eab308', '#f97316', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899']
 
@@ -88,70 +89,7 @@ export interface ImportPreview {
   sheetRowCounts?: Record<string, number>
 }
 
-export interface ColumnMapping {
-  /** Index in import file headers */
-  sourceIndex: number
-  /** 'create' | 'skip' | number (existing column ID) */
-  action: 'create' | 'skip' | number
-  /** Name to use when action = 'create' */
-  newName?: string
-  /** Type to use when action = 'create' */
-  newType?: string
-}
-
-export interface ImportOptions {
-  gridId: number
-  /** File path to import */
-  filePath: string
-  /** For Excel: sheet name */
-  sheetName?: string
-  columnMappings: ColumnMapping[]
-  /** Duplicate detection strategy */
-  duplicateStrategy: 'none' | 'by_name' | 'by_column' | 'name_and_dob'
-  /** Column ID to use for 'by_column' dedup */
-  duplicateColumnId?: number
-  /** If true, auto-trim whitespace and normalize dates/phones */
-  cleanData: boolean
-  /** 0-based header row index. If omitted, auto-detect. */
-  headerRowIndex?: number
-  /** Turn "Smith, Jane" into "Jane Smith" in columns flagged lastFirstNames */
-  flipLastFirst?: boolean
-  /** Link columns (W04): add a record to the other list for names that match no one */
-  createMissingLinks?: boolean
-  /** Leave out rows hidden in the spreadsheet (AUDIT-127) */
-  skipHiddenRows?: boolean
-  /**
-   * Put a first-name and a last-name column together (UX-A-07): wherever the
-   * first-name column goes, it holds "Alice Johnson". The last-name column is
-   * imported or left out by its own mapping.
-   */
-  combineNames?: { firstIndex: number; lastIndex: number }
-}
-
-export interface ImportResult {
-  imported: number
-  skipped: number
-  warnings: string[]
-  /** Names of the rows skipped as duplicates, in file order */
-  skippedNames: string[]
-  /** The records this import added, so it can be undone (moved to Trash) */
-  newRowIds: number[]
-  /** Columns this import created on the list, so Undo can remove them */
-  createdColumnIds: number[]
-  /** Linked records this import created in other lists (createMissingLinks), so Undo can remove them */
-  createdLinkedRowIds: number[]
-  /** Where each imported file column went, so the summary can describe it and set up its dates */
-  columns: Array<{ sourceIndex: number; id: number; name: string; type: string; created: boolean }>
-  /** First and last names were put together into one name */
-  combinedNames: boolean
-  /** Columns whose "Smith, Jane" names were turned into "Jane Smith" */
-  flippedColumns: string[]
-  /** Date columns with cells like "TBD": kept as typed, so they have no date yet */
-  placeholderDates: Array<{ column: string; count: number; example: string }>
-  sheetName?: string
-  /** 0-based row the column names were on */
-  headerRow: number
-}
+export type { ColumnMapping, ImportOptions, ImportResult }
 
 export interface HeaderDetectionResult {
   headerRowIndex: number    // 0-based index into raw rows array

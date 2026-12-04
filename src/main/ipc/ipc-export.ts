@@ -47,6 +47,7 @@ import { word } from '../vocab'
 import { placeholderFields } from '../placeholders'
 import { letterTemplateFits } from '../letter-fit'
 import { letterTableSchema, type LetterTable } from '../../shared/letterTable'
+import type { BackupInfoResult, ScheduledBackupConfig } from '../../shared/ipc-contract'
 import { buildBatchPdf, buildLabelsPdf, previewBatch, DocumentError, MAX_BATCH, type DocTarget } from '../export-documents'
 import { atomicWriteFileAsync } from '../export-shared'
 import { describeRestoreError } from '../restore-errors'
@@ -191,13 +192,14 @@ export function registerExportHandlers(): void {
       const row = getDb().prepare(`SELECT COUNT(*) as cnt FROM rows r JOIN grids g ON g.id = r.grid_id AND ${LIVE_GRID} WHERE ${LIVE_ROW}`).get() as { cnt: number }
       totalClients = row.cnt
     } catch (err) { logNonFatal('ipc-export', 'count active clients', err) }
-    return ok({
+    const result: BackupInfoResult = {
       ...info,
       dbSize,
       totalClients,
       dbPath,
       autoBackupCount: info.layer1.count
-    })
+    }
+    return ok(result)
   })
 
   // "Run now" runs entirely in main, so the renderer never fakes a config to trigger it
@@ -315,7 +317,8 @@ export function registerExportHandlers(): void {
   define(IPC.BACKUP_SCHEDULED_GET_CONFIG, [], () => {
     // The list of copies Pulse wrote is main's own bookkeeping; the window only needs what to say about it
     const { ownCopies: _own, ...shown } = getScheduledConfig()
-    return ok(shown)
+    const result: ScheduledBackupConfig = shown
+    return ok(result)
   })
 
   // The config's fields are checked in the body, in order, as before

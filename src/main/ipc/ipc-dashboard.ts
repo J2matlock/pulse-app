@@ -9,7 +9,7 @@ import { handlersFor } from './ipc-define'
 import { cachedStmt } from '../database'
 import { loadDeadlines, deadlineCounts } from '../deadlines'
 import { stripHtml } from '../export-shared'
-import type { RecentActivityItem } from '../../shared/ipc-contract'
+import type { RecentActivityItem, DeadlineItem, FollowUpItem, ArchivedItem } from '../../shared/ipc-contract'
 import type { DashboardStats } from '../../shared/types'
 import { countDeadlineTiles } from '../../shared/deadlineTiles'
 import { appointmentsToday, appointmentsNeedingOutcome } from '../appointments'
@@ -44,7 +44,7 @@ function queryStats(): DashboardStats {
 }
 
 /** The soonest deadlines for the dashboard, worked out by the shared engine */
-function queryDeadlines(): unknown[] {
+function queryDeadlines(): DeadlineItem[] {
   return loadDeadlines({ limit: QUERY_LIMITS.DASHBOARD_PRIORITY })
 }
 
@@ -52,13 +52,13 @@ function queryDeadlines(): unknown[] {
  * The capped list plus the tile counts over all of them: past the cap the tiles
  * would otherwise count only what was sent (F-024). One engine pass for both.
  */
-function queryDeadlinesWithTiles(): { deadlines: unknown[]; tiles: NonNullable<DashboardStats['deadlineTiles']> } {
+function queryDeadlinesWithTiles(): { deadlines: DeadlineItem[]; tiles: NonNullable<DashboardStats['deadlineTiles']> } {
   const all = loadDeadlines()
   const tiles = countDeadlineTiles(all.filter((d): d is typeof d & { daysUntil: number } => d.daysUntil !== null))
   return { deadlines: all.slice(0, QUERY_LIMITS.DASHBOARD_PRIORITY), tiles }
 }
 
-function queryFollowups(): unknown[] {
+function queryFollowups(): FollowUpItem[] {
   return cachedStmt('dash_followups', `
     SELECT
       cl.id,
@@ -76,10 +76,10 @@ function queryFollowups(): unknown[] {
       AND cl.voided_at IS NULL
     ORDER BY cl.follow_up_date ASC
     LIMIT ${QUERY_LIMITS.DASHBOARD_FOLLOWUPS}
-  `).all()
+  `).all() as FollowUpItem[]
 }
 
-function queryArchived(): unknown[] {
+function queryArchived(): ArchivedItem[] {
   return cachedStmt('dash_archived', `
     SELECT r.id, r.grid_id, r.archived_at, r.archived_reason, g.name AS grid_name,
            r.display_name AS client_name
@@ -88,7 +88,7 @@ function queryArchived(): unknown[] {
     WHERE ${ARCHIVED_ROW}
     ORDER BY r.archived_at DESC
     LIMIT ${QUERY_LIMITS.DASHBOARD_COMPLETIONS}
-  `).all()
+  `).all() as ArchivedItem[]
 }
 
 /**

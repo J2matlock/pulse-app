@@ -14,6 +14,7 @@ import { columnTypesWhere } from '../shared/columnTraits'
 import fs from 'fs'
 import { z } from 'zod'
 import { textLength } from '../shared/textLength'
+import type { SetupTemplate, PulseImportPreview } from '../shared/ipc-contract'
 import { getDb } from './database'
 import { invalidateColumnCache } from './column-cache'
 import { logger } from './logger'
@@ -202,14 +203,7 @@ export function validatePulseJson(json: string): PulseFile {
 // Setup Templates — CRUD (stored in setup_templates table)
 // ──────────────────────────────────────────────────────────────────────────────
 
-export interface SetupTemplate {
-  id: number
-  name: string
-  description: string | null
-  pulse_json: string  // JSON: PulseFile
-  is_system: 0 | 1
-  created_at: string
-}
+export type { SetupTemplate }
 
 export function getSetupTemplates(): SetupTemplate[] {
   const db = getDb()
@@ -350,15 +344,7 @@ export function writePulseFile(pulseFile: PulseFile, destPath: string): void {
 // Import .pulse file
 // ──────────────────────────────────────────────────────────────────────────────
 
-export interface PulseImportPreview {
-  name: string
-  description?: string
-  columnCount: number
-  alertRuleCount: number
-  checklistCount: number
-  columns: Array<{ name: string; column_type: string; degraded?: boolean }>
-  warnings: string[]
-}
+export type { PulseImportPreview }
 
 /** Whether a .pulse file is a single-list setup (v1) or a workspace template (v2) */
 export async function readPulseKind(filePath: string): Promise<'setup' | 'workspace' | 'unknown'> {

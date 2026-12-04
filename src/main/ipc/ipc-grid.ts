@@ -251,7 +251,7 @@ export function registerGridHandlers(): void {
         INSERT INTO columns (grid_id, name, column_type, position, config, created_at)
         VALUES (?, ?, ?, ?, ?, datetime('now'))
       `).run(gridId, name, columnType, maxPos + 1, startConfig)
-      return result.lastInsertRowid
+      return Number(result.lastInsertRowid)
     })
     const lastId = createColumn()
     invalidateGridStmtCache()

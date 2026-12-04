@@ -5,44 +5,17 @@
  * through here, so they all agree.
  */
 import { getDb } from './database'
-import { evaluate, isUsedUp, meterInfo, recordInterval, type MeterInfo, engineRuleFrom, meterHistoryColumn, referencedColumns, extensionAnchor, matchExtension, applyExtension, type StoredExtension, type QuotaConfig, type DeadlineResult, type EngineRule, type RecordContext, type RuleKind, buildRecordContext, RULE_KINDS } from '../shared/deadlineEngine'
+import { evaluate, isUsedUp, meterInfo, recordInterval, engineRuleFrom, meterHistoryColumn, referencedColumns, extensionAnchor, matchExtension, applyExtension, type StoredExtension, type QuotaConfig, type EngineRule, type RecordContext, type RuleKind, buildRecordContext, RULE_KINDS } from '../shared/deadlineEngine'
 import type { WorkCalendar } from '../shared/businessDays'
-import type { GridDeadlineContext } from '../shared/ipc-contract'
+import type { GridDeadlineContext, DeadlineItem } from '../shared/ipc-contract'
 import { workCalendarSetting } from './vocab'
 import { localDateString } from '../shared/dates'
 import { daysBetween } from '../shared/ymd'
 import { LIVE_GRID, LIVE_ROW, NOT_TRASHED_ROW } from '../shared/liveRecords'
 import { WorkedOutBuilder, columnValueSql, setNextDueProvider } from './worked-out'
 
-/** One deadline: the same fields the dashboard always had, plus the engine's result */
-export interface DeadlineItem extends DeadlineResult {
-  row_id: number
-  grid_id: number
-  grid_name: string
-  column_id: number
-  column_name: string
-  column_config: string
-  date_value: string
-  client_name: string | null
-  /** What the list holds (person/thing/job) */
-  record_kind: string | null
-  interval_days: number | null
-  interval_months: number | null
-  end_of_month: number | null
-  alert_thresholds: string | null
-  /** Same as `due`; the name the dashboard has always used */
-  effective_date: string | null
-  /** How the rule works (W05), so marking done can do the right thing */
-  rule_kind: RuleKind
-  /** The extension in effect, so it can be removed */
-  extension_id?: number
-  /** Meter rules: unit and readings, for the "current reading?" question */
-  meter?: MeterInfo
-  /** On a summary column: its date is worked out from linked records, so Done doesn't apply */
-  worked_out?: true
-  /** Missing because the date it counts from (another column) is empty: that column's name */
-  missing_column_name?: string
-}
+/** One deadline (DASHBOARD_GET_DEADLINES answers with these) */
+export type { DeadlineItem }
 
 export interface DeadlineQuery {
   gridId?: number

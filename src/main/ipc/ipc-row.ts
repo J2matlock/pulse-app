@@ -364,7 +364,7 @@ export function registerRowHandlers(): void {
       // Its columns' "Start new … with" values
       applyStartingValues(gridId, Number(result.lastInsertRowid))
       assignAutoNumbers(gridId, [Number(result.lastInsertRowid)])
-      return result.lastInsertRowid
+      return Number(result.lastInsertRowid)
     })()
     return ok(newRowId)
   }, { write: true })
