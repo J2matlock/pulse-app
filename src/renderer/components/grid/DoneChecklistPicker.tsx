@@ -17,7 +17,7 @@ export function DoneChecklistPicker({ value, onChange }: {
 
   useEffect(() => {
     if (!open || templates) return
-    void safeInvoke<ChecklistTemplate[]>(IPC.CL_TEMPLATE_GET_ALL).then(r => setTemplates(r.ok ? r.data : []))
+    void safeInvoke(IPC.CL_TEMPLATE_GET_ALL).then(r => setTemplates(r.ok ? r.data : []))
   }, [open, templates])
 
   const current = templates?.find(t => t.id === value)

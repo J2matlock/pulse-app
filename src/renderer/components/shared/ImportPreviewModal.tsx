@@ -64,7 +64,7 @@ export function ImportPreviewModal({ imported, grids, onClose, onApplied }: Impo
     }
     setApplying(true)
     try {
-      const res = await safeInvoke<{ pulse: unknown; preview: PulseImportPreview }>(
+      const res = await safeInvoke(
         IPC.SETUP_TEMPLATE_IMPORT,
         filePath
       )

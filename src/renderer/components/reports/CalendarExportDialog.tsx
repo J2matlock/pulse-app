@@ -26,14 +26,14 @@ export function CalendarExportDialog({ onClose }: { onClose: () => void }): Reac
   const [working, setWorking] = useState(false)
 
   useEffect(() => {
-    void safeInvoke<string | null>(IPC.SETTINGS_GET, 'ics_full_names').then(r => { if (r.ok) setFullNames(r.data === 'true') })
+    void safeInvoke(IPC.SETTINGS_GET, 'ics_full_names').then(r => { if (r.ok) setFullNames(r.data === 'true') })
   }, [])
 
   async function save() {
     setWorking(true)
     try {
       void safeInvoke(IPC.SETTINGS_UPDATE, 'ics_full_names', fullNames ? 'true' : 'false')
-      const res = await safeInvoke<{ filePath: string; count: number } | null>(IPC.EXPORT_ICS, { fullNames })
+      const res = await safeInvoke(IPC.EXPORT_ICS, { fullNames })
       if (!res.ok) { toast.error("We couldn't save the calendar file. Try again."); return }
       if (res.data) { toast.success(`Saved ${res.data.count} event${res.data.count === 1 ? '' : 's'}. Now import the file into your calendar.`); onClose() }
     } finally {

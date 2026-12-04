@@ -220,7 +220,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
     const headers = p.headers
     try {
       // The types read from the file, so a date or amount column isn't guessed as the names
-      const res = await safeInvoke<ColumnMapping[]>(
+      const res = await safeInvoke(
         IPC.IMPORT_DETECT_COLUMNS, gridId, headers, p.detectedColumns.map(c => ({ index: c.index, detectedType: c.detectedType }))
       )
       if (res.ok) return res.data
@@ -236,14 +236,11 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
   /** The list's columns and how many real records it has (sample entries don't count as duplicates) */
   async function loadExistingColumns(): Promise<{ columns: Column[]; rowCount: number }> {
     try {
-      const res = await safeInvoke<{ columns: Column[]; rows?: Array<{ row_id?: number; id?: number }>; sampleRows?: Record<number, number> }>(IPC.GRID_GET, gridId)
+      const res = await safeInvoke(IPC.GRID_GET, gridId)
       if (res.ok) {
         const sampleMap = res.data.sampleRows ?? {}
         const rows = res.data.rows ?? []
-        const realRowCount = rows.filter(r => {
-          const rid = r.row_id ?? r.id
-          return rid === undefined || sampleMap[rid] === undefined
-        }).length
+        const realRowCount = rows.filter(r => sampleMap[r.row_id] === undefined).length
         const ctx = { columns: res.data.columns, rowCount: realRowCount }
         setExistingColumns(ctx.columns)
         setGridRowCount(ctx.rowCount)
@@ -258,7 +255,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
 
   async function handleBrowse(nextMode: 'quick' | 'steps' = mode) {
     setError(null)
-    const res = await safeInvoke<{ canceled: boolean; filePaths: string[] }>(IPC.APP_SHOW_FILE_DIALOG, {
+    const res = await safeInvoke(IPC.APP_SHOW_FILE_DIALOG, {
       properties: ['openFile'],
       filters: [
         { name: 'Spreadsheets', extensions: ['csv', 'xlsx', 'tsv', 'txt'] },
@@ -477,7 +474,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
           && input.mappings.find(m => m.sourceIndex === parts.firstIndex)?.action !== 'skip'
           ? { firstIndex: parts.firstIndex, lastIndex: parts.lastIndex } : undefined,
       }
-      const res = await safeInvoke<ImportResult>(IPC.IMPORT_FILE, options)
+      const res = await safeInvoke(IPC.IMPORT_FILE, options)
       if (!res.ok) {
         setImportFailed(true)
         setError(friendlyError(res.error, 'The import failed. Please check your file and try again.'))

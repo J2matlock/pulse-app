@@ -115,9 +115,10 @@ export function ContactDetail({ provider, onEdit, onDeleted }: Props) {
 
   // Load custom fields + values when provider changes
   useEffect(() => {
-    if (p.category_id) {
+    const categoryId = p.category_id
+    if (categoryId) {
       (async () => {
-        const fRes = await safeInvoke<ProviderCustomField[]>(IPC.CONTACTS_GET_CUSTOM_FIELDS, p.category_id)
+        const fRes = await safeInvoke(IPC.CONTACTS_GET_CUSTOM_FIELDS, categoryId)
         if (fRes.ok) setCustomFields(fRes.data)
         else setCustomFields([])
       })()
@@ -125,7 +126,7 @@ export function ContactDetail({ provider, onEdit, onDeleted }: Props) {
       setCustomFields([])
     }
     (async () => {
-      const vRes = await safeInvoke<Array<{ custom_field_id: number; value: string }>>(IPC.CONTACTS_GET_CUSTOM_VALUES, p.id)
+      const vRes = await safeInvoke(IPC.CONTACTS_GET_CUSTOM_VALUES, p.id)
       if (vRes.ok) {
         const vals: Record<number, string> = {}
         for (const cv of vRes.data) vals[cv.custom_field_id] = cv.value

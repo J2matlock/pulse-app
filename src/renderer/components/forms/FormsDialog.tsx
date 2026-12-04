@@ -31,7 +31,7 @@ export function FormsDialog({ gridId, gridName, initialNew = false, onClose }: {
   }, [initialNew])
 
   const load = useCallback(async () => {
-    const r = await safeInvoke<Form[]>(IPC.FORM_LIST, target.gridId)
+    const r = await safeInvoke(IPC.FORM_LIST, target.gridId)
     if (r.ok) setForms(r.data)
     void useFormStore.getState().load(target.gridId)
   }, [target.gridId])
@@ -47,7 +47,7 @@ export function FormsDialog({ gridId, gridName, initialNew = false, onClose }: {
   }, [onClose, editing])
 
   async function printBlank(f: Form) {
-    const r = await safeInvoke<string | null>(IPC.FORM_PRINT, f.id, null)
+    const r = await safeInvoke(IPC.FORM_PRINT, f.id, null)
     if (!r.ok) toast.error(friendlyError(r.error))
     else if (r.data) toast.success('Saved the blank form')
   }

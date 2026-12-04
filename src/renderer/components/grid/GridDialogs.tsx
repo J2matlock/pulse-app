@@ -21,7 +21,7 @@ export function useUpcomingAppointments(rowIds: number[] | null): number {
     setCount(0)
     if (!key) return
     let live = true
-    void safeInvoke<number>(IPC.APPT_UPCOMING_COUNT, key.split(',').map(Number)).then(res => {
+    void safeInvoke(IPC.APPT_UPCOMING_COUNT, key.split(',').map(Number)).then(res => {
       if (live && res.ok) setCount(res.data)
     })
     return () => { live = false }

@@ -77,7 +77,7 @@ export function CellHistoryPopover({
 
     async function fetchHistory() {
       try {
-        const result = await safeInvoke<CellHistoryEntry[]>(
+        const result = await safeInvoke(
           IPC.CELL_GET_HISTORY,
           rowId,
           columnId

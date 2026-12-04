@@ -60,7 +60,7 @@ function DeleteCaseloadModal({ gridId, gridName, onConfirm, onCancel }: DeleteCo
   // Links to other lists go with it (W04 §8)
   const [links, setLinks] = useState<{ types: number; links: number } | null>(null)
   useEffect(() => {
-    void safeInvoke<{ types: number; links: number }>(IPC.LINK_COUNTS_FOR_GRID, gridId).then(r => { if (r.ok) setLinks(r.data) })
+    void safeInvoke(IPC.LINK_COUNTS_FOR_GRID, gridId).then(r => { if (r.ok) setLinks(r.data) })
   }, [gridId])
   return (
     <Dialog open onClose={onCancel} size="sm" title={<>Delete {t('list', { cap: true })}</>}

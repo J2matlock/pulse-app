@@ -10,13 +10,13 @@ import { useGridStore } from '../../stores/gridStore'
 import { rlog } from '../../utils/rendererLogger'
 import toast from 'react-hot-toast'
 import { useVocab } from '../../hooks/useVocab'
-import type { MovedAway } from '../../../shared/ipc-contract'
+import type { MovedAway, ContractChannel, IPCContract } from '../../../shared/ipc-contract'
 import { carryKind } from '../../../shared/columnCarry'
 
-async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
-  const result = await safeInvoke<unknown>(channel, ...args)
+async function invoke<C extends ContractChannel>(channel: C, ...args: IPCContract[C]['args']): Promise<IPCContract[C]['return']> {
+  const result = await safeInvoke(channel, ...args)
   if (!result.ok) throw new Error(result.error)
-  return result.data as T
+  return result.data
 }
 
 /** Undo of a copy moves the new copies to the Trash; redo brings the same ones back */
@@ -49,7 +49,7 @@ function pushCopyUndo(copyIds: number[], description: string): void {
 export function moveWithUndo(rowId: number, from: number, to: number) {
   let away: MovedAway | null = null
   const move = async (target: number) => {
-    away = await invoke<MovedAway>(IPC.ROW_MOVE_TO_GRID, rowId, target, away ? { links: away.links, acuityLevelId: away.acuityLevelId } : undefined)
+    away = await invoke(IPC.ROW_MOVE_TO_GRID, rowId, target, away ? { links: away.links, acuityLevelId: away.acuityLevelId } : undefined)
   }
   return { first: () => move(to), back: () => move(from), again: () => move(to) }
 }
@@ -123,7 +123,7 @@ export function MoveToGridModal({ rowId, sourceGridId, sourceColumns, onDone, on
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    void invoke<Grid[]>(IPC.GRID_GET_ALL).then(all => {
+    void invoke(IPC.GRID_GET_ALL).then(all => {
       setGrids(all.filter(g => g.id !== sourceGridId))
     }).catch(() => {})
   }, [sourceGridId])
@@ -131,7 +131,7 @@ export function MoveToGridModal({ rowId, sourceGridId, sourceColumns, onDone, on
   useEffect(() => {
     if (targetGridId === null) { setTargetColumns([]); return }
     // Hidden columns there still take the values
-    void invoke<{ columns: Column[]; hiddenColumns?: Column[] }>(IPC.GRID_GET, targetGridId, false)
+    void invoke(IPC.GRID_GET, targetGridId, false)
       .then(r => setTargetColumns([...r.columns, ...(r.hiddenColumns ?? [])]))
       .catch(() => {})
   }, [targetGridId])
@@ -140,7 +140,7 @@ export function MoveToGridModal({ rowId, sourceGridId, sourceColumns, onDone, on
   const [lostLinks, setLostLinks] = useState<string[]>([])
   useEffect(() => {
     if (targetGridId === null) { setLostLinks([]); return }
-    void safeInvoke<string[]>(IPC.RECORD_LINKS_MOVE_CHECK, rowId, targetGridId).then(r => setLostLinks(r.ok ? r.data : []))
+    void safeInvoke(IPC.RECORD_LINKS_MOVE_CHECK, rowId, targetGridId).then(r => setLostLinks(r.ok ? r.data : []))
   }, [rowId, targetGridId])
 
   async function handleConfirm() {
@@ -172,7 +172,7 @@ export function MoveToGridModal({ rowId, sourceGridId, sourceColumns, onDone, on
           },
         })
       } else {
-        const copyId = await invoke<number>(IPC.ROW_COPY_TO_GRID, rowId, targetGridId)
+        const copyId = await invoke(IPC.ROW_COPY_TO_GRID, rowId, targetGridId)
         pushCopyUndo([copyId], `Copied ${t('record')} to ${targetName}`)
       }
       onDone()
@@ -290,7 +290,7 @@ export function BulkMoveToGridModal({ rowIds, sourceGridId, sourceColumns, onDon
   const [targetColumns, setTargetColumns] = useState<Column[]>([])
 
   useEffect(() => {
-    void invoke<Grid[]>(IPC.GRID_GET_ALL).then(all => {
+    void invoke(IPC.GRID_GET_ALL).then(all => {
       setGrids(all.filter(g => g.id !== sourceGridId))
     }).catch(() => {})
   }, [sourceGridId])
@@ -298,7 +298,7 @@ export function BulkMoveToGridModal({ rowIds, sourceGridId, sourceColumns, onDon
   useEffect(() => {
     if (targetGridId === null) { setTargetColumns([]); return }
     // Hidden columns there still take the values
-    void invoke<{ columns: Column[]; hiddenColumns?: Column[] }>(IPC.GRID_GET, targetGridId, false)
+    void invoke(IPC.GRID_GET, targetGridId, false)
       .then(r => setTargetColumns([...r.columns, ...(r.hiddenColumns ?? [])]))
       .catch(() => {})
   }, [targetGridId])
@@ -318,7 +318,7 @@ export function BulkMoveToGridModal({ rowIds, sourceGridId, sourceColumns, onDon
             await moved.first()
             moves.push(moved)
           } else {
-            copyIds.push(await invoke<number>(IPC.ROW_COPY_TO_GRID, rowId, targetGridId))
+            copyIds.push(await invoke(IPC.ROW_COPY_TO_GRID, rowId, targetGridId))
           }
         }
       } finally {

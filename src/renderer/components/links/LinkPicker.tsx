@@ -52,7 +52,7 @@ export function LinkPicker({ type, direction, rowId, chips, anchor, onClose }: L
   useEffect(() => {
     let cancelled = false
     const timer = setTimeout(() => {
-      void safeInvoke<LinkedRecord[]>(IPC.RECORD_LINK_SEARCH, type.id, direction, query).then(res => {
+      void safeInvoke(IPC.RECORD_LINK_SEARCH, type.id, direction, query).then(res => {
         if (!cancelled && res.ok) { setResults(res.data); setActive(0) }
       })
     }, 120)

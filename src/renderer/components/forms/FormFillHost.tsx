@@ -20,7 +20,7 @@ export function FormFillHost(): React.ReactElement | null {
   const [open, setOpen] = useState<{ form: Form; columns: Column[]; row?: GridRow; preset?: FormPreset } | null>(null)
 
   useEffect(() => pulseEvents.on('form:fill', async ({ formId, gridId, rowId, from }) => {
-    const forms = await safeInvoke<Form[]>(IPC.FORM_LIST, gridId)
+    const forms = await safeInvoke(IPC.FORM_LIST, gridId)
     const form = forms.ok ? forms.data.find(f => f.id === formId) : undefined
     if (!form) return
     const grid = useGridStore.getState()
@@ -30,14 +30,14 @@ export function FormFillHost(): React.ReactElement | null {
       columns = [...grid.columns, ...grid.hiddenColumns]
       row = rowId !== undefined ? grid.rows.find(r => r.row_id === rowId) : undefined
     } else {
-      const r = await safeInvoke<{ columns: Column[]; hiddenColumns: Column[]; rows: GridRow[] } | null>(IPC.GRID_GET, gridId, true)
+      const r = await safeInvoke(IPC.GRID_GET, gridId, true)
       if (!r.ok || !r.data) return
       columns = [...r.data.columns, ...r.data.hiddenColumns]
       row = rowId !== undefined ? r.data.rows.find(x => x.row_id === rowId) : undefined
     }
     if (rowId !== undefined && !row) {
       // An archived record isn't among the loaded rows: fetch it on its own
-      const got = await safeInvoke<GridRow | null>(IPC.ROW_GET, gridId, rowId)
+      const got = await safeInvoke(IPC.ROW_GET, gridId, rowId)
       if (got.ok && got.data) row = got.data
       else { toast.error(`We couldn't open that form for this ${wordNow('record')} — try again`); return }
     }

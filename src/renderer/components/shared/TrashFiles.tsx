@@ -25,7 +25,7 @@ export function TrashFiles({ reloadKey = 0, onCountChange }: Props = {}): React.
   const [files, setFiles] = useState<TrashedFile[]>([])
   const [purge, setPurge] = useState<TrashedFile | null>(null)
   const load = useCallback(async () => {
-    const r = await safeInvoke<TrashedFile[]>(IPC.ATTACHMENT_TRASH_LIST)
+    const r = await safeInvoke(IPC.ATTACHMENT_TRASH_LIST)
     if (r.ok && Array.isArray(r.data)) setFiles(r.data)
   }, [])
   useEffect(() => { void load() }, [load, reloadKey])

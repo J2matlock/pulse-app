@@ -66,7 +66,7 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
     setError(null)
     setMissing(null)
     try {
-      const res = await safeInvoke<{ filePath: string }>(IPC.CLOUD_BACKUP_DOWNLOAD_RESTORE, {
+      const res = await safeInvoke(IPC.CLOUD_BACKUP_DOWNLOAD_RESTORE, {
         provider: 'google_drive',
         ...(googleClientId.trim() ? { googleClientId: googleClientId.trim() } : {}),
         ...(googleClientSecret.trim() ? { googleClientSecret: googleClientSecret.trim() } : {}),

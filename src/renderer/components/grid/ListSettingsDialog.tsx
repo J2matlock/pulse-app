@@ -68,7 +68,7 @@ export function ListSettingsDialog({ gridId, onClose, onOpenRequirements }: Prop
 
   useEffect(() => {
     let cancelled = false
-    void safeInvoke<{ grid: Grid; columns: Column[]; hiddenColumns: Column[]; rows: GridRow[] }>(IPC.GRID_GET_FULL, gridId).then(res => {
+    void safeInvoke(IPC.GRID_GET_FULL, gridId).then(res => {
       if (cancelled) return
       if (!res.ok) { toast.error(`We couldn't open the ${t('list')} settings. Try again.`); onClose(); return }
       const { grid, columns, hiddenColumns, rows } = res.data

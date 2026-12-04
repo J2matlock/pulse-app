@@ -188,7 +188,7 @@ export function BoardView(): React.ReactElement | null {
 
   useEffect(() => {
     if (!activeGridId) return
-    void safeInvoke<string | null>(IPC.SETTINGS_GET, cardFieldsKey(activeGridId)).then(r => {
+    void safeInvoke(IPC.SETTINGS_GET, cardFieldsKey(activeGridId)).then(r => {
       try { const v = r.ok && r.data ? JSON.parse(r.data) as unknown : []; setCardFields(Array.isArray(v) ? v.filter((x): x is number => typeof x === 'number') : []) } catch { setCardFields([]) }
     })
   }, [activeGridId])
@@ -227,7 +227,7 @@ export function BoardView(): React.ReactElement | null {
   useEffect(() => {
     if (!activeGridId || !stageColId) return
     const timer = setTimeout(() => {
-      void safeInvoke<Record<number, StageDurations>>(IPC.STAGE_DURATIONS, activeGridId, stageColId).then(r => { if (r.ok) setDurations(r.data) })
+      void safeInvoke(IPC.STAGE_DURATIONS, activeGridId, stageColId).then(r => { if (r.ok) setDurations(r.data) })
     }, 300)
     return () => clearTimeout(timer)
   }, [activeGridId, stageColId, stageSig])

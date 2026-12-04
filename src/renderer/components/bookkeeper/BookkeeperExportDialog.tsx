@@ -62,7 +62,7 @@ export function BookkeeperExportDialog({ gridId, onClose }: Props): React.ReactE
 
   useEffect(() => {
     let cancelled = false
-    void safeInvoke<BookkeeperOptions>(IPC.BOOKKEEPER_OPTIONS, gridId).then(r => {
+    void safeInvoke(IPC.BOOKKEEPER_OPTIONS, gridId).then(r => {
       if (cancelled) return
       if (!r.ok) { setLoadError(r.error ?? "We couldn't read this list — try again"); return }
       setOptions(r.data)
@@ -88,7 +88,7 @@ export function BookkeeperExportDialog({ gridId, onClose }: Props): React.ReactE
     if (!loaded || !current) { setPreview(null); return }
     let cancelled = false
     const timer = setTimeout(() => {
-      void safeInvoke<BookkeeperPreview>(IPC.BOOKKEEPER_PREVIEW, gridId, current).then(r => { if (!cancelled && r.ok) setPreview(r.data) })
+      void safeInvoke(IPC.BOOKKEEPER_PREVIEW, gridId, current).then(r => { if (!cancelled && r.ok) setPreview(r.data) })
     }, 200)
     return () => { cancelled = true; clearTimeout(timer) }
   }, [specKey, loaded, gridId])
@@ -124,14 +124,14 @@ export function BookkeeperExportDialog({ gridId, onClose }: Props): React.ReactE
   async function savePresetNow() {
     const name = presetName.trim()
     if (!name) { toast.error('Give these choices a name first.'); return }
-    const res = await safeInvoke<BookkeeperPreset[]>(IPC.BOOKKEEPER_PRESET_SAVE, gridId, { name, destination, match, range, ...(includeSample ? { includeSample } : {}) })
+    const res = await safeInvoke(IPC.BOOKKEEPER_PRESET_SAVE, gridId, { name, destination, match, range, ...(includeSample ? { includeSample } : {}) })
     if (!res.ok) { toast.error(res.error ?? "We couldn't save those choices — try again"); return }
     setOptions(o => o ? { ...o, presets: res.data } : o)
     toast.success(`Saved as “${name}”. Next time it's ready when you open this.`)
   }
 
   async function removePreset(name: string) {
-    const res = await safeInvoke<BookkeeperPreset[]>(IPC.BOOKKEEPER_PRESET_DELETE, gridId, name)
+    const res = await safeInvoke(IPC.BOOKKEEPER_PRESET_DELETE, gridId, name)
     if (res.ok) setOptions(o => o ? { ...o, presets: res.data } : o)
   }
 
@@ -139,7 +139,7 @@ export function BookkeeperExportDialog({ gridId, onClose }: Props): React.ReactE
     if (!spec) return
     setSaving(true)
     try {
-      const res = await safeInvoke<{ filePath: string; count: number } | null>(IPC.BOOKKEEPER_EXPORT, gridId, spec)
+      const res = await safeInvoke(IPC.BOOKKEEPER_EXPORT, gridId, spec)
       if (!res.ok) { toast.error(res.error ?? "We couldn't save the file — try again"); return }
       if (!res.data) return
       noteUnencryptedExport()

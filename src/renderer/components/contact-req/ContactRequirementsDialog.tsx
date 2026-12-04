@@ -58,7 +58,7 @@ export function ContactRequirementsDialog({ gridId, gridName, onClose }: {
 
   // Load once per caseload; a new onClose identity must not wipe the user's edits
   useEffect(() => {
-    void safeInvoke<ContactRequirement[]>(IPC.CONTACT_REQ_GET, gridId).then(r => {
+    void safeInvoke(IPC.CONTACT_REQ_GET, gridId).then(r => {
       setDrafts(r.ok ? r.data.map(q => ({ label: q.label, note_types: q.note_types, per_month: String(q.per_month), period: q.period ?? 'month' })) : [])
     })
   }, [gridId])

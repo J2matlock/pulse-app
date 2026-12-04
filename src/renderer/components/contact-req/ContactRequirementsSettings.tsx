@@ -18,7 +18,7 @@ export function ContactRequirementsSettings(): React.ReactElement {
   const close = useCallback(() => setEditing(null), [])
 
   const load = useCallback(async () => {
-    const res = await safeInvoke<ContactRequirement[]>(IPC.CONTACT_REQ_GET)
+    const res = await safeInvoke(IPC.CONTACT_REQ_GET)
     if (res.ok) setReqs(res.data)
   }, [])
   useEffect(() => { void load(); return pulseEvents.on('contact-req:changed', () => { void load() }) }, [load])

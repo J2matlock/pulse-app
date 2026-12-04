@@ -16,11 +16,11 @@ export function MissingInfoDialog({ gridId, onClose }: { gridId?: number; onClos
   const [data, setData] = useState<MissingInfoGrid[] | null>(null)
 
   useEffect(() => {
-    void safeInvoke<MissingInfoGrid[]>(IPC.MISSING_INFO_GET, gridId).then(r => setData(r.ok ? r.data : []))
+    void safeInvoke(IPC.MISSING_INFO_GET, gridId).then(r => setData(r.ok ? r.data : []))
   }, [gridId])
 
   async function saveCsv() {
-    const res = await safeInvoke<{ filePath: string; count: number } | null>(IPC.MISSING_INFO_EXPORT_CSV, gridId)
+    const res = await safeInvoke(IPC.MISSING_INFO_EXPORT_CSV, gridId)
     if (!res.ok) toast.error("We couldn't save the list. Try again.")
     else if (res.data) toast.success(`Saved ${res.data.count} ${t('record', { count: res.data.count })} to CSV`)
   }

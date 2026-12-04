@@ -29,7 +29,7 @@ export function DeadlineColumnsMenu({ hidden, disabled = false, onChange }: Dead
 
   useEffect(() => {
     if (!open) return
-    void safeInvoke<AlertRuleUse[]>(IPC.ALERT_RULE_USAGE).then(r => setColumns(r.ok ? r.data : []))
+    void safeInvoke(IPC.ALERT_RULE_USAGE).then(r => setColumns(r.ok ? r.data : []))
     // A click anywhere else closes it
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node

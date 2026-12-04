@@ -139,7 +139,7 @@ export function useWorkedOutSources(gridId: number | null): WorkedOutSource[] | 
   useEffect(() => {
     if (!gridId) return
     let live = true
-    void safeInvoke<WorkedOutSource[]>(IPC.COLUMN_WORKED_OUT_SOURCES, gridId).then(r => { if (live) setSources(r.ok ? r.data : []) })
+    void safeInvoke(IPC.COLUMN_WORKED_OUT_SOURCES, gridId).then(r => { if (live) setSources(r.ok ? r.data : []) })
     return () => { live = false }
   }, [gridId])
   return sources

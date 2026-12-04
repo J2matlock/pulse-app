@@ -60,7 +60,7 @@ export function useRecordDeadlines(rowIds: number[] | null, opts: { includeDone?
     const mine = ++seq.current
     if (!ids) { setInfos(new Map()); return }
     const rowIdList = ids.split(',').map(Number)
-    const res = await safeInvoke<Loaded[]>(IPC.DEADLINES_GET, { rowIds: rowIdList, ...(includeDone ? { includeDone: true } : {}) })
+    const res = await safeInvoke(IPC.DEADLINES_GET, { rowIds: rowIdList, ...(includeDone ? { includeDone: true } : {}) })
     // A newer load (other records, or a later change) wins
     if (mine !== seq.current) return
     const next = new Map<string, ExtendedDeadlineInfo>()

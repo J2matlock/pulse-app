@@ -44,7 +44,7 @@ export function DeadlineForRecordDialog({ date, onClose, onSaved }: DeadlineForR
   useEffect(() => {
     if (!record || !DATE_RE.test(due)) { setOptions(null); return }
     let live = true
-    void safeInvoke<DeadlineDayOption[]>(IPC.CALENDAR_DEADLINE_OPTIONS, record.rowId, due).then(r => {
+    void safeInvoke(IPC.CALENDAR_DEADLINE_OPTIONS, record.rowId, due).then(r => {
       if (!live) return
       if (!r.ok) { setOptions([]); setError(friendlyError(r.error)); return }
       setError(null)

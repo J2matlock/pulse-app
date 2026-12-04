@@ -258,7 +258,7 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
     if (gridId === null) return
     const key = `${gridId}:${config.source}:${listsKey}`
     let alive = true
-    void safeInvoke<ReportField[]>(IPC.REPORT_FIELDS, gridId, config.source, ...(listsKey ? [listsKey.split(',').map(Number)] : [])).then(r => {
+    void safeInvoke(IPC.REPORT_FIELDS, gridId, config.source, ...(listsKey ? [listsKey.split(',').map(Number)] : [])).then(r => {
       if (!alive || !r.ok) return
       const have = new Set(r.data.map(x => x.id))
       const kind = new Map(r.data.map(x => [x.id, x.kind]))
@@ -286,7 +286,7 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
   useEffect(() => {
     if (gridId === null) return
     let alive = true
-    void safeInvoke<ReportLinkNote[]>(IPC.REPORT_LINK_NOTES, gridId).then(r => { if (alive) setLinkNotes(r.ok && Array.isArray(r.data) ? r.data : []) })
+    void safeInvoke(IPC.REPORT_LINK_NOTES, gridId).then(r => { if (alive) setLinkNotes(r.ok && Array.isArray(r.data) ? r.data : []) })
     return () => { alive = false }
   }, [gridId])
 
@@ -295,7 +295,7 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
     if (gridId === null || fields.length === 0) return
     let alive = true
     const timer = setTimeout(() => {
-      void safeInvoke<ReportResult>(IPC.REPORT_RUN, gridId, config).then(r => {
+      void safeInvoke(IPC.REPORT_RUN, gridId, config).then(r => {
         if (!alive) return
         if (r.ok) { setResult(r.data); setError(null) } else { setError(friendlyError(r.error, "We couldn't show this report — try again")) }
       })
@@ -370,7 +370,7 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
   async function save(notify = true): Promise<SavedReport | null> {
     if (gridId === null) return null
     const finalName = name.trim() || suggested || 'Report'
-    const r = await safeInvoke<SavedReport>(IPC.REPORT_SAVE, { id: initial?.id, name: finalName, gridId, config })
+    const r = await safeInvoke(IPC.REPORT_SAVE, { id: initial?.id, name: finalName, gridId, config })
     if (!r.ok) { toast.error(friendlyError(r.error)); return null }
     toast.success(`Saved "${r.data.name}"`)
     setName(r.data.name)
@@ -380,7 +380,7 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
   }
   async function exportAs(format: 'csv' | 'pdf') {
     if (gridId === null) return
-    const r = await safeInvoke<string | null>(IPC.REPORT_EXPORT, gridId, config, format, name.trim() || suggested || 'Report')
+    const r = await safeInvoke(IPC.REPORT_EXPORT, gridId, config, format, name.trim() || suggested || 'Report')
     if (!r.ok) toast.error(friendlyError(r.error))
     else if (r.data) toast.success(format === 'csv' ? 'Saved the CSV' : 'Saved the PDF')
   }

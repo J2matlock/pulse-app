@@ -22,13 +22,13 @@ export function ContactStatusLine({ rowId, gridId }: { rowId: number; gridId: nu
   const apptsOn = useFeature('appointments')
 
   const load = useCallback(async () => {
-    const res = await safeInvoke<ContactStatusGrid[]>(IPC.CONTACT_REQ_STATUS, undefined, gridId)
+    const res = await safeInvoke(IPC.CONTACT_REQ_STATUS, undefined, gridId)
     const g = res.ok ? res.data[0] ?? null : null
     setGrid(g)
     const lastEnd = g?.ranges.reduce((m, r) => r.end > m ? r.end : m, '') ?? ''
     if (apptsOn && lastEnd) {
       const today = localDateString()
-      const a = await safeInvoke<Appointment[]>(IPC.APPT_LIST, { from: today, to: lastEnd }, { rowId, status: ['scheduled'] })
+      const a = await safeInvoke(IPC.APPT_LIST, { from: today, to: lastEnd }, { rowId, status: ['scheduled'] })
       setBooked(a.ok && Array.isArray(a.data) ? a.data : [])
     } else setBooked([])
   }, [gridId, rowId, apptsOn])

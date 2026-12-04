@@ -3,7 +3,7 @@ import { Upload, Download, FileText, Check } from 'lucide-react'
 import { Dialog } from '../ui/Dialog'
 import { IPC } from '../../../shared/ipc-channels'
 import { safeInvoke } from '../../utils/safeInvoke'
-import type { Provider, OpenDialogResult } from '../../../shared/types'
+import type { Provider } from '../../../shared/types'
 import { useContactsStore } from '../../stores/contactsStore'
 import { rlog } from '../../utils/rendererLogger'
 import { useVocab } from '../../hooks/useVocab'
@@ -63,7 +63,7 @@ export function ContactImportExport({ open, onClose, mode }: Props) {
   async function handlePickFile() {
     setError(null)
     try {
-      const dialogRes = await safeInvoke<OpenDialogResult>(IPC.APP_SHOW_FILE_DIALOG, {
+      const dialogRes = await safeInvoke(IPC.APP_SHOW_FILE_DIALOG, {
         title: 'Import vCard',
         filters: [{ name: 'vCard', extensions: ['vcf'] }],
         properties: ['openFile'],
@@ -74,7 +74,8 @@ export function ContactImportExport({ open, onClose, mode }: Props) {
       }
 
       const filePath = dialogRes.data.filePaths[0]
-      const parseRes = await safeInvoke<Partial<Provider>[]>(IPC.CONTACTS_IMPORT_VCF, filePath)
+      if (!filePath) return
+      const parseRes = await safeInvoke(IPC.CONTACTS_IMPORT_VCF, filePath)
 
       if (!parseRes.ok) {
         setError(friendlyError(parseRes.error, "We couldn't read that vCard file — check that its name ends in .vcf and try again"))
@@ -128,7 +129,7 @@ export function ContactImportExport({ open, onClose, mode }: Props) {
     setImporting(true)
     setError(null)
     try {
-      const res = await safeInvoke<{ count: number; ids: number[] }>(IPC.CONTACTS_CONFIRM_IMPORT_VCF, selected)
+      const res = await safeInvoke(IPC.CONTACTS_CONFIRM_IMPORT_VCF, selected)
       if (!res.ok) {
         setError(friendlyError(res.error, `We couldn't bring in those ${t('contact', { many: true })} — try again`))
         setImporting(false)
@@ -158,7 +159,7 @@ export function ContactImportExport({ open, onClose, mode }: Props) {
     pushContactUndo(
       `Imported ${ids.length} ${t('contact', { count: ids.length })}`, 'plus',
       async () => {
-        token = (await storeInvoke<{ token: string | null }>(IPC.CONTACTS_DELETE_MANY, ids)).token
+        token = (await storeInvoke(IPC.CONTACTS_DELETE_MANY, ids)).token
         const open = useContactsStore.getState().selectedProviderId
         if (open != null && ids.includes(open)) await useContactsStore.getState().selectProvider(null)
         await reload()
@@ -180,7 +181,7 @@ export function ContactImportExport({ open, onClose, mode }: Props) {
     setExportDone(false)
     setError(null)
     try {
-      const res = await safeInvoke<string | null>(IPC.CONTACTS_EXPORT_VCF, null)
+      const res = await safeInvoke(IPC.CONTACTS_EXPORT_VCF, null)
       if (!res.ok) {
         setError(friendlyError(res.error, `We couldn't export the ${t('contact', { many: true })} — try again`))
         setExporting(false)

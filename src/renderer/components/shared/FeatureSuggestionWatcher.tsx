@@ -138,7 +138,7 @@ export function FeatureSuggestionWatcher(): null {
     }
     void Promise.all([
       safeInvoke(IPC.SAMPLE_DATA_STATUS),
-      safeInvoke<string | null>(IPC.SETTINGS_GET, 'onboarding_completed_at'),
+      safeInvoke(IPC.SETTINGS_GET, 'onboarding_completed_at'),
     ]).then(([sample, setupAt]) => {
       if (!alive) return
       sampleGridId = sample.ok ? sample.data?.gridId ?? null : null

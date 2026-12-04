@@ -9,7 +9,6 @@ import { getClientName } from '../../utils/clientName'
 import { useVocab } from '../../hooks/useVocab'
 import { parseDbTimestamp } from '../../../shared/dates'
 import { IPC } from '../../../shared/ipc-channels'
-import type { CrossGridSearchResult } from '../../../shared/ipc-contract'
 import { safeInvoke } from '../../utils/safeInvoke'
 
 type Pick = { rowId: number; gridId: number; name: string; gridName?: string }
@@ -70,7 +69,7 @@ export function ContactLinkedClients({ providerId }: Props) {
   useEffect(() => {
     if (query.length < 2) { setFound(null); return }
     let stale = false
-    void safeInvoke<CrossGridSearchResult[]>(IPC.SEARCH_CLIENTS_CROSS_GRID, query).then(r => {
+    void safeInvoke(IPC.SEARCH_CLIENTS_CROSS_GRID, query).then(r => {
       if (stale) return
       setFound(r.ok ? r.data.map(x => ({ rowId: x.rowId, gridId: x.gridId, name: x.clientName, gridName: x.gridName })) : [])
     })

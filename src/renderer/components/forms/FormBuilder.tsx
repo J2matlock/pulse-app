@@ -66,7 +66,7 @@ export function FormBuilder({ gridId, form, onSwitchGrid, onSaved, onCancel }: {
   const [problem, setProblem] = useState<{ key: number | null; text: string } | null>(null)
 
   useEffect(() => {
-    void safeInvoke<{ columns: Column[]; hiddenColumns: Column[] } | null>(IPC.GRID_GET, gridId, false).then(r => {
+    void safeInvoke(IPC.GRID_GET, gridId, false).then(r => {
       if (r.ok && r.data) setColumns([...r.data.columns, ...r.data.hiddenColumns].sort((a, b) => a.position - b.position))
     })
   }, [gridId])
@@ -80,7 +80,7 @@ export function FormBuilder({ gridId, form, onSwitchGrid, onSaved, onCancel }: {
   const ensureOther = useCallback((otherGridId: number) => {
     if (asked.current.has(otherGridId)) return
     asked.current.add(otherGridId)
-    void safeInvoke<{ columns: Column[]; hiddenColumns: Column[] } | null>(IPC.GRID_GET, otherGridId, false).then(r => {
+    void safeInvoke(IPC.GRID_GET, otherGridId, false).then(r => {
       if (r.ok && r.data) setOthers(s => ({ ...s, [otherGridId]: [...r.data!.columns, ...r.data!.hiddenColumns].sort((a, b) => a.position - b.position) }))
     })
   }, [])
@@ -236,7 +236,7 @@ export function FormBuilder({ gridId, form, onSwitchGrid, onSaved, onCancel }: {
     setProblem(null)
     setSaving(true)
     try {
-      const res = await safeInvoke<Form>(IPC.FORM_SAVE, input)
+      const res = await safeInvoke(IPC.FORM_SAVE, input)
       if (!res.ok) { toast.error(friendlyError(res.error)); return }
       onSaved(res.data)
     } finally { setSaving(false) }

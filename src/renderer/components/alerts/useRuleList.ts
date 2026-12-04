@@ -56,7 +56,7 @@ export function useRuleList(ruleId: number | undefined, openedFromColumnId: numb
   useEffect(() => {
     if (gridId === null || isActive) return
     let cancelled = false
-    void safeInvoke<{ columns: Column[]; hiddenColumns: Column[]; rows: GridRow[] }>(IPC.GRID_GET_FULL, gridId, false).then(res => {
+    void safeInvoke(IPC.GRID_GET_FULL, gridId, false).then(res => {
       if (cancelled) return
       if (res.ok) setLoaded({ gridId, columns: [...res.data.columns, ...res.data.hiddenColumns], rows: res.data.rows })
       else { rlog.warn('useRuleList', 'Could not load the list for the rule editor', res.error); setLoaded({ gridId, columns: [], rows: [] }) }

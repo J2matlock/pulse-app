@@ -50,13 +50,13 @@ export function ComplianceSummaryDialog({ gridId, gridName, onClose }: {
 
   useEffect(() => {
     setSummary(null)
-    void safeInvoke<Summary>(IPC.COMPLIANCE_SUMMARY_GET, month, scopeGrid).then(r => { if (r.ok) setSummary(r.data) })
+    void safeInvoke(IPC.COMPLIANCE_SUMMARY_GET, month, scopeGrid).then(r => { if (r.ok) setSummary(r.data) })
   }, [month, scopeGrid])
 
   async function save() {
     setWorking(true)
     try {
-      const res = await safeInvoke<string | null>(IPC.EXPORT_COMPLIANCE_SUMMARY, month, scopeGrid)
+      const res = await safeInvoke(IPC.EXPORT_COMPLIANCE_SUMMARY, month, scopeGrid)
       if (!res.ok) toast.error("We couldn't create the summary. Try again.")
       else if (res.data) { toast.success('Saved the monthly summary'); onClose() }
     } finally {

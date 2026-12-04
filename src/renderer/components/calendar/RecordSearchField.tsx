@@ -26,7 +26,7 @@ export function RecordSearchField({ value, onChange, placeholder, autoFocus }: R
   useEffect(() => {
     if (!query.trim()) { setResults([]); return }
     const timer = setTimeout(() => {
-      void safeInvoke<CrossGridSearchResult[]>(IPC.SEARCH_CLIENTS_CROSS_GRID, query.trim()).then(r => setResults(r.ok ? r.data.slice(0, 8) : []))
+      void safeInvoke(IPC.SEARCH_CLIENTS_CROSS_GRID, query.trim()).then(r => setResults(r.ok ? r.data.slice(0, 8) : []))
     }, 150)
     return () => clearTimeout(timer)
   }, [query])

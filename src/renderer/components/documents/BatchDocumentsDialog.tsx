@@ -54,7 +54,7 @@ export function BatchDocumentsDialog({ gridId: initialGridId, rowIds, initialMod
   useEffect(() => {
     if (fromStore.length > 0) return
     let alive = true
-    void safeInvoke<{ columns: Column[]; hiddenColumns: Column[] } | null>(IPC.GRID_GET, gridId, false).then(r => {
+    void safeInvoke(IPC.GRID_GET, gridId, false).then(r => {
       if (alive && r.ok && r.data) setLoaded({ gridId, columns: [...r.data.columns, ...r.data.hiddenColumns] })
     })
     return () => { alive = false }
@@ -138,14 +138,16 @@ export function BatchDocumentsDialog({ gridId: initialGridId, rowIds, initialMod
     setUnknown([])
     try {
       if (mode === 'documents') {
-        const res = await safeInvoke<{ filePath: string; count: number; unknown: string[] } | null>(IPC.DOC_BATCH, templateId, target, page)
+        if (!templateId) return
+        const res = await safeInvoke(IPC.DOC_BATCH, templateId, target, page)
         if (!res.ok) { toast.error(friendlyError(res.error)); return }
         if (!res.data) return
         noteUnencryptedExport()
         toast.success(`Saved ${res.data.count} ${res.data.count === 1 ? 'document' : 'documents'}`)
         if (res.data.unknown.length) { setUnknown(res.data.unknown); return }
       } else {
-        const res = await safeInvoke<{ filePath: string; count: number; skipped: number } | null>(IPC.DOC_LABELS, target, addressCol, layout)
+        if (!addressCol) return
+        const res = await safeInvoke(IPC.DOC_LABELS, target, addressCol, layout)
         if (!res.ok) { toast.error(friendlyError(res.error)); return }
         if (!res.data) return
         noteUnencryptedExport()

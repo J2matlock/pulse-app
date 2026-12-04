@@ -87,7 +87,7 @@ export function BulkActionBar({
     pulseEvents.emit('records:archive-changed')
     let apptSnapshot: ApptSnapshot | null = null
     let cancelled = 0
-    const upcoming = await safeInvoke<number>(IPC.APPT_UPCOMING_COUNT, ids)
+    const upcoming = await safeInvoke(IPC.APPT_UPCOMING_COUNT, ids)
     if (upcoming.ok && upcoming.data > 0) {
       const res = await safeInvoke(IPC.APPT_CANCEL_UPCOMING, ids)
       if (res.ok) { apptSnapshot = res.data.snapshot; cancelled = res.data.ids?.length ?? 0 }

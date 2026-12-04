@@ -3,7 +3,7 @@ import { FileText } from 'lucide-react'
 import { Dialog } from '../ui/Dialog'
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
 import { IPC } from '../../../shared/ipc-channels'
-import type { Column, SaveDialogResult } from '../../../shared/types'
+import type { Column } from '../../../shared/types'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { localDateString } from '../../../shared/dates'
 import { noteUnencryptedExport } from '../../utils/exportNotice'
@@ -89,7 +89,7 @@ export function SupervisorReportDialog({ gridId, columns, onClose }: Props): Rea
   useEffect(() => {
     async function loadProfile() {
       try {
-        const result = await safeInvoke<Record<string, string>>(IPC.SETTINGS_GET_ALL)
+        const result = await safeInvoke(IPC.SETTINGS_GET_ALL)
         if (result.ok) {
           const map = new Map(Object.entries(result.data))
           const name = map.get('profile_name')
@@ -147,7 +147,7 @@ export function SupervisorReportDialog({ gridId, columns, onClose }: Props): Rea
     const ext = format === 'pdf' ? 'pdf' : 'csv'
     const defaultName = `supervisor-report-${today}.${ext}`
 
-    const saveRes = await safeInvoke<SaveDialogResult>(IPC.APP_SHOW_SAVE_DIALOG, {
+    const saveRes = await safeInvoke(IPC.APP_SHOW_SAVE_DIALOG, {
       title: 'Save summary report',
       defaultPath: defaultName,
       filters: format === 'pdf'

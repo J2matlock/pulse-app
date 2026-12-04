@@ -161,7 +161,7 @@ async function ensureStarterRecord(): Promise<{ ok: true; rowId: number } | { ok
   }
   let rowId = useGridStore.getState().lastAddedRowId ?? useGridStore.getState().rows[0]?.row_id ?? null
   if (rowId == null) {
-    const created = await safeInvoke<number>(IPC.ROW_CREATE, gridId)
+    const created = await safeInvoke(IPC.ROW_CREATE, gridId)
     if (!created.ok || typeof created.data !== 'number') {
       return { ok: false, message: `Could not add ${wordNow('record', { article: true })} right now.` }
     }

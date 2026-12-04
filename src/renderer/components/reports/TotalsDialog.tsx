@@ -31,11 +31,11 @@ export function TotalsDialog({ gridId, onClose }: { gridId?: number; onClose: ()
 
   useEffect(() => {
     setReport(null)
-    void safeInvoke<TotalsReport>(IPC.TOTALS_GET, month, scopeGrid).then(r => { if (r.ok) setReport(r.data) })
+    void safeInvoke(IPC.TOTALS_GET, month, scopeGrid).then(r => { if (r.ok) setReport(r.data) })
   }, [month, scopeGrid])
 
   async function saveCsv() {
-    const res = await safeInvoke<{ filePath: string; count: number } | null>(IPC.TOTALS_EXPORT_CSV, month, scopeGrid)
+    const res = await safeInvoke(IPC.TOTALS_EXPORT_CSV, month, scopeGrid)
     if (!res.ok) toast.error("We couldn't save the file. Try again.")
     else if (res.data) toast.success(`Saved ${res.data.count} ${t('activity', { count: res.data.count })} to CSV`)
   }

@@ -89,9 +89,10 @@ export function ContactForm({ provider, onClose, onSaved }: ContactFormProps) {
 
   // Load custom fields when category changes
   useEffect(() => {
-    if (form.category_id) {
+    const categoryId = form.category_id
+    if (categoryId) {
       (async () => {
-        const res = await safeInvoke<ProviderCustomField[]>(IPC.CONTACTS_GET_CUSTOM_FIELDS, form.category_id)
+        const res = await safeInvoke(IPC.CONTACTS_GET_CUSTOM_FIELDS, categoryId)
         if (res.ok) setCategoryFields(res.data)
         else setCategoryFields([])
       })()
@@ -104,7 +105,7 @@ export function ContactForm({ provider, onClose, onSaved }: ContactFormProps) {
   useEffect(() => {
     if (provider?.id) {
       (async () => {
-        const res = await safeInvoke<Array<{ custom_field_id: number; value: string }>>(IPC.CONTACTS_GET_CUSTOM_VALUES, provider.id)
+        const res = await safeInvoke(IPC.CONTACTS_GET_CUSTOM_VALUES, provider.id)
         if (res.ok) {
           const vals: Record<number, string> = {}
           for (const cv of res.data) vals[cv.custom_field_id] = cv.value

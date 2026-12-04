@@ -9,7 +9,7 @@ import { ClipboardPen, Plus, Printer, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { IPC } from '../../../shared/ipc-channels'
 import type { Column, GridRow } from '../../../shared/types'
-import { alsoList, alsoPhrase, movePhrase, clearPhrase, startPhrase, formNumberOk, NOT_FILLABLE, formShowsOnly, type Form, type FormBackLink, type FormChange } from '../../../shared/forms'
+import { alsoList, alsoPhrase, movePhrase, clearPhrase, startPhrase, formNumberOk, NOT_FILLABLE, formShowsOnly, type Form, type FormBackLink } from '../../../shared/forms'
 import { startingValue } from '../../../shared/columnDefault'
 import { localDateString } from '../../../shared/dates'
 import { whenQuestions, whenText } from './FormWhenSettings'
@@ -71,7 +71,7 @@ function LinkField({ id, column, value, onChange, onPendingTextChange, onNew }: 
     if (!linkTypeId || (!focused && !q.trim())) { setResults([]); return }
     let cancelled = false
     const timer = setTimeout(() => {
-      void safeInvoke<LinkedRecord[]>(IPC.RECORD_LINK_SEARCH, linkTypeId, cfg.direction ?? 'forward', q).then(r => {
+      void safeInvoke(IPC.RECORD_LINK_SEARCH, linkTypeId, cfg.direction ?? 'forward', q).then(r => {
         if (!cancelled) setResults(r.ok ? r.data.slice(0, 8) : [])
       })
     }, focused && q === '' ? 0 : 150)
@@ -202,7 +202,7 @@ function useAlsoPhrases(form: Form, colById: Map<number, Column>, adding: boolea
   useEffect(() => {
     let live = true
     for (const gridId of otherGrids) {
-      void safeInvoke<{ columns: Column[]; hiddenColumns: Column[] } | null>(IPC.GRID_GET, gridId, false).then(r => {
+      void safeInvoke(IPC.GRID_GET, gridId, false).then(r => {
         if (live && r.ok && r.data) setOtherColumns(s => ({ ...s, [gridId]: [...r.data!.columns, ...r.data!.hiddenColumns] }))
       })
     }
@@ -345,7 +345,7 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
     let live = true
     const picked = JSON.parse(linkKey) as Record<string, number[]>
     const back: FormBackLink | null = !row && preset?.back ? { typeId: preset.back.typeId, direction: preset.back.direction, rowId: preset.back.rowId } : null
-    void safeInvoke<Record<number, string>>(IPC.FORM_START_VALUES, form.id, row?.row_id ?? null, picked, back).then(r => {
+    void safeInvoke(IPC.FORM_START_VALUES, form.id, row?.row_id ?? null, picked, back).then(r => {
       if (!live || !r.ok) return
       const before = startedRef.current
       startedRef.current = r.data
@@ -474,7 +474,7 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
         if (c.column_type === 'link') payload[f.columnId] = (links[f.columnId] ?? []).map(x => realId.get(x.rowId) ?? x.rowId)
         else if (row || (values[f.columnId] ?? '') !== '') payload[f.columnId] = values[f.columnId] ?? ''
       }
-      const res = await safeInvoke<FormChange>(IPC.FORM_SUBMIT, form.id, row?.row_id ?? null, payload, noteAnswers, back)
+      const res = await safeInvoke(IPC.FORM_SUBMIT, form.id, row?.row_id ?? null, payload, noteAnswers, back)
       if (!res.ok) { await putBack(); showError(friendlyError(res.error, "We couldn't save this form — try again")); return false }
       let change = res.data
       const refresh = () => refreshAfterForm(form.grid_id, change)
@@ -492,11 +492,11 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
           for (const id of made) await mustInvoke(IPC.ROW_RESTORE_DELETED, id)
           // A record this form made comes back from the Trash, with anything added to it since
           if (change.created) {
-            const restored = await mustInvoke<FormChange | false>(IPC.FORM_REDO, change)
+            const restored = await mustInvoke(IPC.FORM_REDO, change)
             // The redone change: a linked record moved again, so the next undo takes that move back
             if (restored.data) { if (typeof restored.data === 'object') change = restored.data; await refresh(); return }
           }
-          const again = await mustInvoke<FormChange>(IPC.FORM_SUBMIT, form.id, row?.row_id ?? null, payload, noteAnswers, back)
+          const again = await mustInvoke(IPC.FORM_SUBMIT, form.id, row?.row_id ?? null, payload, noteAnswers, back)
           if (again.ok) change = again.data
           await refresh()
         },
@@ -514,7 +514,7 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
       if (!await save()) return
       onClose()
     }
-    const res = await safeInvoke<string | null>(IPC.FORM_PRINT, form.id, row?.row_id ?? null)
+    const res = await safeInvoke(IPC.FORM_PRINT, form.id, row?.row_id ?? null)
     if (!res.ok) { toast.error(friendlyError(res.error)); return }
     if (res.data) { toast.success('Saved the PDF'); noteUnencryptedExport() }
   }
