@@ -82,7 +82,7 @@ vi.mock('../src/main/migration-list', async () => {
 
 import { openDatabase, closeDatabase, getDb, getMigrationFailure, latestSchemaVersion, DatabaseOpenError } from '../src/main/database'
 import { trashColumn, trashList, type ColumnSnapshot } from '../src/main/list-trash'
-import { purgeAttachment } from '../src/main/attachments'
+import { purgeAttachment, addAttachments } from '../src/main/attachments'
 
 let dir: string
 let dbPath: string
@@ -381,6 +381,46 @@ describe('openDatabase refusing or failing safely', () => {
     }
     expect(Number(db.pragma('freelist_count', { simple: true }))).toBe(0)
     expect(Number(db.pragma('page_count', { simple: true }))).toBeLessThan(pagesBefore - 900)
+  })
+
+  it('keeps SQLite\'s scratch space in memory: the cipher leaves temporary files unencrypted', () => {
+    openDatabase()
+    // 2 = MEMORY. With the driver's default (files), temporary tables, big sorts and
+    // VACUUM's working copy go to the system temp folder as plain text.
+    expect(getDb().pragma('temp_store', { simple: true })).toBe(2)
+  })
+
+  it('a file added to a record leaves neither its contents nor its name readable on disk, open or closed', () => {
+    openDatabase()
+    const { rowIds } = seedList(getDb())
+    const marker = `PULSE-PLAINTEXT-MARKER-${Date.now()}`
+    const src = mkdtempSync(join(tmpdir(), 'pulse-src-'))
+    try {
+      const name = `Marker-Name-${Date.now()}.txt`
+      writeFileSync(join(src, name), `${marker}\n`.repeat(200))
+      addAttachments(rowIds[0] as number, [join(src, name)])
+      const leaks = (): string[] => {
+        const found: string[] = []
+        const walk = (d: string): void => {
+          for (const e of readdirSync(d, { withFileTypes: true })) {
+            const p = join(d, e.name)
+            if (e.isDirectory()) { walk(p); continue }
+            const bytes = readFileSync(p)
+            for (const needle of [marker, name.replace(/\.txt$/, '')]) {
+              if (bytes.includes(Buffer.from(needle, 'utf8')) || bytes.includes(Buffer.from(needle, 'utf16le'))) found.push(`${e.name}: ${needle}`)
+            }
+          }
+        }
+        walk(dir)
+        return found
+      }
+      expect(existsSync(`${dbPath}-wal`)).toBe(true)  // the new pages are in the write-ahead log now
+      expect(leaks()).toEqual([])
+      closeDatabase()
+      expect(leaks()).toEqual([])
+    } finally {
+      rmSync(src, { recursive: true, force: true })
+    }
   })
 
   it('opening again closes the connection that was still open (AUDIT-020)', () => {

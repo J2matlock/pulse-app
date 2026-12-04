@@ -237,6 +237,11 @@ function openWithKey(dbPath: string, rawDbKey: string): BetterSqlite3DB {
   // The bundled driver already defaults to ON; stated here so a driver update
   // can't quietly turn it off. Freed pages go back via scheduleReclaimFreePages.
   database.pragma('secure_delete = ON')
+  // The cipher encrypts the database, its write-ahead log and journals, but not
+  // SQLite's temporary files (temp tables, sorts bigger than the cache, VACUUM's
+  // working copy), which the driver writes to the system temp folder by default.
+  // In memory, nothing readable reaches the disk that way.
+  database.pragma('temp_store = MEMORY')
   database.pragma('journal_mode = WAL')
   database.pragma('synchronous = NORMAL')
   database.pragma('cache_size = -32000')  // 32MB page cache for large caseloads
