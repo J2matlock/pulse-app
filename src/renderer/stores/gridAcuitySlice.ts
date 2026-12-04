@@ -75,7 +75,7 @@ export const createAcuitySlice = (set: Set, get: Get) => ({
     const gridId = get().activeGridId
     if (!gridId) return null
     try {
-      const level = await invoke<AcuityLevel>(IPC.ACUITY_CREATE_LEVEL, gridId, data)
+      const level = await invoke(IPC.ACUITY_CREATE_LEVEL, gridId, data)
       set(s => ({ acuityLevels: [...s.acuityLevels, level] }))
       return level
     } catch (err) {
@@ -107,7 +107,7 @@ export const createAcuitySlice = (set: Set, get: Get) => ({
     set(s => ({ acuityLevels: s.acuityLevels.filter(l => l.id !== levelId) }))
     let res: { token: string | null; records: number }
     try {
-      res = await invoke<{ token: string | null; records: number }>(IPC.ACUITY_DELETE_LEVEL, levelId)
+      res = await invoke(IPC.ACUITY_DELETE_LEVEL, levelId)
       // Clear assignments locally for rows that had this level
       get().mapRows(r => r.acuity_level_id === levelId ? { ...r, acuity_level_id: null } : r)
     } catch (err) {
@@ -134,7 +134,7 @@ export const createAcuitySlice = (set: Set, get: Get) => ({
         get().mapRows(r => shownWith.has(r.row_id) && r.acuity_level_id == null ? { ...r, acuity_level_id: levelId } : r)
       },
       redo: async () => {
-        token = (await invoke<{ token: string | null }>(IPC.ACUITY_DELETE_LEVEL, levelId)).token
+        token = (await invoke(IPC.ACUITY_DELETE_LEVEL, levelId)).token
         set(s => ({ acuityLevels: s.acuityLevels.filter(l => l.id !== levelId) }))
         get().mapRows(r => r.acuity_level_id === levelId ? { ...r, acuity_level_id: null } : r)
       },
@@ -162,7 +162,7 @@ export const createAcuitySlice = (set: Set, get: Get) => ({
     const gridId = get().activeGridId
     if (!gridId) return
     try {
-      const levels = await invoke<AcuityLevel[]>(IPC.ACUITY_GET_LEVELS, gridId)
+      const levels = await invoke(IPC.ACUITY_GET_LEVELS, gridId)
       set({ acuityLevels: levels })
     } catch (err) {
       rlog.error('GridAcuitySlice', 'Failed to reload acuity levels', err)

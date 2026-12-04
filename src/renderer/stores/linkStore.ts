@@ -21,7 +21,7 @@ export const useLinkStore = create<LinkStore>((set) => ({
     if (loading) return loading
     loading = (async () => {
       try {
-        const data = await storeInvoke<LinkType[]>(IPC.LINK_TYPE_GET_ALL)
+        const data = await storeInvoke(IPC.LINK_TYPE_GET_ALL)
         set({ types: Array.isArray(data) ? data : [], isLoaded: true })
       } catch (err) {
         rlog.warn('LinkStore', 'Could not load link types', err)

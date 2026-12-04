@@ -20,7 +20,7 @@ export const useActivityTypeStore = create<ActivityTypeStore>((set) => ({
 
   load: async () => {
     try {
-      const data = await storeInvoke<unknown>(IPC.ACTIVITY_TYPE_GET_ALL, true)
+      const data = await storeInvoke(IPC.ACTIVITY_TYPE_GET_ALL, true)
       const types = Array.isArray(data)
         ? data.filter((t): t is ActivityType => typeof t?.key === 'string' && typeof t?.label === 'string' && typeof t?.id === 'number')
         : []

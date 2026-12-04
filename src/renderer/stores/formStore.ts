@@ -15,7 +15,7 @@ export const useFormStore = create<FormStore>((set) => ({
   byGrid: {},
   load: async (gridId) => {
     try {
-      const forms = await storeInvoke<Form[]>(IPC.FORM_LIST, gridId)
+      const forms = await storeInvoke(IPC.FORM_LIST, gridId)
       set(s => ({ byGrid: { ...s.byGrid, [gridId]: Array.isArray(forms) ? forms : [] } }))
     } catch (err) {
       rlog.warn('FormStore', 'Could not load forms', err)

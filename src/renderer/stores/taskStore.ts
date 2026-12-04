@@ -63,7 +63,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     const version = get()._loadVersion + 1
     set({ loading: true, _loadVersion: version })
     try {
-      const data = await storeInvoke<CaseloadTask[]>(IPC.TASK_GET_ALL, gridId)
+      const data = await storeInvoke(IPC.TASK_GET_ALL, gridId)
       if (get()._loadVersion !== version) return true // stale response
       set({ tasks: data })
       return true
@@ -77,7 +77,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
 
   createTask: async (task) => {
     try {
-      const created = await storeInvoke<CaseloadTask>(IPC.TASK_CREATE, task)
+      const created = await storeInvoke(IPC.TASK_CREATE, task)
       set(state => ({ tasks: [...state.tasks, created] }))
       useUndoStore.getState().push({
         id: crypto.randomUUID(),
@@ -192,7 +192,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
       if (done === false) return false
     } catch { return false } finally { completing.delete(id) }
     try {
-      const allData = await storeInvoke<CaseloadTask[]>(IPC.TASK_GET_ALL)
+      const allData = await storeInvoke(IPC.TASK_GET_ALL)
       set({ tasks: allData })
     } catch { /* leave tasks as-is */ }
     if (task) {

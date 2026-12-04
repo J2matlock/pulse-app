@@ -8,8 +8,6 @@ import { wordNow } from '../utils/vocab'
 import { pulseEvents } from '../events'
 import type {
   Provider,
-  ProviderCategory,
-  ProviderCustomField,
 } from '../../shared/types'
 import type { ContactsStore } from './contactsTypes'
 import { createContactActivitySlice } from './contactsActivitySlice'
@@ -56,7 +54,7 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
     const version = get()._loadVersion + 1
     set({ loading: true, _loadVersion: version })
     try {
-      const data = await storeInvoke<Provider[]>(IPC.CONTACTS_GET_ALL, get().filterParams)
+      const data = await storeInvoke(IPC.CONTACTS_GET_ALL, get().filterParams)
       // Discard stale response if another loadProviders was called while awaiting
       if (get()._loadVersion !== version) return
       set({ providers: data, loading: false, initialLoadDone: true })
@@ -71,7 +69,7 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
 
   loadCategories: async () => {
     try {
-      const data = await storeInvoke<ProviderCategory[]>(IPC.CONTACTS_GET_CATEGORIES)
+      const data = await storeInvoke(IPC.CONTACTS_GET_CATEGORIES)
       set({ categories: data })
     } catch (err) { rlog.error('contactsStore', 'loadCategories failed', err) }
   },
@@ -83,21 +81,21 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
     }
     set({ selectedProviderId: id })
     try {
-      const data = await storeInvoke<Provider>(IPC.CONTACTS_GET_ONE, id)
+      const data = await storeInvoke(IPC.CONTACTS_GET_ONE, id)
       set({ selectedProvider: data })
     } catch (err) { rlog.error('contactsStore', 'selectProvider failed', err) }
   },
 
   createProvider: async (data) => {
     // A failure throws, so the form stays open with what was typed.
-    const created = await storeInvoke<Provider>(IPC.CONTACTS_CREATE, data)
+    const created = await storeInvoke(IPC.CONTACTS_CREATE, data)
     await get().loadProviders()
     // Undo keeps main's copy of everything added since (tags, details, history, links), so redo brings all of it back
     let token: string | null = null
     pushContactUndo(
       `Created ${wordNow('contact', {}, null)} "${created.name}"`, 'plus',
       async () => {
-        token = (await storeInvoke<{ token: string | null }>(IPC.CONTACTS_DELETE, created.id)).token
+        token = (await storeInvoke(IPC.CONTACTS_DELETE, created.id)).token
         await afterProviderRemoved(created.id)
       },
       async () => {
@@ -112,7 +110,7 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
     // The list rows hold only a few columns, so the "before" values come from the full contact.
     let prev: Provider | undefined
     try {
-      prev = await storeInvoke<Provider>(IPC.CONTACTS_GET_ONE, id)
+      prev = await storeInvoke(IPC.CONTACTS_GET_ONE, id)
     } catch (err) {
       rlog.error('contactsStore', 'updateProvider snapshot failed', err)
       prev = get().selectedProvider?.id === id ? get().selectedProvider ?? undefined : undefined
@@ -169,7 +167,7 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
     // Main keeps a copy of the contact as stored (every link, all history), so Undo brings it back exactly, same id
     let token: string | null
     try {
-      token = (await storeInvoke<{ token: string | null }>(IPC.CONTACTS_DELETE, id)).token
+      token = (await storeInvoke(IPC.CONTACTS_DELETE, id)).token
     } catch (err) { rlog.error('contactsStore', 'deleteProvider failed', err); return }
     if (get().selectedProviderId === id) {
       set({ selectedProviderId: null, selectedProvider: null })
@@ -182,7 +180,7 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
         token = null
       },
       async () => {
-        token = (await storeInvoke<{ token: string | null }>(IPC.CONTACTS_DELETE, id)).token
+        token = (await storeInvoke(IPC.CONTACTS_DELETE, id)).token
         await afterProviderRemoved(id)
       },
       // The Undo toast has a button, so undoing doesn't depend on knowing Ctrl+Z (UX review E-14)
@@ -249,7 +247,7 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
 
   createCategory: async (name, color) => {
     try {
-      const data = await storeInvoke<ProviderCategory>(IPC.CONTACTS_CREATE_CATEGORY, name, color)
+      const data = await storeInvoke(IPC.CONTACTS_CREATE_CATEGORY, name, color)
       await get().loadCategories()
       return data
     } catch (err) {
@@ -302,7 +300,7 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
         await refreshAfterCategoryChange()
       },
       async () => {
-        token = (await storeInvoke<{ token: string | null }>(IPC.CONTACTS_DELETE_CATEGORY, id)).token
+        token = (await storeInvoke(IPC.CONTACTS_DELETE_CATEGORY, id)).token
         await refreshAfterCategoryChange()
       },
       { toast: true, category: 'structural' },
@@ -411,7 +409,7 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
 
   loadCustomFields: async (categoryId) => {
     try {
-      const data = await storeInvoke<ProviderCustomField[]>(IPC.CONTACTS_GET_CUSTOM_FIELDS, categoryId)
+      const data = await storeInvoke(IPC.CONTACTS_GET_CUSTOM_FIELDS, categoryId)
       set({ customFields: data })
     } catch (err) { rlog.error('contactsStore', 'loadCustomFields failed', err) }
   },
@@ -434,7 +432,7 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
     let token: string | null
     let values: number
     try {
-      ({ token, values } = await storeInvoke<{ token: string | null; values: number }>(IPC.CONTACTS_DELETE_CUSTOM_FIELD, fieldId))
+      ({ token, values } = await storeInvoke(IPC.CONTACTS_DELETE_CUSTOM_FIELD, fieldId))
       await reload()
     } catch (err) { rlog.error('contactsStore', 'deleteCustomField failed', err); return }
     if (!token) return
@@ -449,7 +447,7 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
         await reload()
       },
       async () => {
-        token = (await storeInvoke<{ token: string | null }>(IPC.CONTACTS_DELETE_CUSTOM_FIELD, fieldId)).token
+        token = (await storeInvoke(IPC.CONTACTS_DELETE_CUSTOM_FIELD, fieldId)).token
         await reload()
       },
       { toast: true, category: 'structural' },

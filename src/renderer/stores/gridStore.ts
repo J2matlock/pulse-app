@@ -1,7 +1,6 @@
 import { isWorkedOutType } from '../../shared/workedOut'
-import type { WorkedOutInfo } from '../../shared/ipc-contract'
 import { create } from 'zustand'
-import type { Grid, Column, GridRow, SortConfig, CellFormat, CellFormatRule, AcuityLevel, CustomGroupDef, ColumnFilter } from '../../shared/types'
+import type { Grid, GridRow, SortConfig, CellFormatRule, CustomGroupDef, ColumnFilter } from '../../shared/types'
 import { ROW_TAG_COLUMN_ID, ANY_DEADLINE_COLUMN_ID } from '../../shared/types'
 import { IPC } from '../../shared/ipc-channels'
 import { useUndoStore } from './undoStore'
@@ -16,14 +15,12 @@ import { createAcuitySlice } from './gridAcuitySlice'
 import { createCustomGroupSlice } from './gridCustomGroupSlice'
 import { createRowSlice } from './gridRowSlice'
 import { createCellEditSlice, cellEditsSeen, clearCellCoalescing, clearCellEditMemory, withUnsavedEdits } from './gridCellEditSlice'
-import type { SavedView } from './gridFilterSlice'
 import type { GridState } from './gridTypes'
 
 /** What narrows a list on screen; each list keeps its own (G-03) */
 type ListView = Pick<GridState, 'activeFilters' | 'filterMode' | 'searchQuery' | 'groupByColumnId' | 'showStarredOnly'>
 const DEFAULT_LIST_VIEW: ListView = { activeFilters: [], filterMode: 'and', searchQuery: '', groupByColumnId: null, showStarredOnly: false }
 const _listViews = new Map<number, ListView>()
-import type { GridDeadlineContext } from '../../shared/ipc-contract'
 import { pulseEvents } from '../events'
 
 export type { GridState } from './gridTypes'
@@ -60,7 +57,7 @@ export const useGridStore = create<GridState>((set, get) => ({
     const gridId = get().activeGridId
     if (!gridId) return
     try {
-      const ctx = await invoke<GridDeadlineContext>(IPC.GRID_DEADLINE_CONTEXT, gridId)
+      const ctx = await invoke(IPC.GRID_DEADLINE_CONTEXT, gridId)
       if (get().activeGridId === gridId && ctx && typeof ctx === 'object' && ctx.meter) set({ deadlineContext: ctx })
     } catch (err) {
       rlog.warn('GridStore', 'Could not refresh deadline context', err)
@@ -70,7 +67,7 @@ export const useGridStore = create<GridState>((set, get) => ({
     const gridId = get().activeGridId
     if (!gridId || !get().columns.concat(get().hiddenColumns).some(c => c.column_type === 'link')) return
     try {
-      const values = await invoke<Array<Record<string, unknown>>>(IPC.GRID_LINK_VALUES, gridId)
+      const values = await invoke(IPC.GRID_LINK_VALUES, gridId)
       if (get().activeGridId !== gridId || !Array.isArray(values)) return
       const byRow = new Map(values.map(v => [v.row_id as number, v]))
       set({ rows: get().rows.map(r => { const v = byRow.get(r.row_id); return v ? { ...r, ...v } as GridRow : r }) })
@@ -84,7 +81,7 @@ export const useGridStore = create<GridState>((set, get) => ({
     const ids = get().columns.concat(get().hiddenColumns).filter(c => isWorkedOutType(c.column_type)).map(c => `col_${c.id}`)
     if (!gridId || ids.length === 0) return
     try {
-      const values = await invoke<Array<Record<string, unknown>>>(IPC.GRID_WORKED_OUT_VALUES, gridId, showArchived)
+      const values = await invoke(IPC.GRID_WORKED_OUT_VALUES, gridId, showArchived)
       if (get().activeGridId !== gridId || !Array.isArray(values)) return
       const byRow = new Map(values.map(v => [v.row_id as number, v]))
       set({
@@ -105,7 +102,7 @@ export const useGridStore = create<GridState>((set, get) => ({
     if (!gridId || isLoading) return
     const editsSeen = cellEditsSeen()
     try {
-      const data = await invoke<{ rows: GridRow[]; rowTagsMap: Record<number, string[]>; sampleRows?: Record<number, number> }>(IPC.GRID_GET_FULL, gridId, showArchived)
+      const data = await invoke(IPC.GRID_GET_FULL, gridId, showArchived)
       // A list opened or loaded meanwhile wins
       if (get()._loadVersion !== version || get().activeGridId !== gridId || !data || !Array.isArray(data.rows)) return
       const rowTagsMap = new Map(Object.entries(data.rowTagsMap ?? {}).map(([k, v]) => [Number(k), v]))
@@ -117,7 +114,7 @@ export const useGridStore = create<GridState>((set, get) => ({
       void get().refreshDeadlineContext()
       // The first tag added on a record's page brings the Tags column in (G-37), unless it was turned off
       if (!get().showTagsColumn && rowTagsMap.size > 0) {
-        const tagsCol = await invoke<string | null>(IPC.SETTINGS_GET, tagsColumnKey(gridId))
+        const tagsCol = await invoke(IPC.SETTINGS_GET, tagsColumnKey(gridId))
         if (tagsCol !== '0' && get()._loadVersion === version && get().activeGridId === gridId) set({ showTagsColumn: true })
       }
     } catch (err) {
@@ -145,7 +142,7 @@ export const useGridStore = create<GridState>((set, get) => ({
   loadGridList: async () => {
     const seq = ++_gridListSeq
     try {
-      const grids = await invoke<Grid[]>(IPC.GRID_GET_ALL)
+      const grids = await invoke(IPC.GRID_GET_ALL)
       if (seq !== _gridListSeq) return
       set({ grids, gridListLoaded: true })
     } catch (err) {
@@ -176,14 +173,7 @@ export const useGridStore = create<GridState>((set, get) => ({
     const editsSeen = cellEditsSeen()
     try {
       const showArchived = get().showArchived
-      const fullData = await invoke<{
-        grid: Grid, columns: Column[], hiddenColumns: Column[], rows: GridRow[], acuityLevels: AcuityLevel[],
-        cellFormats: CellFormat[], rowTagsMap: Record<number, string[]>,
-        savedViews: SavedView[], customGroups: string | null, sampleRows?: Record<number, number>,
-        workedOut?: Record<number, WorkedOutInfo>,
-        tagsColSetting?: string | null,
-        viewModeSetting?: string | null,
-      }>(IPC.GRID_GET_FULL, gridId, showArchived)
+      const fullData = await invoke(IPC.GRID_GET_FULL, gridId, showArchived)
       // Discard stale response if another loadGrid was called while awaiting
       if (get()._loadVersion !== version) return
       const { grid, columns, hiddenColumns, rows, acuityLevels } = fullData
@@ -239,7 +229,7 @@ export const useGridStore = create<GridState>((set, get) => ({
         acuityEnabled: grid.acuity_enabled === 1,
         cellFormats: cellFormatsMap,
         rowTagsMap: rowTagsMapParsed,
-        savedViews: fullData.savedViews as SavedView[],
+        savedViews: fullData.savedViews,
         customGroups,
         frozenColumnCount: grid.frozen_columns ?? 0,
         sampleRows: fullData.sampleRows ?? {},
@@ -249,18 +239,18 @@ export const useGridStore = create<GridState>((set, get) => ({
       // Fallback for callers/tests whose grid:get-full mock omits the bundled per-list settings
       if (!hasTagsSetting) {
         try {
-          const tagsCol = await invoke<string | null>(IPC.SETTINGS_GET, tagsColumnKey(gridId))
+          const tagsCol = await invoke(IPC.SETTINGS_GET, tagsColumnKey(gridId))
           if (get()._loadVersion === version) set({ showTagsColumn: tagsCol === '1' || (tagsCol !== '0' && rowTagsMapParsed.size > 0) })
         } catch { /* leave it as it was */ }
       }
       if (!hasViewModeSetting) {
         try {
-          const mode = await invoke<string | null>(IPC.SETTINGS_GET, viewModeKey(gridId))
+          const mode = await invoke(IPC.SETTINGS_GET, viewModeKey(gridId))
           if (get()._loadVersion === version) set({ viewMode: mode === 'board' ? 'board' : 'table' })
         } catch { /* table it is */ }
       }
       // Meter readings and the like for deadline colors; the grid shows without them first
-      void invoke<GridDeadlineContext>(IPC.GRID_DEADLINE_CONTEXT, gridId)
+      void invoke(IPC.GRID_DEADLINE_CONTEXT, gridId)
         .then(ctx => { if (get()._loadVersion === version && ctx && typeof ctx === 'object' && ctx.meter) set({ deadlineContext: ctx }) })
         .catch(err => rlog.warn('GridStore', 'Could not load deadline context', err))
     } catch (err) {
@@ -283,7 +273,7 @@ export const useGridStore = create<GridState>((set, get) => ({
 
   createGrid: async (name: string) => {
     try {
-      const id = await invoke<number>(IPC.GRID_CREATE, name)
+      const id = await invoke(IPC.GRID_CREATE, name)
       await get().loadGridList()
       return id
     } catch (err) {

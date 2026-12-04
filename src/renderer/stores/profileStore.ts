@@ -54,7 +54,7 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
     if (checked.length === 0) return
     const found = new Map<number, RowLocation | null>()
     await Promise.all(checked.map(async (p) => {
-      const res = await safeInvoke<RowLocation | null>(IPC.ROW_LOCATE, p.rowId)
+      const res = await safeInvoke(IPC.ROW_LOCATE, p.rowId)
       // Can't tell (database busy, locked): keep it
       if (res.ok) found.set(p.rowId, res.data)
     }))

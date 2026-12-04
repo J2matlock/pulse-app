@@ -143,7 +143,7 @@ export const createFilterSlice = (set: Set, get: Get) => ({
     const { activeGridId } = get()
     if (!activeGridId) { rlog.warn('GridFilterSlice', 'loadSavedFilters: no activeGridId'); return }
     try {
-      const rows = await invoke<SavedFilter[]>(IPC.SAVED_FILTER_GET_ALL, activeGridId)
+      const rows = await invoke(IPC.SAVED_FILTER_GET_ALL, activeGridId)
       set({ savedFilters: rows })
     } catch (err) {
       rlog.error('GridFilterSlice', 'loadSavedFilters failed', err)
@@ -196,7 +196,7 @@ export const createFilterSlice = (set: Set, get: Get) => ({
     const { activeGridId } = get()
     if (!activeGridId) return
     try {
-      const rows = await invoke<SavedView[]>(IPC.SAVED_VIEW_GET_ALL, activeGridId)
+      const rows = await invoke(IPC.SAVED_VIEW_GET_ALL, activeGridId)
       set({ savedViews: rows })
     } catch (err) {
       rlog.error('GridFilterSlice', 'loadSavedViews failed', err)

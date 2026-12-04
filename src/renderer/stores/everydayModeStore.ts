@@ -32,7 +32,7 @@ export const useEverydayModeStore = create<EverydayModeStore>((set) => ({
   isLoaded: false,
 
   load: async () => {
-    const res = await safeInvoke<string | null>(IPC.SETTINGS_GET, 'everyday_mode')
+    const res = await safeInvoke(IPC.SETTINGS_GET, 'everyday_mode')
     if (res.ok) {
       const on = res.data === 'true'
       writeCache(on)

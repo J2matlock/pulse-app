@@ -133,7 +133,7 @@ export const createCellEditSlice = (set: Set, get: Get) => ({
     let result: { sysLogId: number | null; previous?: string | null }
     try {
       // An undo or redo writes no change note of its own: the edit's note is voided or restored by its side effect (F-028)
-      result = await invoke<{ sysLogId: number | null; previous?: string | null }>(IPC.CELL_UPDATE, rowId, columnId, value, ...(fromUndo ? [{ silent: true }] : []))
+      result = await invoke(IPC.CELL_UPDATE, rowId, columnId, value, ...(fromUndo ? [{ silent: true }] : []))
     } catch (err) {
       const entry = settle()
       // Back to what main last accepted, unless a newer edit has replaced this one meanwhile (AUDIT-130, Q-044)

@@ -66,7 +66,7 @@ export const useAlertStore = create<AlertState>((set, get) => ({
 
   loadRules: async () => {
     try {
-      const data = await storeInvoke<AlertRule[]>(IPC.ALERT_RULE_GET_ALL)
+      const data = await storeInvoke(IPC.ALERT_RULE_GET_ALL)
       set({ rules: data.map(parseRule), isLoaded: true, loadError: null })
     } catch (err) {
       set({ loadError: err instanceof Error ? err.message : "We couldn't load the deadline rules — try again" })
@@ -77,7 +77,7 @@ export const useAlertStore = create<AlertState>((set, get) => ({
 
   loadUsage: async () => {
     try {
-      const data = await storeInvoke<AlertRuleUse[]>(IPC.ALERT_RULE_USAGE)
+      const data = await storeInvoke(IPC.ALERT_RULE_USAGE)
       if (Array.isArray(data)) set({ usage: data.filter(u => u && typeof u.rule_id === 'number') })
     } catch (err) {
       rlog.warn('AlertStore', 'Could not load which columns use each rule', err)
@@ -86,7 +86,7 @@ export const useAlertStore = create<AlertState>((set, get) => ({
 
   createRule: async (rule) => {
     try {
-      const data = await storeInvoke<number>(IPC.ALERT_RULE_CREATE, rule)
+      const data = await storeInvoke(IPC.ALERT_RULE_CREATE, rule)
       await get().loadRules()
       return data
     } catch {
@@ -115,7 +115,7 @@ export const useAlertStore = create<AlertState>((set, get) => ({
   deleteRule: async (id) => {
     let snapshot: DeletedAlertRule
     try {
-      snapshot = await storeInvoke<DeletedAlertRule>(IPC.ALERT_RULE_DELETE, id)
+      snapshot = await storeInvoke(IPC.ALERT_RULE_DELETE, id)
     } catch {
       toast.error("We couldn't delete the deadline rule — try again")
       return false
@@ -132,13 +132,13 @@ export const useAlertStore = create<AlertState>((set, get) => ({
         category: 'structural',
         icon: 'bell',
         undo: async () => {
-          const newId = await storeInvoke<number>(IPC.ALERT_RULE_RESTORE, current)
+          const newId = await storeInvoke(IPC.ALERT_RULE_RESTORE, current)
           current = { ...current, rule: { ...current.rule, id: newId } }
           setColumnsRule(current.columnIds, newId)
           await get().loadRules()
         },
         redo: async () => {
-          current = await storeInvoke<DeletedAlertRule>(IPC.ALERT_RULE_DELETE, current.rule.id)
+          current = await storeInvoke(IPC.ALERT_RULE_DELETE, current.rule.id)
           setColumnsRule(current.columnIds, null)
           await get().loadRules()
         },

@@ -23,7 +23,7 @@ async function autoFilledValues(gridId: number, rowId: number, columns: Column[]
   const auto = columns.filter(c => c.column_type === 'auto_number' || startingValue(c, today) !== null)
   if (!auto.length) return {}
   try {
-    const row = await invoke<GridRow | null>(IPC.ROW_GET, gridId, rowId)
+    const row = await invoke(IPC.ROW_GET, gridId, rowId)
     if (!row) return {}
     return Object.fromEntries(auto.map(c => [`col_${c.id}`, row[`col_${c.id}` as keyof GridRow] ?? null])) as Partial<GridRow>
   } catch (err) {
@@ -142,7 +142,7 @@ export const createRowSlice = (set: SetState, get: GetState) => ({
     }
     set({ addingRow: true })
     try {
-      const newRowId = await invoke<number>(IPC.ROW_CREATE, gridId)
+      const newRowId = await invoke(IPC.ROW_CREATE, gridId)
       const filled = await autoFilledValues(gridId, newRowId, get().columns)
       // Optimistic: add empty row locally (plus any number main gave it)
       const now = new Date().toISOString()
@@ -199,7 +199,7 @@ export const createRowSlice = (set: SetState, get: GetState) => ({
     set({ freshRow: null })
     try {
       // Main checks again, against notes, files, checklists and everything else
-      const gone = await invoke<boolean>(IPC.ROW_DISCARD_IF_EMPTY, rowId)
+      const gone = await invoke(IPC.ROW_DISCARD_IF_EMPTY, rowId)
       if (!gone) return false
       clearCellCoalescing(rowId)
       set(s => {
@@ -286,7 +286,7 @@ export const createRowSlice = (set: SetState, get: GetState) => ({
       if (opts?.cancelAppointments) {
         try {
           // Only when it has some, as the Archive dialog's box was only there then
-          if (await invoke<number>(IPC.APPT_UPCOMING_COUNT, [rowId]) > 0) {
+          if (await invoke(IPC.APPT_UPCOMING_COUNT, [rowId]) > 0) {
             const res = await invoke(IPC.APPT_CANCEL_UPCOMING, [rowId])
             apptSnapshot = res.snapshot
             cancelled = res.ids?.length ?? 0
@@ -367,7 +367,7 @@ export const createRowSlice = (set: SetState, get: GetState) => ({
     const gridId = get().activeGridId
     if (!gridId) return null
     try {
-      const newRowId = await invoke<number>(IPC.ROW_DUPLICATE, rowId)
+      const newRowId = await invoke(IPC.ROW_DUPLICATE, rowId)
       await get().loadGrid(gridId)
       // Get client name after grid reload for a meaningful description
       const sourceRow = get().rows.find(r => r.row_id === rowId)

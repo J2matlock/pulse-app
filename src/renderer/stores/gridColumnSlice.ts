@@ -95,7 +95,7 @@ export const createColumnSlice = (set: Set, get: Get) => ({
     try {
       // A summary or calculation is checked with its settings before it's added
       const workedOut = isWorkedOutType(columnType)
-      const colId = await invoke<number>(IPC.COLUMN_CREATE, gridId, name, columnType, ...(workedOut ? [config ?? '{}'] : []))
+      const colId = await invoke(IPC.COLUMN_CREATE, gridId, name, columnType, ...(workedOut ? [config ?? '{}'] : []))
       if (config && !workedOut) {
         await invoke(IPC.COLUMN_UPDATE, colId, { config })
       }
