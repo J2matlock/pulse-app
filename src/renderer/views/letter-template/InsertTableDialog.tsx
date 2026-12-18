@@ -13,7 +13,7 @@ import { useVocab } from '../../hooks/useVocab'
 import { Dialog } from '../../components/ui/Dialog'
 import { PrimaryButton, SecondaryButton, IconButton } from '../../components/ui/Button'
 import {
-  writeTableBlock, isNumeric, opNeedsValue, cleanTableText, farName, TABLE_LIMITS, CARRIED_LABEL,
+  writeTableBlock, isNumeric, opNeedsValue, cleanTableText, farName, hasPeriodStart, TABLE_LIMITS, CARRIED_LABEL,
   type TableScope, type TableColumnInfo, type TableOp, type TablePeriod, type TablePreview, type TableBlock,
 } from '../../../shared/letterTable'
 
@@ -94,17 +94,19 @@ export function InsertTableDialog({ gridId, onInsert, onClose }: Props): React.R
     setCarried({ on: false, label: '' })
   }, [link])
 
-  const block: TableBlock | null = link && show.length ? {
+  const period: TableBlock['period'] = when && periodCol && (when !== 'between' || (from && to))
+    ? { column: periodCol, when, ...(when === 'last_days' ? { days: Math.min(TABLE_LIMITS.days, Math.max(1, Number(days) || 30)) } : {}), ...(when === 'between' ? { from, to } : {}) }
+    : null
+  const canCarry = running.on && !!running.column && hasPeriodStart(period?.when)
+  const block: TableBlock | null = link && show.length && (!when || period) ? {
     link: link.label,
     show,
     only: only.filter(o => o.column && (!opNeedsValue(o.op) || o.value.trim())).map(o => ({ column: o.column, op: o.op, value: opNeedsValue(o.op) ? o.value.trim() : null })),
-    period: when && periodCol && (when !== 'between' || (from && to))
-      ? { column: periodCol, when, ...(when === 'last_days' ? { days: Math.min(TABLE_LIMITS.days, Math.max(1, Number(days) || 30)) } : {}), ...(when === 'between' ? { from, to } : {}) }
-      : null,
+    period,
     sort: sortCol ? { column: sortCol, newest } : null,
     totals: totals.filter(n => show.includes(n)),
     running: running.on && running.column ? { column: running.column, minus: running.minus || null, label: cleanTableText(running.label) || null } : null,
-    ...(carried.on && running.on && running.column && when && periodCol && (when !== 'between' || (from && to)) ? { carried: { label: cleanTableText(carried.label) || null } } : {}),
+    ...(carried.on && canCarry ? { carried: { label: cleanTableText(carried.label) || null } } : {}),
     then: then.filter(x => x.column).map(x => ({ column: x.column, label: cleanTableText(x.label) || null })),
     empty: cleanTableText(empty) || null,
   } : null
@@ -208,6 +210,8 @@ export function InsertTableDialog({ gridId, onInsert, onClose }: Props): React.R
               <div className="flex flex-wrap items-center gap-2">
                 <select aria-label="Which dates" className="input w-auto" value={when} onChange={e => setWhen(e.target.value as When)}>
                   <option value="">Any date</option>
+                  <option value="through_today">Through today</option>
+                  <option value="month_to_date">Month to date</option>
                   <option value="this_month">This month</option>
                   <option value="last_month">Last month</option>
                   <option value="this_year">This year</option>
@@ -236,7 +240,15 @@ export function InsertTableDialog({ gridId, onInsert, onClose }: Props): React.R
                   </>
                 )}
               </div>
-              <p className={HELP}>This year follows Settings → “Our year starts in”. Between two dates uses each letter's own start and end.</p>
+              <p className={HELP}>
+                {when === 'between' ? 'Choose the start and end dates for each letter.'
+                  : when === 'this_year' ? 'This year follows Settings → “Our year starts in”.'
+                  : when === 'through_today' ? 'Includes every dated entry up to and including today. Entries with no date are left out.'
+                  : when === 'month_to_date' ? 'Includes entries dated from the first of this month through today.'
+                  : when === 'this_month' ? 'Includes the whole calendar month. Choose "Month to date" to stop at today.'
+                  : when ? 'Entries with no date are left out.'
+                  : '"Any date" includes entries with no date. Choose "Through today" for dated entries up to today.'}
+              </p>
             </fieldset>
           )}
 
@@ -283,7 +295,7 @@ export function InsertTableDialog({ gridId, onInsert, onClose }: Props): React.R
                   <input aria-label="Running total heading" className="input w-auto" placeholder="Running total" value={running.label} onChange={e => setRunning(r => ({ ...r, label: e.target.value }))} />
                 </div>
               )}
-              {running.on && when && (
+              {canCarry && (
                 <>
                   <label className="flex items-center gap-2 min-h-[44px] text-base text-slate-700 dark:text-slate-200 cursor-pointer">
                     <input type="checkbox" className="w-5 h-5" checked={carried.on} onChange={() => setCarried(c => ({ ...c, on: !c.on }))} />
@@ -332,7 +344,7 @@ export function InsertTableDialog({ gridId, onInsert, onClose }: Props): React.R
               ? <p role="status" className="text-base text-amber-800 dark:text-amber-300">{preview.problem}</p>
               : preview?.table
                 ? <pre data-testid="table-preview" className="text-base font-mono whitespace-pre overflow-x-auto text-slate-800 dark:text-slate-100">{preview.table.text}</pre>
-                : <p className="text-base text-slate-500 dark:text-slate-400">{show.length ? f('There are no {record:many} in this {list} to show it for yet.') : 'Tick at least one column.'}</p>}
+                : <p className="text-base text-slate-500 dark:text-slate-400">{when === 'between' && !period ? 'Choose both dates to see the preview.' : show.length ? f('There are no {record:many} in this {list} to show it for yet.') : 'Tick at least one column.'}</p>}
             {placeholder && <p className={HELP}>It goes into the letter as <code className="font-mono break-all">{placeholder}</code></p>}
             <p className={HELP}>{f('To give a column its own heading, put charges and payments from two links in one statement, or start the balance from a number of the {record}, change that text in the letter. "Details you can insert", under the letter on the Letters page, shows how.')}</p>
           </section>

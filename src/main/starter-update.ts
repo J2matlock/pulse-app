@@ -53,8 +53,8 @@ import {
   canonical, dbShape, fileItems, fileShape, findByName, fingerprint, gridsNamed, isAlive, madeType,
   provenanceOf, rememberItem, rememberSource, sourceOf, highestIds, recordTemplateItems, sameFingerprint, type FileItem, type ProvRow,
 } from './template-items'
-import { StarterError, addStarterLists, ensureChecklist, linkConfig } from './starters'
-import { addStarterReports, resolveColumns } from './starter-reports'
+import { StarterError, checkSetupReview, setupReview, workspaceMadeFor, workspaceTerms, addStarterLists, ensureChecklist, linkConfig } from './starters'
+import { addStarterReports, missingReportList, resolveColumns } from './starter-reports'
 import { applyPortablePresets } from './bookkeeper-export'
 import { ensureRule, refersToColumns, resolveRuleFields, convertDateColumnsToDeadline } from './rule-columns'
 import { freshAutoNumberConfig } from './auto-number'
@@ -72,7 +72,6 @@ import { resolveWorkedOutColumns, sweepWorkedOutCycles } from './worked-out-port
 import { snapshotSetup, diffSetup, keepSetupChange } from './setup-change'
 import { addTemplateTip, storedParts } from './template-tips'
 import { underFileNames, earlierColumnNames, type QuietRename, type Renamed } from './rename-follow'
-import { isLastNameColumnName } from './display-names'
 import { getForm } from './forms'
 import { unhandledCase } from '../shared/assertNever'
 
@@ -233,7 +232,7 @@ function analyse(db: Db, s: Starter, variantIn?: string): Analysis {
    * matches, which take the template's when it changed them and you hadn't
    */
   const matchedList = (item: FileItem, id: number, p: ProvRow | null, byName: boolean): void => {
-    const cur = dbShape(db, 'list', id), next = fileShape(db, item, id)
+    const cur = dbShape(db, 'list', id), next = fileShape(db, item, id, gridIds)
     const curFp = fingerprint(cur), nextFp = fingerprint(next)
     const base = { id, byName, curFp, nextFp }
     const templateChanged = p?.file_fingerprint ? !sameFingerprint('list', next, p.file_fingerprint) : curFp !== nextFp
@@ -285,6 +284,15 @@ function analyse(db: Db, s: Starter, variantIn?: string): Analysis {
       if (found === 'many') { decide(item, 'unmatched', { detail: `There's more than one called "${item.name}" here, so it's left alone.` }); continue }
       if (found !== 'none') { id = found.id; byName = true; anyByName = true }
     }
+    if (item.kind === 'report') {
+      const { config } = item.entry as NonNullable<Starter['reports']>[number]
+      if (missingReportList(config, key => listState.get(key) === 'matched' || listState.get(key) === 'new')) {
+        // Keep both fingerprints intact so a later update can retry after a
+        // restore and still recognise any local edits.
+        decide(item, 'unmatched', { detail: `One of this report's ${word('list', { many: true })} isn't available, so the report is left alone.` })
+        continue
+      }
+    }
     if (item.kind === 'note_type') {
       if (id === null) decide(item, 'add', { detail: `A new kind of ${word('activity')}.` })
       else decide(item, null, { id, byName })
@@ -303,12 +311,18 @@ function analyse(db: Db, s: Starter, variantIn?: string): Analysis {
           decide(item, 'unmatched', { detail: `"${item.name}" can't be the stage here, so the stage isn't set up.` }); continue
         }
       }
-      decide(item, 'add', { nextFp: fingerprint(fileShape(db, item, gridId)) })
+      decide(item, 'add', { nextFp: fingerprint(fileShape(db, item, gridId, gridIds)) })
       continue
     }
 
     const cur = dbShape(db, item.kind, id)
-    const next = fileShape(db, item, gridId)
+    const next = fileShape(db, item, gridId, gridIds)
+    if (item.kind === 'report' && newLists.length) {
+      // An existing report may gain just one more list. Until that list has
+      // an ID, resolving the file would make it look exactly like the old one.
+      const { lists } = (item.entry as NonNullable<Starter['reports']>[number]).config
+      if (Array.isArray(lists) && newLists.some(l => lists.includes(l.key))) next.pendingLists = lists
+    }
     const curFp = fingerprint(cur), nextFp = fingerprint(next)
     const base = { id, byName, curFp, nextFp }
     const templateChanged = p?.file_fingerprint ? !sameFingerprint(item.kind, next, p.file_fingerprint) : curFp !== nextFp
@@ -375,11 +389,14 @@ function toPlan(db: Db, a: Analysis, pairs: PairChoice[] = []): UpdatePlan {
   // A list matched by its name is shown as such, so the match can be checked before anything changes
   const matchedByName = new Set(a.decisions.filter(d => d.item.kind === 'list' && d.byName).map(d => d.item.key))
   for (const g of list) if (g.listKey && matchedByName.has(g.listKey)) g.matchedByName = true
+  const review = setupReview(a.s, true)
+  const addsDetails = (a.s.madeFor && !workspaceMadeFor()) || (a.s.terms && !workspaceTerms())
   return {
+    review,
     templateId: a.s.id, templateName: a.s.name, fromVersion: a.fromVersion, toVersion: a.s.version ?? null, byName: a.byName,
     changes: (a.s.changes ?? []).filter(c => a.fromVersion === null || c.version > a.fromVersion).sort((x, y) => x.version - y.version),
     groups: list.filter(g => g.items.length > 0),
-    nothingToDo: !a.decisions.some(d => d.action === 'add' || d.action === 'change' || d.action === 'copy' || (d.action === 'kept' && TAKEABLE.has(d.item.kind))),
+    nothingToDo: !review && !addsDetails && !a.decisions.some(d => d.action === 'add' || d.action === 'change' || d.action === 'copy' || (d.action === 'kept' && TAKEABLE.has(d.item.kind))),
     pairs,
   }
 }
@@ -467,15 +484,18 @@ function fileNamesFor(db: Db, s: Starter, variantIn: string | undefined, pairsIn
     switch (item.kind) {
       case 'column': {
         const fileType = (item.entry as { column_type: string }).column_type
-        const taken = (id: number | null) => db.prepare("SELECT id FROM columns WHERE grid_id = ? AND column_type != 'link' AND LOWER(TRIM(name)) = LOWER(TRIM(?))").all(gridId, item.name)
-          .some(c => (c as { id: number }).id !== id)
+        const taken = (id: number) => !!db.prepare('SELECT 1 FROM columns WHERE grid_id = ? AND id <> ? AND LOWER(TRIM(name)) = LOWER(TRIM(?))').get(gridId, id, item.name)
         const id = hereOf(item, c => {
           const row = db.prepare("SELECT grid_id, column_type FROM columns WHERE id = ? AND column_type != 'link'").get(c) as { grid_id: number; column_type: string } | undefined
           return !!row && row.grid_id === gridId && sameType(row.column_type, fileType) && !taken(c) && !namedByFile('column', item.listKey, c)
         })
         if (id === null) break
         const here = nameOf('column', id)
-        if (low(here) === low(item.name) || taken(id) || isLastNameColumnName(here) || isLastNameColumnName(item.name)) break
+        if (low(here) === low(item.name)) break
+        // Name-based references in reports, rules and forms would silently
+        // resolve to the replacement. Even a plan must use the original.
+        if (taken(id)) throw new StarterError(`In "${listName(db, gridId)}", the template's "${item.name}" column is now called "${here}". Rename the other column called "${item.name}" and reopen the template.`)
+        // underNames restores the exact display names, including surnames.
         rename(item, { kind: 'column', columnId: id, gridId, from: here, to: item.name }, 'columns', 'name', id)
         renamedGrids.add(gridId)
         break
@@ -532,8 +552,9 @@ function pairChoices(db: Db, a: Analysis, names: FileNames): PairChoice[] {
   const out: PairChoice[] = []
   const matched = new Set(a.decisions.filter(d => d.id !== null).map(d => `${d.item.kind}:${d.id}`))
   for (const id of Object.values(a.gridIds)) matched.add(`list:${id}`)
-  const prov = provenanceOf(db, a.s.id)
-  for (const p of prov.values()) if (p.item_id !== null) matched.add(`${p.kind}:${p.item_id}`)
+  if (!a.byName) {
+    for (const p of provenanceOf(db, a.s.id).values()) if (p.item_id !== null) matched.add(`${p.kind}:${p.item_id}`)
+  }
   const ruleIdOf = (listKey: string, name: string) => a.decisions.find(d => d.item.kind === 'rule' && d.item.key === `${listKey}/${low(name)}`)?.id ?? null
   for (const d of a.decisions) {
     const kind = d.item.kind as PairKind
@@ -767,6 +788,7 @@ export interface UpdateOutcome extends Omit<UpdateResult, 'backupPath'> {
  */
 export function applyStarterUpdate(s: Starter, opts: UpdateOptions): UpdateOutcome {
   const db = getDb()
+  checkSetupReview(s, true, opts.reviewed)
   const take = new Set(opts.take)
   const outcome = db.transaction((): UpdateOutcome => {
     const before = snapshotSetup(db)
@@ -807,6 +829,7 @@ function updateUnderFileNames(db: Db, s: Starter, opts: UpdateOptions, take: Set
     addNoteFormats(db, s, warnings)
 
     // New lists, the way applying a file adds them (links to lists already here included)
+    let finishNewLists: (() => void) | undefined
     if (a.newLists.length) {
       const hi = highestIds(db)
       const r: ApplyResult = {
@@ -816,11 +839,16 @@ function updateUnderFileNames(db: Db, s: Starter, opts: UpdateOptions, take: Set
         workspaceChanged: false,
       }
       addStarterLists(db, a.newLists, r, new Map(), gridIds, true)
-      warnings.push(...addStarterReports(s, r.gridIds, a.newLists.map(l => l.key), false))
-      warnings.push(...r.warnings)
       for (const [k, v] of Object.entries(r.gridIds)) ownSet(gridIds, k, v)
+      warnings.push(...r.warnings)
       for (const d of of('list')) if (d.action === 'add' && ownGet(r.gridIds, d.item.key) !== undefined) { added++; ids.set(d, ownGet(r.gridIds, d.item.key)!) }
-      recordTemplateItems(db, s, a.variant, a.newLists.map(l => l.key), r.gridIds, r.renamed, hi)
+      // A new list's report can read a column being added to an existing
+      // list. Resolve and remember it once both ends of every link exist.
+      finishNewLists = () => {
+        const keys = a.newLists.map(l => l.key)
+        warnings.push(...addStarterReports(s, gridIds, keys, false, true))
+        recordTemplateItems(db, s, a.variant, keys, gridIds, r.renamed, hi)
+      }
     }
 
     // Checklists, then rules that don't name columns: columns link to them by name
@@ -953,8 +981,9 @@ function updateUnderFileNames(db: Db, s: Starter, opts: UpdateOptions, take: Set
       const act = doing(d)
       if (!act) continue
       const gridId = ownGet(gridIds, d.item.listKey!)!
-      const { input, warnings: w } = portableFormInput(db, gridId, listName(db, gridId), d.item.entry as NonNullable<StarterList['forms']>[number])
+      const { input, warnings: w, blocked } = portableFormInput(db, gridId, listName(db, gridId), d.item.entry as NonNullable<StarterList['forms']>[number])
       warnings.push(...w)
+      if (blocked) continue
       try {
         if (act === 'add') { ids.set(d, saveForm(input).id); added++ }
         else if (act === 'change' && d.id !== null) {
@@ -966,6 +995,7 @@ function updateUnderFileNames(db: Db, s: Starter, opts: UpdateOptions, take: Set
         warnings.push(`The form "${d.item.name}" wasn't updated: ${err.message}`)
       }
     }
+    finishNewLists?.()
     for (const d of of('report')) {
       const act = doing(d)
       if (!act) continue
@@ -1055,7 +1085,7 @@ function updateUnderFileNames(db: Db, s: Starter, opts: UpdateOptions, take: Set
       if (id === null || (d.item.kind === 'list' && act === 'add')) continue // a new list's items were remembered with it
       if (d.item.listKey && a.newLists.some(l => l.key === d.item.listKey)) continue
       const gridId = d.item.listKey ? ownGet(gridIds, d.item.listKey) : undefined
-      const nextFp = fingerprint(fileShape(db, d.item, gridId))
+      const nextFp = fingerprint(fileShape(db, d.item, gridId, gridIds))
       if (act === 'add' || act === 'change') rememberItem(db, s.id, d.item, id, fingerprint(dbShape(db, d.item.kind, id)), nextFp)
       else if (d.action === 'kept' || d.action === 'copy' || d.action === 'cannot') rememberItem(db, s.id, d.item, id, d.prov ? undefined : null, nextFp)
       // Unchanged here and in the file: what it looks like now is the template's

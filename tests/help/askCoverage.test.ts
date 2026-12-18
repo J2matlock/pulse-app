@@ -4,8 +4,7 @@
  * They run through the help box's real index (built-in topics with the FAQ
  * folded in, the ready-made setups listed apart after the answers) and
  * ranker, as on a blank workspace. The floors only move up: when a change
- * lifts the counts, raise them. ACCEPTED_MISSES lists the few questions left
- * outside the top three on purpose, with the reason.
+ * lifts the counts, raise them. Every question has an answer in the top three.
  *
  * Also: a question about something a switched-off feature does gets the
  * help box's one-line "Turn on" offer for that feature.
@@ -228,16 +227,9 @@ const ASKS: Q[] = [
 ]
 
 /** Right answer first, and in the top three, out of ASKS.length: raise these when a change lifts them */
-const FLOOR_TOP1 = 384
-const FLOOR_TOP3 = 439
+const FLOOR_TOP1 = 424
 /** Questions about a switched-off feature that get the "Turn on" offer for it (of 198) */
-const FLOOR_OFFERS = 177
-
-/** Questions allowed outside the top three, with why */
-const ACCEPTED_MISSES: Record<string, string> = {
-  'expiration date column': 'A Deadline column is also a column for a date that runs out, so its topic and removing a rule rank first; "Add a date column" is fourth.',
-  'checklist when a boat is hauled out': '"Hauled out" is a trade phrase with no general wording to match; the stage topics answer it once it is asked as "when a card moves to a stage".',
-}
+const FLOOR_OFFERS = 198
 
 const fill = (s: string): string => fillVocab(s, GENERIC_VOCAB)
 
@@ -265,6 +257,73 @@ const results = ASKS.map(([construct, q, expected]) => {
 })
 
 describe('the help box answers plain questions about building a setup', () => {
+  it.each([
+    ['How can I add a picture of my boat?', 'file-add'],
+    ['Link a boat to its owner', 'link-setup'],
+    ['How do I create a boat checklist?', 'cl-template'],
+    ['When I haul the boat out add the inspection checklist', 'stage-on-enter'],
+    ['Make a checklist when a job changes status', 'stage-on-enter'],
+    ['Send an entire record and history to someone else', 'note-handoff'],
+    ['Save a copy of the profile as PDF', 'note-print-record'],
+    ['Explain a column with a note', 'col-description'],
+    ['Set starter text on a notes column', 'col-default'],
+    ['I want to switch to a different sheet', 'list-switch'],
+    ['Can I transfer rows between lists?', 'rec-move-list'],
+    ['Can I rearrange the tables on the left?', 'list-reorder'],
+    ['I misspelled the name on a sheet', 'list-settings'],
+    ['How do I fix a misspelled field name?', 'col-rename'],
+    ['What happens if I archive a list?', 'trash-vs-archive'],
+    ['Trash the old list I made before', 'list-delete'],
+    ['Erase just one entry from my old list', 'rec-trash'],
+    ['Is there a way to take an employee off without losing their file?', 'rec-archive'],
+    ['Find the people that were archived', 'rec-unarchive'],
+    ['Can I hide everyone except on hold?', 'list-filter'],
+    ['Highlight all jobs on hold', 'list-color-rules'],
+    ['When will Pulse alert me about an upcoming visit?', 'appt-reminders'],
+    ['Show future appointments for this patient', 'note-scheduled-visit'],
+    ['Choose the date columns visible on my calendar', 'cal-columns'],
+    ['How to add a date for a lease ending', 'col-date'],
+  ])('distinguishes nearby questions when asked “%s”', (question, id) => {
+    expect(rankHelp(idx, question, { limit: 1, readyMade: 0 })[0]?.id).toBe(id)
+  })
+
+  it.each([
+    ['review flagged parts in a letter', 'letter-make'],
+    ['unfinished letters in my PDF batch', 'letter-batch'],
+    ['undo a form with new people', 'form-fill'],
+    ['why did undo cross out my note', 'note-edit'],
+    ['stop copying in bulk', 'rec-move-list'],
+    ['how many rows can I import', 'import-spreadsheet'],
+    ['restore interrupted by auto lock', 'backup-restore'],
+    ['why did my report miss archived deadlines', 'report-filter'],
+    ['quota overdue report', 'report-overdue-next'],
+    ['what is sent to GitHub', 'sec-encrypted'],
+    ['a note about your lock', 'sec-checkup'],
+    ['why is my password vault unavailable', 'sec-checkup'],
+    ['keyring locked on linux', 'sec-checkup'],
+    ['where is my recovery card', 'sec-recovery'],
+    ['how can I get started for free', 'start-what-first'],
+    ['Pip hide companion', 'start-ask'],
+    ['can I restart setup after my spreadsheet was saved', 'import-spreadsheet'],
+    ['why did my spreadsheet change after I checked the preview', 'import-spreadsheet'],
+    ['what happens to old payments if a form clears the balance', 'form-clear'],
+    ['how do I prevent a partial payment on this form', 'form-start'],
+    ['require the full amount when adding', 'form-start'],
+    ['do amounts stop at zero', 'form-also-in-step'],
+    ['how do I get the paid through date back after trash', 'form-also-in-step'],
+    ['can I open an attached document in the same window', 'file-open'],
+    ['how do I add up the payments per member', 'col-summary'],
+    ['what letters can I mail merge', 'letter-batch'],
+    ['when does the year change for two digit dates', 'col-date'],
+    ['where can I find archived jobs on the dashboard', 'dash-archived'],
+    ['why did changing my password remove my recovery key', 'sec-password'],
+    ['give text a default value', 'col-default'],
+    ['narrow down my list', 'list-filter'],
+    ['column too narrow', 'list-column-width'],
+  ])('finds current guidance for “%s” among the first three how-to answers', (question, id) => {
+    expect(rankHelp(idx, question, { limit: 3, readyMade: 0 }).map(h => h.id)).toContain(id)
+  })
+
   it('every expected topic exists', () => {
     const missing = [...new Set(ASKS.flatMap(([, , e]) => e))].filter(id => !helpTopic(id))
     expect(missing).toEqual([])
@@ -274,21 +333,18 @@ describe('the help box answers plain questions about building a setup', () => {
     const top1 = results.filter(r => r.rank === 1).length
     const top3 = results.filter(r => r.rank !== null && r.rank <= 3).length
     const report = `${ASKS.length} questions: top1 ${top1}, top3 ${top3}`
+    if (process.env.HELP_REPLAY_REPORT) console.log(`setup questions: ${report}`)
     expect(top1, report).toBeGreaterThanOrEqual(FLOOR_TOP1)
-    expect(top3, report).toBeGreaterThanOrEqual(FLOOR_TOP3)
-  })
-
-  it('puts every question in the top three, apart from the accepted misses', () => {
-    const low = results.filter(r => (r.rank === null || r.rank > 3) && !(r.q in ACCEPTED_MISSES))
+    const low = results.filter(r => r.rank === null || r.rank > 3)
       .map(r => `${r.rank ?? 'not found'}: "${r.q}" wants ${r.expected.join('/')}, got ${r.top3.join(', ')}`)
-    expect(low).toEqual([])
-    const stale = Object.keys(ACCEPTED_MISSES).filter(q => !results.some(r => r.q === q && (r.rank === null || r.rank > 3)))
-    expect(stale, 'accepted misses now found: take them off the list').toEqual([])
+    expect(low, report).toEqual([])
   })
 
   it('offers to turn on the feature a question needs when it is switched off', () => {
     const asked = results.filter(r => r.wants && isOffBlank(r.wants))
     const offered = asked.filter(r => r.offer === r.wants).length
+    if (process.env.HELP_REPLAY_REPORT) console.log(`setup feature offers: ${offered} of ${asked.length}`)
     expect(offered, `${offered} of ${asked.length}`).toBeGreaterThanOrEqual(FLOOR_OFFERS)
+    expect(asked.filter(r => r.wants !== r.offer)).toEqual([])
   })
 })

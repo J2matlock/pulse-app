@@ -11,10 +11,21 @@ import { topicDocs } from '../../src/shared/help/search'
 import { QUESTIONS } from './questions'
 
 /** The share of real questions whose right topic must come first, and in the top three (raise as it improves) */
-const REPLAY_FLOOR = 0.85
-const REPLAY_TOP3_FLOOR = 0.95
+const REPLAY_FLOOR = 508 / 536
+const REPLAY_TOP3_FLOOR = 1
 
 describe('help topics', () => {
+  it('finds ways to greet or quiet Pip and control a guide in progress', () => {
+    const index = buildIndex(topicDocs(HELP_TOPICS))
+    for (const prompt of ['how do I greet Pip', 'stop Pip moving', 'pause the guide', 'show this step again']) {
+      expect(rankTopics(index, prompt)[0]?.id, prompt).toBe('start-ask')
+    }
+    const tips = helpTopic('start-ask')!.sections!.fits!.join(' ')
+    for (const term of ['Tab', 'Enter', 'rarer', 'Less movement', 'Keep going by itself', 'Pause', 'Carry on', 'Press R']) {
+      expect(tips).toContain(term)
+    }
+  })
+
   it('ids are unique and every area has topics', () => {
     const ids = HELP_TOPICS.map(t => t.id)
     expect(new Set(ids).size).toBe(ids.length)
@@ -96,6 +107,35 @@ describe('help says what tasks, snippets and repeating checklists do', () => {
   it('a repeating checklist counts the next date from the last due date', () => {
     expect(text('cl-recurring')).toContain('after the last due date')
     expect(text('cl-recurring')).not.toContain('adds itself again')
+  })
+})
+
+describe('help for changes that can affect existing work', () => {
+  it('distinguishes a refused import from a saved spreadsheet after a lock', () => {
+    const advice = helpTopic('import-spreadsheet')!.sections!.mistakes!.join(' ')
+    expect(advice).toContain('nothing was imported')
+    expect(advice).toContain('Your spreadsheet is already here')
+    expect(advice).toContain('click "Finish"')
+    expect(advice).not.toContain('If Pulse locked, choose the file again')
+  })
+
+  it('explains why an earlier payment or date can stop updating a cleared value', () => {
+    for (const id of ['form-clear', 'form-clear-self']) {
+      const { intro } = helpTopic(id)!
+      expect(intro).toContain('even if you restore them from the Trash')
+      expect(intro).toContain('Undoing the form')
+    }
+    const topic = helpTopic('form-also-in-step')!
+    expect(topic.intro).toContain('stops at zero')
+    const limits = topic.sections!.not!.join(' ')
+    expect(limits).toContain('one-time copy')
+    expect(limits).toContain('only if the date is still the one that entry set')
+  })
+
+  it('keeps the fee intact when a calculation already subtracts linked payments', () => {
+    const steps = helpTopic('start-blueprint-customers-payments')!.steps.join(' ')
+    expect(steps).toContain('leave the full fee alone')
+    expect(steps).not.toContain('Take this amount off')
   })
 })
 

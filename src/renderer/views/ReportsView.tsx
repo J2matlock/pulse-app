@@ -4,7 +4,7 @@
  * shows the builder. Reached from the sidebar, the Export menu, a pinned
  * dashboard card (?id=) or the command palette.
  */
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ArrowLeft, BarChart3, Plus } from 'lucide-react'
 import { IPC } from '../../shared/ipc-channels'
@@ -31,17 +31,19 @@ function ReportCard({ report, onOpen }: { report: SavedReport; onOpen: () => voi
     let alive = true
     void safeInvoke(IPC.REPORT_RUN_SAVED, report.id).then(r => {
       if (!alive) return
-      if (r.ok) setRun(r.data); else setError(true)
+      setError(!r.ok)
+      setRun(r.ok ? r.data : null)
     })
     return () => { alive = false }
   }, [report.id, report.updated_at])
   const first = run?.result.columns.find(c => /^v\d+$/.test(c.key))
   return (
-    <button type="button" onClick={onOpen}
+    <button type="button" onClick={onOpen} data-help-report={report.name}
       className="text-left flex flex-col items-stretch justify-start rounded-lg border border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 hover:shadow-md transition-shadow p-4 space-y-2 focus:outline-hidden focus-visible:ring-3 focus-visible:ring-accent bg-white dark:bg-slate-800/40">
       <span className="block text-xl font-semibold text-slate-800 dark:text-slate-100">{report.name}</span>
       {run?.listName && <span className="block text-sm text-slate-500 dark:text-slate-400">{run.listName}</span>}
       <span className="block text-base text-slate-600 dark:text-slate-300">{report.config.about ?? run?.explanation ?? ''}</span>
+      {run?.result.truncated && <span className="block text-base text-amber-800 dark:text-amber-300">{run.result.truncated}</span>}
       <span className="block pt-1">
         {error ? <span className="text-sm text-red-700 dark:text-red-300">This report can't run right now. Open it to see why.</span>
           : !run ? <span className="text-sm text-slate-500 dark:text-slate-400">Working…</span>
@@ -75,8 +77,13 @@ export default function ReportsView(): React.ReactElement {
   // Where to go once the person agrees to drop unsaved changes ('home', a report id, or a new report)
   const [leaving, setLeaving] = useState<null | { to: 'home' | 'new' | number }>(null)
 
+  const [listFailed, setListFailed] = useState(false)
+  const latest = useRef(0)
   const load = useCallback(async () => {
+    const request = ++latest.current
     const r = await safeInvoke(IPC.REPORT_LIST)
+    if (request !== latest.current) return
+    setListFailed(!r.ok)
     if (r.ok) setReports(r.data)
   }, [])
   useEffect(() => { void load() }, [load])
@@ -108,7 +115,11 @@ export default function ReportsView(): React.ReactElement {
         <PrimaryButton data-primary-action onClick={() => request('new')} icon={<Plus className="w-4 h-4" />}>New report</PrimaryButton>
       </div>
 
-      {!building ? (
+      {listFailed && (!building || (openId && !current)) ? (
+        <div role="alert" className="p-4 text-base text-red-700 dark:text-red-300">
+          We couldn't load the saved reports. <SecondaryButton onClick={() => void load()}>Try again</SecondaryButton>
+        </div>
+      ) : !building ? (
         <div className="flex-1 min-h-0 overflow-auto px-6 py-4 space-y-4">
           <PurposeLine>Each report answers a question about your work. Open one to see it, print it or pin it to the dashboard.</PurposeLine>
           {reports === null ? <p className="text-base text-slate-500 dark:text-slate-400">Working…</p>

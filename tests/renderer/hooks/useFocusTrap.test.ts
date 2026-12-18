@@ -48,6 +48,32 @@ describe('useFocusTrap', () => {
     expect(document.activeElement).toBe(buttons[0])
   })
 
+  it('wraps only between usable controls when form sections and disabled states change', () => {
+    container.innerHTML = `
+      <input type="hidden"><button tabindex="-1">Skip</button>
+      <div hidden><button>Hidden</button></div><button style="display:none">Hidden</button>
+      <fieldset disabled><button>Inactive</button></fieldset>
+      <div inert><button>Inert</button></div>
+      <button id="from">From</button><button id="to">To</button>
+      <button tabindex="-1">Skip too</button>`
+    const ref = { current: container }
+    renderHook(() => useFocusTrap(ref, true))
+    vi.advanceTimersByTime(20)
+    expect(document.activeElement?.id).toBe('from')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, cancelable: true }))
+    expect(document.activeElement?.id).toBe('to')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', cancelable: true }))
+    expect(document.activeElement?.id).toBe('from')
+  })
+
+  it('cancels initial focus after a dialog closes before its first paint', () => {
+    const ref = { current: container }
+    const { unmount } = renderHook(() => useFocusTrap(ref, true))
+    unmount()
+    vi.advanceTimersByTime(20)
+    expect(container.contains(document.activeElement)).toBe(false)
+  })
+
   it('keeps focus that moved inside the dialog before the first frame (autoFocus field, a click)', () => {
     const ref = { current: container }
     renderHook(() => useFocusTrap(ref as React.RefObject<HTMLElement | null>, true))

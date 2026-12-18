@@ -9,6 +9,7 @@ import { describe, it, expect, beforeEach, afterEach, vi, beforeAll } from 'vite
 import type { Database } from 'better-sqlite3-multiple-ciphers'
 import { createTestDb, cleanupTestDb, seedGrid, setDbWords, type TestDb } from './helpers'
 import { IPC } from '../src/shared/ipc-channels'
+import { CONTACT_TEXT_LIMIT, CONTACT_TEXT_TOO_LONG } from '../src/shared/contactLimits'
 
 const handlers = new Map<string, (...args: unknown[]) => unknown>()
 
@@ -155,7 +156,7 @@ vi.mock('../src/main/contacts', async () => {
 
 const emitted: Array<Record<string, unknown>> = []
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 
 async function invoke(channel: string, ...args: unknown[]): Promise<any> {
   const handler = handlers.get(channel)
@@ -569,6 +570,17 @@ describe('CONTACTS_GET_CLIENT_LINKS', () => {
 })
 
 describe('CONTACTS_LINK_CLIENT / UNLINK_CLIENT', () => {
+  it('checks the type and UTF-16 length of link notes before saving', async () => {
+    const p = await createProvider('Linkable')
+    const notes = '😀'.repeat(CONTACT_TEXT_LIMIT / 2)
+    for (const value of [123, {}, notes + 'x']) {
+      expect(await invoke(IPC.CONTACTS_LINK_CLIENT, p.data.id, rowId, gridId, value))
+        .toEqual({ ok: false, error: CONTACT_TEXT_TOO_LONG })
+    }
+    expect(await invoke(IPC.CONTACTS_LINK_CLIENT, p.data.id, rowId, gridId, notes))
+      .toMatchObject({ ok: true, data: { notes } })
+  })
+
   it('links and unlinks a client', async () => {
     const p = await createProvider('Linkable')
     const linkResult = await invoke(IPC.CONTACTS_LINK_CLIENT, p.data.id, rowId, gridId) as any
@@ -621,6 +633,11 @@ describe('CONTACTS_INTERACTIONS', () => {
 
     r = await invoke(IPC.CONTACTS_DELETE_INTERACTION, interactionId) as any
     expect(r.ok).toBe(true)
+    const restored = await invoke(IPC.CONTACTS_RESTORE, r.data.token)
+    expect(restored).toMatchObject({ ok: true, data: { ids: [interactionId] } })
+    expect(await invoke(IPC.CONTACTS_GET_INTERACTIONS, p.data.id)).toMatchObject({
+      data: [{ ...interactions[0], content: 'Updated call notes' }],
+    })
   })
 
   it('add fails for invalid interaction type', async () => {
@@ -760,6 +777,21 @@ describe('CONTACTS_CUSTOM_VALUES', () => {
 })
 
 describe('CONTACTS_IMPORT_VCF', () => {
+  it('discards a vCard read interrupted by a lock or restore', async () => {
+    const { clearUserChosenPaths } = await import('../src/main/ipc/ipc-utils')
+    const { writeFileSync, mkdirSync } = await import('fs')
+    const { join } = await import('path')
+    const { tmpdir } = await import('os')
+    const home = join(tmpdir(), 'pulse-test-contacts')
+    mkdirSync(home, { recursive: true })
+    const file = join(home, 'pending.vcf')
+    writeFileSync(file, 'BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Example\r\nEND:VCARD')
+    const pending = invoke(IPC.CONTACTS_IMPORT_VCF, file)
+    clearUserChosenPaths()
+    expect(await pending).toEqual({ ok: false, error: 'Pulse closed your data. Choose the vCard file again.' })
+  })
+
+
   it('marks cards already in the directory (same name and email or phone), and imports tags; the ids come back for Undo', async () => {
     const { writeFileSync, mkdirSync } = await import('fs')
     const { join } = await import('path')

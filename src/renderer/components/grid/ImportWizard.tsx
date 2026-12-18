@@ -36,6 +36,7 @@ import { NEEDS_ADVANCED_REASON, guessDateAnswers, guessDuplicates, guessMappings
 import { ImportPreviewStep } from './ImportPreviewStep'
 import { ImportMappingStep } from './ImportMappingStep'
 import { ImportOptionsStep } from './ImportOptionsStep'
+import { currentSession } from '../../utils/workspaceSession'
 import { ImportSummary } from './ImportSummary'
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
 
@@ -53,7 +54,7 @@ interface Props {
   onImported: (result: ImportResult) => void
   /** Setup's list name and "Each line is one…", shown at the top of the summary */
   slot?: React.ReactNode
-  /** Checked on Done after the import; a message is shown instead of closing */
+  /** Checked on every exit after the import; a message is shown instead of closing */
   beforeDone?: () => Promise<string | null>
   /** A file was read: setup names the list from it and guesses what each line is */
   onFileChosen?: (filePath: string, preview: ImportPreview) => void | Promise<void>
@@ -109,6 +110,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
   const [createMissingLinks, setCreateMissingLinks] = useState(false)
   const [skipHiddenRows, setSkipHiddenRows] = useState(false)
   const [loading, setLoading] = useState(false)
+  const preparing = useRef<(() => boolean) | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [importFailed, setImportFailed] = useState(false)
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
@@ -158,30 +160,40 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
       // The drop zone is what she came for, not the dialog's ✕ (UX-A-33)
       dropRef.current?.focus()
     }
-  }, [open])
+    return () => { preparing.current = null }
+  }, [open, gridId])
 
   // Every way out (Done, ✕, Escape, a click outside) keeps the repeat answers shown and
   // reports a finished import, so the list reloads with its colours, and setup doesn't
   // throw away a list that was just filled
   const closeRef = useRef<() => Promise<void>>(async () => {})
   closeRef.current = async () => {
-    if (loading || closing) return // the import, or saving the dates, is still running
+    if (preparing.current || loading || closing || undo === 'busy') return
     if (importResult && undo !== 'done') {
+      if (!datesAsked && datesWaiting) {
+        setError('Choose whether the dates are next due or last done before finishing.')
+        return
+      }
+      const current = currentSession()
       setClosing(true)
-      try { await applyDateRules(importResult) } finally { setClosing(false) }
+      try {
+        if (beforeDone) {
+          const problem = await beforeDone()
+          if (!current()) return
+          if (problem) { setError(problem); return }
+        }
+        await applyDateRules(importResult)
+        if (!current()) return
+      } finally { setClosing(false) }
     }
     if (importResult) onImported(undo === 'done' ? { ...importResult, undone: true } : importResult)
     onClose()
   }
   const close = useCallback(() => { void closeRef.current() }, [])
-
-  async function done() {
-    if (beforeDone && importResult && undo !== 'done') {
-      const problem = await beforeDone()
-      if (problem) { setError(problem); return }
-    }
-    await closeRef.current()
-  }
+  const errorRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (error) errorRef.current?.focus()
+  }, [error])
 
   // Escape to close
   escapeRef.current = close
@@ -196,65 +208,58 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
 
   // ── IPC helpers ──────────────────────────────────────────────────────────
 
-  async function loadPreview(path: string, sheetIndex?: number, hdrRowIdx?: number): Promise<ImportPreview | null> {
+  // One choice can involve a picker, a file read, setup and several lookups.
+  // Don't let another choice or Escape split them, or let an old wizard resume.
+  async function prepare(work: (current: () => boolean) => Promise<void>) {
+    if (preparing.current || loading || closing) return
+    const session = currentSession()
+    const current = (): boolean => preparing.current === current && session()
+    preparing.current = current
     setLoading(true)
     setError(null)
     try {
-      const res = await safeInvoke(
-        IPC.IMPORT_FILE_PREVIEW, path, sheetIndex, hdrRowIdx
-      )
-      if (!res.ok) {
-        setError(friendlyError(res.error, "We couldn't read that file — check that it's an Excel or CSV file and try again"))
-        return null
-      }
-      return res.data
-    } catch {
-      setError("We couldn't read that file — try again, or save it again from Excel first")
-      return null
+      await work(current)
+    } catch (err) {
+      if (current()) setError(friendlyError(err instanceof Error ? err.message : '', "We couldn't check the file and its columns. Please try again."))
     } finally {
-      setLoading(false)
+      if (preparing.current === current) {
+        preparing.current = null
+        setLoading(false)
+      }
     }
   }
 
+  async function loadPreview(path: string, sheetIndex?: number, hdrRowIdx?: number): Promise<ImportPreview> {
+    const res = await safeInvoke(IPC.IMPORT_FILE_PREVIEW, path, sheetIndex, hdrRowIdx)
+    if (!res.ok) throw new Error(friendlyError(res.error, "We couldn't read that file — check that it's an Excel or CSV file and try again"))
+    return res.data
+  }
+
   async function detectMappings(p: ImportPreview): Promise<ColumnMapping[]> {
-    const headers = p.headers
-    try {
-      // The types read from the file, so a date or amount column isn't guessed as the names
-      const res = await safeInvoke(
-        IPC.IMPORT_DETECT_COLUMNS, gridId, headers, p.detectedColumns.map(c => ({ index: c.index, detectedType: c.detectedType }))
-      )
-      if (res.ok) return res.data
-    } catch { /* fall through */ }
-    return headers.map((_, i) => ({
-      sourceIndex: i,
-      action: 'create' as const,
-      newName: headers[i],
-      newType: 'text',
-    }))
+    const res = await safeInvoke(
+      IPC.IMPORT_DETECT_COLUMNS, gridId, p.headers, p.detectedColumns.map(c => ({ index: c.index, detectedType: c.detectedType }))
+    )
+    // Assuming all-new columns on a failed lookup would duplicate existing ones.
+    if (!res.ok) throw new Error(friendlyError(res.error, "We couldn't match the columns. Please try again."))
+    return res.data
   }
 
   /** The list's columns and how many real records it has (sample entries don't count as duplicates) */
-  async function loadExistingColumns(): Promise<{ columns: Column[]; rowCount: number }> {
-    try {
-      const res = await safeInvoke(IPC.GRID_GET, gridId)
-      if (res.ok) {
-        const sampleMap = res.data.sampleRows ?? {}
-        const rows = res.data.rows ?? []
-        const realRowCount = rows.filter(r => sampleMap[r.row_id] === undefined).length
-        const ctx = { columns: res.data.columns, rowCount: realRowCount }
-        setExistingColumns(ctx.columns)
-        setGridRowCount(ctx.rowCount)
-        return ctx
-      }
-    } catch { /* below */ }
-    setExistingColumns([])
-    return { columns: [], rowCount: 0 }
+  async function loadExistingColumns(current: () => boolean): Promise<{ columns: Column[]; rowCount: number }> {
+    const res = await safeInvoke(IPC.GRID_GET, gridId)
+    if (!res.ok) throw new Error(friendlyError(res.error, "We couldn't check the existing columns. Please try again."))
+    const sampleMap = res.data.sampleRows ?? {}
+    const rowCount = (res.data.rows ?? []).filter(r => sampleMap[r.row_id] === undefined).length
+    if (current()) {
+      setExistingColumns(res.data.columns)
+      setGridRowCount(rowCount)
+    }
+    return { columns: res.data.columns, rowCount }
   }
 
   // ── File selection ───────────────────────────────────────────────────────
 
-  async function handleBrowse(nextMode: 'quick' | 'steps' = mode) {
-    setError(null)
+  async function handleBrowse(current: () => boolean) {
     const res = await safeInvoke(IPC.APP_SHOW_FILE_DIALOG, {
       properties: ['openFile'],
       filters: [
@@ -262,25 +267,27 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
         { name: 'All files', extensions: ['*'] },
       ],
     })
-    if (!res.ok) return
+    if (!current() || !res.ok) return
     if (res.data.canceled || !res.data.filePaths.length) return
-    await handleFileChosen(res.data.filePaths[0]!, nextMode)
+    await handleFileChosen(res.data.filePaths[0]!, current)
   }
 
-  async function handleFileChosen(path: string, nextMode: 'quick' | 'steps' = mode) {
+  async function handleFileChosen(path: string, current: () => boolean) {
     if (OLD_SPREADSHEET.test(path)) { setError(OLD_SPREADSHEET_MESSAGE); return }
     setFilePath(path)
     setNotice(null)
     setDetour([])
     const p = await loadPreview(path)
-    if (!p) return
+    if (!current()) return
     setPreview(p)
     setHeaderRowIndex(p.detectedHeaderRow)
     setSelectedSheet(p.activeSheet)
-    const ctx = await loadExistingColumns()
+    const ctx = await loadExistingColumns(current)
+    if (!current()) return
     try { await onFileChosen?.(path, p) } catch { /* naming the list from the file is a nicety */ }
 
-    if (nextMode === 'steps') {
+    if (!current()) return
+    if (mode === 'steps') {
       // Skip sheet step for CSV or single-sheet files
       setStep(p.sheets.length <= 1 ? 3 : 2)
       return
@@ -293,13 +300,15 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
       setStep(at)
       return
     }
-    await toSummary(p, ctx, path)
+    await toSummary(current, p, ctx, path)
   }
 
   /** The quick path's guesses for this preview, then the summary (or the import, then the summary) */
-  async function toSummary(p: ImportPreview, ctx?: { columns: Column[]; rowCount: number }, path: string | null = filePath) {
+  async function toSummary(current: () => boolean, p: ImportPreview, ctx?: { columns: Column[]; rowCount: number }, path: string | null = filePath) {
     const { columns, rowCount } = ctx ?? { columns: existingColumns, rowCount: gridRowCount }
-    const plan = planImport(p, await detectMappings(p), columns, rowCount)
+    const detected = await detectMappings(p)
+    if (!current()) return
+    const plan = planImport(p, detected, columns, rowCount)
     setMappings(plan.mappings)
     setCombineNamesState(plan.combineNames)
     setDuplicateStrategy(plan.duplicateStrategy)
@@ -339,7 +348,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
     // File.path was removed from Electron; the preload's webUtils bridge gives the path
     const path = window.api.pathForFile?.(file)
     if (path) {
-      await handleFileChosen(path)
+      await prepare(current => handleFileChosen(path, current))
     } else {
       setError("We couldn't open that file from here — use the Browse button instead")
     }
@@ -347,12 +356,12 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
 
   // ── Sheet selection ──────────────────────────────────────────────────────
 
-  async function handleSheetConfirm() {
+  async function handleSheetConfirm(current: () => boolean) {
     if (!filePath || !preview) return
     let p = preview
     if (selectedSheet !== preview.activeSheet) {
       const next = await loadPreview(filePath, selectedSheet)
-      if (!next) return
+      if (!current()) return
       p = next
       setPreview(p)
       setHeaderRowIndex(p.detectedHeaderRow)
@@ -367,7 +376,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
         return
       }
       setNotice(null)
-      await toSummary(p)
+      await toSummary(current, p)
       return
     }
     setStep(3)
@@ -375,11 +384,14 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
 
   // ── Preview → Column Mapping ─────────────────────────────────────────────
 
-  async function advanceToMapping() {
+  async function advanceToMapping(current: () => boolean) {
     const p = preview
     if (!p) return
-    const ctx = await loadExistingColumns()
-    const guessed = guessMappings(p, await detectMappings(p), ctx.columns)
+    const ctx = await loadExistingColumns(current)
+    if (!current()) return
+    const detected = await detectMappings(p)
+    if (!current()) return
+    const guessed = guessMappings(p, detected, ctx.columns)
     setCombineNamesState(guessed.combineNames)
     setMappings(guessed.mappings)
     setDuplicateStrategy(guessDuplicates(p, guessed.mappings, ctx.rowCount))
@@ -387,10 +399,10 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
   }
 
   /** Next on the Preview step: the summary on the quick path, Match columns otherwise */
-  async function afterPreview() {
+  async function afterPreview(current: () => boolean) {
     if (!preview) return
-    if (mode === 'quick') { setNotice(null); await toSummary(preview); return }
-    await advanceToMapping()
+    if (mode === 'quick') { setNotice(null); await toSummary(current, preview); return }
+    await advanceToMapping(current)
   }
 
   const nameParts = preview ? findNameParts(preview) : null
@@ -407,11 +419,10 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
   }
 
   // The header row moved: read the file again with its headers there
-  async function changeHeaderRow(newIdx: number) {
-    setHeaderRowIndex(newIdx)
+  async function changeHeaderRow(newIdx: number, current: () => boolean) {
     if (filePath) {
       const p = await loadPreview(filePath, selectedSheet, newIdx)
-      if (p) { setPreview(p) }
+      if (current()) { setPreview(p); setHeaderRowIndex(p.detectedHeaderRow) }
     }
   }
 
@@ -461,6 +472,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
       const options: ImportOptions = {
         gridId,
         filePath: path,
+        previewId: p.previewId,
         sheetName: p.sheets[p.activeSheet] ?? undefined,
         columnMappings: input.mappings,
         duplicateStrategy: input.duplicateStrategy,
@@ -542,7 +554,8 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
     if (next === 'match') {
       setMode('steps')
       setNotice(null)
-      await advanceToMapping()
+      setStep(3) // A failed lookup can be retried here after Undo.
+      await prepare(advanceToMapping)
       return
     }
     if (next === 'sheet') { setDetour(d => d.includes(2) ? d : [...d, 2]); setStep(2); return }
@@ -626,6 +639,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
             className="p-2 rounded-lg text-slate-500 hover:text-slate-600 dark:hover:text-slate-200
                        focus:outline-hidden focus:ring-3 focus:ring-blue-500 min-h-[44px] min-w-[44px]
                        flex items-center justify-center"
+            disabled={loading || closing || undo === 'busy'}
             aria-label="Close"
           >
             <X className="w-5 h-5" />
@@ -667,9 +681,9 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto" inert={closing || undo === 'busy'}>
           {error && (
-            <div role="alert" className="mx-6 mt-4 flex items-start gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
+            <div ref={errorRef} tabIndex={-1} role="alert" className="mx-6 mt-4 flex items-start gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
               <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5" />
               <div>
                 {importFailed && <p className="text-base font-medium text-red-700 dark:text-red-300">Import failed</p>}
@@ -693,7 +707,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
-                onClick={() => void handleBrowse()}
+                onClick={() => void prepare(handleBrowse)}
                 className={`relative flex flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed
                             cursor-pointer transition-colors min-h-[200px] p-8
                             ${dragOver
@@ -701,10 +715,11 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
                               : 'border-slate-300 dark:border-slate-600 hover:border-blue-400 hover:bg-slate-50 dark:hover:bg-slate-700/50'
                             }`}
                 role="button"
+                aria-disabled={loading}
                 tabIndex={0}
                 aria-label="Click to browse for a file, or drop a file here"
                 aria-describedby="import-how"
-                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void handleBrowse() } }}
+                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void prepare(handleBrowse) } }}
               >
                 <Upload className="w-10 h-10 text-slate-500 dark:text-slate-400" />
                 <div className="text-center">
@@ -724,7 +739,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
                   ? `Pulse reads the file, matches the columns and shows you what it found before any ${t('record', { many: true })} are added.`
                   : 'You\'ll see the file, match each column and choose the options yourself.'}
               </p>
-              <button type="button" className={linkButton} onClick={() => setMode(m => (m === 'quick' ? 'steps' : 'quick'))}>
+              <button type="button" className={linkButton} disabled={loading} onClick={() => setMode(m => (m === 'quick' ? 'steps' : 'quick'))}>
                 {mode === 'quick' ? 'Match the columns myself instead' : 'Let Pulse match the columns instead'}
               </button>
 
@@ -743,6 +758,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
                   <button
                     key={i}
                     role="radio"
+                    disabled={loading}
                     aria-checked={selectedSheet === i}
                     onClick={() => setSelectedSheet(i)}
                     className={`flex items-center gap-3 px-4 py-3 rounded-lg border text-base text-left
@@ -774,7 +790,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
               loading={loading}
               skipHiddenRows={skipHiddenRows}
               setSkipHiddenRows={setSkipHiddenRows}
-              onHeaderRowChange={newIdx => void changeHeaderRow(newIdx)}
+              onHeaderRowChange={newIdx => void prepare(current => changeHeaderRow(newIdx, current))}
             />
           )}
 
@@ -838,6 +854,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
             {/* After a failed import, Back keeps every choice made so far */}
             {((step > 1 && step < 6) || (onSummary && !loading && !importResult)) && (
               <SecondaryButton
+                disabled={loading}
                 icon={<ChevronLeft className="w-4 h-4" aria-hidden="true" />}
                 onClick={() => {
                   setError(null)
@@ -869,8 +886,8 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
             {(step === 2 || step === 3 || step === 4) && (
               <PrimaryButton
                 onClick={() => {
-                  if (step === 2) void handleSheetConfirm()
-                  else if (step === 3) void afterPreview()
+                  if (step === 2) void prepare(handleSheetConfirm)
+                  else if (step === 3) void prepare(afterPreview)
                   else setStep(5)
                 }}
                 disabled={loading}
@@ -900,7 +917,7 @@ export function ImportWizard({ open, gridId, onClose, onImported, slot, beforeDo
                     {undo === 'busy' ? 'Undoing…' : 'Undo this import'}
                   </SecondaryButton>
                 )}
-                <PrimaryButton busy={closing} disabled={!datesAsked && undo !== 'done' && datesWaiting} onClick={() => void done()}>
+                <PrimaryButton busy={closing} disabled={undo === 'busy' || (!datesAsked && undo !== 'done' && datesWaiting)} onClick={close}>
                   Done
                 </PrimaryButton>
               </>

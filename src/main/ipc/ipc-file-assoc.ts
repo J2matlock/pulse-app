@@ -7,9 +7,9 @@ import { BrowserWindow } from 'electron'
 import { z } from 'zod'
 import { IPC } from '../../shared/ipc-channels'
 import { ok, fail } from './ipc-utils'
-import { handlersFor, textArg } from './ipc-define'
+import { handlersFor, schemaArg, textArg } from './ipc-define'
 import { getDb } from '../database'
-import { getPendingImport, clearPendingImport, handleFileOpen, registerPulseFileType, unregisterPulseFileType, isPulseFileTypeRegistered } from '../file-association'
+import { getPendingImport, pendingImportId, clearPendingImport, handleFileOpen, registerPulseFileType, unregisterPulseFileType, isPulseFileTypeRegistered } from '../file-association'
 import { parsePulseFile, readPulseKind } from '../templates'
 import { loadStarter, StarterError } from '../starters'
 import { summarizeStarter } from '../../shared/starters/schema'
@@ -30,22 +30,32 @@ export function registerFileAssocHandlers(): void {
   define(IPC.FILE_ASSOC_GET_PENDING, [], async () => {
     if (!isDatabaseOpen()) return ok(null)
     const filePath = getPendingImport()
-    if (!filePath) return ok(null)
+    const db = getDb()
+    const requestId = pendingImportId(db)
+    if (!filePath || !requestId) return ok(null)
+    // A lock or a second double-click can happen while a file is read. Leave
+    // the pending path for the next request, even when the old read failed.
+    const current = () => db.open && getDb() === db && pendingImportId(db) === requestId
     try {
       // A workspace template opens in the template dialog, not the single-list import
-      if (await readPulseKind(filePath) === 'workspace') {
+      const kind = await readPulseKind(filePath)
+      if (!current()) return ok(null)
+      if (kind === 'workspace') {
         const starter = loadStarter({ filePath })
-        return ok({ filePath: '', preview: null, workspace: { source: { fileToken: registerStarterFile(filePath) }, summary: summarizeStarter(starter) } })
+        return ok({ requestId, filePath: '', preview: null, workspace: { source: { fileToken: registerStarterFile(filePath, starter) }, summary: summarizeStarter(starter) } })
       }
       const { preview } = await parsePulseFile(filePath)
-      return ok({ filePath, preview })
+      return current() ? ok({ requestId, filePath, preview }) : ok(null)
     } catch (err) {
+      if (!current()) return ok(null)
       clearPendingImport()
       return fail(err instanceof StarterError ? err.message : "We couldn't open that template file.")
     }
   })
 
-  define(IPC.FILE_ASSOC_CLEAR_PENDING, [], () => {
+  define(IPC.FILE_ASSOC_CLEAR_PENDING, [schemaArg(z.uuid(), 'Open the template file again.')], requestId => {
+    // A newer association may have arrived before the window heard about it.
+    if (!isDatabaseOpen() || pendingImportId(getDb()) !== requestId) return ok(false)
     clearPendingImport()
     return ok(true)
   })

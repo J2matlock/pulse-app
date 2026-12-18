@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { act, render, screen, fireEvent } from '@testing-library/react'
 
 const mockNavigate = vi.fn()
 const mockInvoke = vi.fn()
@@ -122,6 +122,50 @@ describe('SettingsView', () => {
     expect(screen.getAllByRole('tab')[start]!.tabIndex).toBe(-1)
     fireEvent.keyDown(next, { key: 'Home' })
     expect(screen.getAllByRole('tab')[0]!.getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('switches arrow direction with the available space and keeps the open panel on resize', () => {
+    let resize: (width: number, height: number) => void
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(notify: (entries: { contentRect: { width: number; height: number } }[]) => void) {
+        resize = (width, height) => notify([{ contentRect: { width, height } }])
+      }
+      observe() {}
+      disconnect() {}
+    })
+    try {
+      render(<SettingsView />)
+      const tabs = screen.getByRole('tablist', { name: 'Settings tabs' })
+      const first = screen.getByRole('tab', { name: 'Words & features' })
+      const last = screen.getByRole('tab', { name: 'About' })
+      const panel = screen.getByRole('tabpanel')
+      first.focus()
+      panel.scrollTop = 220
+      act(() => resize(402, 189))
+      expect(tabs.getAttribute('aria-orientation')).toBe('horizontal')
+      expect(document.activeElement).toBe(first)
+      expect(screen.getByRole('tabpanel')).toBe(panel)
+      expect(panel.scrollTop).toBe(220)
+      expect(screen.getByRole('heading', { name: 'Settings' })).toBeDefined()
+      const reveal = vi.fn()
+      last.scrollIntoView = reveal
+      fireEvent.keyDown(first, { key: 'ArrowDown' })
+      expect(document.activeElement).toBe(first)
+      fireEvent.keyDown(first, { key: 'ArrowLeft' })
+      expect(document.activeElement).toBe(last)
+      expect(reveal).toHaveBeenCalled()
+      expect(screen.getByRole('tabpanel', { name: 'About' }).scrollTop).toBe(0)
+      fireEvent.click(screen.getByRole('button', { name: 'Next settings section' }))
+      expect(first.getAttribute('aria-selected')).toBe('true')
+      fireEvent.click(screen.getByRole('button', { name: 'Previous settings section' }))
+      expect(last.getAttribute('aria-selected')).toBe('true')
+      act(() => resize(1000, 700))
+      expect(tabs.getAttribute('aria-orientation')).toBe('vertical')
+      expect(screen.queryByRole('button', { name: 'Next settings section' })).toBeNull()
+      expect(screen.getByRole('tabpanel', { name: 'About' })).toBeDefined()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('renders all tab labels in the sidebar nav', () => {

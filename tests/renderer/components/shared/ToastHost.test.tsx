@@ -17,7 +17,7 @@ Object.defineProperty(window, 'matchMedia', {
 })
 
 afterEach(() => {
-  act(() => { toast.remove() })
+  act(() => { toast.remove(); toast.remove(undefined, 'locked') })
   useUndoStore.setState({ toast: null })
   cleanup()
   vi.unstubAllGlobals()
@@ -31,6 +31,21 @@ function toastContainer(text: string): HTMLElement {
 }
 
 describe('ToastHost', () => {
+  it('preserves a sign-in error already sent to the lock screen before it mounted', async () => {
+    act(() => { toast('Private work'); toast.error('Could not open the data', { toasterId: 'locked' }) })
+    render(<ToastHost locked />)
+    expect(await screen.findByText('Could not open the data')).toBeTruthy()
+    expect(screen.queryByText('Private work')).toBeNull()
+  })
+
+  it('keeps names and late work notifications off the lock screen', async () => {
+    act(() => { toast('Private work') })
+    render(<ToastHost locked />)
+    act(() => { toast('More private work'); toast('Please unlock', { toasterId: 'locked' }) })
+    expect(await screen.findByText('Please unlock')).toBeTruthy()
+    expect(screen.queryByText(/private work/i)).toBeNull()
+  })
+
   it('shows react-hot-toast toasts in the bottom-right corner, 24 px from the edges', async () => {
     render(<ToastHost />)
     act(() => { toast.success('Saved') })

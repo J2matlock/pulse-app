@@ -2,8 +2,7 @@
  * export-shared.ts — Shared helpers, types, and jsPDF setup used by all export modules.
  */
 
-import { writeFileSync, renameSync, unlinkSync, openSync, fsyncSync, closeSync, readFileSync, existsSync } from 'fs'
-import { writeFile, rename, unlink } from 'fs/promises'
+import { readFileSync, existsSync } from 'fs'
 import { join } from 'path'
 
 import type { Column, GridRow, Grid } from '../shared/types'
@@ -15,8 +14,10 @@ import { logNonFatal } from './ipc/ipc-utils'
 import { featureOn, word } from './vocab'
 import { hasDisplayFormat } from './display-names'
 import { cellText, deadlineText, type DateFormat } from '../shared/cellText'
+import { parseNumberCell } from '../shared/numbers'
 import { ageInYears, localDateString } from '../shared/dates'
 import { daysBetween } from '../shared/ymd'
+import { liveGrid } from '../shared/liveRecords'
 import { columnTypesWhere } from '../shared/columnTraits'
 import { htmlToText } from '../shared/htmlText'
 import { joinRecordName } from '../shared/recordName'
@@ -232,37 +233,7 @@ export function exportParts(): ExportParts {
 /** Rich text as plain text: one line per paragraph or list item (see htmlToText) */
 export const stripHtml = htmlToText
 
-/**
- * Atomic write: write to temp file, fsync, then rename.
- * Prevents truncated files on disk full or power loss.
- */
-export function atomicWriteFileSync(dest: string, data: Buffer | string, encoding?: BufferEncoding): void {
-  const tmp = dest + '.tmp'
-  try {
-    writeFileSync(tmp, data, encoding)
-    const fd = openSync(tmp, 'r+')
-    try { fsyncSync(fd) } finally { closeSync(fd) }
-    renameSync(tmp, dest)
-  } catch (err) {
-    try { unlinkSync(tmp) } catch (err2) { logNonFatal('export', 'atomicWriteFileSync cleanup tmp', err2) }
-    throw err
-  }
-}
-
-export async function atomicWriteFileAsync(dest: string, data: Buffer | string, encoding?: BufferEncoding): Promise<void> {
-  const { open } = await import('fs/promises')
-  const tmp = dest + '.tmp'
-  try {
-    await writeFile(tmp, data, encoding)
-    // fsync before rename to ensure data is flushed to disk (prevents corrupt files on power loss)
-    const fh = await open(tmp, 'r+')
-    try { await fh.sync() } finally { await fh.close() }
-    await rename(tmp, dest)
-  } catch (err) {
-    try { await unlink(tmp) } catch (err2) { logNonFatal('export', 'atomicWriteFileAsync cleanup tmp', err2) }
-    throw err
-  }
-}
+export { atomicWriteFileAsync, atomicWriteFileSync } from './export-files'
 
 export function formatDate(value: string | null, fmt: 'iso' | 'us' | 'eu'): string {
   if (!value) return ''
@@ -282,8 +253,9 @@ export { sanitizeCsvFormula, unguardCsvFormula } from '../shared/csvGuard'
 /** Columns whose text is a number or a date: a leading "-" there is a negative number, not a formula (X-21) */
 const NON_TEXT_TYPES = new Set<string>(columnTypesWhere(t => t.numericText))
 
-/** "-12.50", "$-1,234.00", "1e3": a number, so a leading "-" or "+" is a sign, not a formula */
-const NUMBER_TEXT = /^[-+]?\$?[-+]?(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/
+// Only signed numbers need an exception. A spreadsheet can interpret a
+// second sign or misplaced commas differently from our forgiving parser.
+const SIGNED_NUMBER = /^[-+]\$?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/
 
 /**
  * A cell as a PDF or printout shows it: the same text as copying the cell (G-08),
@@ -302,7 +274,7 @@ export function cellDisplayText(value: string | number | null, columnType: strin
 export function formatCellValue(value: string | number | null, columnType: string, dateFormat: DateFormat = savedDateFormat()): string {
   const text = cellDisplayText(value, columnType, dateFormat)
   if (!text) return ''
-  if (NON_TEXT_TYPES.has(columnType) && NUMBER_TEXT.test(text)) return text
+  if (NON_TEXT_TYPES.has(columnType) && SIGNED_NUMBER.test(text) && parseNumberCell(text) !== null) return text
   return sanitizeCsvFormula(text)
 }
 
@@ -409,7 +381,8 @@ export function loadGridData(gridId: number, opts: { includeHidden?: boolean; in
   rows: GridRow[]
 } {
   const db = getDb()
-  const grid = db.prepare('SELECT * FROM grids WHERE id = ?').get(gridId) as Grid
+  const grid = db.prepare(`SELECT * FROM grids WHERE id = ? AND ${liveGrid('')}`).get(gridId) as Grid | undefined
+  if (!grid) throw new Error("We couldn't find that " + word('list') + ". Check the Trash or choose another one.")
   const columns = db.prepare(`SELECT * FROM columns WHERE grid_id = ?${opts.includeHidden ? '' : ' AND is_visible = 1'} ORDER BY position`).all(gridId) as Column[]
 
   // Pivot query for rows (uses shared buildGridQuery so deleted rows are excluded)

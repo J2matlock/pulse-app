@@ -58,7 +58,7 @@ import { validId, buildSafeSetClause, ok, fail, registerReadOnlyChecker, enforce
 import { IPC } from '../src/shared/ipc-channels'
 
 // Fake IPC event (secureHandle checks senderFrame.parent)
-const fakeEvent = { senderFrame: { parent: null } } as unknown
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } } as unknown
 
 // ── Utility function tests ───────────────────────────────────────────────────
 
@@ -70,6 +70,7 @@ describe('validId', () => {
     ['negative', -1],
     ['float', 1.5],
     ['NaN', NaN],
+    ['unrepresentable integer', Number.MAX_SAFE_INTEGER + 1],
     ['string', 'abc'],
     ['object', {}],
   ])('rejects %s', (_label, value) => {

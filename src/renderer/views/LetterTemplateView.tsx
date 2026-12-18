@@ -2,7 +2,7 @@
  * LetterTemplateView — Full-page view at /letter-templates.
  * Two-column layout: template list on left, selected template on right.
  */
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { FileText, Plus, Pencil, Trash2, Copy, Check, FileStack } from 'lucide-react'
 import { IPC } from '../../shared/ipc-channels'
@@ -20,7 +20,7 @@ import { EmptyState } from '../components/shared/EmptyState'
 import { useVocab } from '../hooks/useVocab'
 import { useGridStore } from '../stores/gridStore'
 import { BatchDocumentsDialog } from '../components/documents/BatchDocumentsDialog'
-import { PrimaryButton } from '../components/ui/Button'
+import { PrimaryButton, SecondaryButton } from '../components/ui/Button'
 import { PurposeLine } from '../components/shared/PurposeLine'
 import { useEverydayMode } from '../stores/everydayModeStore'
 
@@ -34,6 +34,8 @@ export default function LetterTemplateView(): React.ReactElement {
   const [grids, setGrids] = useState<Grid[]>([])
   const [loading, setLoading] = useState(true)
   const [selected, setSelected] = useState<LetterTemplate | null>(null)
+  const selectedButton = useRef<HTMLButtonElement>(null)
+  const backToList = useRef<HTMLButtonElement>(null)
   const { copied, copyToClipboard: copyContent } = useCopyFeedback()
 
   // Modal state
@@ -89,21 +91,32 @@ export default function LetterTemplateView(): React.ReactElement {
 
   // ── CRUD operations ────────────────────────────────────────────────────
 
+  // On small screens the preview follows the list. Wait for the selection
+  // to render and the editor to return focus before moving to the preview.
+  function revealLetter() {
+    requestAnimationFrame(() => {
+      const back = backToList.current
+      if (!back?.getClientRects().length) return
+      back.focus({ preventScroll: true })
+      back.scrollIntoView({ block: 'start' })
+    })
+  }
+
   async function handleSaveTemplate(name: string, description: string, content: string) {
     if (editTarget) {
       const res = await safeInvoke(
         IPC.LETTER_TEMPLATE_UPDATE, editTarget.id, { name, description, content }
       )
       if (!res.ok) throw new Error(res.error ?? 'Could not update the template.')
+      await load()
     } else {
       const res = await safeInvoke(
         IPC.LETTER_TEMPLATE_CREATE, name, description, content
       )
       if (!res.ok) throw new Error(res.error ?? 'Could not create the template.')
       await load(res.data)
-      return
     }
-    await load()
+    revealLetter()
   }
 
   // Deletes at once with the Undo toast; Undo brings it back under the same id (Q4)
@@ -120,11 +133,10 @@ export default function LetterTemplateView(): React.ReactElement {
   // ── Render ─────────────────────────────────────────────────────────────
 
   return (
-    <div className="flex h-full bg-white dark:bg-slate-900">
+    <div className="h-full overflow-y-auto lg:flex bg-white dark:bg-slate-900">
       {/* Left panel — template list */}
       <div
-        className="w-[30%] min-w-[220px] border-r border-slate-200 dark:border-slate-700 flex flex-col flex-shrink-0"
-        style={{ minWidth: 220 }}
+        className="lg:w-[30%] lg:min-w-[220px] lg:border-r max-lg:border-b border-slate-200 dark:border-slate-700 lg:flex lg:flex-col lg:overflow-y-auto flex-shrink-0"
       >
         {/* Panel header */}
         <div className="px-4 py-4 border-b border-slate-200 dark:border-slate-700 flex-shrink-0 space-y-2">
@@ -146,7 +158,7 @@ export default function LetterTemplateView(): React.ReactElement {
         </div>
 
         {/* List */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="lg:flex-1 lg:min-h-32 lg:overflow-y-auto">
           {loading && <Spinner />}
 
           {!loading && templates.length === 0 && (
@@ -161,7 +173,10 @@ export default function LetterTemplateView(): React.ReactElement {
           {!loading && templates.map(t => (
             <button
               key={t.id}
-              onClick={() => setSelected(t)}
+              data-help-letter={t.name}
+              ref={selected?.id === t.id ? selectedButton : undefined}
+              aria-pressed={selected?.id === t.id}
+              onClick={() => { setSelected(t); revealLetter() }}
               className={`w-full text-left px-4 py-3 border-b border-slate-100 dark:border-slate-700/50
                           flex flex-col gap-0.5 transition-colors min-h-[44px]
                           focus:outline-hidden focus:ring-3 focus:ring-inset focus:ring-blue-500
@@ -190,13 +205,13 @@ export default function LetterTemplateView(): React.ReactElement {
       </div>
 
       {/* Right panel — selected template */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="lg:flex-1 lg:flex lg:flex-col lg:overflow-y-auto min-w-0 wrap-anywhere">
         {/* With no templates the left panel's "Create your first template" says it all */}
         {!selected && !loading && templates.length > 0 && (
           <div className="flex-1 flex items-center justify-center">
             <div className="text-center">
               <FileText className="w-12 h-12 text-slate-200 dark:text-slate-700 mx-auto mb-3" />
-              <p className="text-base text-slate-500 dark:text-slate-400">Choose a template on the left to read or change it.</p>
+              <p className="text-base text-slate-500 dark:text-slate-400">Choose a template to read or change it.</p>
             </div>
           </div>
         )}
@@ -206,6 +221,10 @@ export default function LetterTemplateView(): React.ReactElement {
             {/* Detail header */}
             <div className="flex items-start justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex-shrink-0 gap-4 flex-wrap">
               <div className="min-w-0">
+                <SecondaryButton ref={backToList} className="lg:hidden mb-2 scroll-mt-3"
+                  onClick={() => selectedButton.current?.focus()}>
+                  Back to letters
+                </SecondaryButton>
                 <div className="flex items-center gap-2 flex-wrap">
                   <h2 className="text-lg font-semibold text-slate-800 dark:text-slate-100">
                     {selected.name}
@@ -225,7 +244,7 @@ export default function LetterTemplateView(): React.ReactElement {
               </div>
 
               {/* Action buttons */}
-              <div className="flex items-center gap-2 flex-shrink-0 flex-wrap">
+              <div className="flex items-center gap-2 max-w-full flex-wrap">
                 {!everydayMode && (
                   <button
                     onClick={() => { setEditTarget(selected); setShowEdit(true) }}
@@ -286,7 +305,7 @@ export default function LetterTemplateView(): React.ReactElement {
             </div>
 
             {/* Content preview + placeholder reference */}
-            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+            <div className="lg:flex-1 lg:min-h-32 lg:overflow-y-auto px-6 py-5 space-y-4">
               <div className="bg-slate-50 dark:bg-slate-900/50 rounded-lg border border-slate-200 dark:border-slate-700 p-4">
                 <TemplateText content={selected.content} />
               </div>

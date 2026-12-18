@@ -104,6 +104,6 @@ describe('StatusBar', () => {
     mockPlacement = 'chip'
     const { container } = render(at('/calendar'))
     expect(screen.getByText('Sample data')).toBeDefined()
-    expect((container.querySelector('footer') as HTMLElement).style.height).toBe('36px')
+    expect((container.querySelector('footer') as HTMLElement).style.minHeight).toBe('36px')
   })
 })

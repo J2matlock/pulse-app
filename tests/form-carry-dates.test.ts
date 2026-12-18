@@ -30,11 +30,11 @@ vi.mock('../src/main/database', async () => {
 vi.mock('../src/main/logger', () => ({ logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } }))
 
 import { applyStarter } from '../src/main/starters'
-import { listForms, submitForm, undoFormSubmit, redoFormSubmit } from '../src/main/forms'
+import { listForms, saveForm, submitForm, undoFormSubmit, redoFormSubmit } from '../src/main/forms'
 import { readCarryMemo } from '../src/main/form-carry'
 
 const FIXTURE = join(__dirname, 'fixtures', 'templates', 'paid-through-kept.pulse')
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 async function invoke(channel: string, ...args: unknown[]): Promise<{ ok: boolean; data?: unknown; error?: string }> {
   const h = handlers.get(channel)
   if (!h) throw new Error(`No handler for ${channel}`)
@@ -65,6 +65,54 @@ const payForm = () => listForms(payments).find(f => f.name === 'Take a payment')
 const pay = (space: number, covers: string | null, receipt = 'R') => submitForm(payForm().id, null, { [C.receipt!]: receipt, [C.space!]: [space], [C.covers!]: covers })
 const paidThrough = (space: number) => (t.db.prepare('SELECT value FROM cells WHERE row_id = ? AND column_id = ?').get(space, C.paidThrough!) as { value: string | null } | undefined)?.value ?? null
 const notes = (rowId: number) => (t.db.prepare("SELECT content FROM case_log WHERE row_id = ? AND log_type = 'system' AND voided_at IS NULL ORDER BY id").all(rowId) as Array<{ content: string }>).map(n => n.content)
+
+describe('a form explicitly emptying a date', () => {
+  const reset = (space: number) => {
+    const form = saveForm({ grid_id: payments, name: 'Start over', fields: [{ kind: 'column', columnId: C.space! }],
+      clear: { linkColumnId: C.space!, columnIds: [C.paidThrough!] } })
+    return submitForm(form.id, null, { [C.space!]: [space] })
+  }
+
+  it('leaves a matching new date alone on Trash and ignores later refills of old answers', async () => {
+    const [a] = spaces as [number]
+    const old = pay(a, '2026-02-28')
+    const earlier = pay(a, '2026-01-01')
+    const clear = reset(a)
+    undoFormSubmit(clear)
+    await invoke(IPC.ROW_DELETE, old.rowId)
+    expect(paidThrough(a)).toBe('2026-01-31')
+    await invoke(IPC.ROW_RESTORE_DELETED, old.rowId)
+    expect(redoFormSubmit(clear)).toBe(true)
+    await invoke(IPC.CELL_UPDATE, a, C.paidThrough, '2026-02-28')
+    const before = notes(a)
+    await invoke(IPC.ROW_DELETE, old.rowId)
+    expect(paidThrough(a)).toBe('2026-02-28')
+    await invoke(IPC.ROW_RESTORE_DELETED, old.rowId)
+    for (const item of [old, earlier]) submitForm(payForm().id, item.rowId, { [C.covers!]: '2026-04-30' })
+    expect(paidThrough(a)).toBe('2026-02-28')
+    expect(notes(a)).toEqual(before)
+    const current = pay(a, '2026-05-31')
+    expect(paidThrough(a)).toBe('2026-05-31')
+    await invoke(IPC.ROW_DELETE, current.rowId)
+    expect(paidThrough(a)).toBe('2026-02-28')
+  })
+
+  it('retires a date already put back to blank by Trash, including when the clear itself wrote no cell', async () => {
+    const [, a] = spaces as [number, number]
+    const old = pay(a, '2026-06-30')
+    await invoke(IPC.ROW_DELETE, old.rowId)
+    expect(paidThrough(a)).toBeNull()
+    const clear = reset(a)
+    expect(clear.carried).toEqual([])
+    undoFormSubmit(clear)
+    await invoke(IPC.ROW_RESTORE_DELETED, old.rowId)
+    expect(paidThrough(a)).toBe('2026-06-30')
+    await invoke(IPC.ROW_DELETE, old.rowId)
+    expect(redoFormSubmit(clear)).toBe(true)
+    await invoke(IPC.ROW_RESTORE_DELETED, old.rowId)
+    expect(paidThrough(a)).toBeNull()
+  })
+})
 
 describe('a date moved on by a form, when its entry goes to the Trash', () => {
   it('goes back to what it was, with a note; restore puts it forward again', async () => {

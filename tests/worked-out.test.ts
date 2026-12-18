@@ -42,6 +42,7 @@ afterEach(() => cleanupTestDb(t))
 describe('reading numbers and dates in SQL', () => {
   it('reads a number cell the way parseNumberCell does', () => {
     const samples = ['12', '-3.5', '$1,234.50', ' 12 000 ', '+7', '.5', '5.', '1e3', '', 'TBD', '$', '-', '.', 'abc', '12abc', '1.5e-2', '0', '-0']
+    samples.push('1-2', '4.2.3', '1e309', '-.e3', '1e3e4', '1e-1.5', '+2e+2', '001', '1\u202f250.2', '3\n')
     for (const s of samples) {
       const got = (t.db.prepare(`SELECT ${numberSql('?')} AS n`).get(s) as { n: number | null }).n
       expect(got, s).toBe(parseNumberCell(s))
@@ -52,6 +53,8 @@ describe('reading numbers and dates in SQL', () => {
     const get = (s: string | null) => (t.db.prepare(`SELECT ${dateSql('?')} AS d`).get(s) as { d: string | null }).d
     expect(get('2026-03-04')).toBe('2026-03-04')
     expect(get('2026-03-04T10:00:00')).toBe('2026-03-04')
+    expect(get('2024-02-29')).toBe('2024-02-29')
+    for (const d of ['2026-02-29', '2026-13-05', '2026-04-31', '0026-05-01']) expect(get(d), d).toBeNull()
     expect(get('TBD')).toBeNull()
     expect(get('')).toBeNull()
     expect(get(null)).toBeNull()
@@ -101,6 +104,15 @@ describe('summary of linked records', () => {
     expect(val(subs, acme, c)).toBe('1390.50')
     expect(val(subs, bolt, c)).toBe('0.00')
     expect(val(subs, none, c)).toBe('0.00')
+  })
+
+  it('ignores malformed amounts and impossible dates in linked totals and earliest dates', () => {
+    const bad = row(policies)
+    set(bad, expires, '2026-02-31')
+    set(bad, amount, '50-100')
+    ins('INSERT INTO record_links (link_type_id, from_row_id, to_row_id) VALUES (?, ?, ?)', link, bad, acme)
+    expect(val(subs, acme, summary({ show: 'earliest', column_id: expires }))).toBe('2026-06-30')
+    expect(val(subs, acme, summary({ show: 'total', column_id: amount, money: true }))).toBe('1390.50')
   })
 
   it('shows the earliest and the latest date, only of those that match', () => {
@@ -216,6 +228,10 @@ describe('calculated columns', () => {
   it('takes one date from another for the days between', () => {
     const nights = formula('Check out - Check in', 'number', 0)
     expect(val(g, a, nights)).toBe('14')
+    set(a, inDate, '2026-02-31')
+    expect(val(g, a, nights)).toBeNull()
+    set(a, reading, '1250.2.3')
+    expect(val(g, a, formula('Reading * Rate'))).toBeNull()
   })
 
   it('reads a Deadline column as the date it holds, and a date difference in brackets after a number', () => {

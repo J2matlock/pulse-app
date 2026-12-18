@@ -115,13 +115,13 @@ export function SecondPlacePanel({ mode }: Props): React.ReactElement {
     <section aria-labelledby={`second-place-${mode}`} className="space-y-3" data-testid="second-place">
       <h3 id={`second-place-${mode}`} className="text-xl font-semibold text-slate-800 dark:text-slate-100">A second place for backups</h3>
       <p className="max-w-prose text-base text-slate-700 dark:text-slate-200">
-        If this computer breaks or is lost, the backups on it go with it, so Pulse can also copy each backup to a second place: a USB drive, or a folder that a service like Mega, Dropbox, Google Drive or OneDrive already keeps in sync on this computer.
-        {' '}The copies are encrypted, so nobody can read them without your Pulse password or recovery key.
+        Keep an encrypted backup away from this computer in case it breaks or goes missing. Choose a USB drive or a folder that Mega, Dropbox, Google Drive or OneDrive already keeps in sync.
+        {' '}In Settings &gt; Backup, use "Test my backup" with the password or recovery key you had when the backup was made.
       </p>
       <p className="max-w-prose text-base text-slate-700 dark:text-slate-200" data-testid="second-place-password-caveat">
-        A copy can only be as safe as your password: someone who has the file can keep guessing, so use a long one (a few words strung together works well). Keep your recovery key on paper, somewhere other than next to the computer.
+        Someone who has the file can keep guessing your password, so use a long one (a few words strung together work well). Keep your recovery key on paper, somewhere other than next to the computer.
       </p>
-      <p className="max-w-prose text-base text-slate-600 dark:text-slate-300">Pulse only saves files into that folder. It never connects to the internet itself; your sync service does that part.</p>
+      <p className="max-w-prose text-base text-slate-600 dark:text-slate-300">Pulse writes the backup to the folder. If you chose a synced folder, your sync service handles the upload. Check that it finishes.</p>
 
       {status && !dir && (
         <PrimaryButton icon={<FolderOpen className="w-4 h-4" />} busy={busy === 'choose'} onClick={() => void choose()}>

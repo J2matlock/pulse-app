@@ -15,6 +15,11 @@ export function isNewerWrapFormat(wrapped: string): boolean {
   return !!m && m[1] !== '1'
 }
 
+/** A 12-byte IV, 16-byte authentication tag and encrypted 64-character database key. */
+export function hasPasswordSlotShape(wrapped: string): boolean {
+  return /^(?:s1:)?[a-f0-9]{24}:[a-f0-9]{32}:[a-f0-9]{128}$/.test(wrapped)
+}
+
 /** A key envelope (a backup's key-envelope.json) written by a later Pulse: a version above 1, or a slot in a later format */
 export function isNewerKeyEnvelope(x: unknown): boolean {
   if (!x || typeof x !== 'object') return false

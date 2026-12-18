@@ -120,7 +120,7 @@ export const STEPS: TourStep[] = [
     title: 'Your {record} list',
     subtitle: 'Like a spreadsheet, but smarter',
     description:
-      'Each line is one {record}. Each column tracks a piece of information — names, dates, phone numbers, status, and more. Click any cell to edit it. Click the small icon at the left edge of any {record} to open that {record}\'s page.',
+      'Each line is one {record}. Each column tracks a piece of information — names, dates, phone numbers, status, and more. Select a cell and type to edit it. Pulse fills in summaries and calculated values for you. Click the small icon at the left edge of any {record} to open that {record}\'s page.',
     tip: 'Use arrow keys to move between cells. Press Enter or F2 to start editing. Press Escape to cancel.',
     icon: <Table2 className="w-6 h-6" />,
     position: 'bottom',
@@ -132,7 +132,7 @@ export const STEPS: TourStep[] = [
     title: 'Adding new {record:many}',
     subtitle: 'One click to add {a record}',
     description:
-      'Click "Add {Record}" whenever you need to add to your {list}. A blank line appears — just start filling in the details.',
+      'Click "Add {Record}" whenever you need to add to your {list}. Check any starting values and fill in the details.',
     icon: <UserPlus className="w-6 h-6" />,
     position: 'bottom',
     route: '#/grid',
@@ -167,7 +167,7 @@ export const STEPS: TourStep[] = [
     get target() { return ruleColumnTarget() },
     spotlight: 'column',
     title: 'Deadline colors',
-    subtitle: 'Never miss a due date again',
+    subtitle: 'See which dates need attention',
     get description() {
       const colors = 'A date column with a deadline rule changes color as each date comes due: green when there\'s time, yellow as it gets close, orange, then red, and pulsing red when it\'s overdue.'
       const how = 'To give a date column a rule, open its menu (⋯) and pick one under "Deadline rule". The dashboard uses the same colors.'
@@ -230,7 +230,7 @@ export const STEPS: TourStep[] = [
     title: 'Filter your {list}',
     subtitle: 'See only what matters right now',
     description:
-      'Use filters to narrow your view — show only {record:many} with a specific status, program, or date range. You can keep a filter you use often as a saved filter.',
+      'Use filters to narrow your view — show only {record:many} with a specific status, program, or date range. Keep the filters you use often in a saved view.',
     icon: <Filter className="w-6 h-6" />,
     position: 'bottom',
     route: '#/grid',
@@ -241,7 +241,7 @@ export const STEPS: TourStep[] = [
     title: 'Group by column',
     subtitle: 'Organize {record:many} into sections',
     description:
-      'Group your {list} by any column — like status, program, or assigned worker — to see {record:many} organized into collapsible sections. Great for team meetings and {list} reviews.',
+      'Group your {list} by a column — like status, program, or assigned worker — to see {record:many} organized into collapsible sections. Great for team meetings and {list} reviews.',
     icon: <Layers className="w-6 h-6" />,
     position: 'bottom',
     route: '#/grid',
@@ -250,10 +250,10 @@ export const STEPS: TourStep[] = [
     id: 'undo-redo',
     target: '[data-tour="undo-redo"]',
     title: 'Undo and redo',
-    subtitle: 'Every change is reversible',
+    subtitle: 'Check which changes you can reverse',
     description:
-      'Made a mistake? Click Undo to reverse your last change, or use the dropdown arrow to see your full action history. You can undo multiple steps at once by jumping to any point in your history.',
-    tip: 'Ctrl+Z to undo, Ctrl+Y to redo — works anywhere in the app.',
+      'Click Undo to reverse the last change Pulse can undo. The arrow beside it shows up to 100 steps. Locking or closing Pulse, removing sample data or restoring a backup clears this history.',
+    tip: 'Use Ctrl+Z to undo and Ctrl+Y to redo.',
     icon: <RotateCcw className="w-6 h-6" />,
     position: 'bottom',
     route: '#/grid',
@@ -315,7 +315,7 @@ export const STEPS: TourStep[] = [
     title: 'Deadline countdown',
     subtitle: 'Color-coded due dates for this {record}',
     description:
-      'See every deadline for this {record} in one place, color-coded by urgency. It lists each column that has a deadline rule. Click one to mark it done, give more time, or change its date.',
+      'See every deadline for this {record} in one place, color-coded by urgency. It lists each column that has a deadline rule. Check the actions on each deadline. For a missing value, enter it to clear the warning.',
     icon: <Clock className="w-6 h-6" />,
     position: 'left',
     get route() { const id = getFirstRowId(); return id ? `#/profile/${id}` : '#/grid' },
@@ -418,7 +418,7 @@ export const STEPS: TourStep[] = [
     title: 'Settings',
     subtitle: 'Make it yours',
     description:
-      'Light or dark mode (under Appearance), backups, security, the words and features Pulse uses, and your data.',
+      'Under "Appearance", choose Light, Dark, System or Bliss. Settings also covers backups, security, words, features and your data.',
     tip: 'Press ? at any time to see all keyboard shortcuts.',
     icon: <Settings className="w-6 h-6" />,
     position: 'right',
@@ -429,7 +429,7 @@ export const STEPS: TourStep[] = [
     title: 'Help Center',
     subtitle: 'Answers are always nearby',
     description:
-      'Have a question? The Help Center has searchable answers for everything Pulse can do. Browse by category, search by keyword, or click "Show me" to get a quick mini-tour of any feature.',
+      'Ask a question or browse by category. When an answer has a "Show me" button, click it for a guided tour.',
     icon: <HelpCircle className="w-6 h-6" />,
     position: 'right',
   },
@@ -442,7 +442,7 @@ export const STEPS: TourStep[] = [
     title: 'Security tab',
     subtitle: 'Password, auto-lock, and more',
     description:
-      'Click the Security tab to manage your password and auto-lock settings. This is where you change your password, choose how soon Pulse locks itself, and view your recovery key.',
+      'Click the Security tab to manage your password and auto-lock settings. This is where you change your password, choose how soon Pulse locks itself, and make or replace your recovery key. Pulse shows a new key only once.',
     icon: <Shield className="w-6 h-6" />,
     position: 'right',
     route: '#/settings?tab=security',
@@ -454,7 +454,7 @@ export const STEPS: TourStep[] = [
     title: 'Change your password',
     subtitle: 'Enter current, then new',
     description:
-      'Click "Change…" to open the password form. Enter your current password, then type your new password twice. Your data stays the same and your recovery key keeps working.',
+      'Click "Change…" to open the password form. Enter your current password, then type your new password twice. If you also give your data a new key, your recovery key stops working. Make a new recovery key and save a fresh backup.',
     icon: <Shield className="w-6 h-6" />,
     position: 'right',
     route: '#/settings?tab=security',

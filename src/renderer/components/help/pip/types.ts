@@ -130,3 +130,6 @@ export const POOL = {
   particles: { full: 44, compact: 22 },
   rings: { full: 4, compact: 2 },
 } as const
+
+/** One motion layered over the current expression. p is normalized time. */
+export type ActFn = (f: PipFrame, t: number, p: number, ctx: PipCtx) => void

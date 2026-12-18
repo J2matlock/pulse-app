@@ -101,17 +101,33 @@ function tracker(seriesIds: number[], apptIds: number[]): ApptSnapshot {
   const series = seriesIds.length ? db.prepare(`SELECT * FROM appointment_series WHERE id IN (${seriesIds.map(() => '?').join(',')})`).all(...seriesIds) as SeriesRow[] : []
   const appts = new Map<number, ApptRow>()
   if (seriesIds.length) for (const a of db.prepare(`SELECT * FROM appointments WHERE series_id IN (${seriesIds.map(() => '?').join(',')})`).all(...seriesIds) as ApptRow[]) appts.set(a.id, a)
-  if (apptIds.length) for (const a of db.prepare(`SELECT * FROM appointments WHERE id IN (${apptIds.map(() => '?').join(',')})`).all(...apptIds) as ApptRow[]) appts.set(a.id, a)
+  for (let i = 0; i < apptIds.length; i += 500) {
+    const ids = apptIds.slice(i, i + 500)
+    for (const a of db.prepare(`SELECT * FROM appointments WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) as ApptRow[]) appts.set(a.id, a)
+  }
   return { appointments: [...appts.values()], series, createdAppointmentIds: [], createdSeriesIds: [] }
 }
 
 /** Put appointments back as a snapshot had them (undo) */
-export function restoreAppointments(snap: ApptSnapshot): void {
+export function restoreAppointments(snap: ApptSnapshot): ApptSnapshot {
   const db = getDb()
-  db.transaction(() => {
-    for (const id of snap.createdAppointmentIds) db.prepare('DELETE FROM appointments WHERE id = ?').run(id)
-    // A series this change made may have made more since (browsing far ahead)
-    for (const id of snap.createdSeriesIds) db.prepare('DELETE FROM appointments WHERE series_id = ?').run(id)
+  return db.transaction(() => {
+    // Replay swaps snapshots. Recreating a series would give its occurrences
+    // fresh ids and break every later edit in the redo list.
+    const seriesIds = snap.series.map(s => s.id)
+    const appointmentIds = snap.appointments.map(a => a.id)
+    const inverse = tracker([...seriesIds, ...snap.createdSeriesIds], [...appointmentIds, ...snap.createdAppointmentIds])
+    const hadSeries = new Set(inverse.series.map(s => s.id))
+    const hadAppointments = new Set(inverse.appointments.map(a => a.id))
+    inverse.createdSeriesIds = seriesIds.filter(id => !hadSeries.has(id))
+    inverse.createdAppointmentIds = appointmentIds.filter(id => !hadAppointments.has(id))
+    // Browsing ahead may have materialized more occurrences of a new series.
+    const createdSeries = new Set(snap.createdSeriesIds)
+    const toRemove = new Set(snap.createdAppointmentIds)
+    for (const a of inverse.appointments) {
+      if (a.series_id !== null && createdSeries.has(a.series_id)) toRemove.add(a.id)
+    }
+    removeAppointments([...toRemove])
     // Never REPLACE a series row: that deletes it first, and its occurrences lose their series
     for (const s of snap.series) {
       const changed = db.prepare('UPDATE appointment_series SET rule = ?, template = ?, materialized_until = ?, created_at = ? WHERE id = ?')
@@ -121,11 +137,10 @@ export function restoreAppointments(snap: ApptSnapshot): void {
           .run(s.id, s.rule, s.template, s.materialized_until, s.created_at)
       }
     }
-    // Occurrences a change added to a series it then shortened, etc.
-    for (const s of snap.series) {
-      const keep = new Set(snap.appointments.filter(a => a.series_id === s.id).map(a => a.id))
-      for (const a of db.prepare('SELECT id FROM appointments WHERE series_id = ?').all(s.id) as Array<{ id: number }>) if (!keep.has(a.id)) db.prepare('DELETE FROM appointments WHERE id = ?').run(a.id)
-    }
+    // Occurrences materialized after this snapshot was taken.
+    const restoredSeries = new Set(seriesIds)
+    const keep = new Set(appointmentIds)
+    removeAppointments(inverse.appointments.filter(a => a.series_id !== null && restoredSeries.has(a.series_id) && !keep.has(a.id)).map(a => a.id))
     const cols = ['id', 'row_id', 'series_id', 'title', 'start_at', 'end_at', 'all_day', 'location', 'activity_type_key', 'status', 'case_log_id', 'notes', 'is_exception', 'series_date', 'created_at', 'updated_at'] as const
     const ins = db.prepare(`INSERT OR REPLACE INTO appointments (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
     for (const a of snap.appointments) {
@@ -134,6 +149,7 @@ export function restoreAppointments(snap: ApptSnapshot): void {
       ins.run(...cols.map(c => (c === 'case_log_id' ? note : a[c])))
     }
     for (const id of snap.createdSeriesIds) db.prepare('DELETE FROM appointment_series WHERE id = ?').run(id)
+    return inverse
   })()
 }
 

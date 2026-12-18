@@ -18,7 +18,8 @@ import { ArchiveReasonDialog } from './ArchiveReasonDialog'
 
 export function UndoToast(): React.ReactElement {
   // The dialog a toast's "Add a reason…" opens outlives the toast, so it's mounted here, not inside it
-  return <><UndoToastBody /><ArchiveReasonDialog /></>
+  const key = useUndoStore(s => s.toast?.itemId ?? s.toast?.description)
+  return <><UndoToastBody key={key} /><ArchiveReasonDialog /></>
 }
 
 function UndoToastBody(): React.ReactElement | null {
@@ -26,29 +27,18 @@ function UndoToastBody(): React.ReactElement | null {
     toast: s.toast, undoFromToast: s.undoFromToast, dismissToast: s.dismissToast, holdToast: s.holdToast,
     topId: s.undoStack[s.undoStack.length - 1]?.id,
   })))
-  const [progress, setProgress] = useState(100)
-  const [held, setHeld] = useState(false)
-  const hold = (on: boolean) => { setHeld(on); holdToast(on) }
-
+  // Moving the pointer away must not restart the timer while a keyboard
+  // user is still on Undo (and moving focus must not cancel a hover).
+  const [hover, setHover] = useState(false)
+  const [focus, setFocus] = useState(false)
+  const held = hover || focus
   useEffect(() => {
-    if (!toast || held) {
-      setProgress(100)
-      // A toast that went away while held leaves the next one free to count down
-      if (!toast) setHeld(false)
-      return
+    if (!toast || !held) return
+    holdToast(true)
+    return () => {
+      if (useUndoStore.getState().toast === toast) holdToast(false)
     }
-    setProgress(100)
-    const start = Date.now()
-    const duration = UNDO_TOAST_MS
-    const frame = () => {
-      const elapsed = Date.now() - start
-      const pct = Math.max(0, 100 - (elapsed / duration) * 100)
-      setProgress(pct)
-      if (pct > 0) requestAnimationFrame(frame)
-    }
-    const id = requestAnimationFrame(frame)
-    return () => cancelAnimationFrame(id)
-  }, [toast, held])
+  }, [toast, held, holdToast])
 
   if (!toast) return null
 
@@ -59,21 +49,19 @@ function UndoToastBody(): React.ReactElement | null {
   return (
     // Each new toast rises 12 px into place (Q6); under reduced motion it only fades in
     <motion.div
-      key={toast.itemId ?? toast.description}
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: MOTION.enter, ease: easeOut }}
-      className="flex flex-col overflow-hidden rounded-lg shadow-2xl bg-slate-800 text-white"
-      style={{ minWidth: 300, maxWidth: 420 }}
-      onMouseEnter={() => hold(true)}
-      onMouseLeave={() => hold(false)}
-      onFocus={() => hold(true)}
-      onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hold(false) }}
+      className="flex min-w-[min(300px,92vw)] max-w-[420px] flex-col overflow-hidden rounded-lg shadow-2xl bg-slate-800 text-white"
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      onFocus={() => setFocus(true)}
+      onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocus(false) }}
       role="status"
       aria-live="polite"
     >
       {/* With a second button the words get their own line, so they aren't squeezed into a narrow column */}
-      <div className={`flex gap-3 px-4 py-3 ${action ? 'flex-col' : 'items-center'}`}>
+      <div className={`flex gap-3 px-4 py-3 max-h-[45vh] overflow-y-auto ${action ? 'flex-col' : 'items-center'}`}>
         <div className="flex items-center gap-3 flex-1 min-w-0">
           <span className="flex-1 text-base break-words min-w-0">
             {toast.description}
@@ -98,8 +86,8 @@ function UndoToastBody(): React.ReactElement | null {
       {/* Countdown bar */}
       <div className="h-0.5 bg-slate-700">
         <div
-          className="h-full bg-blue-500 transition-none"
-          style={{ width: `${progress}%` }}
+          className={`h-full bg-blue-500 origin-left ${held ? '' : 'motion-undo-countdown'}`}
+          style={{ animationDuration: `${UNDO_TOAST_MS}ms` }}
         />
       </div>
     </motion.div>

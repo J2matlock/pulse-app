@@ -32,6 +32,14 @@ describe('date filters against this month', () => {
     expect(keep(LAST_CONTACT, { operator: 'before_this_month', value: '', includeBlank: true })).toEqual(['2026-09-30', '2026-08-15', '', 'TBD', null])
   })
 
+  it('compares calendar days, without rolling impossible days or applying a timestamp offset', () => {
+    const same = '2026-10-01T23:30:00-11:00'
+    const values = ['2026-02-30', same, '2026-10-02']
+    expect(keep(values, { operator: 'before', value: '2026-10-01' })).toEqual([])
+    expect(keep(values, { operator: 'before', value: '2026-10-01', includeBlank: true })).toEqual(['2026-02-30'])
+    expect(keep(values, { operator: 'after', value: '2026-10-01' })).toEqual(['2026-10-02'])
+  })
+
   it('"before" a date takes in blank and TBD cells when asked, and not otherwise', () => {
     expect(keep(LAST_CONTACT, { operator: 'before', value: '2026-10-01' })).toEqual(['2026-09-30', '2026-08-15'])
     expect(keep(LAST_CONTACT, { operator: 'before', value: '2026-10-01', includeBlank: true })).toEqual(['2026-09-30', '2026-08-15', '', 'TBD', null])

@@ -4,11 +4,11 @@
  * same timeline and time always give the same frame.
  */
 import { ACT_DURATIONS, ACT_OWNS_EYES, applyActInPlace, type PipAct } from './acts'
-import { blendFrames, bodyToWorld, bump, clamp, cloneFrame, identityBody, restEdges, sampleMorph, smoothstep, type MorphSource } from './engine'
+import { blendFrames, bodyToWorld, clamp, cloneFrame, identityBody, restEdges, sampleMorph, smoothstep, type MorphSource } from './engine'
 import { MOOD_LOOPS } from './moods'
-import { capEffects } from './particles'
+import { addDot, capEffects } from './particles'
 import type { PoseKey } from './poses'
-import { VIEW_CENTER, type PipCtx, type PipFrame, type PipPointer, type PipPose } from './types'
+import { VIEW_CENTER, WHITE, type PipCtx, type PipFrame, type PipPointer, type PipPose } from './types'
 
 /** How long one act hands over to the next when clicked mid-way */
 export const ACT_HANDOVER_MS = 180
@@ -21,7 +21,7 @@ export interface PipTimeline {
   moodStartMs: number
   /** The mood that was showing before, fading out */
   prevMood: { poseKey: PoseKey; rest: PipPose; startMs: number; switchMs: number } | null
-  morph: { from: MorphSource; startMs: number } | null
+  morph: { from: MorphSource; startMs: number; interrupted?: PipFrame; arrival?: PipPose } | null
   act: { kind: PipAct; startMs: number } | null
   /** The act a new one replaced, still fading out */
   prevAct: { kind: PipAct; startMs: number; switchMs: number } | null
@@ -53,13 +53,40 @@ export interface Composed {
   actDone: boolean
 }
 
+/** Give an answer priority over a greeting without flashing the underlying
+ * face. Start each star at its painted position and ease the old body's
+ * rotation, lighting and effects out as the new shape forms. */
+export function enterMood(tl: PipTimeline, key: PoseKey, rest: PipPose, now: number, painted: Composed | null): void {
+  if (tl.poseKey !== key) {
+    // A quick second edit can interrupt the first move before it settles.
+    // Preserve the launch points on the rim if someone types during entry.
+    const arrival = tl.act?.kind === 'assemble' ? tl.morph?.arrival ?? tl.rest : undefined
+    const interrupted = !arrival && (tl.act || tl.morph) ? painted?.frame : undefined
+    const from = interrupted ?? painted?.base ?? { nodes: tl.rest.nodes, edges: restEdges(tl.rest) }
+    tl.morph = { from, startMs: now, interrupted, arrival }
+    tl.prevMood = interrupted ? null : { poseKey: tl.poseKey, rest: tl.rest, startMs: tl.moodStartMs, switchMs: now }
+    if (tl.act?.kind !== 'assemble') {
+      tl.act = null
+      tl.prevAct = null
+    }
+    tl.moodStartMs = now
+    tl.poseKey = key
+  }
+  // A new bearing for the same arrow just turns it. Restarting the stagger
+  // on every scroll frame would leave the last stars behind.
+  tl.rest = rest
+}
+
 /** How closed the eyes are (0..1): a blink every 4.1 s, a double one every third time */
 export function blinkAmount(tSec: number): number {
   const period = 4.1
   const u = tSec % period
   const k = Math.floor(tSec / period)
-  const single = bump(u, 3.85, 4.05)
-  const second = k % 3 === 2 ? bump(u, 3.55, 3.75) : 0
+  const at = 3.78 - 0.47 * Math.sin(k * 4.17) ** 2
+  // Quick close, softer opening. Vary the gap so it feels less metronomic.
+  const blink = (s: number) => smoothstep(s, s + 0.068, u) - smoothstep(s + 0.074, s + 0.212, u)
+  const single = blink(at)
+  const second = k % 3 === 2 ? blink(at - 0.29) : 0
   return Math.max(single, second)
 }
 
@@ -79,10 +106,20 @@ function withLoop(base: MorphSource, poseKey: PoseKey, tSec: number, ctx: PipCtx
 
 function layAct(f: PipFrame, kind: PipAct, tSec: number, ctx: PipCtx): PipFrame {
   const out = cloneFrame(f)
-  const loopCount = out.particles.length
+  const p = clamp(tSec / ACT_DURATIONS[kind])
+  // Give the new action room, particularly over fireworks and the lamp.
+  const quiet = kind === 'assemble' ? 1 - smoothstep(0.37, 1, p)
+    : smoothstep(0, 0.22, p) * (1 - smoothstep(0.72, 1, p))
+  for (const spark of out.particles) spark.opacity *= 1 - 0.94 * quiet
+  for (const ring of out.rings) ring.opacity *= 1 - 0.94 * quiet
+  out.particles = out.particles.filter(s => s.opacity >= 0.015)
+  out.rings = out.rings.filter(r => r.opacity >= 0.015)
+  const remaining = out.particles.length
+  const ringCount = out.rings.length
   applyActInPlace(kind, out, tSec, ctx)
   // The act's effects go first, so the pool drops the loop's before the act's
-  out.particles = [...out.particles.slice(loopCount), ...out.particles.slice(0, loopCount)]
+  out.particles = [...out.particles.slice(remaining), ...out.particles.slice(0, remaining)]
+  out.rings = [...out.rings.slice(ringCount), ...out.rings.slice(0, ringCount)]
   return out
 }
 
@@ -118,11 +155,12 @@ export function composeFrame(tl: PipTimeline, now: number): Composed {
     if (tA < ACT_DURATIONS[tl.act.kind]) {
       actDone = false
       ownsEyes = ACT_OWNS_EYES[tl.act.kind]
-      const withAct = layAct(f, tl.act.kind, tA, ctx)
+      const actCtx = tl.morph?.arrival ? { ...ctx, rest: tl.morph.arrival } : ctx
+      const withAct = layAct(f, tl.act.kind, tA, tl.act.kind === 'assemble' ? actCtx : ctx)
       const prev = tl.prevAct
       const hw = prev ? (now - prev.switchMs) / ACT_HANDOVER_MS : 1
       if (prev && hw < 1 && (now - prev.startMs) / 1000 < ACT_DURATIONS[prev.kind]) {
-        const old = layAct(f, prev.kind, (now - prev.startMs) / 1000, ctx)
+        const old = layAct(f, prev.kind, (now - prev.startMs) / 1000, prev.kind === 'assemble' ? actCtx : ctx)
         f = blendFrames(old, withAct, smoothstep(0, 1, hw))
       } else {
         f = withAct
@@ -142,6 +180,10 @@ export function composeFrame(tl: PipTimeline, now: number): Composed {
         n.x += tl.pointer.x * 1.8
         n.y += tl.pointer.y * 1.5
       }
+      // Tiny catchlights keep the face distinct from the surrounding stars.
+      if (n.r > 1.6) addDot(f, n.x - n.r * 0.24, n.y - n.r * 0.33, {
+        color: WHITE, opacity: n.opacity * (1 - closed), r: n.r * 0.42, local: true,
+      })
     }
   }
   if (tl.pointer.active) {
@@ -162,6 +204,14 @@ export function composeFrame(tl: PipTimeline, now: number): Composed {
       p.ty = ty
     }
     p.local = false
+  }
+  // Effects in the saved frame are already in world coordinates.
+  if (tl.morph?.interrupted) {
+    const elapsed = now - tl.morph.startMs
+    if (elapsed <= 0) return { frame: tl.morph.interrupted, base, morphDone, actDone }
+    if (elapsed < ACT_HANDOVER_MS) {
+      f = blendFrames(tl.morph.interrupted, f, smoothstep(0, ACT_HANDOVER_MS, elapsed))
+    }
   }
   capEffects(f, tl.compact)
   f.aura.intensity = Math.max(0, f.aura.intensity)

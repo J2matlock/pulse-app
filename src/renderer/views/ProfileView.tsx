@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { currentSession } from '../utils/workspaceSession'
 import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom'
 import { canGoBack, previousPage } from '../utils/navHistory'
 import { pageTitle } from '../components/layout/TopBar'
@@ -32,6 +33,7 @@ import type { MoreMenuItem } from '../components/profile/ProfileMoreMenu'
 import { isPersonKind, type GridRow } from '../../shared/types'
 import type { RowLocation } from '../../shared/ipc-contract'
 import { Tooltip } from '../components/shared/Tooltip'
+import { SecondaryButton } from '../components/ui/Button'
 import { clientFileName, noteUnencryptedExport } from '../utils/exportNotice'
 import { useRecordKind } from '../hooks/useRecordKind'
 import { useVocab } from '../hooks/useVocab'
@@ -51,6 +53,14 @@ import { suggestedNote } from '../utils/suggestedNote'
 import { useActivityTypes } from '../hooks/useActivityTypes'
 
 const NO_FORMS: Form[] = []
+
+// The hash changes as soon as somebody picks a destination. React can keep
+// rendering this page during that transition. A late lookup for the record
+// we're leaving must not switch the newly chosen list back underneath it.
+function stillViewingRecord(rowId: number): boolean {
+  const hash = window.location.hash
+  return !hash || hash.split('?')[0] === '#/profile/' + rowId
+}
 
 export default function ProfileView(): React.ReactElement {
   const showChecklists = useFeature('checklists')
@@ -79,6 +89,11 @@ export default function ProfileView(): React.ReactElement {
 
   const checklistFocusRef = useRef<(() => void) | null>(null)
   const noteFocusRef = useRef<(() => void) | null>(null)
+  const profileRef = useRef<HTMLDivElement>(null)
+  const backRef = useRef<HTMLButtonElement>(null)
+  const returnRef = useRef<HTMLButtonElement>(null)
+  // On narrow screens the navigation and archive reason scroll with the record.
+  useEffect(() => { if (profileRef.current) profileRef.current.scrollTop = 0 }, [rowId])
   // Section counts reported by the sections themselves ("Files (2)")
   const [counts, setCounts] = useState<{ files?: number; appointments?: number; upcoming?: number; linked?: number; contacts?: number }>({})
   const countFiles = useCallback((n: number) => setCounts(c => c.files === n ? c : { ...c, files: n }), [])
@@ -133,7 +148,7 @@ export default function ProfileView(): React.ReactElement {
   const appliedGridParam = useRef<string | null>(null)
   useEffect(() => {
     const gridIdParam = searchParams.get('gridId')
-    if (!gridIdParam || rowId == null) return
+    if (!gridIdParam || rowId == null || !stillViewingRecord(rowId)) return
     const key = `${rowId}:${gridIdParam}`
     if (appliedGridParam.current === key) return
     appliedGridParam.current = key
@@ -167,27 +182,30 @@ export default function ProfileView(): React.ReactElement {
   // after one reload counts as missing instead of reloading again
   const reloadedFor = useRef<number | null>(null)
   useEffect(() => {
-    if (rowId == null || rowInList || isLoading || lookup?.rowId === rowId) return
+    if (rowId == null || rowInList || isLoading || lookup?.rowId === rowId || !stillViewingRecord(rowId)) return
     let live = true
+    const sameSession = currentSession()
+    const current = () => live && sameSession() && stillViewingRecord(rowId)
     void (async () => {
+      const loadVersion = useGridStore.getState()._loadVersion
       const res = await safeInvoke(IPC.ROW_LOCATE, rowId)
-      if (!live) return
+      if (!current() || loadVersion !== useGridStore.getState()._loadVersion) return
       if (!res.ok || !res.data) { setLookup({ rowId, status: 'missing' }); return }
       const loc = res.data
       if ((loc.status === 'active' || loc.status === 'archived') && loc.gridId !== useGridStore.getState().activeGridId) {
         reloadedFor.current = rowId
         await loadGrid(loc.gridId)
-        if (!live) return
+        if (!current()) return
       } else if (loc.status === 'active' && reloadedFor.current !== rowId) {
         // Active in the open list but not in its loaded rows: the record was added
         // somewhere else (a linked "New", another window). Reload the list once.
         reloadedFor.current = rowId
         await loadGrid(loc.gridId)
-        if (!live || useGridStore.getState().rows.some(r => r.row_id === rowId)) return
+        if (!current() || useGridStore.getState().rows.some(r => r.row_id === rowId)) return
       }
       if (loc.status === 'archived') {
         const got = await safeInvoke(IPC.ROW_GET, loc.gridId, rowId)
-        if (!live) return
+        if (!current()) return
         if (got.ok && got.data) { setLookup({ rowId, status: 'archived', archivedRow: got.data, archivedReason: loc.archivedReason }); return }
         setLookup({ rowId, status: 'missing' })
         return
@@ -454,7 +472,7 @@ export default function ProfileView(): React.ReactElement {
   }
 
   return (
-    <div className="flex flex-col h-full overflow-hidden">
+    <div ref={profileRef} className="@container flex flex-col h-full overflow-y-auto">
       {/* Navigation bar */}
       <div className="flex items-center gap-3 px-4 py-2 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex-shrink-0 flex-wrap"
         style={{ minHeight: 48 }}
@@ -462,8 +480,9 @@ export default function ProfileView(): React.ReactElement {
         {/* Back button */}
         <Tooltip content={`Back to ${backLabel} (Escape)`} placement="bottom">
           <button
+            ref={backRef}
             onClick={goBack}
-            className="hit-44 flex items-center gap-1 text-base text-slate-600 dark:text-slate-400
+            className="hit-44 flex items-center gap-1 text-base text-slate-600 dark:text-slate-400 wrap-anywhere
                        hover:text-slate-900 dark:hover:text-slate-100
                        focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500 rounded-sm px-1"
             title={`Back to ${backLabel} (Escape)`}
@@ -474,7 +493,7 @@ export default function ProfileView(): React.ReactElement {
           </button>
         </Tooltip>
 
-        <span className="text-slate-300 dark:text-slate-500">|</span>
+        <span aria-hidden="true" className="hidden @min-[500px]:inline text-slate-300 dark:text-slate-500">|</span>
 
         {/* Prev/Next */}
         <div className="flex items-center gap-1">
@@ -515,13 +534,19 @@ export default function ProfileView(): React.ReactElement {
           </Tooltip>
         </div>
 
-        {/* The Alt+arrow keys are in the Prev/Next tooltips, not on the bar (C-28) */}
+        <SecondaryButton className="@min-[820px]:hidden"
+          onClick={() => {
+            returnRef.current?.focus({ preventScroll: true })
+            returnRef.current?.scrollIntoView({ block: 'start' })
+          }}>
+          {showChecklists ? 'Go to checklist and scratch notes' : 'Go to scratch notes'}
+        </SecondaryButton>
       </div>
 
       {isArchived && (
-        <div role="status" className="flex flex-wrap items-center gap-3 px-4 py-2 border-b border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 text-base text-amber-900 dark:text-amber-100 flex-shrink-0">
+        <div role="status" className="flex flex-wrap items-center gap-3 px-4 py-2 border-b border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 text-base text-amber-900 dark:text-amber-100 flex-shrink-0 @min-[820px]:max-h-[30vh] @min-[820px]:overflow-y-auto">
           <span className="font-semibold">Archived</span>
-          <span className="flex-1 min-w-0">
+          <span className="flex-[1_1_15rem] min-w-0 wrap-anywhere">
             This {t('record')} is archived{lookup?.rowId === rowId && lookup.archivedReason ? ` (${lookup.archivedReason})` : ''} and doesn't show in the {t('list')}.
           </span>
           <button type="button" className="btn-secondary" disabled={unarchiving} onClick={() => void handleUnarchive()}>
@@ -530,14 +555,20 @@ export default function ProfileView(): React.ReactElement {
         </div>
       )}
 
-      {/* Profile content area — two independent scroll regions. Keyed by record so
-          Prev/Next starts clean: no draft, edit or scroll position carries over to
-          the next person, and pending scratch-pad saves flush to the right row. */}
-      <div key={rowId} className="flex-1 flex overflow-hidden">
+      {/* Only a record change remounts the editors. With less than 340px for the
+          sidebar plus 480px for the record, stack them with the record first.
+          Keep keyboard and screen reader order aligned with the visible panes. */}
+      <div key={rowId} className="flex flex-col flex-none [reading-flow:flex-visual] @min-[820px]:flex-row @min-[820px]:flex-1 @min-[820px]:overflow-hidden">
 
-        {/* Left sidebar — Checklist + ScratchPad, scrolls independently */}
-        <div className="w-[28%] min-w-[340px] max-w-[420px] flex-shrink-0 flex flex-col border-r border-slate-200 dark:border-slate-700 overflow-y-auto bg-slate-50 dark:bg-slate-800/50">
+        <div className="order-last border-t @min-[820px]:order-first @min-[820px]:border-t-0 @min-[820px]:border-r @min-[820px]:w-[28%] @min-[820px]:min-w-[340px] @min-[820px]:max-w-[420px] @min-[820px]:overflow-y-auto flex-shrink-0 flex flex-col border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50">
           <div className="p-4 space-y-4">
+            <SecondaryButton ref={returnRef} className="scroll-mt-4 @min-[820px]:hidden"
+              onClick={() => {
+                backRef.current?.focus({ preventScroll: true })
+                if (profileRef.current) profileRef.current.scrollTop = 0
+              }}>
+              Back to top
+            </SecondaryButton>
             {showChecklists && (
               <div data-tour="checklist">
                 <Checklist rowId={rowId} clientName={clientName} focusAddRef={checklistFocusRef} />
@@ -551,8 +582,8 @@ export default function ProfileView(): React.ReactElement {
 
         {/* Main column: the note box first, then deadlines and details, then past
             notes and everything else (3.4). Normal scrollbars, so it's clear it scrolls. */}
-        <div className="flex-1 overflow-y-auto">
-          <div className="max-w-3xl mx-auto px-6 py-6 space-y-6">
+        <div className="min-w-0 @min-[820px]:flex-1 @min-[820px]:overflow-y-auto">
+          <div className="@container max-w-3xl mx-auto p-3 @min-[500px]:p-6 space-y-6">
             <ProfileHeader
               row={row}
               columns={[...columns, ...hiddenColumns]}
@@ -589,7 +620,7 @@ export default function ProfileView(): React.ReactElement {
                     <div className="flex flex-wrap items-center gap-2 px-2">
                       <span className="text-base text-slate-600 dark:text-slate-300">Fill in from a form:</span>
                       {profileForms.map(f => (
-                        <button key={f.id} type="button" className="btn-compact-secondary"
+                        <button key={f.id} type="button" data-help-form={f.name} data-help-grid={activeGridId} className="btn-compact-secondary"
                           onClick={() => pulseEvents.emit('form:fill', { formId: f.id, gridId: activeGridId, rowId })}>{f.name}</button>
                       ))}
                     </div>

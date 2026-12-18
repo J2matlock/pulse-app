@@ -12,12 +12,15 @@ import { MemoryRouter } from 'react-router-dom'
 vi.mock('lucide-react', async () => (await import('../lucideMock')).lucideMock)
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }))
 
+import { pulseEvents } from '../../../src/renderer/events'
+import { saveNote } from '../../../src/renderer/components/help/helpNotes'
 import { HelpHost } from '../../../src/renderer/components/help/HelpHost'
 import { useHelpStore } from '../../../src/renderer/stores/helpStore'
 import { useUndoStore } from '../../../src/renderer/stores/undoStore'
 import { useGridStore } from '../../../src/renderer/stores/gridStore'
 import { setWords, setFeatures } from '../vocabFixture'
 import { noteFromDraft, emptyDraft, draftFromNote, targetKey } from '../../../src/shared/help/noteDraft'
+import type { GridGetFullResult } from '../../../src/shared/ipc-contract'
 
 const SETUP = {
   lists: [{ name: 'Units', kind: 'thing', one: 'unit', many: 'units', description: null, columns: ['Unit', 'Paid through'],
@@ -26,9 +29,27 @@ const SETUP = {
   reports: [{ name: 'Rent owed', list: 'Units', about: null }], checklists: [], letters: [],
 }
 
+// The prerequisite guide opens this list through the real grid store.
+const units: GridGetFullResult = {
+  grid: {
+    id: 4, name: 'Units', record_kind: 'thing', description: null, created_at: '', updated_at: '',
+    sort_config: '[]', filter_config: '[]', column_order: '[1]', frozen_columns: 1, row_height: 'comfortable',
+    show_gridlines: 1, show_row_numbers: 1, show_alternating_rows: 1, position: 0, is_active: 1, acuity_enabled: 0,
+  },
+  columns: [{
+    id: 1, grid_id: 4, name: 'Unit', column_type: 'text', width: 150, position: 0,
+    is_visible: 1, is_required: 0, is_identifier: 0, is_name_column: 1, default_value: null,
+    description: null, config: '{}', conditional_format: '[]', created_at: '',
+  }],
+  hiddenColumns: [], rows: [], acuityLevels: [], cellFormats: [], rowTagsMap: {}, savedViews: [],
+  customGroups: null, tagsColSetting: null, viewModeSetting: null, sampleRows: {},
+}
+
 let notes: Array<Record<string, unknown>> = []
 let setup: unknown = SETUP
 const invoke = vi.fn(async (channel: string, ...args: unknown[]) => {
+  if (channel === 'grid:get-full' && args[0] === units.grid.id) return { ok: true, data: units }
+  if (channel === 'deadlines:grid-context') return { ok: true, data: useGridStore.getInitialState().deadlineContext }
   if (channel === 'help:setup-summary') return { ok: true, data: setup }
   if (channel === 'starter:tips-list') return { ok: true, data: notes }
   if (channel === 'help:note-save') {
@@ -66,10 +87,48 @@ beforeEach(() => {
   try { localStorage.clear() } catch { /* jsdom has it */ }
   useHelpStore.setState({ open: false, minimized: false, topicId: null, section: null, query: '', guide: null, noteDraft: null, tips: [], runtimeTopics: [] })
   useUndoStore.setState({ undoStack: [], redoStack: [], toast: null })
+  useGridStore.setState(useGridStore.getInitialState())
 })
 afterEach(() => { vi.useRealTimers() })
 
 describe('a help note written in the app', () => {
+  it('drops replies from a locked workspace, including an unfinished note save', async () => {
+    const pending = useHelpStore.getState().loadRuntime()
+    const saving = saveNote(null, { title: 'A private note', body: 'How we work' }, null)
+    pulseEvents.emit('app:locked')
+    await pending
+    expect(await saving).toBeNull()
+    expect(useHelpStore.getState().runtimeTopics).toEqual([])
+    expect(useHelpStore.getState().setup.lists).toEqual([])
+    expect(useUndoStore.getState().undoStack).toEqual([])
+  })
+
+  it('accepts only the newest setup reply', async () => {
+    let release!: () => void
+    invoke.mockImplementationOnce(() => new Promise(resolve => {
+      release = () => resolve({ ok: true, data: [{ id: 5, title: 'Outdated', body: 'Old' }] })
+    }))
+    const earlier = useHelpStore.getState().loadRuntime()
+    setup = { ...SETUP, lists: [] }
+    await useHelpStore.getState().loadRuntime()
+    release()
+    await earlier
+    expect(useHelpStore.getState().setup.lists).toEqual([])
+    expect(useHelpStore.getState().tips).toEqual([])
+  })
+
+  it('restores a created note by id before replaying an edit to it', async () => {
+    const before = await saveNote(null, { title: 'Deposit', body: 'First' }, null)
+    await saveNote(before!.id!, { title: 'Deposit', body: 'Revised' }, before)
+    await useUndoStore.getState().undo()
+    await useUndoStore.getState().undo()
+    expect(notes).toEqual([])
+    await useUndoStore.getState().redo()
+    expect(invoke).toHaveBeenCalledWith('help:note-restore', expect.objectContaining({ tip: before }))
+    await useUndoStore.getState().redo()
+    expect(notes).toEqual([{ ...before, body: 'Revised' }])
+  })
+
   it('is written in the help window with a step pointing at the setup\'s own form, saved, opened and found', async () => {
     render(<App />)
     act(() => useHelpStore.getState().ask())
@@ -178,7 +237,7 @@ describe('a topic whose needs are not there yet', () => {
   it('says what is missing, shows how to make it first, then carries on with the one asked for', async () => {
     // One list, no date column yet
     setup = { lists: [{ name: 'Units', kind: 'thing', one: 'unit', many: 'units', description: null, columns: ['Unit'], stage: null, rules: [], forms: [], dates: [], records: 0 }], reports: [], checklists: [], letters: [] }
-    useGridStore.setState({ grids: [{ id: 4, name: 'Units' }], rows: [] } as never)
+    useGridStore.setState({ grids: [units.grid] })
     render(<App />)
     act(() => useHelpStore.getState().ask())
     await settle()
@@ -190,6 +249,7 @@ describe('a topic whose needs are not there yet', () => {
     await settle()
     const bubble = screen.getByRole('dialog', { name: /^Show me:/ })
     expect(bubble.getAttribute('aria-label')).toBe('Show me: Add a date column')
+    expect(useGridStore.getState()).toMatchObject({ loadedGridId: units.grid.id, loadError: null, columns: units.columns })
     expect(bubble.textContent).toContain('it is needed for “Put a deadline rule on a date column”')
     // They add the date column; at the end the guide asked for carries on
     setup = { ...(setup as object), lists: [{ ...(setup as { lists: object[] }).lists[0], columns: ['Unit', 'Due'], dates: ['Due'] }] }
@@ -201,7 +261,6 @@ describe('a topic whose needs are not there yet', () => {
 
   it('when the person did not make it, comes back to the topic instead of going round', async () => {
     setup = { lists: [], reports: [], checklists: [], letters: [] }
-    useGridStore.setState({ grids: [], rows: [] } as never)
     render(<App />)
     act(() => useHelpStore.getState().ask())
     await settle()

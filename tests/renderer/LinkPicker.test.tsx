@@ -12,9 +12,9 @@ const results = [
 ]
 const invoke = vi.fn(async (channel: string, ..._args: unknown[]) => {
   if (channel === 'links:search') return { ok: true, data: results }
-  if (channel === 'links:add') return { ok: true, data: { added: { typeId: 7, fromRowId: 5, toRowId: 12 }, removed: [{ typeId: 7, fromRowId: 5, toRowId: 11 }], sysLogIds: [], rowIds: [5, 11, 12] } }
-  if (channel === 'links:remove') return { ok: true, data: { added: null, removed: [{ typeId: 7, fromRowId: 5, toRowId: 11 }], sysLogIds: [], rowIds: [5, 11] } }
-  if (channel === 'links:create-record') return { ok: true, data: { rowId: 99, change: { added: { typeId: 7, fromRowId: 5, toRowId: 99 }, removed: [], sysLogIds: [], rowIds: [5, 99] } } }
+  if (channel === 'links:add') return { ok: true, data: { undoToken: 'link-step', added: { typeId: 7, fromRowId: 5, toRowId: 12 }, removed: [{ typeId: 7, fromRowId: 5, toRowId: 11 }], sysLogIds: [], rowIds: [5, 11, 12] } }
+  if (channel === 'links:remove') return { ok: true, data: { undoToken: 'link-step', added: null, removed: [{ typeId: 7, fromRowId: 5, toRowId: 11 }], sysLogIds: [], rowIds: [5, 11] } }
+  if (channel === 'links:create-record') return { ok: true, data: { rowId: 99, change: { undoToken: 'link-step', added: { typeId: 7, fromRowId: 5, toRowId: 99 }, removed: [], sysLogIds: [], rowIds: [5, 99] } } }
   return { ok: true, data: null }
 })
 Object.defineProperty(window, 'api', { value: { invoke, on: () => () => {} }, writable: true, configurable: true })
@@ -45,11 +45,10 @@ describe('the link picker', () => {
     // A side that holds one closes after picking
     expect(onClose).toHaveBeenCalled()
     await act(async () => { await useUndoStore.getState().undo() })
-    // Undo writes no "cleared" note of its own: the step's notes are voided instead
-    expect(calls(IPC.RECORD_LINK_REMOVE)).toEqual([[7, 5, 12, { silent: true }]])
-    expect(calls(IPC.RECORD_LINK_ADD)).toEqual([[7, 5, 12], [7, 5, 11, { silent: true }]])
+    expect(calls(IPC.RECORD_LINK_REPLAY)).toEqual([['link-step', 'undo']])
+    expect(calls(IPC.RECORD_LINK_REMOVE)).toEqual([])
     await act(async () => { await useUndoStore.getState().redo() })
-    expect(calls(IPC.RECORD_LINK_ADD)).toEqual([[7, 5, 12], [7, 5, 11, { silent: true }], [7, 5, 12, { silent: true }]])
+    expect(calls(IPC.RECORD_LINK_REPLAY).at(-1)).toEqual(['link-step', 'redo'])
   })
 
   it('unlinks from the chips', async () => {
@@ -69,7 +68,8 @@ describe('the link picker', () => {
     await act(async () => { fireEvent.keyDown(box, { key: 'Enter' }) })
     expect(calls(IPC.RECORD_LINK_CREATE)).toEqual([[7, 'forward', 5, 'Dana Cole']])
     await act(async () => { await useUndoStore.getState().undo() })
-    expect(calls(IPC.ROW_HARD_DELETE)).toEqual([[99]])
+    expect(calls(IPC.RECORD_LINK_REPLAY)).toEqual([['link-step', 'undo']])
+    expect(calls(IPC.ROW_HARD_DELETE)).toEqual([])
     fireEvent.keyDown(box, { key: 'Escape' })
     expect(onClose).toHaveBeenCalled()
   })
@@ -80,15 +80,17 @@ describe('the link picker', () => {
     const box = screen.getByRole('combobox')
     fireEvent.change(box, { target: { value: 'Dana Cole' } })
     await act(async () => { await new Promise(r => setTimeout(r, 150)) })
-    invoke.mockImplementationOnce(async () => ({ ok: true, data: { rowId: 99, change: { added: { typeId: 7, fromRowId: 5, toRowId: 99 }, removed: [{ typeId: 7, fromRowId: 5, toRowId: 11 }], sysLogIds: [], rowIds: [5, 11, 99] } } }))
+    invoke.mockImplementationOnce(async () => ({ ok: true, data: { rowId: 99, change: { undoToken: 'link-step', added: { typeId: 7, fromRowId: 5, toRowId: 99 }, removed: [{ typeId: 7, fromRowId: 5, toRowId: 11 }], sysLogIds: [], rowIds: [5, 11, 99] } } }))
     fireEvent.keyDown(box, { key: 'ArrowDown' })
     fireEvent.keyDown(box, { key: 'ArrowDown' })
     await act(async () => { fireEvent.keyDown(box, { key: 'Enter' }) })
     expect(calls(IPC.RECORD_LINK_CREATE)).toEqual([[7, 'forward', 5, 'Dana Cole']])
     await act(async () => { await useUndoStore.getState().undo() })
-    expect(calls(IPC.ROW_HARD_DELETE)).toEqual([[99]])
-    expect(calls(IPC.RECORD_LINK_ADD)).toEqual([[7, 5, 11, { silent: true }]])
+    expect(calls(IPC.RECORD_LINK_REPLAY)).toEqual([['link-step', 'undo']])
+    expect(calls(IPC.ROW_HARD_DELETE)).toEqual([])
+    expect(calls(IPC.RECORD_LINK_ADD)).toEqual([])
     await act(async () => { await useUndoStore.getState().redo() })
-    expect(calls(IPC.RECORD_LINK_CREATE)).toEqual([[7, 'forward', 5, 'Dana Cole'], [7, 'forward', 5, 'Dana Cole', { silent: true }]])
+    expect(calls(IPC.RECORD_LINK_CREATE)).toHaveLength(1)
+    expect(calls(IPC.RECORD_LINK_REPLAY).at(-1)).toEqual(['link-step', 'redo'])
   })
 })

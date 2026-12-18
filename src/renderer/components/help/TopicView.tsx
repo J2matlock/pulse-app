@@ -21,13 +21,21 @@ import { EverydayModeBanner, isSetupBuilderTopic } from './everydayModeHelp'
 import { bestGridForTopic, ensureFirstRecordOpen, gridNamed, placeHash, type GridFeatureNeed } from './findTarget'
 import { faqFor } from './helpSearch'
 import { TopicSections } from './TopicSections'
+import { useDelayedFlag } from '../../hooks/useBusyAction'
+import { currentSession } from '../../utils/workspaceSession'
 import { changesSetup, quickActionForNeed, runQuickAction } from './quickActions'
 
 /**
- * "Take me there": navigation only. A place naming a list opens that list
- * first; a record's page opens the open list's first record.
+ * "Take me there" keeps the current record open when possible. Never
+ * read the previous list's rows while another list is loading.
  */
-export function goToPlace(place: HelpPlace, needs?: readonly GridFeatureNeed[]): boolean {
+export async function goToPlace(place: HelpPlace, needs?: readonly GridFeatureNeed[], isCancelled?: () => boolean): Promise<boolean> {
+  if (place.screen === 'profile') {
+    if (!place.list && window.location.hash.startsWith('#/profile/')) return true
+    const grid = place.list ? gridNamed(place.list) : bestGridForTopic([...(needs ?? []), 'recordPage'])
+    if (place.list && !grid) return false
+    return ensureFirstRecordOpen(grid?.id, isCancelled)
+  }
   if (place.list) {
     const grid = gridNamed(place.list)
     if (!grid) return false
@@ -41,10 +49,8 @@ export function goToPlace(place: HelpPlace, needs?: readonly GridFeatureNeed[]):
     }
   }
   const hash = placeHash(place)
-  if (hash) { window.location.hash = hash; return true }
-  const first = useGridStore.getState().rows[0]
-  if (!first) return false
-  window.location.hash = `#/profile/${first.row_id}`
+  if (!hash) return false
+  window.location.hash = hash
   return true
 }
 
@@ -54,9 +60,10 @@ interface Props {
   topicId: string
   section: SectionKind | null
   onBack?: () => void
+  onThinking?: (thinking: boolean) => void
 }
 
-export function TopicView({ topicId, section, onBack }: Props): React.ReactElement | null {
+export function TopicView({ topicId, section, onBack, onThinking }: Props): React.ReactElement | null {
   const { f, t } = useVocab(null)
   const features = useWorkspaceStore(s => s.features)
   const updateWorkspace = useWorkspaceStore(s => s.update)
@@ -64,6 +71,12 @@ export function TopicView({ topicId, section, onBack }: Props): React.ReactEleme
   const [moreOpen, setMoreOpen] = useState(false)
   const [listNameInput, setListNameInput] = useState('')
   const [quickBusy, setQuickBusy] = useState(false)
+  const thinking = useDelayedFlag(quickBusy)
+  useEffect(() => {
+    if (!thinking || !onThinking) return
+    onThinking(true)
+    return () => onThinking(false)
+  }, [thinking, onThinking])
   const [quickDone, setQuickDone] = useState<string | null>(null)
   const [quickError, setQuickError] = useState<string | null>(null)
   const setup = useHelpStore(s => s.setup)
@@ -71,6 +84,8 @@ export function TopicView({ topicId, section, onBack }: Props): React.ReactEleme
   const sidebarLists = useGridStore(s => s.grids?.length ?? 0)
   const everydayMode = useEverydayMode()
   const topic = findTopic(topicId)
+  const heading = React.useRef<HTMLHeadingElement>(null)
+  useEffect(() => { if (!section) heading.current?.focus() }, [topicId, section])
 
   useEffect(() => {
     setQuickDone(null)
@@ -94,7 +109,9 @@ export function TopicView({ topicId, section, onBack }: Props): React.ReactEleme
 
   async function turnOn(key: NonNullable<typeof off>) {
     try {
+      const active = currentSession()
       await updateWorkspace({ features: { [key]: true } })
+      if (!active()) return
       void useHelpStore.getState().loadRuntime()
       toast.success(featureOnMessage(key, f))
     } catch {
@@ -103,28 +120,23 @@ export function TopicView({ topicId, section, onBack }: Props): React.ReactEleme
   }
 
   async function takeMeThere() {
-    if (topic!.go.screen === 'profile' && !window.location.hash.startsWith('#/profile/')) {
-      const grid = topic!.go.list
-        ? gridNamed(topic!.go.list)
-        : bestGridForTopic([...(topic!.needs ?? []), 'recordPage'])
-      if (topic!.go.list && !grid) {
-        toast(`There's no ${t('list')} called "${topic!.go.list}" in this setup any more.`)
-        return
-      }
-      const opened = await ensureFirstRecordOpen(grid?.id)
-      if (!opened) toast(`Add ${t('record', { article: true })} first; its page is where this is.`)
-      return
-    }
-    if (!goToPlace(topic!.go, topic!.needs)) toast(topic!.go.list ? `There's no ${t('list')} called "${topic!.go.list}" in this setup any more.` : `Add ${t('record', { article: true })} first; its page is where this is.`)
+    if (!topic) return
+    const active = currentSession()
+    const cancelled = () => !active() || !heading.current?.isConnected
+    if (await goToPlace(topic.go, topic.needs, cancelled) || cancelled()) return
+    if (topic.go.list && !gridNamed(topic.go.list)) toast(`There's no ${t('list')} called "${topic.go.list}" in this setup any more.`)
+    else toast(`Add ${t('record', { article: true })} first; its page is where this is.`)
   }
 
   async function handleQuickAction(action: GuideQuickAction) {
+    const active = currentSession()
     setQuickBusy(true)
     setQuickError(null)
     try {
       const res = await runQuickAction(action, {
         listName: action.kind === 'create-starter-list' ? listNameInput : undefined,
       })
+      if (!active()) return
       if (res.ok) {
         setQuickDone(res.message)
         flashPip('thumbs-up', 1800)
@@ -145,7 +157,7 @@ export function TopicView({ topicId, section, onBack }: Props): React.ReactEleme
       )}
       <div>
         <p className="text-base text-slate-600 dark:text-slate-300">{f(HELP_AREA_LABELS[topic.area])}</p>
-        <h2 id={`help-topic-${topic.id}`} className="text-xl font-semibold text-slate-900 dark:text-slate-50">{f(topic.title)}</h2>
+        <h2 ref={heading} tabIndex={-1} id={`help-topic-${topic.id}`} className="rounded-lg focus-visible:ring-3 focus-visible:ring-blue-500 text-xl font-semibold text-slate-900 dark:text-slate-50">{f(topic.title)}</h2>
       </div>
       {topic.intro.split(/\n\s*\n/).map((para, i) => (
         <p key={i} className="text-base leading-relaxed text-slate-800 dark:text-slate-100">{modHelp(f(para))}</p>
@@ -179,9 +191,12 @@ export function TopicView({ topicId, section, onBack }: Props): React.ReactEleme
           <div className="flex gap-2 flex-wrap">
             <PrimaryButton size="compact" icon={<MousePointer2 className="w-4 h-4" />} disabled={topic.guide.length === 0} onClick={() => startGuide(topic.id)}>Show me how to do that first</PrimaryButton>
             {needQuickAction && (
-              <SecondaryButton size="compact" icon={<Wand2 className="w-4 h-4" />} disabled={quickBusy} onClick={() => void handleQuickAction(needQuickAction)}>
-                Set up a starter one for me
-              </SecondaryButton>
+              <>
+                <SecondaryButton size="compact" icon={<Wand2 className="w-4 h-4" />} disabled={quickBusy} onClick={() => void handleQuickAction(needQuickAction)}>
+                  Set up a starter one for me
+                </SecondaryButton>
+                <p className="text-base text-slate-700 dark:text-slate-200">{f(needQuickAction.summary)}</p>
+              </>
             )}
           </div>
         </div>

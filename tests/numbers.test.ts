@@ -3,10 +3,19 @@ import { describe, it, expect, vi } from 'vitest'
 
 vi.mock('../src/main/database', () => ({ getDb: () => { throw new Error('no database in this test') } }))
 
-import { parseNumberCell } from '../src/shared/numbers'
+import { parseNumberCell, numberInputOk } from '../src/shared/numbers'
 import { toNumber as reportNumber } from '../src/shared/reports'
 import { toNumber as historyNumber } from '../src/main/number-history'
 import { evaluate, engineRuleFrom } from '../src/shared/deadlineEngine'
+
+describe('checking a new typed number', () => {
+  it.each(['$1,234.50', '-$1,234', '$-4.50', '+42', '.5', '-.5', '12 000', '12\u202f345.67', '0', '2e-3', ' 1. ', '1,234,567'])('accepts %s', text => {
+    expect(numberInputOk(text)).toBe(true)
+  })
+  it.each(['', '12,50', '$1.00.00', '1,,23', '1,234,50', '1 00', '1,234 000', '1,00,000', '1..2', '1e', 'e2', '1e2e2', '1e309', '$', '$-$1', '2$0', '$+-.4', '1e2,000', '2.1,000'])('refuses %s', text => {
+    expect(numberInputOk(text)).toBe(false)
+  })
+})
 
 describe('reading numbers from cells', () => {
   it.each([

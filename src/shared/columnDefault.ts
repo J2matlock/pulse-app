@@ -10,7 +10,7 @@ import { z } from 'zod'
 import { textLength } from './textLength'
 import { COLUMN_TRAITS, isColumnType } from './columnTraits'
 import { columnOptionLabels } from './stages'
-import { parseNumberCell } from './numbers'
+import { numberInputOk } from './numbers'
 
 /** The longest description: a sentence or two, shown as a tooltip and under fields */
 export const DESCRIPTION_MAX = 500
@@ -58,7 +58,7 @@ export function startingValue(col: Col, today: string): string | null {
     case 'date': return v.toLowerCase() === TODAY_DEFAULT ? today : realDate(v) ? v : null
     case 'checkbox': return v === 'true' || v === '1' ? 'true' : null
     case 'dropdown': case 'status': return columnOptionLabels(col).includes(v) ? v : null
-    case 'number': case 'currency': return parseNumberCell(v) === null ? null : v
+    case 'number': case 'currency': return !numberInputOk(v) ? null : v
     default: return v
   }
 }
@@ -72,7 +72,7 @@ export function defaultProblem(col: Col & { name: string }, value: string): stri
     case 'date': return v.toLowerCase() === TODAY_DEFAULT || realDate(v) ? null : 'Choose today, or leave it blank.'
     case 'checkbox': return v === 'true' || v === 'false' ? null : 'Choose ticked or not ticked.'
     case 'dropdown': case 'status': return columnOptionLabels(col).includes(v) ? null : `“${v}” isn't one of the choices.`
-    case 'number': case 'currency': return parseNumberCell(v) === null ? `“${v}” isn't a number.` : null
+    case 'number': case 'currency': return !numberInputOk(v) ? `“${v}” isn't a number.` : null
     default: return null
   }
 }

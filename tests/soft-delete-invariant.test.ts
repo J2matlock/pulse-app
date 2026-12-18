@@ -149,6 +149,7 @@ function seedTrash(): void {
   const trashed = seed.trashedRowIds
   const inTrashed = `(${trashed.join(',')})`
   db.prepare(`UPDATE cells SET value = '${MARK} record ' || row_id WHERE column_id = ? AND row_id IN ${inTrashed}`).run(seed.nameColumnId)
+  db.prepare(`UPDATE rows SET manual_contacts = ? WHERE id IN ${inTrashed}`).run(JSON.stringify([{ label: 'Work', value: MARK }]))
   db.prepare(`UPDATE case_log SET content = '${MARK} note ' || id WHERE row_id IN ${inTrashed}`).run()
   db.prepare(`UPDATE appointments SET title = '${MARK} visit ' || id WHERE row_id IN ${inTrashed}`).run()
   // A trashed record with an extension, a checklist item due, and a contact
@@ -233,7 +234,7 @@ beforeEach(async () => {
   for (const m of h.stores.values()) m.clear()
   dir = mkdtempSync(join(tmpdir(), 'pulse-soft-delete-'))
   process.env.PULSE_DATA_DIR = dir
-  openDatabase()
+  openDatabase({ allowCreate: true })
   seedTrash()
   await invoke(IPC.GRID_DELETE, trashedListId)
 })
@@ -334,6 +335,24 @@ const KNOWN_TRASH_READERS: Record<string, string> = {
 const SUPERVISOR_FILES = ['sup.csv', 'sup.pdf']
 
 describe('Trashed records appear only in the Trash', () => {
+  it('refuses fresh loads by stale list ID until the list is restored', async () => {
+    const rowId = trashedListRowIds()[0]!
+    const reads = [IPC.GRID_GET, IPC.GRID_GET_FULL, IPC.GRID_WORKED_OUT_VALUES, IPC.GRID_LINK_VALUES, IPC.GRID_DEADLINE_CONTEXT]
+    for (const channel of reads) {
+      await expect(invoke(channel, trashedListId)).rejects.toThrow('no longer exists')
+    }
+    await expect(invoke(IPC.GRID_GET_FULL, trashedListId, true)).rejects.toThrow('no longer exists')
+    await expect(invoke(IPC.ROW_GET, trashedListId, rowId)).rejects.toThrow('no longer exists')
+    expect(await invoke(IPC.ROW_LOCATE, rowId)).toMatchObject({ status: 'list-deleted' })
+    expect(await invoke(IPC.GRID_DELETED_LIST)).toContainEqual(expect.objectContaining({ id: trashedListId }))
+
+    await invoke(IPC.GRID_RESTORE, trashedListId)
+    for (const channel of reads) {
+      await expect(invoke(channel, trashedListId)).resolves.toBeDefined()
+    }
+    await expect(invoke(IPC.ROW_GET, trashedListId, rowId)).resolves.toMatchObject({ row_id: rowId })
+  })
+
   it('no read path names a trashed record or a record of a trashed list', async () => {
     const all = await readAll()
     const leaks = Object.entries(all).filter(([k, v]) => !(k in KNOWN_TRASH_READERS) && JSON.stringify(v).includes(MARK)).map(([k]) => k)
@@ -366,12 +385,48 @@ describe('Trashed records appear only in the Trash', () => {
     expect(back.rows.find(r => r.row_id === seed.activeRowIds[0])![`col_${reviews}`]).toBe('1')
   })
 
+  it('a full amount can only come from an active record on a live list, both at preview and at save', async () => {
+    const db = getDb()
+    const source = trashedListRowIds()[0]!
+    await invoke(IPC.GRID_RESTORE, trashedListId)
+    const { id: typeId } = db.prepare('SELECT id FROM link_types WHERE from_grid_id = ? AND to_grid_id = ?').get(seed.gridId, trashedListId) as { id: number }
+    const add = db.prepare('INSERT INTO columns (grid_id, name, column_type, position, config) VALUES (?, ?, ?, 60, ?)')
+    const linkColumnId = Number(add.run(seed.gridId, 'Review', 'link', JSON.stringify({ link_type_id: typeId, direction: 'forward' })).lastInsertRowid)
+    const columnId = Number(add.run(trashedListId, 'Refund', 'currency', '{}').lastInsertRowid)
+    const amount = Number(add.run(seed.gridId, 'Amount', 'currency', '{}').lastInsertRowid)
+    db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(source, columnId, '10')
+    const { id } = await invoke(IPC.FORM_SAVE, { grid_id: seed.gridId, name: 'Refund', fields: [
+      { kind: 'column', columnId: linkColumnId },
+      { kind: 'column', columnId: amount, start: { linkColumnId, columnId, fullAmount: true } },
+    ] }) as { id: number }
+    const picked = { [linkColumnId]: [source] }
+    const blocked = async () => {
+      expect(await invoke(IPC.FORM_START_VALUES, id, null, picked, null)).toEqual({})
+      await expect(invoke(IPC.FORM_SUBMIT, id, null, { ...picked, [amount]: '10' }, {}, null)).rejects.toThrow(/active|full amount/)
+    }
+    await invoke(IPC.GRID_DELETE, trashedListId)
+    await blocked()
+    await invoke(IPC.GRID_RESTORE, trashedListId)
+    expect(await invoke(IPC.FORM_START_VALUES, id, null, picked, null)).toEqual({ [amount]: '10' })
+    await expect(invoke(IPC.FORM_SUBMIT, id, null, { ...picked, [amount]: '1' }, {}, null)).rejects.toThrow(/full amount/)
+    await expect(invoke(IPC.FORM_SUBMIT, id, null, { [linkColumnId]: [-1], [amount]: '10' }, {}, null,
+      [{ tempId: -1, name: 'New', gridId: trashedListId }])).rejects.toThrow(/existing name/)
+    db.prepare("UPDATE rows SET is_active = 0, archived_at = datetime('now') WHERE id = ?").run(source)
+    await blocked()
+    db.prepare("UPDATE rows SET deleted_at = datetime('now') WHERE id = ?").run(source)
+    await blocked()
+  })
+
   it('exported files never name them', async () => {
     const out = join(dir, 'exports')
     const f = (name: string) => join(out, name)
     const g = seed.gridId
     const cols = [seed.nameColumnId, seed.deadlineColumnId, ...seed.customColumnIds]
     await invoke(IPC.EXPORT_ALL_CSV, join(out, 'all'))
+    // A stale selection can name a whole list that was moved to the Trash.
+    const stale = { gridId: trashedListId, columnIds: [], activeRowIds: [], destPath: f('trashed.csv') }
+    await expect(exportCsv(stale)).rejects.toThrow(/Trash/)
+    await expect(exportPdfGrid({ ...stale, destPath: f('trashed.pdf') })).rejects.toThrow(/Trash/)
     await exportCsv({ gridId: g, columnIds: cols, activeRowIds: seed.rowIds, destPath: f('list.csv'), dateFormat: 'iso' })
     await exportNotesCsv(f('notes.csv'))
     await exportPdfGrid({ gridId: g, columnIds: cols, activeRowIds: seed.rowIds, destPath: f('list.pdf') })

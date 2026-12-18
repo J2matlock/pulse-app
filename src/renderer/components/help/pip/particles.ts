@@ -4,7 +4,7 @@
  * (where a spark thrown at t0 is at t), never simulated step by step, so any
  * frame can be recomputed and tested on its own.
  */
-import { clamp, edgeKey, lerp } from './engine'
+import { clamp, edgeKey, lerp, smoothstep } from './engine'
 import { POOL, WHITE, type PipFrame, type Ring } from './types'
 
 interface DotOpts {
@@ -154,19 +154,20 @@ export function addPulse(f: PipFrame, path: readonly number[], s: number, o: Pul
   const spread = o.spread ?? 0.12
   const size = o.size ?? 1.6
   const color = o.color ?? WHITE
+  const fade = smoothstep(0, 0.045, s) * (1 - smoothstep(0.91, 1, s))
   const [hx, hy] = pointOnPath(f, path, s)
   const [bx, by] = pointOnPath(f, path, Math.max(0, s - spread * 0.5))
-  addStreak(f, bx, by, hx, hy, { r: size, width: size * 1.1, color, opacity: 0.95, local: true })
+  addStreak(f, bx, by, hx, hy, { r: size, width: size * 1.1, color, opacity: 0.95 * fade, local: true })
   for (let k = 1; k <= trail; k += 1) {
     const back = s - (spread * k) / trail
     if (back <= 0) break
     const [x, y] = pointOnPath(f, path, back)
-    addDot(f, x, y, { r: size * (1 - k / (trail + 1)), color, opacity: 0.7 * (1 - k / (trail + 1)), local: true })
+    addDot(f, x, y, { r: size * (1 - k / (trail + 1)), color, opacity: 0.7 * fade * (1 - k / (trail + 1)), local: true })
   }
   const u = s * segs
   const byKey = new Map(f.edges.map(e => [e.key, e]))
   for (let k = 0; k < segs; k += 1) {
-    const g = clamp(1 - Math.abs(u - (k + 0.5)) / 1.1) * (o.glow ?? 1)
+    const g = clamp(1 - Math.abs(u - (k + 0.5)) / 1.1) * (o.glow ?? 1) * fade
     if (g <= 0) continue
     const e = byKey.get(edgeKey(path[k] ?? 0, path[k + 1] ?? 0))
     if (e) e.glow = Math.max(e.glow, g)

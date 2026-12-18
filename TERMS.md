@@ -1,6 +1,6 @@
 # Terms of use
 
-Last updated: December 4, 2026 · [Privacy](PRIVACY.md)
+Last updated: December 18, 2026 · [Privacy](PRIVACY.md)
 
 These terms cover Pulse, the free and open-source desktop app from BaringaSoft LLC ("we" or "us"), and the optional `.pulse` template files and services BaringaSoft sells. Pulse is free software: its license, the GNU General Public License, version 3 (`GPL-3.0-only`), is what lets you use, copy, modify, and share it. These terms add a few plain points about your data, deadline alerts, and optional template files.
 
@@ -17,7 +17,7 @@ The full license text is the one that counts. If anything on this page conflicts
 
 ## 2. Your data
 
-Your data is yours, and we never see it. Pulse stores everything on your computer in an encrypted database (SQLCipher, AES-256), and its backups are encrypted too. Nothing you enter is sent to BaringaSoft, and nothing you enter leaves your computer unencrypted. A backup goes to a cloud folder only if you choose one as the second place for backups, and then your sync service copies it, not Pulse. On its own, Pulse goes online only for an optional update check, and you can turn it off. Direct Google Drive backup (Pulse signing in to Google Drive itself) is not in Pulse 4.0; to keep a copy in Google Drive, choose a folder Google Drive syncs as the second place for backups. See the [privacy page](PRIVACY.md) for details.
+Your data is yours. Pulse stores your workspace and attachments in an encrypted database on your computer. Pulse backups are encrypted too. Direct Google Drive backup is not in Pulse 4.0. You can choose a folder synced by your own service to keep an extra encrypted copy. Exports, saved files, temporary copies opened by a viewer and clipboard contents can be unencrypted. Protect those separately. The optional GitHub update check sends no workspace contents. See [Privacy](PRIVACY.md) for details, including the separate website request form.
 
 Because the data stays with you, you are responsible for it, including any information about other people, such as clients, students, tenants or employees. It's up to you to follow the laws and policies that apply to your work, such as HIPAA, state privacy laws or your employer's rules. Pulse is a tracking aid, not an official record system: keep official records where your agency, court or regulator requires them.
 
@@ -25,7 +25,7 @@ You are also responsible for your backups. Pulse makes automatic backups and let
 
 ## 3. Password and recovery key
 
-Pulse asks you to choose a password, and gives you a recovery key when you set it up. Keep the recovery key somewhere safe. If you lose both your password and your recovery key, your data can't be recovered. The encryption is designed so that nobody, including BaringaSoft, can open your data without one of them.
+Pulse asks you to choose a password, and offers a recovery key during setup. Keep the recovery key somewhere safe. If you lose both your password and your recovery key, your data can't be recovered. The encryption is designed so that nobody, including BaringaSoft, can open your data without one of them.
 
 ## 4. Deadline alerts and reminders
 
@@ -52,8 +52,8 @@ For an optional `.pulse` template file or service you buy from BaringaSoft, to t
 ## 7. Downloads and optional template files
 
 - Get Pulse from [baringasoft.com](https://baringasoft.com) or our [GitHub releases](https://github.com/J2matlock/pulse-releases/releases/latest). We can't vouch for copies from anywhere else.
-- Windows builds are distributed without a paid Microsoft code-signing certificate, so Microsoft Windows Defender SmartScreen may show an unknown-publisher warning ("Windows protected your PC") the first time you open `PULSE.exe` (click **More info → Run anyway**). Every release includes `SHA256SUMS.txt` checksums alongside the public source code.
-- Everything Pulse does can be built by hand for free ($0) inside the app itself, including lists, columns, deadline rules, forms, letters, and reports. Optional Ready-Made ($79), Tailored ($349), Built From Scratch ($799), and Flat Adjustment ($95) `.pulse` template setups sold via [baringasoft.com](https://baringasoft.com) / Payhip are Day-1 time-saver configurations licensed to one buyer business on unlimited computers owned or operated by that business. Resale, public redistribution, sublicensing, sharing with other businesses, or use to build competing setups is not allowed. Ready-Made purchases carry a 14-day refund window and a 30-day 100% credit toward a Tailored Setup.
+- Windows builds are distributed without a paid Microsoft code-signing certificate. If Windows SmartScreen displays a warning, stop and verify the download source and checksum against `SHA256SUMS.txt`. Ask your IT team if unsure.
+- Everything Pulse does can be built by hand for free ($0) inside the app itself, including lists, columns, deadline rules, forms, letters, and reports. Optional Ready-Made ($79), Tailored ($349), Built From Scratch ($799), and Flat Adjustment ($95) setups and services are described on [baringasoft.com](https://baringasoft.com). A request for a setup takes no payment. The paid files are licensed to one buyer business on unlimited computers owned or operated by that business. Resale, public redistribution, sublicensing, sharing with other businesses, or use to build competing setups is not allowed. Ready-Made purchases carry a 14-day refund window and a 30-day 100% credit toward a Tailored Setup.
 - Template files, their default fee and day counts, tax fields and outline letters, and the security summary inside Pulse are tracking aids only and aren't legal, tax, accounting, insurance, or compliance advice for your situation. Review any lien, lease, or legal notice with qualified local counsel or your accountant before you use it.
 
 ## 8. Governing law

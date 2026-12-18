@@ -186,6 +186,33 @@ describe('useGridCellNavigation', () => {
       container.remove()
     })
 
+    it('a queued focus cannot blur the next editor or reclaim a cleared selection', async () => {
+      const container = document.createElement('div')
+      document.body.appendChild(container)
+      const target = cellIn(container, 20, 1)
+      const input = document.createElement('input')
+      target.appendChild(input)
+      const { result } = renderHook(() => useGridCellNavigation({
+        columns, visualRowIdsRef: { current: rowIds }, containerRef: { current: container },
+      }))
+      try {
+        act(() => {
+          result.current.focusCell(20, 1)
+          input.focus()
+          result.current.selectCell(20, 1)
+        })
+        await frame()
+        expect(document.activeElement).toBe(input)
+        act(() => {
+          result.current.focusCell(20, 1)
+          result.current.clearSelection()
+        })
+        await frame()
+        expect(document.activeElement).toBe(input)
+        expect(result.current.selectedCell).toBeNull()
+      } finally { container.remove() }
+    })
+
     it('a record scrolled out of the drawn window is brought on screen, then focused', async () => {
       const container = document.createElement('div')
       document.body.appendChild(container)

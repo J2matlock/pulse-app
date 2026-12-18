@@ -69,6 +69,9 @@ function rgb(hex: string): readonly [number, number, number] {
   const clean = hex.startsWith('#') ? hex.slice(1) : hex
   const num = Number.parseInt(clean, 16)
   const out = [(num >> 16) & 255, (num >> 8) & 255, num & 255] as const
+  // The writer also mixes intermediate gradient colors. Keep a small
+  // working palette instead of retaining every blended shade for hours.
+  if (rgbCache.size >= 512) rgbCache.clear()
   rgbCache.set(hex, out)
   return out
 }

@@ -1,8 +1,24 @@
 # Bookkeeper export formats
 
-What "Export for your bookkeeper…" writes, and why. Read from the vendors' own help pages on **2026-11-27**. Pulse doesn't do the books: the file is for the bookkeeper to import into their software and check. A destination is offered in the app only when its format was confirmed from a page the vendor publishes; everything else below is marked **not confirmed** and left out of the menu.
+Open a list with a date column and a number or currency column. Choose **More → Export for your bookkeeper…**. Pulse saves a CSV file for your bookkeeper to review and import. It does not post entries to your accounts.
 
-## Shipped
+## Before you save
+
+1. Check the destination, date range and column matches. Pulse fills in the first saved set of choices by name. If you see **Include sample records**, clear it before sharing real figures. For bank transactions, ask whether the same payments already come through a bank feed so you can avoid counting them twice.
+2. Check a payment and a refund in the preview. **These amounts are money paid out** reverses each sign. A positive expense becomes negative and a negative refund becomes positive. With separate columns, Pulse subtracts **Money out** from **Money in** for each record.
+3. Compare the line count and the **Left out** message with your list. The preview shows up to ten lines, earliest first. Check the rest of the saved file before sharing it.
+4. Save the CSV in a private location. It is unencrypted and your system may sync its folder automatically.
+
+## What goes into the file
+
+- Each eligible record in the date range produces one line. Archived records and records in the Trash stay out. Sample records are optional.
+- Pulse skips entries without a usable date or amount, including amounts that round to zero cents. Invoice exports also skip negative charges and entries without a customer or invoice number. If the due date is missing or invalid, Pulse uses the invoice date.
+- Text that could be read as a formula gets a leading apostrophe. This includes a formula sign after spaces or a line break. Amounts stay numeric, including negative amounts.
+- Pulse quotes commas, double quotes and line breaks using CSV conventions, such as `"Guest pass, ""deluxe"""`.
+
+## Available formats
+
+The vendor references below were reviewed on **2026-11-27**. Check the destination’s current requirements with your bookkeeper.
 
 ### QuickBooks Online: bank transactions (3 columns and 4 columns)
 
@@ -17,7 +33,7 @@ What they say:
 - Cells that are only zero must be left blank. Pulse leaves zero rows out and says how many.
 - "Enter all Dates in the same format." The pages recommend dd/mm/yyyy; QuickBooks asks for the format while mapping. Pulse writes every date in the workspace's date format (Settings → Appearance) and the dialog says which, so it can be chosen there.
 - Up to 1,000 lines per upload, and the file must be 350 KB or less. Pulse refuses a bigger file in plain words and asks for a shorter date range.
-- The pages also say to remove numbers and special characters from Description. Pulse doesn't change people's text; the bookkeeper sees the preview's exact rows. (Noted as a limit, not enforced.)
+- The pages also say to remove numbers and special characters from Description. Pulse leaves those characters in place. Check the descriptions in the saved file.
 - Encoding: not stated. Pulse writes UTF-8 without a byte-order mark, so the first header reads exactly `Date`.
 
 ### QuickBooks Online: invoices
@@ -35,14 +51,6 @@ What it says:
 ### Any accountant: plain CSV
 
 Not a vendor format: the columns most tax preparers and bookkeepers ask for, so they can sort and total it in a spreadsheet: `Date,Description,Category,Amount,Payee,Reference`. Dates are written `YYYY-MM-DD` (no day/month confusion), amounts as plain numbers with a minus sign for money out (`-100.00`), UTF-8 with a byte-order mark so Excel shows accents correctly.
-
-## Rules Pulse applies to every file
-
-- Exactly the headers above, in that order; one row per record of the list.
-- Text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets the same formula-injection guard as every Pulse spreadsheet export (a leading `'`); amounts are numbers and aren't guarded.
-- Commas, quotes and line breaks are quoted the CSV way (`"Guest pass, ""deluxe"""`).
-- Archived records and those in the Trash are never written; sample records only when "Include sample records" is ticked.
-- Nothing leaves the computer: the file goes where the save dialog says, with the usual note that it isn't encrypted.
 
 ## Not confirmed (left out of the menu)
 

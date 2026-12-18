@@ -6,6 +6,7 @@
  */
 import { z } from 'zod'
 import { textLength } from './textLength'
+import { toYmd } from './ymd'
 import { parseNumberCell } from './numbers'
 import { unhandledCase } from './assertNever'
 import { yearStartMonth, ourYearOf, ourQuarterOf, ourYearBounds, ourQuarterBounds, ourYearLabel, ourQuarterLabel, monthName } from './dates'
@@ -110,6 +111,8 @@ export interface ReportColumn {
   kind: ReportFieldKind
   /** Dates grouped by month, week…: the cells hold "2026-10", "2026 Q4" and so on */
   bucket?: DateBucket
+  /** Explicit sum of this displayed detail field, keyed into ReportResult.totals. */
+  sumKey?: string
 }
 
 export type ReportCell = string | number | null
@@ -173,7 +176,7 @@ const pad = (n: number) => String(n).padStart(2, '0')
  */
 export function bucketDate(ymdValue: string, bucket: DateBucket = 'day', weekStart: 'sunday' | 'monday' = 'sunday', yearStart = 1): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(ymdValue)
-  if (!m) return ymdValue
+  if (!m || !toYmd(ymdValue)) return ymdValue
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])]
   const start = yearStartMonth(yearStart)
   switch (bucket) {
@@ -290,8 +293,8 @@ export function matchReportFilter(raw: ReportCell, kind: ReportFieldKind, operat
       return operator === 'gt' ? n > m : n < m
     }
     case 'before': case 'after': {
-      if (!/^\d{4}-\d{2}-\d{2}/.test(text) || !/^\d{4}-\d{2}-\d{2}$/.test(b)) return false
-      const d = text.slice(0, 10)
+      const d = toYmd(text)
+      if (!d || toYmd(b) !== b) return false
       return operator === 'before' ? d < b : d > b
     }
   }
@@ -302,7 +305,7 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 /** "2026-07-31" → "Jul 31, 2026"; anything else unchanged */
 export function formatYmd(v: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v)
-  return m ? `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}, ${m[1]}` : v
+  return m && toYmd(v) ? `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}, ${m[1]}` : v
 }
 
 /** The group for records with nothing in that field: "(no status)", not "(blank)" (UX D-44) */
@@ -315,12 +318,59 @@ export function isNoValue(v: ReportCell): boolean {
   return v === null || v === '' || (typeof v === 'string' && NO_VALUE.test(v))
 }
 
+/** One footer for the screen, print and PDF. Detail CSVs stay one line per match
+ * so a spreadsheet summing a column doesn't also count the displayed total. */
+export function reportFooter(result: ReportResult): string[] | null {
+  const { columns, rows, totals, matched, truncated } = result
+  if (!rows.length || !columns.some(c => c.sumKey || (rows.length > 1 && Object.hasOwn(totals, c.key)))) return null
+  const label = truncated ? `Total for ${matched.toLocaleString('en-US')} ${matched === 1 ? 'match' : 'matches'}` : 'Total'
+  return columns.map((column, index) => {
+    const key = column.sumKey ?? column.key
+    if (!Object.hasOwn(totals, key)) return index === 0 ? label : ''
+    const value = formatReportCell(totals[key] ?? null, column.kind, column.bucket)
+    // With only a money column there is nowhere else for a label.
+    return index === 0 ? `${label} ${value}` : value
+  })
+}
+
+/** Give paper-sized pages the same columns, lines and totals in Print and Save as PDF.
+ * Keep a repeated name when there is one, and number the same lines throughout the
+ * report. Adjacent rows can have identical names. Never repeat a money column. */
+export function reportPrintSections(result: ReportResult) {
+  const maxFields = 8
+  const { columns, rows } = result
+  const first = columns[0]
+  const split = columns.length > maxFields
+  const repeat = split && first?.kind === 'text' ? [first] : []
+  const remaining = columns.slice(repeat.length)
+  const count = Math.max(1, Math.ceil(remaining.length / (maxFields - repeat.length)))
+  const size = Math.ceil(remaining.length / count)
+  const line: ReportColumn = { key: 'print:line', label: 'Line', kind: 'number' }
+  return Array.from({ length: count }, (_, index) => {
+    const fields = [...repeat, ...remaining.slice(index * size, (index + 1) * size)]
+    const footer = reportFooter({ ...result, columns: fields })
+    return {
+      part: split ? `Part ${index + 1} of ${count}` : '',
+      columns: split ? [line, ...fields] : fields,
+      body: rows.map((row, i) => {
+        const cells = fields.map(c => formatReportCell(row[c.key] ?? null, c.kind, c.bucket))
+        return split ? [String(i + 1), ...cells] : cells
+      }),
+      footer: split && footer ? ['', ...footer] : footer,
+    }
+  })
+}
+
+// Keep entered fractions visible in detail lines. Two $1.005 entries add up
+// to $2.01, but rounding each to $1.01 makes the printed total look wrong.
+const reportMoney = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 8 })
+const reportNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 8 })
+
 /** A value as people read it. Dates and date groups are spelled out ("Oct 2026", "Week of Oct 4, 2026"); the CSV keeps the raw values */
 export function formatReportCell(v: ReportCell, kind: ReportFieldKind, bucket?: DateBucket): string {
   if (v === null || v === '') return '—'
   if (typeof v === 'number') {
-    if (kind === 'currency') return v.toLocaleString('en-US', { style: 'currency', currency: 'USD' })
-    return v.toLocaleString('en-US', { maximumFractionDigits: 2 })
+    return (kind === 'currency' ? reportMoney : reportNumber).format(v)
   }
   if (kind !== 'date' || isNoValue(v)) return v
   switch (bucket) {
@@ -467,17 +517,28 @@ export function suggestReportName(config: ReportConfig, fields: ReportField[], s
   return (name.charAt(0).toUpperCase() + name.slice(1)).slice(0, 100)
 }
 
+/** The preview and the two printable versions must cover both groups. */
+function filterDescriptions(config: ReportConfig, fields: ReportField[]) {
+  const describe = (filter: ReportConfig['filters'][number]) => {
+    const field = fields.find(item => item.id === filter.field)
+    const value = field?.kind === 'date' ? formatYmd(filter.value) : filter.value
+    return `${field?.label ?? filter.field} ${OPERATOR_LABELS[filter.operator]}${filterNeedsValue(filter.operator) ? ` ${value}` : ''}`
+  }
+  return {
+    conds: config.filters.filter(isFilterActive).map(describe),
+    anyConds: (config.anyOf ?? []).filter(isFilterActive).map(describe),
+  }
+}
+
 /** One line saying what a report covers, for the PDF: "Jobs · Stage is Done · Date added: this month" */
 export function describeReport(config: ReportConfig, fields: ReportField[], listName: string, sourceWord: string, yearStart = 1): string {
   const label = (id: string) => fields.find(f => f.id === id)?.label ?? id
   const parts = [config.source === 'records' ? listName : `${sourceWord} in ${listName}`]
-  const conds = config.filters.filter(isFilterActive).map(f => {
-    const kind = fields.find(x => x.id === f.field)?.kind ?? 'text'
-    return `${label(f.field)} ${OPERATOR_LABELS[f.operator]}${filterNeedsValue(f.operator) ? ` ${kind === 'date' ? formatYmd(f.value) : f.value}` : ''}`
-  })
+  const { conds, anyConds } = filterDescriptions(config, fields)
   // "Any of" reads as one part, so the dots between parts still mean "and"
   if (config.match === 'any' && conds.length > 1) parts.push(`any of: ${conds.join('; ')}`)
   else parts.push(...conds)
+  if (anyConds.length) parts.push(anyConds.length > 1 ? `(${orList(anyConds)})` : anyConds[0]!)
   if (config.dateRange) {
     const r = config.dateRange
     const when = r.preset ? presetWords(r, yearStart) : [r.from && `from ${formatYmd(r.from)}`, r.to && `to ${formatYmd(r.to)}`].filter(Boolean).join(' ') || 'any time'
@@ -520,16 +581,10 @@ export function explainReport(config: ReportConfig, fields: ReportField[], sourc
   const what = matched === null ? src : `${matched.toLocaleString('en-US')} ${matched === 1 ? sourceWord.one.toLowerCase() : src}`
   const listing = config.groupBy.length === 0 && !!config.columns?.length
   let s = `${listing ? 'Listing' : 'Counting'} ${what}${config.source === 'records' ? '' : ` in ${listName}`}`
-  const conds = config.filters.filter(isFilterActive).map(f => {
-    const kind = fields.find(x => x.id === f.field)?.kind ?? 'text'
-    return `${label(f.field)} ${OPERATOR_LABELS[f.operator]}${filterNeedsValue(f.operator) ? ` ${kind === 'date' ? formatYmd(f.value) : f.value}` : ''}`
-  })
+  const { conds, anyConds } = filterDescriptions(config, fields)
   if (conds.length) s += ` where ${config.match === 'any' && conds.length > 1 ? `${orList(conds)} (any of these)` : conds.join(' and ')}`
-  const anyConds = (config.anyOf ?? []).filter(isFilterActive).map(f => {
-    const kind = fields.find(x => x.id === f.field)?.kind ?? 'text'
-    return `${label(f.field)} ${OPERATOR_LABELS[f.operator]}${filterNeedsValue(f.operator) ? ` ${kind === 'date' ? formatYmd(f.value) : f.value}` : ''}`
-  })
   if (anyConds.length) s += `${conds.length ? ', and' : ' where'} ${anyConds.length > 1 ? `${orList(anyConds)} (any of these)` : anyConds[0]}`
+  if (config.includeArchived) s += ', including archived'
   // A note's or appointment's own date goes without saying; any other date is named
   const obvious = (id: string) => id === 'act:date' || id === 'appt:date' || id === 'dl:due'
   if (config.dateRange) {
@@ -545,6 +600,8 @@ export function explainReport(config: ReportConfig, fields: ReportField[], sourc
     s += `, one line per ${andList(config.groupBy.map(g => g.bucket ? `${BUCKET_NOUNS[g.bucket]}${obvious(g.field) ? '' : ` of ${label(g.field)}`}${whose(g.bucket)}` : g.ranges ? `range of ${label(g.field)}` : label(g.field)))}`
   } else if (listing) {
     s += `, showing ${andList(config.columns!.map(label))}`
+    const sums = config.columns!.filter(id => config.values.some(value => value.fn === 'sum' && value.field === id))
+    if (sums.length) s += `, with ${sums.length === 1 ? 'a total' : 'totals'} for ${andList(sums.map(label))}`
     return `${s}.`
   }
   const values = config.values.length ? config.values : [{ fn: 'count' as const }]

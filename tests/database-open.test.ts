@@ -22,14 +22,17 @@ const h = vi.hoisted(() => ({
   real: [] as Migration[],
   // Make the next database constructor throw (a locked or unreadable file)
   throwOnOpen: false,
+  onOpen: null as null | ((db: Database) => void),
 }))
 
 // The real driver, except that a test can make opening throw
 vi.mock('better-sqlite3-multiple-ciphers', async () => {
-  const actual = await vi.importActual<{ default: new (path: string) => unknown }>('better-sqlite3-multiple-ciphers')
-  function Opened(path: string): unknown {
+  const actual = await vi.importActual<{ default: new (path: string, options?: {fileMustExist?: boolean}) => Database }>('better-sqlite3-multiple-ciphers')
+  function Opened(path: string, options?: {fileMustExist?: boolean}): unknown {
     if (h.throwOnOpen) throw new Error('unable to open database file')
-    return new actual.default(path)
+    const db = new actual.default(path, options)
+    h.onOpen?.(db)
+    return db
   }
   return { default: Opened }
 })
@@ -160,6 +163,7 @@ beforeEach(() => {
   h.storedPath = ''
   h.list.splice(0, h.list.length, ...h.real)
   h.throwOnOpen = false
+  h.onOpen = null
 })
 
 afterEach(() => {
@@ -170,7 +174,7 @@ afterEach(() => {
 
 describe('openDatabase on a new install', () => {
   it('creates the database at the newest schema and makes no pre-migration copy', () => {
-    openDatabase()
+    openDatabase({ allowCreate: true })
     expect(versionOf(getDb())).toBe(latestSchemaVersion())
     expect(preMigrationCopies()).toEqual([])
     expect(h.storedPath).toBe(dbPath)
@@ -179,6 +183,28 @@ describe('openDatabase on a new install', () => {
 })
 
 describe('openDatabase upgrading an older database', () => {
+  it('leaves a v30 workspace at v30 when the safety copy cannot be written, then upgrades on retry', () => {
+    makeDbAt(30, db => { seedList(db) })
+    // A file occupying the required folder also fails under elevated test accounts.
+    writeFileSync(backupsDir(), 'not a folder')
+    expect(openFailureKind()).toBe('safety-copy')
+    expect(() => getDb()).toThrow()
+    expect(getMigrationFailure()).toBeNull()
+    const preserved = openRaw(dbPath)
+    try {
+      expect(versionOf(preserved)).toBe(30)
+      expect(count(preserved, 'rows')).toBe(3)
+      expect(count(preserved, 'cells')).toBe(6)
+      expectHealthy(preserved)
+    } finally { preserved.close() }
+    expect(readFileSync(backupsDir(), 'utf8')).toBe('not a folder')
+    rmSync(backupsDir())
+    openDatabase()
+    expect(versionOf(getDb())).toBe(latestSchemaVersion())
+    expect(preMigrationCopies()).toHaveLength(1)
+    expect(count(getDb(), 'rows')).toBe(3)
+  })
+
   it('upgrades a v30 database with data, keeps it, and saves a pre-migration copy that still opens', () => {
     makeDbAt(30, db => { seedList(db) })
     openDatabase()
@@ -247,6 +273,59 @@ describe('openDatabase upgrading an older database', () => {
 })
 
 describe('openDatabase refusing or failing safely', () => {
+  it.each([
+    ["cipher='sqlcipher'", 'SQLITE_IOERR_READ', 'storage'],
+    ["key='", 'SQLITE_BUSY_RECOVERY', 'busy'],
+    ['schema_version', 'SQLITE_BUSY', 'busy'],
+    ['schema_version', 'SQLITE_LOCKED_SHAREDCACHE', 'busy'],
+    ['schema_version', 'SQLITE_CANTOPEN', 'storage'],
+    ['schema_version', 'SQLITE_IOERR', 'storage'],
+    ['schema_version', 'SQLITE_NOTADB', 'unreadable'],
+    ['schema_version', 'SQLITE_CORRUPT_INDEX', 'unreadable'],
+    ['foreign_keys = ON', 'SQLITE_READONLY', 'read-only'],
+    ['journal_mode = WAL', 'SQLITE_READONLY_DIRECTORY', 'read-only'],
+    ['synchronous = NORMAL', 'SQLITE_FULL', 'full'],
+    ['busy_timeout = 5000', 'SQLITE_IOERR_WRITE', 'storage'],
+  ])('closes the handle and preserves the cause on %s failure (%s)', (prefix, code, kind) => {
+    makeDbAt(latestSchemaVersion())
+    const before = sha(dbPath)
+    const cause = Object.assign(new Error('driver failed'), { code })
+    const handles: Database[] = []
+    h.onOpen = db => {
+      handles.push(db)
+      const original = db.pragma.bind(db)
+      vi.spyOn(db, 'pragma').mockImplementation((sql, options) => {
+        if (sql.startsWith(prefix)) throw cause
+        return original(sql, options)
+      })
+    }
+    expect(() => openDatabase()).toThrow(expect.objectContaining({ kind, cause }))
+    expect(handles).toHaveLength(1)
+    expect(handles[0]?.open).toBe(false)
+    expect(() => getDb()).toThrow()
+    expect(sha(dbPath)).toBe(before)
+    expect(h.storedPath).toBe('')
+  })
+
+  it('retries a storage failure inside a migration with its original copy and data intact', () => {
+    const version = latestSchemaVersion()
+    makeDbAt(version, db => { seedList(db) })
+    const quota = Object.assign(new Error('unknown system error -122'), { code: 'UNKNOWN', errno: -122 })
+    const cause = new Error('write failed', { cause: quota })
+    h.list.push({ version: version + 1, up: db => {
+      db.exec('DELETE FROM rows')
+      throw cause
+    } })
+    expect(() => openDatabase()).toThrow(expect.objectContaining({ kind: 'full', cause }))
+    expect(() => getDb()).toThrow()
+    expect(h.storedPath).toBe('')
+    expect(preMigrationCopies()).toHaveLength(1)
+    h.list.pop()
+    openDatabase()
+    expect(count(getDb(), 'rows')).toBe(3)
+    expectHealthy(getDb())
+  })
+
   it('refuses a database made by a newer Pulse and leaves the file untouched', () => {
     makeDbAt(latestSchemaVersion(), db => {
       db.pragma('wal_checkpoint(TRUNCATE)')
@@ -336,6 +415,15 @@ describe('openDatabase refusing or failing safely', () => {
     expect(count(db, 'cells')).toBe(4)
   })
 
+  it.each([false, true])('never creates a workspace at ordinary unlock (empty file present %s)', exists => {
+    if (exists) writeFileSync(dbPath, '')
+    expect(openFailureKind()).toBe('missing')
+    expect(() => getDb()).toThrow()
+    expect(existsSync(dbPath)).toBe(exists)
+    if (exists) expect(readFileSync(dbPath)).toHaveLength(0)
+    expect(preMigrationCopies()).toHaveLength(0)
+  })
+
   it('reports a damaged file as unreadable and leaves it in place', () => {
     writeFileSync(dbPath, Buffer.alloc(8192, 7))
     const before = sha(dbPath)
@@ -347,8 +435,9 @@ describe('openDatabase refusing or failing safely', () => {
   it('puts the process umask back when opening throws (A22-10)', () => {
     if (process.platform === 'win32') return
     const before = process.umask()
+    writeFileSync(dbPath, 'nonempty')
     h.throwOnOpen = true
-    expect(openFailureKind()).toBe('unreadable')
+    expect(openFailureKind()).toBe('storage')
     expect(process.umask()).toBe(before)
   })
 
@@ -362,7 +451,7 @@ describe('openDatabase refusing or failing safely', () => {
   })
 
   it('zeroes deleted content and gives the freed pages back after a file is deleted for good (A22-12)', () => {
-    openDatabase()
+    openDatabase({ allowCreate: true })
     const db = getDb()
     expect(db.pragma('secure_delete', { simple: true })).toBe(1) // ON: freed pages are zeroed too
     const { rowIds } = seedList(db)
@@ -384,14 +473,14 @@ describe('openDatabase refusing or failing safely', () => {
   })
 
   it('keeps SQLite\'s scratch space in memory: the cipher leaves temporary files unencrypted', () => {
-    openDatabase()
+    openDatabase({ allowCreate: true })
     // 2 = MEMORY. With the driver's default (files), temporary tables, big sorts and
     // VACUUM's working copy go to the system temp folder as plain text.
     expect(getDb().pragma('temp_store', { simple: true })).toBe(2)
   })
 
   it('a file added to a record leaves neither its contents nor its name readable on disk, open or closed', () => {
-    openDatabase()
+    openDatabase({ allowCreate: true })
     const { rowIds } = seedList(getDb())
     const marker = `PULSE-PLAINTEXT-MARKER-${Date.now()}`
     const src = mkdtempSync(join(tmpdir(), 'pulse-src-'))
@@ -424,7 +513,7 @@ describe('openDatabase refusing or failing safely', () => {
   })
 
   it('opening again closes the connection that was still open (AUDIT-020)', () => {
-    openDatabase()
+    openDatabase({ allowCreate: true })
     const first = getDb()
     openDatabase()
     expect(first.open).toBe(false)
@@ -433,7 +522,7 @@ describe('openDatabase refusing or failing safely', () => {
   })
 
   it('re-opening an up-to-date database runs nothing and makes no copy', () => {
-    openDatabase()
+    openDatabase({ allowCreate: true })
     closeDatabase()
     openDatabase()
     expect(versionOf(getDb())).toBe(latestSchemaVersion())
@@ -445,7 +534,7 @@ describe('the 30-day Trash purge on open', () => {
   it('also takes purged records out of deleted-column snapshots, like Delete forever (AUDIT-108)', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      openDatabase()
+      openDatabase({ allowCreate: true })
       const { rowIds, colIds } = seedList(getDb())
       trashColumn(colIds[1] as number)
       // Record 1 has been in the Trash for 40 days; records 2 and 3 are fine
@@ -468,7 +557,7 @@ describe('the 30-day Trash purge on open', () => {
   it('takes what the foreign keys miss, in one transaction, like Delete forever (Q-030)', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      openDatabase()
+      openDatabase({ allowCreate: true })
       let db = getDb()
       const a = seedList(db)
       const b = seedList(db)

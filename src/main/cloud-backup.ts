@@ -21,6 +21,7 @@ import * as http from 'http'
 import { homedir } from 'os'
 import { join } from 'path'
 import Store from 'electron-store'
+import { fetchOnline } from './offline-network'
 import { app, net, safeStorage, shell } from 'electron'
 import { getPortableDataDir } from './database'
 import { privateStoreOptions, tightenStore, ensurePrivateDir } from './private-files'
@@ -235,7 +236,7 @@ function canUseChromiumNet(): boolean {
 }
 
 /**
- * One HTTP request. Chromium's network stack (net.fetch) once Electron is ready,
+ * One HTTP request. Chromium's network stack once Electron is ready,
  * so it uses Chromium's default TLS (which offers hybrid post-quantum key exchange
  * where the server supports it); Node's fetch before that and in tests.
  */
@@ -268,7 +269,7 @@ async function httpRequest(urlStr: string, options: RequestOptions): Promise<Htt
     abandoned.catch(() => { /* handled where it's raced */ })
     const res = await Promise.race([
       canUseChromiumNet()
-        ? net.fetch(u.href, { ...init, bypassCustomProtocolHandlers: true })
+        ? fetchOnline(u.href, init)
         : globalThis.fetch(u.href, init),
       abandoned,
     ])

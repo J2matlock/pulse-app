@@ -31,14 +31,19 @@ const fromTickWord = (v: string): string | null => {
 }
 
 /** A list's forms for a file, by column name */
-export function portableForms(db: Database, gridId: number): StarterForm[] {
+export function portableForms(db: Database, gridId: number, leftOut?: string[]): StarterForm[] {
   const colOf = db.prepare('SELECT id, name, column_type, config FROM columns WHERE id = ?')
   const col = (id: number | undefined) => (id === undefined ? undefined : colOf.get(id) as Col | undefined)
   const whenOut = (w: FormWhen | undefined): { when?: FileWhen } => {
     const c = col(w?.columnId)
     return w && c ? { when: { column: c.name, is: c.column_type === 'checkbox' ? w.values.map(v => TICK_WORDS[v] ?? v) : w.values } } : {}
   }
-  return listForms(gridId).map(f => {
+  // Never send a form with its full amount check silently removed.
+  return listForms(gridId).filter(f => {
+    if (!f.fullAmountProblem) return true
+    leftOut?.push(`Form "${f.name}" (${f.fullAmountProblem})`)
+    return false
+  }).map(f => {
     // The form read leaves off whatever no longer works, so every id here still has a column
     const moves = (f.moves ?? []).flatMap((m): FileMove[] => {
       const link = col(m.linkColumnId)
@@ -74,7 +79,8 @@ export function portableForms(db: Database, gridId: number): StarterForm[] {
         })
         const startLink = col(start?.linkColumnId), startCol = col(start?.columnId)
         const fileAlso = one(alsos)
-        return [{ ...rest, column: name, ...(fileAlso ? { also: fileAlso } : {}), ...(startLink && startCol ? { start: { link: startLink.name, column: startCol.name } } : {}) }]
+        const fileStart = startLink && startCol ? { link: startLink.name, column: startCol.name, ...(start?.fullAmount ? { fullAmount: start.fullAmount } : {}) } : undefined
+        return [{ ...rest, column: name, ...(fileAlso ? { also: fileAlso } : {}), ...(fileStart ? { start: fileStart } : {}) }]
       }),
     }
   })
@@ -89,7 +95,7 @@ export interface PortableFormInput { grid_id: number; name: string; intro: strin
  * "also", starting value, fixed or limited answer, move or emptying that
  * can't be found or doesn't work there.
  */
-export function portableFormInput(db: Database, gridId: number, listName: string, f: StarterForm): { input: PortableFormInput; warnings: string[] } {
+export function portableFormInput(db: Database, gridId: number, listName: string, f: StarterForm): { input: PortableFormInput; warnings: string[]; blocked: boolean } {
   const warnings: string[] = []
   const cols = new Map((db.prepare('SELECT id, name, column_type, config FROM columns WHERE grid_id = ?').all(gridId) as Col[]).map(c => [c.name.trim().toLowerCase(), c]))
   const byName = (m: Map<string, Col>, name: string) => m.get(name.trim().toLowerCase())
@@ -160,7 +166,7 @@ export function portableFormInput(db: Database, gridId: number, listName: string
     if (file.start) {
       const where = linkIn(file.start.link)
       const source = typeof where === 'string' ? undefined : byName(where.others, file.start.column)
-      const start: FormStart | null = typeof where !== 'string' && source ? { linkColumnId: where.link.id, columnId: source.id } : null
+      const start: FormStart | null = typeof where !== 'string' && source ? { linkColumnId: where.link.id, columnId: source.id, ...(file.start.fullAmount ? { fullAmount: file.start.fullAmount } : {}) } : null
       const problem = typeof where === 'string' ? where : !start ? `"${file.start.column}" isn't a column on the ${word('list')} at the other end of "${where.link.name}".` : startProblem(gridId, field, start)
       if (problem) skipped.push(`${what(`start "${file.column}" from "${file.start.column}"`)}: ${problem}`)
       else field.start = start!
@@ -214,15 +220,18 @@ export function portableFormInput(db: Database, gridId: number, listName: string
     }
     if (ids.length) clears.push({ ...(where.link ? { linkColumnId: where.link.id } : {}), columnIds: ids, ...(fc.on ? { on: fc.on } : {}), ...(when ? { when } : {}) })
   }
-  return { input: { grid_id: gridId, name: f.name, intro: f.intro ?? null, fields, log_activity_type: f.log_activity_type && types.has(f.log_activity_type) ? f.log_activity_type : null, moves, clears }, warnings }
+  const blocked = f.fields.filter(x => x.kind === 'column' && x.start?.fullAmount).length !== fields.filter(x => x.kind === 'column' && x.start?.fullAmount).length
+  if (blocked) warnings.push(`Pulse skipped the form "${f.name}" in ${listName} because it couldn't check the full amount.`)
+  return { input: { grid_id: gridId, name: f.name, intro: f.intro ?? null, fields, log_activity_type: f.log_activity_type && types.has(f.log_activity_type) ? f.log_activity_type : null, moves, clears }, warnings, blocked }
 }
 
 /** Add a file's forms to a list; fields for columns it doesn't have are left out, with a warning */
 export function applyPortableForms(db: Database, gridId: number, listName: string, forms: StarterForm[]): string[] {
   const warnings: string[] = []
   for (const f of forms) {
-    const { input, warnings: w } = portableFormInput(db, gridId, listName, f)
+    const { input, warnings: w, blocked } = portableFormInput(db, gridId, listName, f)
     warnings.push(...w)
+    if (blocked) continue
     try {
       saveForm(input)
     } catch (err) {

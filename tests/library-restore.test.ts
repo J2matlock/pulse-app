@@ -29,7 +29,7 @@ import { deleteForm } from '../src/main/forms'
 import { deleteReport } from '../src/main/report-builder'
 import { deleteSetupTemplate, deleteLetterTemplate } from '../src/main/templates'
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 async function invoke(channel: string, ...args: unknown[]): Promise<{ ok: boolean; data?: unknown; error?: string }> {
   const h = handlers.get(channel)
   if (!h) throw new Error(`No handler for ${channel}`)

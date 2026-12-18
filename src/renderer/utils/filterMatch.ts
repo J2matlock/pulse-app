@@ -7,22 +7,23 @@ import { actsAs } from '../../shared/workedOut'
 import type { GridRow, Column, ColumnFilter, ParsedAlertRule } from '../../shared/types'
 import { ROW_TAG_COLUMN_ID, ANY_DEADLINE_COLUMN_ID, takesDeadlineRule } from '../../shared/types'
 import { evaluateRuleForRow } from './deadlineCalc'
+import { isLateDeadline, NEXT_DAYS } from '../../shared/deadlineTiles'
 import { linkValueText, parseLinkValue } from '../../shared/links'
 import { localDateString } from '../../shared/dates'
+import { parseNumberCell } from '../../shared/numbers'
+import { toYmd } from '../../shared/ymd'
 import { autoNumberValue } from '../../shared/autoNumber'
 import { computedColumnNumber, isComputedColumnType } from './computedColumns'
 import { unhandledCase } from '../../shared/assertNever'
 
 /** A typed amount as a number: "$1,200.50" is 1200.5, the way paste reads it; NaN when it isn't one */
 function amount(text: string): number {
-  const cleaned = text.replace(/[$,\s]/g, '')
-  return cleaned === '' ? NaN : Number(cleaned)
+  return parseNumberCell(text) ?? NaN
 }
 
 /** A cell's calendar date (YYYY-MM-DD), or null when it's blank or isn't a date ("TBD") */
 function cellYmd(val: string): string | null {
-  const iso = /^(\d{4}-\d{2}-\d{2})/.exec(val)
-  if (iso) return iso[1]!
+  if (/^\d{4}-\d{2}-\d{2}/.test(val)) return toYmd(val)
   if (val.trim() === '') return null
   const t = new Date(val)
   return isNaN(t.getTime()) ? null : localDateString(t)
@@ -70,10 +71,9 @@ function dueStatusIs(row: GridRow, col: Column, rule: ParsedAlertRule, status: s
   if (status === 'paused') return res.state === 'paused'
   if (res.state === 'done' || res.state === 'paused' || res.daysUntil === null) return false
   const d = res.daysUntil
-  if (status === 'overdue') return d < 0
+  if (isLateDeadline({ daysUntil: d, state: res.state })) return status === 'overdue'
   if (status === 'today') return d === 0
-  if (status === 'next7') return d >= 0 && d <= 7
-  if (status === 'next30') return d >= 0 && d <= 30
+  if (status === 'next7' || status === 'next30') return d <= NEXT_DAYS[status]
   return false
 }
 
@@ -159,20 +159,13 @@ export function matchFilter(
       const n = amount(cellVal), m = amount(v)
       return !isNaN(n) && !isNaN(m) && n < m
     }
-    case 'before': {
-      if (v === '') return false
-      const cellDate = new Date(cellVal).getTime()
-      const filterDate = new Date(v).getTime()
-      // "TBD" or nothing yet: left out unless the filter asks for them (R6)
-      if (cellVal === '' || isNaN(cellDate)) return !!filter.includeBlank && !isNaN(filterDate)
-      return !isNaN(filterDate) && cellDate < filterDate
-    }
+    case 'before':
     case 'after': {
-      if (v === '') return false
-      const cellDate = new Date(cellVal).getTime()
-      const filterDate = new Date(v).getTime()
-      if (cellVal === '' || isNaN(cellDate)) return !!filter.includeBlank && !isNaN(filterDate)
-      return !isNaN(filterDate) && cellDate > filterDate
+      const filterDate = cellYmd(v)
+      if (!filterDate) return false
+      const cellDate = cellYmd(cellVal)
+      if (!cellDate) return !!filter.includeBlank
+      return filter.operator === 'before' ? cellDate < filterDate : cellDate > filterDate
     }
     // "Not seen this month" (R6): the month it is when checked, so a saved filter never goes stale
     case 'before_this_month':

@@ -28,7 +28,8 @@ import { FeatureOffer } from '../shared/FeatureOffer'
 import { MenuButton } from '../ui/RowMenu'
 import { NoteFiles } from './NoteFiles'
 import type { Attachment } from '../../../shared/attachments'
-import { discardNoteDraft, getNoteDraft, loadNoteDraft, setNoteDraft, type NoteDraft } from '../../utils/noteDrafts'
+import { currentSession } from '../../utils/workspaceSession'
+import { discardNoteDraft, flushNoteDrafts, getNoteDraft, loadNoteDraft, setNoteDraft, type NoteDraft } from '../../utils/noteDrafts'
 import type { NoteDateUpdate, NoteDateRevert } from '../../../shared/types'
 import { localDateString, parseDbTimestamp, ymdLocalDate } from '../../../shared/dates'
 import { friendlyError } from '../../utils/friendlyError'
@@ -95,13 +96,32 @@ function revertedText(reverted: NoteDateRevert[]): string {
 }
 
 /** Dates main put back or moved again, shown without a reload */
-function showDateChanges(rowId: number, data: unknown): void {
-  const d = (data ?? {}) as { reverted_dates?: NoteDateRevert[]; updated_dates?: NoteDateUpdate[] }
-  const reverted = d.reverted_dates ?? []
-  const updated = d.updated_dates ?? []
+function showDateChanges(rowId: number, data: { reverted_dates?: NoteDateRevert[]; updated_dates?: NoteDateUpdate[] }): void {
+  const reverted = data?.reverted_dates ?? []
+  const updated = data?.updated_dates ?? []
   if (reverted.length) applyDatesLocally(rowId, reverted.map(r => [r.column_id, r.new_value]))
   if (updated.length) applyDatesLocally(rowId, updated.map(u => [u.column_id, u.new_value]))
   if (reverted.length) toast.success(revertedText(reverted), { id: 'note-dates' })
+}
+
+// Each removal checks the write time in main. A note deleted on one Undo may
+// have passed its delete window by the next, so remember the latest result.
+function noteReplay(entry: CaseLogEntryType) {
+  let voided = false
+  const current = currentSession()
+  return {
+    async remove() {
+      const res = await mustInvoke(IPC.CASE_LOG_DELETE, entry.id, true)
+      voided = res.data.voided === true
+      if (current()) showDateChanges(entry.row_id, res.data)
+    },
+    async restore() {
+      const res = voided
+        ? await mustInvoke(IPC.CASE_LOG_UNVOID, entry.id, { undoOnly: true })
+        : await mustInvoke(IPC.CASE_LOG_RESTORE, entry)
+      if (current()) showDateChanges(entry.row_id, res.data)
+    },
+  }
 }
 
 interface Props {
@@ -263,7 +283,12 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
   const [editingFormats, setEditingFormats] = useState(false)
   const allFormats = customFormats
   const format = allFormats.find(f => f.id === formatId)
-  const composedContent = format ? composeNote(format, fieldValues) : newContent.trim()
+  // A workspace can remove a format (or a heading) while this draft is in
+  // storage. Keep any extra answers visible and editable in the text box.
+  const [keepTextBox, setKeepTextBox] = useState(false)
+  const extraAnswers = fieldValues.slice(format?.fields.length ?? 0).filter(v => v.trim())
+  const freeText = [newContent, ...extraAnswers].filter(Boolean).join('\n\n')
+  const composedContent = [freeText.trim(), format && composeNote(format, fieldValues)].filter(Boolean).join('\n\n')
   const [internalSnippets, setInternalSnippets] = useState<Snippet[]>([])
   // With snippets switched off the "/" menu finds nothing to offer
   const snippets = snippetsOn ? (externalSnippets ?? internalSnippets) : NO_SNIPPETS
@@ -287,8 +312,13 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
   }, [])
 
   function chooseFormat(id: string) {
+    // Keep the old headings with their answers. They may mean something
+    // entirely different from the headings in the newly chosen format.
+    setNewContent(composedContent)
+    setKeepTextBox(!!composedContent)
     setFormatId(id)
     setFieldValues([])
+    setSnippetMenu(null)
   }
 
   // Search and sort run in the database so they cover every note, not just the
@@ -371,9 +401,15 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
   // Which box the "/" menu is for: the note box, or one of a note format's headed fields
   const snippetTargetRef = useRef<'content' | number>('content')
 
+  function changeText(value: string) {
+    if (extraAnswers.length) setFieldValues(prev => prev.slice(0, format?.fields.length ?? 0))
+    if (format) setKeepTextBox(true)
+    setNewContent(value)
+  }
+
   function handleContentInput(e: React.ChangeEvent<HTMLTextAreaElement>) {
     const value = e.target.value
-    setNewContent(value)
+    changeText(value)
     detectSnippet('content', e.target, value)
   }
 
@@ -410,7 +446,7 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
     const target = snippetTargetRef.current
     const el = target === 'content' ? contentRef.current : document.getElementById(`note-field-${rowId}-${target}`) as HTMLTextAreaElement | null
     if (!el) return
-    const text = target === 'content' ? newContent : (fieldValues[target] ?? '')
+    const text = target === 'content' ? freeText : (fieldValues[target] ?? '')
     const cursor = el.selectionStart
     const before = text.slice(0, cursor)
     const after = text.slice(cursor)
@@ -419,7 +455,7 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
 
     const expanded = expandVariables(snippet.expansion, clientName, snippetFormats)
     const newVal = before.slice(0, -match.trigger.length) + expanded + after
-    if (target === 'content') setNewContent(newVal)
+    if (target === 'content') changeText(newVal)
     else setFieldAt(target, newVal)
     setSnippetMenu(null)
     // restore cursor after expanded text
@@ -434,6 +470,10 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
     if (!composedContent || adding) return
     if (halfTyped.day || (showFollowUp && halfTyped.followUp)) { toast.error(DATE_FIELD_TEXT.partial, { id: 'note-date-partial' }); return }
     setAdding(true)
+    const current = currentSession()
+    const sentDraft = getNoteDraft(rowId)
+    // Send the last pending version before the transaction that consumes it.
+    flushNoteDrafts()
     const res = await safeInvoke(
       IPC.CASE_LOG_CREATE,
       rowId,
@@ -445,10 +485,13 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
         miles: tracking.trackMileage && newMiles.trim() ? Number(newMiles) : null,
         extra: Object.fromEntries(measures.active.filter(d => newExtra[d.key]?.trim()).map(d => [d.key, Number(newExtra[d.key])])),
       },
-      newDay && newDay !== localDateString() ? newDay : null
+      newDay && newDay !== localDateString() ? newDay : null,
+      true
     )
+    if (!current()) return
     if (res.ok) {
-      discardNoteDraft(rowId)
+      const unchanged = getNoteDraft(rowId) === sentDraft
+      if (unchanged) discardNoteDraft(rowId, true)
       // Time, miles or an appointment written into the text, while that feature is off: offer it
       setOffer(suggestFeature({ trigger: 'noteText', text: composedContent }, k => !featureNow(k)))
       const { updated_dates: updatedDates = [], ...created } = res.data
@@ -458,38 +501,33 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
       setSavedMessage(savedWord)
       setFlashId(created.id)
       if (byKeyboard) toast.success(clientName ? `${savedWord} for ${clientName}` : savedWord, { id: 'note-saved', duration: 3000 })
-      requestAnimationFrame(() => kindChipsRef.current?.querySelector<HTMLElement>('button')?.focus())
+      if (unchanged) requestAnimationFrame(() => kindChipsRef.current?.querySelector<HTMLElement>('button')?.focus())
       if (updatedDates.length > 0) {
         applyDatesLocally(rowId, updatedDates.map(u => [u.column_id, u.new_value]))
         toast.success(`Also updated ${datesText(updatedDates)}`, { id: 'note-dates' })
       }
-      setNewDay('')
-      setNewContent('')
-      setFieldValues([])
-      setNewMinutes('')
-      setNewMiles('')
-      setNewExtra({})
-      setNewFollowUp('')
-      setShowFollowUp(false)
-      setSnippetMenu(null)
+      if (unchanged) {
+        setNewDay('')
+        setNewContent('')
+        setKeepTextBox(false)
+        setFieldValues([])
+        setNewMinutes('')
+        setNewMiles('')
+        setNewExtra({})
+        setNewFollowUp('')
+        setShowFollowUp(false)
+        setSnippetMenu(null)
+      }
+      const replay = noteReplay(created)
       useUndoStore.getState().push({
         id: crypto.randomUUID(),
         description: `Added ${t('activity')}`,
         timestamp: Date.now(),
         category: 'logged',
         icon: 'plus',
-        // Removing the note puts back the dates it moved, and restoring it moves them again (main does both)
-        undo: async () => {
-          // Past the delete window, undo voids the note instead (it stays in the record)
-          let res
-          try { res = await mustInvoke(IPC.CASE_LOG_DELETE, created.id) } catch { res = await mustInvoke(IPC.CASE_LOG_VOID, created.id, 'Undone') }
-          showDateChanges(rowId, res.data)
-        },
-        redo: async () => {
-          const res = await mustInvoke(IPC.CASE_LOG_RESTORE, created)
-          showDateChanges(rowId, res.data)
-        },
-      })
+        undo: replay.remove,
+        redo: replay.restore,
+      }, { evenWhileUndoing: true })
     } else {
       // e.g. minutes or miles out of range; the note text is kept so nothing is lost
       toast.error(friendlyError(res.error))
@@ -579,26 +617,23 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
 
   async function handleDelete(id: number) {
     const entry = entries.find(e => e.id === id)
+    const current = currentSession()
     const res = await safeInvoke(IPC.CASE_LOG_DELETE, id)
+    if (!current()) return
     if (!res.ok) { toast.error(friendlyError(res.error)); return }
     setEntries(prev => prev.filter(e => e.id !== id))
     showDateChanges(rowId, res.data)
     if (entry) {
+      const replay = noteReplay(entry)
       useUndoStore.getState().push({
         id: crypto.randomUUID(),
         description: `Deleted ${t('activity')}`,
         timestamp: Date.now(),
         category: 'logged',
         icon: 'trash',
-        undo: async () => {
-          const back = await mustInvoke(IPC.CASE_LOG_RESTORE, entry)
-          showDateChanges(rowId, back.data)
-        },
-        redo: async () => {
-          const again = await mustInvoke(IPC.CASE_LOG_DELETE, id)
-          showDateChanges(rowId, again.data)
-        },
-      })
+        undo: replay.restore,
+        redo: replay.remove,
+      }, { evenWhileUndoing: true })
     }
   }
 
@@ -676,7 +711,7 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
     {/* The note box comes first on the record page (3.4); past notes follow further down.
         With a header button to open it (focusRef), the box stays out of the way until then (C-34) */}
     <section aria-label={`New ${t('activity')}`} hidden={!composerOpen && !!focusRef}
-      className="bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden">
+      className="bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden wrap-anywhere">
       {!composerOpen && !focusRef && (
         <button type="button" onClick={openComposer}
           className="w-full text-left px-4 text-base text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700/50 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500"
@@ -719,6 +754,38 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
           )}
         </div>
 
+        {/* Content textarea with snippet dropdown */}
+        {(!format || freeText || keepTextBox) && <>
+        {format && <label htmlFor={`note-text-${rowId}`} className="block text-base font-medium text-slate-700 dark:text-slate-200">Text before the headings</label>}
+        <div className="relative">
+          <textarea
+            ref={contentRef}
+            id={`note-text-${rowId}`}
+            value={freeText}
+            onChange={handleContentInput}
+            onKeyDown={handleTextareaKeyDown}
+            aria-controls={snippetTargetRef.current === 'content' && snippetMenu && snippetMenu.items.length > 0 ? snippetMenuId : undefined}
+            aria-activedescendant={snippetTargetRef.current === 'content' && snippetMenu && snippetMenu.items.length > 0 ? `${snippetMenuId}-opt-${Math.min(selectedIndex, snippetMenu.items.length - 1)}` : undefined}
+            placeholder={`Add ${guessArticle(activity.label(chosenType))} ${activity.label(chosenType).toLowerCase()} entry…`}
+            rows={3}
+            className="w-full rounded-lg border border-slate-300 dark:border-slate-600
+                       bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100
+                       px-3 py-2 resize-none focus:outline-hidden focus:ring-3 focus:ring-blue-500"
+            style={{ fontSize: 15 }}
+          />
+
+          <span role="status" className="sr-only">{snippetStatusText(snippetMenu)}</span>
+
+          {/* Snippet autocomplete: on the popover layer under the caret, so the card can't clip it */}
+          {snippetMenu && snippetTargetRef.current === 'content' && (
+            <SnippetMenu id={snippetMenuId} menu={snippetMenu} selected={selectedIndex} caret={snippetCaret}
+              onPick={applySnippet} onClose={() => setSnippetMenu(null)} />
+          )}
+        </div>
+        {/* Static help, not in the placeholder, so it's still there once typing starts (C-12) */}
+        {!format && <p className="text-base text-slate-500 dark:text-slate-400">{modHelp('Ctrl+Enter')} saves{snippetsOn ? ' · Type / to insert a snippet' : ''}</p>}
+        </>}
+
         {format && (
           <div className="space-y-2">
             {format.fields.map((label, i) => (
@@ -735,42 +802,12 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
             ))}
             <p className="text-base text-slate-500 dark:text-slate-400">Saved as one {t('activity')} with these headings; empty ones are left out. {modHelp('Ctrl+Enter')} saves{snippetsOn ? ' · Type / to insert a snippet' : ''}.</p>
             <span role="status" className="sr-only">{snippetStatusText(snippetMenu)}</span>
-            {snippetMenu && (
+            {snippetMenu && snippetTargetRef.current !== 'content' && (
               <SnippetMenu id={snippetMenuId} menu={snippetMenu} selected={selectedIndex} caret={snippetCaret}
                 onPick={applySnippet} onClose={() => setSnippetMenu(null)} />
             )}
           </div>
         )}
-
-        {/* Content textarea with snippet dropdown */}
-        {!format && <>
-        <div className="relative">
-          <textarea
-            ref={contentRef}
-            value={newContent}
-            onChange={handleContentInput}
-            onKeyDown={handleTextareaKeyDown}
-            aria-controls={snippetMenu && snippetMenu.items.length > 0 ? snippetMenuId : undefined}
-            aria-activedescendant={snippetMenu && snippetMenu.items.length > 0 ? `${snippetMenuId}-opt-${Math.min(selectedIndex, snippetMenu.items.length - 1)}` : undefined}
-            placeholder={`Add ${guessArticle(activity.label(chosenType))} ${activity.label(chosenType).toLowerCase()} entry…`}
-            rows={3}
-            className="w-full rounded-lg border border-slate-300 dark:border-slate-600
-                       bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100
-                       px-3 py-2 resize-none focus:outline-hidden focus:ring-3 focus:ring-blue-500"
-            style={{ fontSize: 15 }}
-          />
-
-          <span role="status" className="sr-only">{snippetStatusText(snippetMenu)}</span>
-
-          {/* Snippet autocomplete: on the popover layer under the caret, so the card can't clip it */}
-          {snippetMenu && (
-            <SnippetMenu id={snippetMenuId} menu={snippetMenu} selected={selectedIndex} caret={snippetCaret}
-              onPick={applySnippet} onClose={() => setSnippetMenu(null)} />
-          )}
-        </div>
-        {/* Static help, not in the placeholder, so it's still there once typing starts (C-12) */}
-        <p className="text-base text-slate-500 dark:text-slate-400">{modHelp('Ctrl+Enter')} saves{snippetsOn ? ' · Type / to insert a snippet' : ''}</p>
-        </>}
 
         {(tracking.trackTime || tracking.trackMileage || measures.active.length > 0) && (
           <div className="flex flex-wrap items-center gap-4">
@@ -807,7 +844,7 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
             {allFormats.length > 0 && (<>
               <span className="w-2" aria-hidden />
               <label htmlFor={`note-format-${rowId}`} className="text-base text-slate-600 dark:text-slate-300">Format</label>
-              <select id={`note-format-${rowId}`} className="input w-auto" value={formatId} onChange={e => chooseFormat(e.target.value)}>
+              <select id={`note-format-${rowId}`} className="input w-auto max-w-full" value={formatId} onChange={e => chooseFormat(e.target.value)}>
                 <option value="">Free text</option>
                 {allFormats.map(f => <option key={f.id} value={f.id}>{f.name} — {f.fields.join(', ')}</option>)}
               </select>
@@ -894,9 +931,9 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
 
       {/* What the log shows: a view, or one kind of note (C-23) */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2 border-b border-slate-100 dark:border-slate-700/50">
-        <label className="flex items-center gap-2 text-base text-slate-700 dark:text-slate-200">
+        <label className="flex min-w-0 items-center gap-2 text-base text-slate-700 dark:text-slate-200">
           Show:
-          <select className="input w-auto" value={show} onChange={e => setShow(e.target.value)} aria-label="What to show">
+          <select className="input w-auto min-w-0" value={show} onChange={e => setShow(e.target.value)} aria-label="What to show">
             <optgroup label="Show">
               <option value="notes">{t('activity', { many: true, cap: true })} only</option>
               {offerChecklist
@@ -1034,7 +1071,13 @@ export function CaseLog({ rowId, clientName, snippets: externalSnippets, focusRe
       {editingFormats && (
         <NoteFormatsDialog formats={customFormats} onClose={saved => {
           setEditingFormats(false)
-          if (saved) setCustomFormats(saved)
+          if (saved) {
+            const updated = saved.find(f => f.id === formatId)
+            if (format && JSON.stringify(format.fields) !== JSON.stringify(updated?.fields)) {
+              chooseFormat(updated?.id ?? '')
+            }
+            setCustomFormats(saved)
+          }
         }} />
       )}
     </section>

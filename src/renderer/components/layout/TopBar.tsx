@@ -148,7 +148,7 @@ export function TopBar(): React.ReactElement {
 
   return (
     <header
-      className="flex items-center flex-wrap gap-x-4 gap-y-1 px-4 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex-shrink-0"
+      className="flex items-center flex-wrap gap-x-4 gap-y-1 px-4 @max-[680px]/work:flex-nowrap @max-[680px]/work:gap-x-2 @max-[680px]/work:px-2 @max-[680px]/work:[&>nav]:hidden border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex-shrink-0"
       style={{ minHeight: 48 }}
     >
       {isProfileView ? (
@@ -161,7 +161,7 @@ export function TopBar(): React.ReactElement {
       ) : (
         /* The list's name on the list; elsewhere, the page's own name (never a hidden "current list") */
         (isGridView ? activeGrid?.name : pageTitle(location.pathname, t)) && (
-          <span className="text-slate-600 dark:text-slate-400 text-base font-medium truncate min-w-0 hidden sm:block">
+          <span className="text-slate-600 dark:text-slate-400 text-base font-medium truncate min-w-0 hidden sm:block @max-[680px]/work:!hidden">
             {isGridView ? activeGrid?.name : pageTitle(location.pathname, t)}
           </span>
         )
@@ -169,13 +169,13 @@ export function TopBar(): React.ReactElement {
 
       {/* Search bar — inline filter on grid view; quick global search trigger everywhere else */}
       {isGridView ? (
-        <div data-tour="search" className="flex-1 max-w-sm relative" role="search">
+        <div data-tour="search" className="flex-1 min-w-0 max-w-sm relative" role="search">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 dark:text-slate-400 pointer-events-none" />
           <input
             ref={searchRef}
             type="search"
             aria-label={`Search ${t('record', { many: true })}`}
-            className="w-full pl-9 pr-14 py-1.5 rounded-md border border-slate-200 dark:border-slate-600
+            className="w-full pl-9 pr-14 @max-[680px]/work:pr-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-600
                        bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100
                        text-base placeholder-slate-500
                        focus:outline-hidden focus:ring-3 focus:ring-blue-500 focus:border-blue-500"
@@ -188,7 +188,7 @@ export function TopBar(): React.ReactElement {
           <div aria-live="polite" aria-atomic="true" className="sr-only">
             {announcedCount !== null ? `${announcedCount} result${announcedCount !== 1 ? 's' : ''} found` : ''}
           </div>
-          <kbd className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-700 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-600 pointer-events-none">
+          <kbd className="@max-[680px]/work:hidden absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-700 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-600 pointer-events-none">
             {modHelp('Ctrl+F')}
           </kbd>
         </div>
@@ -202,19 +202,19 @@ export function TopBar(): React.ReactElement {
             aria-label={`Search all ${t('list', { many: true })}`}
             className="hit-44 flex items-center gap-2 px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-600
                        bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100
-                       hover:border-slate-300 dark:hover:border-slate-500 text-sm transition-colors max-w-xs w-full sm:w-auto
+                       hover:border-slate-300 dark:hover:border-slate-500 text-sm transition-colors min-w-0 max-w-xs w-full sm:w-auto @max-[680px]/work:flex-1 @max-[380px]/work:px-2
                        focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500"
           >
             <Search className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
             <span className="truncate">Search all {t('list', { many: true })}…</span>
-            <kbd className="ml-auto text-xs bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded-lg border border-slate-200 dark:border-slate-600">
+            <kbd className="@max-[680px]/work:hidden ml-auto text-xs bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded-lg border border-slate-200 dark:border-slate-600">
               {modHelp('Ctrl+K')}
             </kbd>
           </button>
         </Tooltip>
       )}
 
-      <div className="flex items-center gap-2 ml-auto">
+      <div className="flex items-center gap-2 @max-[380px]/work:gap-1 ml-auto">
         {/* Undo / Redo controls */}
         <div className="flex items-center relative" data-tour="undo-redo" ref={historyAnchorRef as React.RefObject<HTMLDivElement>}>
           {/* Undo button */}
@@ -234,7 +234,7 @@ export function TopBar(): React.ReactElement {
               <motion.div whileTap={{ scale: 0.85 }} transition={{ duration: 0.1 }}>
                 <RotateCcw className="w-4 h-4" />
               </motion.div>
-              <span className="text-sm hidden sm:inline">Undo</span>
+              <span className="text-sm hidden sm:inline @max-[680px]/work:!hidden">Undo</span>
             </button>
           </Tooltip>
           {/* History dropdown trigger */}
@@ -308,7 +308,7 @@ export function TopBar(): React.ReactElement {
               >
                 <Clock className="w-4 h-4" />
                 {/* Said in words: a clock alone doesn't say "recent" (UX-D-18) */}
-                <span className="text-base hidden sm:inline">Recent</span>
+                <span className="text-base hidden sm:inline @max-[680px]/work:!hidden">Recent</span>
                 <ChevronDown className="w-3 h-3" />
               </button>
             </Tooltip>
@@ -363,7 +363,7 @@ export function TopBar(): React.ReactElement {
           className="hit-44 inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-base text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500"
           aria-label="Help: ask how to do something (F1)">
           <HelpCircle className="w-4 h-4" aria-hidden="true" />
-          <span>Help</span>
+          <span className="@max-[380px]/work:hidden">Help</span>
         </button>
       </div>
     </header>

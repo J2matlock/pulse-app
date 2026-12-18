@@ -17,7 +17,7 @@ export interface TaskFormDialogProps {
    * Adding: the whole new task. Editing: only the fields that changed, so
    * an edit never wipes what the form doesn't show (snooze, completion).
    */
-  onSave: (task: NewTask | Partial<CaseloadTask>) => void
+  onSave: (task: NewTask | Partial<CaseloadTask>) => Promise<boolean>
   initial?: Partial<CaseloadTask>
   groups?: TaskGroup[]
 }
@@ -65,8 +65,9 @@ export function TaskFormDialog({ onClose, onSave, initial, groups }: TaskFormDia
     if (type && !dueDate) setDueDate(localDateString())
   }
 
-  function handleSave() {
-    if (!title.trim()) return
+  const [saving, setSaving] = useState(false)
+  async function handleSave() {
+    if (!title.trim() || saving) return
     if (recurType && !dueDate) { setError('A repeating task needs a due date.'); return }
     // Keep the rule's other parts (an end date) when only the repeat is edited
     let recurrenceRule: string | null = null
@@ -85,29 +86,34 @@ export function TaskFormDialog({ onClose, onSave, initial, groups }: TaskFormDia
       due_date: dueDate || null,
       recurrence_rule: recurrenceRule,
     }
+    let payload: Partial<CaseloadTask>
     if (editing) {
       const changed = Object.fromEntries(Object.entries(values).filter(([k, v]) => {
         const before = (initial as Record<string, unknown>)[k] ?? null
         if (k === 'recurrence_rule') return sameRule(v as string | null, initial?.recurrence_rule ?? null) === false
         return v !== before
       })) as Partial<CaseloadTask>
-      if (Object.keys(changed).length > 0) onSave(changed)
+      if (!Object.keys(changed).length) { onClose(); return }
+      payload = changed
     } else {
-      onSave({ ...values, is_completed: 0, completed_at: null, snoozed_until: null, position: 0 })
+      payload = { ...values, is_completed: 0, completed_at: null, snoozed_until: null, position: 0 }
     }
-    onClose()
+    setSaving(true)
+    try {
+      if (await onSave(payload)) onClose()
+    } finally { setSaving(false) }
   }
 
   // Escape is the dialog's (it closes from any field)
   const onKey = (e: { key: string }) => { if (e.key === 'Enter') handleSave() }
 
   return (
-    <Dialog open onClose={onClose} size="lg" title={editing ? 'Edit task' : 'Add task'}
+    <Dialog open dismissible={!saving} onClose={onClose} size="lg" title={editing ? 'Edit task' : 'Add task'}
       footer={<>
-        <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
-        <PrimaryButton onClick={handleSave} disabled={!title.trim()}>{editing ? 'Save changes' : 'Add task'}</PrimaryButton>
+        <SecondaryButton disabled={saving} onClick={onClose}>Cancel</SecondaryButton>
+        <PrimaryButton busy={saving} onClick={handleSave} disabled={saving || !title.trim()}>{editing ? 'Save changes' : 'Add task'}</PrimaryButton>
       </>}>
-      <div className="space-y-4">
+      <fieldset disabled={saving} className="min-w-0 space-y-4">
         {/* Title */}
         <div>
           <label htmlFor="task-title" className="block text-base font-medium text-slate-700 dark:text-slate-300 mb-1">
@@ -144,7 +150,7 @@ export function TaskFormDialog({ onClose, onSave, initial, groups }: TaskFormDia
         </div>
 
         {/* Priority + Due date row */}
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label htmlFor="task-priority" className="block text-base font-medium text-slate-700 dark:text-slate-300 mb-1">Priority</label>
             <select
@@ -176,7 +182,7 @@ export function TaskFormDialog({ onClose, onSave, initial, groups }: TaskFormDia
         </div>
 
         {/* Category + list row */}
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             {/* A label to group by, not a required "category" (UX D-31) */}
             <label htmlFor="task-category" className="block text-base font-medium text-slate-700 dark:text-slate-300 mb-1">Label <span className="font-normal text-slate-500 dark:text-slate-400">(optional)</span></label>
@@ -227,7 +233,7 @@ export function TaskFormDialog({ onClose, onSave, initial, groups }: TaskFormDia
         )}
 
         {/* Recurrence */}
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label htmlFor="task-recur-type" className="block text-base font-medium text-slate-700 dark:text-slate-300 mb-1">Repeat</label>
             <select
@@ -272,7 +278,7 @@ export function TaskFormDialog({ onClose, onSave, initial, groups }: TaskFormDia
         )}
         {/* The only check here is the due date, so the message belongs to that box */}
         <FieldError fieldId="task-due-date" error={error} className="text-base text-red-600 dark:text-red-400" />
-      </div>
+      </fieldset>
     </Dialog>
   )
 }

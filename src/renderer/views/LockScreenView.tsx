@@ -9,7 +9,7 @@ import { RestoreFromBackupForm } from '../components/shared/RestoreFromBackupFor
 import { ToastIcon } from '../components/shared/ToastHost'
 import { usePlatform, cloudFolderAdvice, type Platform } from '../utils/platformText'
 import { PRODUCT_NAME } from '../../shared/constants'
-import { parseDbOpenFailure, type DbOpenFailureKind } from '../../shared/dbOpen'
+import { dbOpenFailureText, mayRestoreAfterOpenFailure, parseDbOpenFailure, type DbOpenFailureKind } from '../../shared/dbOpen'
 import { KEYRING_UNAVAILABLE } from '../../shared/authErrors'
 import { PulseMark } from '../components/ui/PulseMark'
 
@@ -232,8 +232,8 @@ export function LockScreenView(): React.ReactElement {
                 This computer can't unlock this data folder
               </h2>
               <p className="text-base text-slate-600 dark:text-slate-400 mb-6 leading-relaxed">
-                Pulse's sign-in data is protected by the computer and the computer account it was created on, so it can't be read here.
-                Your data is safe. To open it on this computer, restore a .pulse-backup file using your password or recovery key.
+                Pulse found existing data, but its sign-in may be missing, damaged or tied to another computer account.
+                Keep a copy of the whole data folder. Try the original computer and account first, or restore a .pulse-backup file with the password or recovery key you used when it was made.
               </p>
               <button type="button" className="btn-primary w-full" onClick={() => setView('restore')}>
                 Restore from a backup
@@ -251,8 +251,10 @@ export function LockScreenView(): React.ReactElement {
                   <p>Your data was last saved by a newer version of {PRODUCT_NAME} than this one. Nothing has been changed, and your data is safe.</p>
                   <p>Install the newest version of {PRODUCT_NAME}, then unlock again.</p>
                 </>}
+                {openFailure.kind !== 'newer' && openFailure.kind !== 'migration' && openFailure.kind !== 'unreadable' &&
+                  <p>{dbOpenFailureText(openFailure.kind, PRODUCT_NAME)}</p>}
                 {openFailure.kind === 'migration' && <>
-                  <p>{PRODUCT_NAME} was updating how your data is stored, and the update didn't finish. It was undone, so your data is safe as it was.</p>
+                  <p>{PRODUCT_NAME} was updating how your data is stored, and the update didn't finish. Keep your data folder, including the backups inside it.</p>
                   <p>Restart your computer and try again. If it happens again, you can restore a backup file (.pulse-backup), or ask whoever supports {PRODUCT_NAME} for you.</p>
                 </>}
                 {openFailure.kind === 'unreadable' && <>
@@ -261,15 +263,19 @@ export function LockScreenView(): React.ReactElement {
                 </>}
               </div>
               <div className="space-y-3">
-                {openFailure.kind !== 'newer' && (
+                {mayRestoreAfterOpenFailure(openFailure.kind) && (
                   <button type="button" className="btn-primary w-full" onClick={() => setView('restore')}>
                     Restore from a backup
                   </button>
                 )}
                 <button
                   type="button"
-                  className={openFailure.kind === 'newer' ? 'btn-primary w-full' : 'btn-secondary w-full'}
-                  onClick={() => { setView('password'); setTimeout(() => inputRef.current?.focus(), 0) }}
+                  className={mayRestoreAfterOpenFailure(openFailure.kind) ? 'btn-secondary w-full' : 'btn-primary w-full'}
+                  onClick={() => {
+                    const viaKey = openFailure.via === 'recovery key'
+                    setView(viaKey ? 'recovery-key' : 'password')
+                    setTimeout(() => (viaKey ? keyRef : inputRef).current?.focus(), 0)
+                  }}
                 >
                   Try again
                 </button>

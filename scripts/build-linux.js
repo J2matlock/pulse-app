@@ -15,21 +15,15 @@
  *   4. Run electron-builder --linux from the staging dir
  *   5. Check the AppImage exists, copy it to dist/ and clean up
  */
-const { execSync } = require('child_process')
+const { execSync, execFileSync } = require('child_process')
 const fs = require('fs')
 const path = require('path')
-const { updateSha256Sums: updateReleaseSums } = require('./release-sums')
+const { finishPlatform } = require('./release-build')
 const { writeStagingPackage, STAGING_INSTALL_CMD, assertStagedDepsMatchLock } = require('./staging-deps')
 
 const ROOT = path.resolve(__dirname, '..')
 const STAGING = path.join(ROOT, '.build-staging')
 const DIST = path.join(ROOT, 'dist')
-
-function updateSha256Sums(filePath, filename) {
-  const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version
-  const hex = updateReleaseSums({ dist: DIST, version, filePath, filename })
-  console.log(`[build-linux] SHA-256 (${filename}): ${hex}`)
-}
 
 function run(cmd, opts = {}) {
   console.log(`\n> ${cmd}`)
@@ -122,7 +116,8 @@ if (fs.existsSync(fusesSource)) {
 console.log('\n=== Step 4: electron-builder --linux ===')
 // Run from the staging dir: electron-builder 26.17+ refuses hook paths (afterPack) outside the working directory
 const builderBin = path.join(ROOT, 'node_modules', '.bin', 'electron-builder')
-run(`"${builderBin}" --linux --project "${STAGING}" -c.electronVersion=${electronVersion}`, { cwd: STAGING })
+// The stable AppImage name advertises x86_64, even on an ARM build host.
+run(`"${builderBin}" --linux --x64 --project "${STAGING}" -c.electronVersion=${electronVersion}`, { cwd: STAGING })
 
 // ---------- step 5: copy artifacts ----------
 console.log('\n=== Step 5: Copy artifacts ===')
@@ -135,43 +130,29 @@ for (const a of artifacts) {
     process.exit(1)
   }
 }
-if (fs.existsSync(stagingDist)) {
-  fs.mkdirSync(DIST, { recursive: true })
-  const files = fs.readdirSync(stagingDist)
-  for (const f of files) {
-    const src = path.join(stagingDist, f)
-    const dest = path.join(DIST, f)
-    const stat = fs.statSync(src)
-    if (stat.isFile()) {
-      fs.copyFileSync(src, dest)
-      console.log(`  Copied: ${f}`)
-    } else if (stat.isDirectory()) {
-      // cp -r into a folder that exists nests the new copy inside it, which left
-      // dist/linux-unpacked holding the first build ever made there
-      fs.rmSync(dest, { recursive: true, force: true })
-      execSync(`cp -r "${src}" "${dest}"`)
-      console.log(`  Copied dir: ${f}`)
-    }
-  }
+// Builder generates its own AppRun and desktop entry after afterPack. Never
+// publish if a change in its merge order silently disables Chromium's sandbox.
+const image = path.join(stagingDist, artifacts[0])
+const checkDir = path.join(STAGING, 'check-linux')
+fs.mkdirSync(checkDir)
+const opts = { cwd: checkDir, stdio: 'inherit' }
+const files = ['AppRun', pkg.desktopName]
+if (process.platform === 'linux' && process.arch === 'x64') {
+  for (const file of files) execFileSync(image, ['--appimage-extract', file], opts)
+} else {
+  // A cross-build host cannot execute the x64 AppImage runtime.
+  execFileSync('7z', ['x', '-osquashfs-root', image, ...files], opts)
 }
+const launcher = path.join(checkDir, 'squashfs-root', 'AppRun')
+const desktop = fs.readFileSync(path.join(checkDir, 'squashfs-root', pkg.desktopName), 'utf8')
+if ((process.platform === 'linux' && !(fs.statSync(launcher).mode & 0o111)) ||
+    !fs.readFileSync(launcher).equals(fs.readFileSync(path.join(ROOT, 'build', 'AppRun'))) ||
+    !/^Exec=AppRun %U$/m.test(desktop) || desktop.includes('--no-sandbox')) {
+  throw new Error('Unexpected AppImage launcher or desktop entry. Check Chromium sandbox settings.')
+}
+
+finishPlatform(stagingDist, DIST, pkg.version, 'linux')
 
 // ---------- step 6: cleanup ----------
-console.log('\n=== Step 6: Cleanup ===')
 fs.rmSync(STAGING, { recursive: true, force: true })
-console.log('[build-linux] Staging directory removed')
-
-console.log('\n=== Build complete! ===')
-for (const a of artifacts) {
-  const artifactPath = path.join(DIST, a)
-  const size = fs.statSync(artifactPath).size
-  console.log(`  ${a} (${(size / 1024 / 1024).toFixed(1)} MB)`)
-  updateSha256Sums(artifactPath, a)
-}
-
-const versionedAppImage = path.join(DIST, `BaringaSoftPulse-${pkg.version}.AppImage`)
-const stableAppImageName = 'BaringaSoftPulse-x86_64.AppImage'
-const stableAppImagePath = path.join(DIST, stableAppImageName)
-fs.copyFileSync(versionedAppImage, stableAppImagePath)
-fs.chmodSync(stableAppImagePath, 0o755)
-console.log(`  Copied stable alias: ${stableAppImageName}`)
-updateSha256Sums(stableAppImagePath, stableAppImageName)
+console.log('[build-linux] Build complete.')

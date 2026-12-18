@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { ShieldCheck, Copy, Check, Printer } from 'lucide-react'
 import toast from 'react-hot-toast'
+import { OPENED_FILE } from '../../../shared/help/behavior'
 import { PRODUCT_NAME } from '../../../shared/constants'
 import { WINDOWS_BUILD_SIGNED } from '../../../shared/buildSigning'
 import { IPC } from '../../../shared/ipc-channels'
@@ -32,30 +33,30 @@ const ORG_JOB_HEADING = "What stays your organization's job"
 /** Contains {word} tokens; show it through useVocab().f */
 export const SECURITY_SUMMARY_TEXT = `${PRODUCT_NAME} — security at a glance
 
-Pulse is {a list} tracker that runs entirely on one computer. BaringaSoft never sees, stores, or receives {record} information.
+Pulse is {a list} tracker that stores your work on one computer. It does not send your {record:many} to BaringaSoft.
 
 Where the data lives
-- On this computer: one encrypted file, plus encrypted backups in folders the user chooses.
-- No accounts and no telemetry. Pulse sends no {record} information to BaringaSoft or anyone else, and nothing leaves this computer unencrypted. A backup goes to a cloud folder only if the user picks one (that folder's sync app, such as Google Drive or OneDrive, uploads it); every copy is encrypted on this computer first. Pulse doesn't sign in to any cloud service itself.
+- Pulse stores {record:many} in an encrypted database. Some settings are separate. The password hint is visible on the lock screen.
+- No account or telemetry. A sync service such as Google Drive or OneDrive can upload files in any folder it watches. Keep the live Pulse data folder outside synced folders. You can choose a synced folder for encrypted backups.
 - A computer that used Pulse 1's attached documents may still hold those old files, unencrypted; Settings > Security says so and can remove them.
 
 How it's protected
-- Encrypted at rest with AES-256 (SQLCipher 4). A stolen laptop or a copied file shows nothing without the password.
+- Encrypted at rest with AES-256 (SQLCipher 4). Keep the password and optional recovery key separate from the computer and backups.
 - Password of 12+ characters; common passwords are refused. The password unlocks an encryption key (wrapped with memory-hard scrypt and AES-256-GCM) that is never stored in readable form. Repeated wrong passwords pause unlocking, and the user is told about them at the next unlock.
-- Locks itself after inactivity (never longer than 2 hours) and immediately when the computer sleeps or the screen locks. The clipboard is emptied on lock (a clipboard history tool, like Windows' Win+V, keeps its own copies).
-- A printable recovery key restores access if the password is forgotten. Without the password or recovery key, nobody can open the data, including BaringaSoft.
-- Backups Pulse makes are encrypted with the same key and can be restored on a replacement computer with the password or recovery key.
-- Files attached to {record:many} are stored inside the encrypted database and backed up with it; only documents and pictures are accepted, checked by content. A file opened for viewing is copied to a private folder that is emptied when Pulse locks or closes; the program that shows it may keep its own copy or a recent-files entry.
-- If "keep running in the background" is on, closing the window locks Pulse (the database closes and the key is wiped) and it waits in the system tray. Reminders then use only counts and appointment times kept in memory, never names, and never written to disk.
-- Changes are kept: the history of every change, every version of edited {activity:many}, and {activity:many} older than 15 minutes can only be voided (kept, hidden), not deleted.
+- Locks itself after inactivity (never longer than 2 hours) and immediately when the computer sleeps or the screen locks. Pulse tries to empty the clipboard on lock (a clipboard history tool, like Windows' Win+V, keeps its own copies).
+- A printable recovery key restores access if the password is forgotten. BaringaSoft cannot reset a password or supply a lost recovery key.
+- Backups Pulse makes are encrypted. On a replacement computer, use the password or recovery key from when the backup was made.
+- Files attached to {record:many} are stored inside the encrypted database and backed up with it. ${OPENED_FILE}
+- If "keep running in the background" is on, closing the window locks Pulse (the database closes and the key is wiped) and it waits in the system tray. While locked, Pulse uses reminder counts and appointment times held in memory. Notifications can stay in the computer's notification history.
+- Pulse keeps recent cell changes and versions of edited {activity:many}. After 15 minutes an entry can be voided (hidden and kept). This history is not a complete audit log.
 
-What it connects to (HTTPS only, no unencrypted {record} data)
-- An optional update check when Pulse opens (reads a version number; can be turned off). Nothing else goes online.
-- The update check uses Chromium's standard TLS 1.3; whether it adds post-quantum key exchange depends on what the server supports.
+What it connects to
+- An optional check reads version information from GitHub over HTTPS. GitHub can see the IP address. Pulse sends no workspace contents. Turn this off in Settings > About.
+- Direct Google Drive backup is not in Pulse 4.0. An earlier test sign-in is forgotten at the next unlock and Pulse asks Google to cancel access.
 - Pulse is free and open source under the GNU GPL v3 (GPL-3.0-only), so your IT team can read every line of what it does: github.com/J2matlock/pulse-app
 ${WINDOWS_BUILD_SIGNED
   ? '- Windows builds are Authenticode-signed by BARINGASOFT LLC via Azure Trusted Signing. Every release also publishes SHA-256 checksums (SHA256SUMS.txt) alongside the public source code.'
-  : '- Windows builds are not signed with a paid Microsoft certificate, so Microsoft SmartScreen may warn on first run ("More info" > "Run anyway"). Every release publishes SHA-256 checksums (SHA256SUMS.txt) alongside the public source code.'}
+  : '- Windows builds are not signed with a paid Microsoft certificate, so SmartScreen may warn on first run. Stop and verify the source and checksum against SHA256SUMS.txt. Ask your IT team if unsure.'}
 
 ${ORG_JOB_HEADING}
 - The computer: OS login, full-disk encryption (BitLocker/FileVault), screen lock.

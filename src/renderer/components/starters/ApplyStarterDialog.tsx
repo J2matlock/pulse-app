@@ -14,6 +14,7 @@ import { pulseEvents } from '../../events'
 import { friendlyError } from '../../utils/friendlyError'
 import { IPC_READ_ONLY } from '../../../shared/constants'
 import type { OpenedTemplate } from './openTemplateFile'
+import { SetupReviewNotice } from './SetupReviewNotice'
 import { UpdateSetupDialog } from './UpdateSetupDialog'
 import { PrimaryButton } from '../ui/Button'
 import { useSettingsStore } from '../../stores/settingsStore'
@@ -41,17 +42,17 @@ const KIND_LABEL = { person: 'People', thing: 'Things', job: 'Jobs' } as const
 
 /**
  * An opened template file: choose its layout (variant) if it has several,
- * review what it adds, and apply it. Nothing already in the workspace is
- * changed or removed.
+ * review what it adds, and apply it. Keep the review and its choices bound
+ * to one file, even if another one opens in the same dialog.
  */
-export function ApplyStarterDialog({ mode, onClose, onApplied, initial, withSamples }: Props): React.ReactElement {
+export function ApplyStarterDialog(props: Props): React.ReactElement {
+  return <FileReview key={props.initial.source.fileToken} {...props} />
+}
+
+function FileReview({ mode, onClose, onApplied, initial, withSamples }: Props): React.ReactElement {
   const { t, f } = useVocab(null)
   const trapRef = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
-  // On the layer stack: its own Escape below acts only with nothing open above it, and the stack
-  // hands it Escape (onEscape) when focus is outside it (layerStack.ts)
-  const escapeRef = useRef<() => void>(() => {})
-  const z = useFocusTrap(trapRef, true, { onEscape: () => escapeRef.current(), ownEscape: true })
 
   const chosen = initial.summary
   const source = initial.source
@@ -67,43 +68,44 @@ export function ApplyStarterDialog({ mode, onClose, onApplied, initial, withSamp
   const [result, setResult] = useState<ApplyResult | null>(null)
   // A newer version of the template this setup came from: update it instead of adding its lists again (6c)
   const [updating, setUpdating] = useState(false)
+  const [reviewed, setReviewed] = useState<string>()
 
-  escapeRef.current = () => { if (!working) onClose() }
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !working && !hasLayerAbove(trapRef.current)) onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, working])
+  const z = useFocusTrap(trapRef, !updating, { onEscape: working ? undefined : onClose })
 
   // Focus goes to the heading on each step (audit F-17)
   useEffect(() => {
-    const id = setTimeout(() => titleRef.current?.focus(), 60)
+    const id = setTimeout(() => {
+      if (!hasLayerAbove(trapRef.current)) titleRef.current?.focus()
+    }, 60)
     return () => clearTimeout(id)
   }, [step])
 
-  async function loadPreview(v: string | undefined) {
-    setPreview(null)
-    setStep('review')
-    const r = await safeInvoke(IPC.STARTER_PREVIEW, source, v)
-    if (!r.ok) { toast.error(friendlyError(r.error, "We couldn't read that template file.")); onClose(); return }
-    setPreview(r.data)
-    setLists(new Set(r.data.lists.map(l => l.key)))
-  }
-
-  // A file without variants goes straight to review
+  const closeRef = useRef(onClose)
+  useEffect(() => { closeRef.current = onClose }, [onClose])
+  const { fileToken } = source
   useEffect(() => {
-    if (chosen.variants.length === 0) void loadPreview(undefined)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for the file passed in
-  }, [])
+    if (step !== 'review') return
+    let live = true
+    void safeInvoke(IPC.STARTER_PREVIEW, { fileToken }, variant).then(r => {
+      if (!live) return
+      if (!r.ok) { toast.error(friendlyError(r.error, "We couldn't read that template file.")); closeRef.current(); return }
+      setPreview(r.data)
+      setLists(new Set(r.data.lists.map(l => l.key)))
+    })
+    return () => { live = false }
+  }, [fileToken, variant, step])
 
   async function apply() {
-    if (!preview) return
+    if (working || !preview || !lists.size || reviewed !== preview.review?.token) return
     setWorking(true)
     try {
       const r = await safeInvoke(IPC.STARTER_APPLY, source, {
+        ...(reviewed ? { reviewed } : {}),
         lists: [...lists], applyWords: useWords && preview.words.length > 0, applyFeatures: useFeatures && preview.features.length > 0,
         sampleData: sample && preview.hasSampleData, ...(variant ? { variant } : {}),
       })
+      // A lock can unmount setup while main is saving the file.
+      if (!trapRef.current) return
       if (!r.ok) { toast.error(r.error === IPC_READ_ONLY ? "Templates can't be added right now." : friendlyError(r.error, "We couldn't add that template — try again")); return }
       // Main saved the month the year starts in; the window's copy follows
       if (r.data.yearStart) useSettingsStore.setState({ yearStart: r.data.yearStart })
@@ -141,7 +143,7 @@ export function ApplyStarterDialog({ mode, onClose, onApplied, initial, withSamp
         className="w-full max-w-2xl max-h-[calc(100vh-2rem)] flex flex-col rounded-xl bg-white dark:bg-slate-800 shadow-xl border border-slate-200 dark:border-slate-700">
         <div className="flex items-center gap-3 px-6 py-4 border-b border-slate-200 dark:border-slate-700">
           {step === 'review' && chosen.variants.length > 0 && (
-            <button type="button" onClick={() => setStep('variant')} aria-label="Back"
+            <button type="button" disabled={working} onClick={() => { setPreview(null); setReviewed(undefined); setStep('variant') }} aria-label="Back"
               className="hit-44 p-2 rounded-sm text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500">
               <ArrowLeft className="w-5 h-5" />
             </button>
@@ -152,8 +154,8 @@ export function ApplyStarterDialog({ mode, onClose, onApplied, initial, withSamp
             {chosen.madeFor && <p className="text-base font-medium text-slate-700 dark:text-slate-200" data-testid="starter-made-for">Made for {chosen.madeFor}</p>}
             {chosen.terms && (
               <details className="mt-1" data-testid="starter-terms">
-                <summary className="cursor-pointer text-base text-blue-700 dark:text-blue-300 rounded-lg focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500">License terms for this setup</summary>
-                <p className="mt-1 max-h-40 overflow-y-auto pr-2 whitespace-pre-line text-base text-slate-600 dark:text-slate-300">{chosen.terms}</p>
+                <summary className="cursor-pointer min-h-11 py-2 text-base text-blue-700 dark:text-blue-300 rounded-lg focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500">License terms for this setup</summary>
+                <p tabIndex={0} className="mt-1 max-h-40 break-words focus-visible:outline-3 overflow-y-auto pr-2 whitespace-pre-line text-base text-slate-600 dark:text-slate-300">{chosen.terms}</p>
               </details>
             )}
           </div>
@@ -183,8 +185,8 @@ export function ApplyStarterDialog({ mode, onClose, onApplied, initial, withSamp
         )}
 
         {step === 'review' && (
-          <div className="px-6 py-5 space-y-5">
-            {preview === null ? <p className="text-base text-slate-500 dark:text-slate-400">Loading…</p> : (
+          <fieldset disabled={working} className="min-w-0 px-6 py-5 space-y-5">
+            {preview === null ? <p role="status" className="text-base text-slate-500 dark:text-slate-400">Loading…</p> : (
               <>
                 {canUpdate && offer && (
                   <div className="rounded-lg border-2 border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-900/20 px-4 py-3 space-y-2" data-testid="starter-update-offer">
@@ -273,6 +275,9 @@ export function ApplyStarterDialog({ mode, onClose, onApplied, initial, withSamp
                   </div>
                 )}
 
+                {preview.review && (
+                  <SetupReviewNotice review={preview.review} madeFor={chosen.madeFor} terms={chosen.terms} reviewed={reviewed} onReview={setReviewed} />
+                )}
                 {preview.yearStart && (
                   <p className="text-base text-slate-700 dark:text-slate-200" data-testid="starter-year-start">
                     {preview.yearStart.willSet
@@ -286,15 +291,18 @@ export function ApplyStarterDialog({ mode, onClose, onApplied, initial, withSamp
                     <input type="checkbox" className={box} checked={sample} onChange={e => setSample(e.target.checked)} />
                     <span>
                       <span className="block text-base font-medium text-slate-900 dark:text-slate-100">Add sample data</span>
-                      <span className="block text-base text-slate-600 dark:text-slate-300">Made-up {t('record', { many: true })} to try things out. You can remove them in one click.</span>
+                      <span className="block text-base text-slate-600 dark:text-slate-300">Practice with made-up {t('record', { many: true })}. Clear this box to start empty. You can review and remove samples in Settings under Data.</span>
                     </span>
                   </label>
                 )}
 
-                <p className="text-base text-slate-600 dark:text-slate-300">Nothing you already have is changed. You can delete added {t('list', { many: true })} later from the {t('list')} menu.</p>
+                <p className="text-base text-slate-600 dark:text-slate-300">
+                  Adding {t('list', { many: true })} keeps your existing {t('record', { many: true })}. Changes to words and features apply across your workspace.
+                  {' '}You can delete added {t('list', { many: true })} later from the {t('list')} menu.
+                </p>
               </>
             )}
-          </div>
+          </fieldset>
         )}
 
         {step === 'done' && result && preview && (
@@ -326,13 +334,13 @@ export function ApplyStarterDialog({ mode, onClose, onApplied, initial, withSamp
 
         {step === 'variant' && (
           <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-200 dark:border-slate-700">
-            <button type="button" className="btn-primary" onClick={() => void loadPreview(variant)}>Next</button>
+            <button type="button" className="btn-primary" onClick={() => setStep('review')}>Next</button>
           </div>
         )}
         {step === 'review' && (
           <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-200 dark:border-slate-700">
             <button type="button" className="btn-secondary" onClick={onClose} disabled={working}>Cancel</button>
-            <button type="button" className={canUpdate ? 'btn-secondary' : 'btn-primary'} disabled={working || preview === null || lists.size === 0} onClick={() => void apply()}>
+            <button type="button" className={canUpdate ? 'btn-secondary' : 'btn-primary'} disabled={working || preview === null || lists.size === 0 || reviewed !== preview.review?.token} onClick={() => void apply()}>
               {working ? 'Adding…' : canUpdate ? `Add as new ${t('list', { many: true })}` : 'Add'}
             </button>
           </div>

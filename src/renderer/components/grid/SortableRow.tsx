@@ -31,8 +31,6 @@ export interface SortableRowProps {
   editingColId: number | null
   focusedRowId: number | null
   focusedColId: number | null
-  /** The cell in this record that takes the list's single Tab stop, if any */
-  tabStopColId?: number | null
   columns: Column[]
   /** Every column, hidden ones included: where Age and Days-until find their date for colour rules */
   allColumns?: Column[]
@@ -99,7 +97,6 @@ export const SortableRow = React.memo(function SortableRow({
   editingColId,
   focusedRowId,
   focusedColId,
-  tabStopColId = null,
   columns,
   allColumns,
   columnMap,
@@ -174,6 +171,9 @@ export const SortableRow = React.memo(function SortableRow({
   // cells are sticky and something translucent would show what scrolls under them
   const leadBg = isSelected ? 'bg-blue-100 dark:bg-blue-950' : 'bg-white dark:bg-slate-900'
 
+  // DOM siblings change as the window of rows moves. Keep stripes tied to
+  // the position on screen, including group headers, through every scroll.
+  const stripe = !isSelected && (ariaRowIndex ?? rowIndex + 2) % 2 === 1
   const colIndexMap = useMemo(() => new Map(columns.map((c, i) => [c.id, i])), [columns])
 
   const rowStyle = useMemo<React.CSSProperties>(() => ({
@@ -374,6 +374,7 @@ export const SortableRow = React.memo(function SortableRow({
         if (hasAlertStyle) {
           Object.assign(cellStyle, alertBgStyle)
         } else {
+          if (stripe) cellExtraClass += 'grid-stripe '
           cellExtraClass = applyCellFormat(cellStyle, cellExtraClass, {
             cellFmtRules: cellFormats.get(`${rowId}_${colId}`) ?? [],
             colFmtRules: parsedColumnConfigs.get(col.id)?.conditionalFormat ?? [],
@@ -403,7 +404,7 @@ export const SortableRow = React.memo(function SortableRow({
             style={cellStyle}
             title={alertTooltip || undefined}
             onContextMenu={e => onCellContextMenu(e, rowId, colId)}
-            tabIndex={tabStopColId === colId ? 0 : -1}
+            tabIndex={-1}
             role="gridcell"
             aria-colindex={leadingColCount + colIdx + 1}
             aria-selected={isFocused}
@@ -566,7 +567,6 @@ export const SortableRow = React.memo(function SortableRow({
   const nextFocused = next.focusedRowId === next.rowId
   if (prevFocused !== nextFocused) return false
   if (prevFocused && nextFocused && prev.focusedColId !== next.focusedColId) return false
-  if (prev.tabStopColId !== next.tabStopColId) return false
 
   if (prev.columns !== next.columns || prev.allColumns !== next.allColumns) return false
   if (prev.cellFormats !== next.cellFormats) return false

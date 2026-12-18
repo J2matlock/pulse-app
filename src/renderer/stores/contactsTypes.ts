@@ -14,8 +14,8 @@ export interface ContactActivitySliceState {
   clientLinks: ProviderClientLink[]
 
   loadInteractions: (providerId: number) => Promise<void>
-  addInteraction: (providerId: number, contactType: string, content: string) => Promise<void>
-  updateInteraction: (id: number, data: { content?: string; contact_type?: string }) => Promise<void>
+  addInteraction: (providerId: number, contactType: string, content: string) => Promise<boolean>
+  updateInteraction: (id: number, data: { content?: string; contact_type?: string }) => Promise<boolean>
   deleteInteraction: (id: number) => Promise<void>
 
   loadClientLinks: (params: { providerId?: number; rowId?: number }) => Promise<void>

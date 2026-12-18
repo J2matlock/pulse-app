@@ -127,6 +127,21 @@ describe('madeFor in the workspace', () => {
     expect(previewStarter(fileSource(library('Riverside Branch Library'))).summary.madeFor).toBe('Riverside Branch Library')
   })
 
+  it.each([{ madeFor: 'Riverside Branch Library' }, { terms: 'For library use' }])('a first name or first terms alone still change the setup (%j)', async details => {
+    const { loadStarter, exportWorkspaceStarter } = await starters()
+    const { planStarterUpdate, applyStarterUpdate } = await import('../src/main/starter-update')
+    const initial = { ...library(), version: 3, ...(details.madeFor ? { terms: 'Same terms' } : {}) }
+    await applyAll(initial)
+    const next = loadStarter(fileSource({ ...initial, version: 4, ...details }))
+    const plan = planStarterUpdate(next)
+    expect(plan.review).toBeUndefined()
+    expect(plan.nothingToDo).toBe(false)
+    expect(plan.groups).toEqual([])
+    expect(applyStarterUpdate(next, { take: [] }).workspaceChanged).toBe(true)
+    expect(exportWorkspaceStarter()).toMatchObject(details)
+    expect(planStarterUpdate(next).nothingToDo).toBe(true)
+  })
+
   it('applying a file stores it in the database; workspaceMadeFor reads it back', async () => {
     const { workspaceMadeFor } = await starters()
     expect(workspaceMadeFor()).toBeNull()
@@ -146,7 +161,14 @@ describe('madeFor in the workspace', () => {
     // A refused apply changes nothing
     expect(() => applyStarter(fileSource(library('Someone else')), { lists: [], applyWords: false, applyFeatures: false, sampleData: false })).toThrow()
     expect(workspaceMadeFor()).toBe('Riverside Branch Library')
-    await applyAll(library('Hillside School Library'))
+    const after = fileSource(library('Hillside School Library'))
+    const { previewStarter } = await starters()
+    const preview = previewStarter(after)
+    expect(preview.review?.currentName).toBe('Riverside Branch Library')
+    const choices = { lists: preview.lists.map(l => l.key), applyWords: false, applyFeatures: false, sampleData: false }
+    expect(() => applyStarter(after, choices)).toThrow(/Check who/)
+    expect(workspaceMadeFor()).toBe('Riverside Branch Library')
+    applyStarter(after, { ...choices, reviewed: preview.review!.token })
     expect(workspaceMadeFor()).toBe('Hillside School Library')
   })
 

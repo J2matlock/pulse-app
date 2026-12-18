@@ -65,13 +65,15 @@ vi.mock('../../src/main/logger', () => ({
   logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
 }))
 
+vi.mock('../../src/main/index', () => ({ stopScheduledBackup: () => {} }))
+
 vi.mock('../../src/main/auth', () => ({
   getDbKey: () => Buffer.from(KEY_HEX, 'hex'),
   setStoredDbPath: (p: string) => { h.storedPath = p },
   getStoredDbPath: () => h.storedPath,
   isPasswordSetup: () => true,
-  getKeyEnvelope: () => null,
-  isValidKeyEnvelope: () => false,
+  getKeyEnvelope: () => TEST_KEY_ENVELOPE,
+  isValidKeyEnvelope: (v: { v?: number }) => v?.v === 1,
   unwrapKeyEnvelope: () => { throw new Error('not used') },
   adoptRestoredDbKey: () => { throw new Error('not used') },
 }))
@@ -79,10 +81,15 @@ vi.mock('../../src/main/auth', () => ({
 import { openDatabase, closeDatabase, getDb, latestSchemaVersion } from '../../src/main/database'
 import { runAutoBackup, listAutoBackups } from '../../src/main/backup'
 import { registerExportHandlers } from '../../src/main/ipc/ipc-export'
+import { registerAppHandlers } from '../../src/main/ipc/ipc-app'
+import { clearUserChosenPaths, PATH_REFUSED_MESSAGE, rememberUserChosenPaths } from '../../src/main/ipc/ipc-utils'
+import { dialog } from 'electron'
 import { MIGRATIONS } from '../../src/main/migration-list'
 import { seedWorkspace } from '../seedWorkspace'
+import { TEST_KEY_ENVELOPE } from '../backupTestUtils'
 
 registerExportHandlers()
+registerAppHandlers()
 
 let dir: string
 
@@ -152,17 +159,84 @@ beforeEach(() => {
   for (const m of h.stores.values()) m.clear()
   dir = mkdtempSync(join(tmpdir(), 'pulse-restore-safety-'))
   process.env.PULSE_DATA_DIR = dir
-  openDatabase()
+  openDatabase({ allowCreate: true })
   seedWorkspace(getDb(), { records: 40, customColumns: 8, today: '2026-10-11' })
 })
 
 afterEach(() => {
+  clearUserChosenPaths()
   try { closeDatabase() } catch { /* already closed */ }
   delete process.env.PULSE_DATA_DIR
   rmSync(dir, { recursive: true, force: true })
 })
 
+describe('Backup file choices', () => {
+  it('adds the ending after a save dialog but never replaces a sibling the dialog did not name', async () => {
+    // Linux /tmp is outside this fake install's allowed roots. On macOS the
+    // system temp folder itself can be forbidden even after a dialog choice.
+    const folder = mkdtempSync(join(process.platform === 'linux' ? tmpdir() : dir, 'pulse-chosen-'))
+    const filePath = join(folder, 'Transfer')
+    const destPath = filePath + '.pulse-backup'
+    const picker = vi.spyOn(dialog, 'showSaveDialog').mockResolvedValueOnce({ canceled: false, filePath })
+    try {
+      if (process.platform === 'linux') {
+        // Permission for an exact file from Open doesn't cover an added ending.
+        rememberUserChosenPaths([filePath])
+        expect(await invoke(IPC.BACKUP_MANUAL_CREATE, filePath)).toEqual({ ok: false, error: PATH_REFUSED_MESSAGE })
+        expect(existsSync(destPath)).toBe(false)
+      }
+      expect(await invoke(IPC.APP_SHOW_SAVE_DIALOG, { filters: [{ name: 'Pulse backup', extensions: ['pulse-backup'] }] }))
+        .toMatchObject({ ok: true, data: { canceled: false, filePath } })
+      expect(await invoke(IPC.BACKUP_MANUAL_CREATE, filePath)).toMatchObject({ ok: true, data: { destPath } })
+      const first = readFileSync(destPath)
+      changeEverything(getDb())
+      expect(await invoke(IPC.BACKUP_MANUAL_CREATE, filePath)).toMatchObject({ ok: false, error: expect.stringContaining('Choose another name') })
+      expect(readFileSync(destPath).equals(first)).toBe(true)
+      expect(readdirSync(folder)).toEqual(['Transfer.pulse-backup'])
+    } finally {
+      picker.mockRestore()
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
+  it('leaves no finished archive when the workspace closes during a manual save', async () => {
+    const path = join(dir, 'Transfer.PULSE-BACKUP')
+    const saving = invoke(IPC.BACKUP_MANUAL_CREATE, path)
+    clearUserChosenPaths()
+    expect(await saving).toMatchObject({ ok: false })
+    expect(existsSync(path)).toBe(false)
+  })
+
+  it.each([IPC.BACKUP_RESTORE_FILE, IPC.BACKUP_RESTORE_AUTO])('%s checks the chosen path before reading and stops on session change', async channel => {
+    const denied = join(dir, '.ssh', 'Transfer.PULSE-BACKUP')
+    rememberUserChosenPaths([denied])
+    expect(await invoke(channel, denied)).toEqual({ ok: false, error: PATH_REFUSED_MESSAGE })
+    const path = join(dir, 'Transfer.PULSE-BACKUP')
+    expect(await invoke(IPC.BACKUP_MANUAL_CREATE, path)).toMatchObject({ ok: true })
+    changeEverything(getDb())
+    const live = dumpAll(getDb())
+    const restoring = invoke(channel, path)
+    clearUserChosenPaths()
+    expect(await restoring).toMatchObject({ ok: false, error: expect.stringContaining('Choose the backup again') })
+    expect(dumpAll(getDb())).toEqual(live)
+    expect(preRestoreCopies()).toEqual([])
+  })
+})
+
 describe('Restore from Settings brings back exactly what was backed up', () => {
+  it.each([IPC.BACKUP_RESTORE_FILE, IPC.BACKUP_RESTORE_AUTO])('%s extracts a mixed-case archive even if the caller picked the wrong channel', async channel => {
+    const before = dumpAll(getDb())
+    const path = join(dir, 'USB', 'My data.Pulse-Backup')
+    expect(await invoke(IPC.BACKUP_MANUAL_CREATE, path)).toMatchObject({ ok: true, data: { destPath: path } })
+    expect(readdirSync(join(dir, 'USB'))).toEqual(['My data.Pulse-Backup'])
+    expect(await invoke(IPC.BACKUP_VERIFY, path)).toMatchObject({ ok: true, data: { valid: true, hasKeyEnvelope: true } })
+    expect(await invoke(IPC.BACKUP_PREVIEW, path)).toMatchObject({ ok: true, data: { appVersion: '9.9.9', madeAt: expect.any(String) } })
+
+    changeEverything(getDb())
+    expect(await invoke(channel, path)).toMatchObject({ ok: true })
+    expect(afterRestore(getDb())).toEqual(before)
+  })
+
   it('a .pulse-backup: every table identical, attachment bytes included', async () => {
     const before = dumpAll(getDb())
     expect(count(getDb(), 'attachment_blobs')).toBeGreaterThan(0)

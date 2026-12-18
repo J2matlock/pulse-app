@@ -9,6 +9,8 @@ import { IPC } from '../../../shared/ipc-channels'
 import { localDateString } from '../../../shared/dates'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { noteUnencryptedExport } from '../../utils/exportNotice'
+import type { BatchLetterReview } from '../../../shared/letterReview'
+import { ConfirmDialog } from '../shared/ConfirmDialog'
 import { Dialog } from '../ui/Dialog'
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
 import { useVocab } from '../../hooks/useVocab'
@@ -71,6 +73,7 @@ export function BatchDocumentsDialog({ gridId: initialGridId, rowIds, initialMod
   const [page, setPage] = useState<'letter' | 'postcard'>('letter')
   const [addressCol, setAddressCol] = useState<number | null>(addressColumns[0]?.id ?? null)
   const [layout, setLayout] = useState<'avery-5160' | 'avery-5163'>('avery-5160')
+  const [review, setReview] = useState<BatchLetterReview | null>(null)
   const [busy, setBusy] = useState(false)
   const [unknown, setUnknown] = useState<string[]>([])
 
@@ -133,15 +136,18 @@ export function BatchDocumentsDialog({ gridId: initialGridId, rowIds, initialMod
   }, [previewTemplate, targetKey])
   const ready = (mode === 'documents' ? !!templateId : !!addressCol) && (preview === null || (preview.count > 0 && !preview.error))
 
-  async function make() {
+  async function make(reviewed?: string) {
     setBusy(true)
     setUnknown([])
     try {
       if (mode === 'documents') {
         if (!templateId) return
-        const res = await safeInvoke(IPC.DOC_BATCH, templateId, target, page)
+        const res = reviewed
+          ? await safeInvoke(IPC.DOC_BATCH, templateId, target, page, reviewed)
+          : await safeInvoke(IPC.DOC_BATCH, templateId, target, page)
         if (!res.ok) { toast.error(friendlyError(res.error)); return }
         if (!res.data) return
+        if ('review' in res.data) { setReview(res.data.review); return }
         noteUnencryptedExport()
         toast.success(`Saved ${res.data.count} ${res.data.count === 1 ? 'document' : 'documents'}`)
         if (res.data.unknown.length) { setUnknown(res.data.unknown); return }
@@ -157,8 +163,12 @@ export function BatchDocumentsDialog({ gridId: initialGridId, rowIds, initialMod
     } finally { setBusy(false) }
   }
 
-  return (
-    // The buttons stay in view however tall the form gets (UX D-11)
+  const unfinished = review && (review.total === 1
+    ? 'This document still has'
+    : `${review.count} of ${review.total} ${page === 'postcard' ? 'postcards' : 'documents'} still have`)
+
+  // Keep the confirmation outside the scrolling body of the first dialog.
+  return <>
     <Dialog open onClose={onClose} size="lg" title={<>{title}{listName ? `: ${listName}` : ''}</>}
       icon={<FileStack className="w-5 h-5 mt-3 text-slate-700 dark:text-slate-200" aria-hidden="true" />}
       footer={<>
@@ -268,5 +278,11 @@ export function BatchDocumentsDialog({ gridId: initialGridId, rowIds, initialMod
         <UnknownPlaceholders unknown={unknown.length ? unknown : mode === 'documents' ? preview?.unknown ?? [] : []} problems={mode === 'documents' ? preview?.problems ?? [] : []} />
       </div>
     </Dialog>
-  )
+    {review && (
+      <ConfirmDialog open destructive={false} title="Save with unfinished text?"
+        message={`${unfinished} instructions, brackets or placeholders. Cancel to edit the template in Letters or fill in each letter separately. Save only if you want to keep the text as written.`}
+        confirmLabel="Save PDF as written" onCancel={() => setReview(null)}
+        onConfirm={() => { setReview(null); return make(review.token) }} />
+    )}
+  </>
 }

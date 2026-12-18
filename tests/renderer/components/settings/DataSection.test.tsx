@@ -96,7 +96,10 @@ describe('DataSection — reset everything', () => {
     mockInvoke.mockImplementation((channel: string) => Promise.resolve(channel === 'app:get-info' ? { ok: true, data: { platform: 'linux', version: '1' } } : { ok: false, error: 'not in this test' }))
     render(<DataSection />)
     return waitFor(() => {
-      expect(screen.getByText(/Open the file from Templates/)).toBeTruthy()
+      const advice = screen.getByText(/On Linux, double-clicking a \.pulse file/)
+      expect(advice.textContent).toContain('Settings > Words & features > "Open a template file…"')
+      expect(advice.textContent).toContain('Templates > "Open a layout file…"')
+      expect(advice.textContent).toContain('Drag the .pulse file onto the Pulse window')
       expect(screen.queryByText(/\.deb|AppImageLauncher/)).toBeNull()
     })
   })
@@ -150,7 +153,7 @@ describe('DataSection — "More settings" (Q1c)', () => {
 describe('DataSection — sample data from a template file', () => {
   const status = (sampleRows: number) => (channel: string) => Promise.resolve(
     channel === 'sample-data:status' ? { ok: true, data: { gridId: null, sampleRows } }
-      : channel === 'sample-data:preview' ? { ok: true, data: { remove: sampleRows, keep: 0, ownInSampleList: 0 } }
+      : channel === 'sample-data:preview' ? { ok: true, data: { token: 'review', gridId: null, remove: sampleRows, keep: 0, ownInSampleList: 0 } }
         : channel === 'sample-data:remove' ? { ok: true, data: { removed: sampleRows, kept: 0, keptListName: null } }
           : { ok: false, error: 'not in this test' })
 
@@ -162,10 +165,10 @@ describe('DataSection — sample data from a template file', () => {
     render(<DataSection />)
     fireEvent.click(await screen.findByRole('button', { name: 'Remove sample data' }))
     await screen.findByText('Remove sample data?')
-    expect(screen.getByText(/12 untouched made-up books/)).toBeTruthy()
+    expect(screen.getByText(/12 sample books will move to the Trash/)).toBeTruthy()
     const buttons = screen.getAllByRole('button', { name: 'Remove sample data' })
     fireEvent.click(buttons[buttons.length - 1]!)
-    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('sample-data:remove'))
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('sample-data:remove', 'review'))
   })
 
   it('shows nothing about sample data in such a workspace once there is none, and never offers an example', async () => {

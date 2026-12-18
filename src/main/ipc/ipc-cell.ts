@@ -5,6 +5,7 @@
 import { z } from 'zod'
 import { textLength } from '../../shared/textLength'
 import { IPC } from '../../shared/ipc-channels'
+import { numberInputOk } from '../../shared/numbers'
 import { NOT_TRASHED_ROW } from '../../shared/liveRecords'
 import { QUERY_LIMITS } from '../../shared/query-limits'
 import { ok, fail, validId, logNonFatal, notifyCaseLogChanged } from './ipc-utils'
@@ -98,6 +99,12 @@ export function registerCellHandlers(): void {
       return fail(`"${meta.name}" needs a full date between ${MIN_YEAR} and ${MAX_YEAR}. Pick one from the calendar and try again.`)
     }
     const db = getDb()
+    if ((meta?.column_type === 'number' || meta?.column_type === 'currency') && value && !numberInputOk(value)) {
+      // Undo may put back an older, unrecognised import verbatim. A new
+      // entry must never silently turn a decimal comma into a larger payment.
+      const undo = silent && db.prepare('SELECT 1 FROM cell_history WHERE row_id = ? AND column_id = ? AND old_value = ? LIMIT 1').get(rowId, columnId, value)
+      if (!undo) return fail(`"${meta.name}" needs a number. Use a period for decimals, like 12.50.`)
+    }
 
     // The value this save replaced, for the renderer's undo step: a record that isn't in the
     // open list (archived, on its own page) has no copy there to take it from (F-016)

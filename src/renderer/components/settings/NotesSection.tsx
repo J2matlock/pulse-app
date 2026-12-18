@@ -76,7 +76,7 @@ export function NotesSection(): React.ReactElement {
         <h2 className="text-xl font-semibold text-slate-800 dark:text-slate-100">Time and mileage</h2>
         {toggle('timeTracking', timeOn, `Record time on ${w('activity', { many: true })}`, `Adds a Minutes box to each ${w('activity')}. Monthly totals and service units appear under Reports → Totals…`)}
         {timeOn && (
-          <label className="flex items-center gap-2 pl-8 text-base text-slate-700 dark:text-slate-200">
+          <label className="flex max-sm:flex-wrap items-center gap-2 pl-8 text-base text-slate-700 dark:text-slate-200">
             One unit is
             <select className="input w-auto" value={t.unitMinutes} disabled={everyday}
               onChange={e => void save('unit_minutes', e.target.value, { unitMinutes: Number(e.target.value) })}>
@@ -87,7 +87,7 @@ export function NotesSection(): React.ReactElement {
         )}
         {toggle('mileage', mileageOn, `Record mileage on ${w('activity', { many: true })}`, `Adds a Miles box to each ${w('activity')}, for your monthly mileage claim.`)}
         {mileageOn && (
-          <label className="flex items-center gap-2 pl-8 text-base text-slate-700 dark:text-slate-200">
+          <label className="flex max-sm:flex-wrap items-center gap-2 pl-8 text-base text-slate-700 dark:text-slate-200">
             Rate per mile $
             <input className="input w-28" inputMode="decimal" placeholder="e.g. 0.70" value={rateText} disabled={everyday}
               onChange={e => setRateText(e.target.value)}

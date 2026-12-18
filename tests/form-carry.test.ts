@@ -8,7 +8,7 @@
  * balance plus the live charges minus the live payments linked to it.
  */
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
-import { createTestDb, cleanupTestDb, type TestDb } from './helpers'
+import { createTestDb, cleanupTestDb, openEncryptedDb, type TestDb } from './helpers'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { IPC } from '../src/shared/ipc-channels'
@@ -33,14 +33,16 @@ vi.mock('../src/main/database', async () => {
 vi.mock('../src/main/logger', () => ({ logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } }))
 
 import { applyStarter } from '../src/main/starters'
-import { listForms, submitForm, undoFormSubmit, redoFormSubmit } from '../src/main/forms'
+import { listForms, saveForm, submitForm, undoFormSubmit, redoFormSubmit } from '../src/main/forms'
 import { addLink, removeLink } from '../src/main/links'
 import { readCarryMemo } from '../src/main/form-carry'
+import { carryChanged } from '../src/main/carry-hooks'
+import { moveStage, undoStageMove } from '../src/main/stages'
 import { trashList, restoreList, purgeList } from '../src/main/list-trash'
-import type { FormChange } from '../src/shared/forms'
+import { FORM_CARRY_RESET_PREFIX, type FormChange } from '../src/shared/forms'
 
 const FIXTURE = join(__dirname, 'fixtures', 'templates', 'balance-kept-in-step.pulse')
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 async function invoke(channel: string, ...args: unknown[]): Promise<{ ok: boolean; data?: unknown; error?: string }> {
   const h = handlers.get(channel)
   if (!h) throw new Error(`No handler for ${channel}`)
@@ -50,7 +52,9 @@ async function invoke(channel: string, ...args: unknown[]): Promise<{ ok: boolea
 beforeAll(async () => {
   const { registerCellHandlers } = await import('../src/main/ipc/ipc-cell')
   const { registerRowHandlers } = await import('../src/main/ipc/ipc-row')
-  registerCellHandlers(); registerRowHandlers()
+  const { registerSettingsHandlers } = await import('../src/main/ipc/ipc-settings')
+  const { registerFormHandlers } = await import('../src/main/ipc/ipc-forms')
+  registerCellHandlers(); registerRowHandlers(); registerSettingsHandlers(); registerFormHandlers()
 })
 
 let units: number[], charges: number, payments: number
@@ -192,12 +196,616 @@ describe('the target follows the record that carried it', () => {
     expect((await invoke(IPC.ROW_DELETE, p)).ok).toBe(true)
   })
 
+  it.each([80, 0, 80.25, 120])('never spends an unused payment on later fees after a link change, Trash or restore (owed %s)', async owed => {
+    const u = units[0]!
+    expect((await invoke(IPC.CELL_UPDATE, u, C.balance, String(owed))).ok).toBe(true)
+    const p = submitForm(payForm().id, null, { [C.payName!]: 'Receipt', [C.payUnit!]: [u], [C.payAmount!]: '120' }).rowId
+    expect(balance(u)).toBe(0)
+    submitForm(chargeForm().id, null, { [C.chargeName!]: 'Next fee', [C.chargeUnit!]: [u], [C.chargeAmount!]: '25' })
+    t.db.close()
+    t.db = openEncryptedDb(t.dbPath)
+    t.db.transaction(() => carryChanged([p], { kind: 'link' }))()
+    expect(balance(u)).toBe(25)
+    expect((await invoke(IPC.ROW_DELETE, p)).ok).toBe(true)
+    expect(balance(u)).toBe(owed + 25)
+    expect((await invoke(IPC.ROW_RESTORE_DELETED, p)).ok).toBe(true)
+    expect(balance(u)).toBe(25)
+    removeLink(linkTypeOf(payments), p, u)
+    expect(balance(u)).toBe(owed + 25)
+    addLink(linkTypeOf(payments), p, u)
+    expect(balance(u)).toBe(25)
+    trashList(payments)
+    expect(balance(u)).toBe(owed + 25)
+    restoreList(payments)
+    expect(balance(u)).toBe(25)
+    for (const correction of ['110', '130', '120.00']) {
+      expect((await invoke(IPC.CELL_UPDATE, p, C.payAmount, correction)).ok).toBe(true)
+      expect(balance(u)).toBe(25 + Math.max(0, owed - Number(correction)))
+    }
+    // Actually changing the receipt can still correct the amount. Undo restores its original effect.
+    expect((await invoke(IPC.CELL_UPDATE, p, C.payAmount, '15')).ok).toBe(true)
+    expect(balance(u)).toBe(owed + 25 - Math.min(15, owed))
+    expect((await invoke(IPC.CELL_UPDATE, p, C.payAmount, '120', { silent: true })).ok).toBe(true)
+    expect(balance(u)).toBe(25)
+  })
+
+  it.each(['trash', 'edit'])('undoing a second payment restores the first payment’s original limit (%s)', async method => {
+    const u = units[0]!
+    const enter = (amount: string) => submitForm(payForm().id, null, { [C.payAmount!]: amount, [C.payUnit!]: [u] })
+    await invoke(IPC.CELL_UPDATE, u, C.balance, '80')
+    const p = enter('120').rowId
+    submitForm(chargeForm().id, null, { [C.chargeName!]: 'Fee', [C.chargeUnit!]: [u], [C.chargeAmount!]: '25' })
+    const change = async (back: boolean, undo: boolean) => {
+      const result = method === 'trash'
+        ? await invoke(back ? IPC.ROW_RESTORE_DELETED : IPC.ROW_DELETE, p)
+        : await invoke(IPC.CELL_UPDATE, p, C.payAmount, back ? '120' : '15', { silent: undo })
+      expect(result.ok).toBe(true)
+    }
+    expect(balance(u)).toBe(25)
+    await change(false, false)
+    const released = method === 'trash' ? 105 : 90
+    expect(balance(u)).toBe(released)
+    const second = enter('45')
+    await change(true, false)
+    expect(balance(u)).toBe(0)
+    await change(false, true)
+    expect(balance(u)).toBe(released - 45)
+    undoFormSubmit(second)
+    expect(balance(u)).toBe(released)
+    await change(true, true)
+    expect(balance(u)).toBe(25)
+  })
+
+  it('does not let a correction to a partial payment cover a later fee, including after reopening', async () => {
+    const u = units[0]!
+    await invoke(IPC.CELL_UPDATE, u, C.balance, '80')
+    const p = submitForm(payForm().id, null, { [C.payAmount!]: '50', [C.payUnit!]: [u] }).rowId
+    submitForm(chargeForm().id, null, { [C.chargeName!]: 'Fee', [C.chargeUnit!]: [u], [C.chargeAmount!]: '25' })
+    t.db.close()
+    t.db = openEncryptedDb(t.dbPath)
+    expect((await invoke(IPC.CELL_UPDATE, p, C.payAmount, '1e2')).ok).toBe(true)
+    expect(balance(u)).toBe(25)
+    expect((await invoke(IPC.CELL_UPDATE, p, C.payAmount, '50', { silent: true })).ok).toBe(true)
+    expect(balance(u)).toBe(55)
+  })
+
+  it.each(['12,50', '1,,23', '1,2,3', '1e999'])('rejects ambiguous or impossible amounts like %s without posting anything', amount => {
+    const u = units[0]!
+    expect(() => submitForm(payForm().id, null, { [C.payAmount!]: amount, [C.payUnit!]: [u] })).toThrow(/needs a number/)
+    expect(balance(u)).toBe(2000)
+  })
+
+  it('rejects a malformed grid correction without changing the receipt or the balance', async () => {
+    const u = units[0]!
+    const p = submitForm(payForm().id, null, { [C.payAmount!]: '100', [C.payUnit!]: [u] }).rowId
+    for (const bad of ['1,2', '1e999', '1,,000']) {
+      expect((await invoke(IPC.CELL_UPDATE, p, C.payAmount, bad)).ok).toBe(false)
+      expect((await invoke(IPC.CELL_UPDATE, p, C.payAmount, bad, { silent: true })).ok).toBe(false)
+    }
+    expect(cell(p, C.payAmount!)).toBe('100')
+    expect(balance(u)).toBe(1900)
+  })
+
+  it('recovers how much an older payment took before temporarily reversing it', async () => {
+    const u = units[0]!
+    const p = submitForm(payForm().id, null, { [C.payName!]: 'Original', [C.payUnit!]: [u], [C.payAmount!]: '2200' }).rowId
+    const memo = readCarryMemo(p)!
+    delete memo.entries[0]!.caps
+    t.db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(JSON.stringify(memo), `form_carry:${p}`)
+    submitForm(chargeForm().id, null, { [C.chargeName!]: 'New fee', [C.chargeUnit!]: [u], [C.chargeAmount!]: '35' })
+    expect((await invoke(IPC.CELL_UPDATE, p, C.payAmount, '2200.00')).ok).toBe(true)
+    expect(balance(u)).toBe(35)
+    expect((await invoke(IPC.ROW_DELETE, p)).ok).toBe(true)
+    expect(balance(u)).toBe(2035)
+    expect((await invoke(IPC.ROW_RESTORE_DELETED, p)).ok).toBe(true)
+    expect(balance(u)).toBe(35)
+  })
+
+  it.each(['0', '-1'])('applies an unassigned %s amount once it is corrected and linked', async amount => {
+    const u = units[0]!
+    const payment = submitForm(payForm().id, null, { [C.payAmount!]: amount })
+    expect((await invoke(IPC.CELL_UPDATE, payment.rowId, C.payAmount, '30')).ok).toBe(true)
+    addLink(linkTypeOf(payments), payment.rowId, u)
+    expect(balance(u)).toBe(1970)
+    removeLink(linkTypeOf(payments), payment.rowId, u)
+    expect(balance(u)).toBe(2000)
+  })
+
+  it.each([true, false])('keeps payment limits per account when a form changes amount and link at once (older %s)', async older => {
+    const [a, b] = units as [number, number]
+    await invoke(IPC.CELL_UPDATE, a, C.balance, '80')
+    const f = payForm().id
+    const p = submitForm(f, null, { [C.payAmount!]: '120', [C.payUnit!]: [a] }).rowId
+    if (older) {
+      const memo = readCarryMemo(p)!
+      delete memo.entries[0]!.caps
+      t.db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(JSON.stringify(memo), `form_carry:${p}`)
+    }
+    submitForm(chargeForm().id, null, { [C.chargeName!]: 'New charge', [C.chargeUnit!]: [a], [C.chargeAmount!]: '25' })
+    const move = submitForm(f, p, { [C.payAmount!]: '150', [C.payUnit!]: [b] })
+    expect([balance(a), balance(b)]).toEqual([105, 1850])
+    undoFormSubmit(move)
+    expect([balance(a), balance(b)]).toEqual([25, 2000])
+    submitForm(f, p, { [C.payAmount!]: '75', [C.payUnit!]: [b] })
+    expect([balance(a), balance(b)]).toEqual([105, 1925])
+    submitForm(f, p, { [C.payAmount!]: '120', [C.payUnit!]: [a] })
+    expect([balance(a), balance(b)]).toEqual([25, 2000])
+  })
+
   it('a record from before this was kept has no memory and is left alone', async () => {
     const [u] = units as [number]
     const p = submitForm(payForm().id, null, { [C.payName!]: 'R-4', [C.payUnit!]: [u], [C.payAmount!]: '100' }).rowId
     t.db.prepare('DELETE FROM settings WHERE key = ?').run(`form_carry:${p}`)
     await invoke(IPC.ROW_DELETE, p)
     expect(balance(u)).toBe(1900)
+  })
+})
+
+describe('an amount with an "Only when" answer', () => {
+  const column = (name: string, type: string, config = {}) => Number(t.db.prepare(
+    'INSERT INTO columns (grid_id, name, column_type, position, config) VALUES (?, ?, ?, 20, ?)'
+  ).run(payments, name, type, JSON.stringify(config)).lastInsertRowid)
+  const payment = () => ({ how: 'subtract' as const, linkColumnId: C.payUnit!, columnId: C.balance! })
+  function setup() {
+    const approved = column('Approved', 'checkbox')
+    const form = saveForm({ grid_id: payments, name: 'Review', fields: [
+      { kind: 'column', columnId: C.payAmount!, also: { ...payment(), when: { columnId: approved, values: ['true'] } } },
+      { kind: 'column', columnId: approved }, { kind: 'column', columnId: C.payUnit! },
+    ] })
+    return {
+      approved, form,
+      enter: (unit?: number, ticked = false) => submitForm(form.id, null, {
+        [C.payAmount!]: '40', [C.payUnit!]: unit ? [unit] : [], [approved]: String(ticked),
+      }),
+    }
+  }
+
+  it('applies an unchanged payment on approval, reverses it on withdrawal and can undo either change', () => {
+    const { approved, form, enter } = setup()
+    const a = units[0]!
+    const first = enter(a)
+    expect(first.carried).toEqual([])
+    expect(balance(a)).toBe(2000)
+    undoFormSubmit(first)
+    expect(redoFormSubmit(first)).toBe(true)
+    const approve = () => submitForm(form.id, first.rowId, { [approved]: 'true', [C.payAmount!]: '40' })
+    const change = approve()
+    expect(balance(a)).toBe(1960)
+    expect(change.carried).toHaveLength(1)
+    expect(approve().carried).toEqual([])
+    undoFormSubmit(change)
+    expect(balance(a)).toBe(2000)
+    expect(cell(first.rowId, approved)).toBe('false')
+    approve()
+    const revoked = submitForm(form.id, first.rowId, { [approved]: 'false' })
+    expect(balance(a)).toBe(2000)
+    undoFormSubmit(revoked)
+    expect(balance(a)).toBe(1960)
+    submitForm(form.id, first.rowId, { [approved]: 'false', [C.payAmount!]: '75' })
+    expect(balance(a)).toBe(2000)
+    submitForm(form.id, first.rowId, { [approved]: 'true' })
+    expect(balance(a)).toBe(1925)
+  })
+
+  it('keeps a pending payment across reopening and follows list edits, links, the zero floor and Trash', async () => {
+    const { approved, enter } = setup()
+    const [a, b] = units as [number, number]
+    const p = enter().rowId
+    t.db.close()
+    t.db = openEncryptedDb(t.dbPath)
+    addLink(linkTypeOf(payments), p, a)
+    await invoke(IPC.CELL_UPDATE, p, C.payAmount, '2500')
+    expect(balance(a)).toBe(2000)
+    await invoke(IPC.CELL_UPDATE, p, approved, '1')
+    expect(balance(a)).toBe(0)
+    const note = t.db.prepare("SELECT content FROM case_log WHERE row_id = ? AND log_type = 'system' ORDER BY id DESC LIMIT 1").get(a) as { content: string }
+    expect(note.content).toContain('Approved')
+    await invoke(IPC.CELL_UPDATE, p, approved, null, { silent: true })
+    expect(balance(a)).toBe(2000)
+    await invoke(IPC.ROW_DELETE, p)
+    await invoke(IPC.ROW_RESTORE_DELETED, p)
+    addLink(linkTypeOf(payments), p, b)
+    expect([balance(a), balance(b)]).toEqual([2000, 2000])
+    await invoke(IPC.CELL_UPDATE, p, C.payAmount, '25')
+    await invoke(IPC.CELL_UPDATE, p, approved, 'true')
+    expect(balance(b)).toBe(1975)
+    await invoke(IPC.ROW_DELETE, p)
+    expect(balance(b)).toBe(2000)
+    await invoke(IPC.ROW_RESTORE_DELETED, p)
+    expect(balance(b)).toBe(1975)
+  })
+
+  it('keeps independent destinations and counts overlapping conditions on the same one only once', async () => {
+    const status = column('Status', 'dropdown', { options: ['Draft', 'Paid', 'Posted'] })
+    const held = column('Held', 'checkbox')
+    const total = column('Paid', 'currency')
+    const a = units[0]!
+    const form = saveForm({ grid_id: payments, name: 'Record', fields: [
+      { kind: 'column', columnId: status }, { kind: 'column', columnId: held }, { kind: 'column', columnId: C.payUnit! },
+      { kind: 'column', columnId: C.payAmount!, also: [
+        { ...payment(), when: { columnId: status, values: ['Paid', 'Posted'] } },
+        { columnId: total, how: 'add', when: { columnId: held, values: ['false'] } },
+        { ...payment(), when: { columnId: held, values: ['true'] } },
+      ] },
+    ] })
+    const p = submitForm(form.id, null, { [status]: 'Draft', [C.payAmount!]: '20', [C.payUnit!]: [a] }).rowId
+    expect([balance(a), cell(p, total)]).toEqual([2000, '20'])
+    await invoke(IPC.CELL_UPDATE, p, status, ' posted ')
+    expect([balance(a), cell(p, total)]).toEqual([1980, '20'])
+    await invoke(IPC.CELL_UPDATE, p, held, 'true')
+    expect([balance(a), cell(p, total)]).toEqual([1980, '0'])
+    await invoke(IPC.CELL_UPDATE, p, status, 'Draft')
+    expect(balance(a)).toBe(1980)
+    await invoke(IPC.CELL_UPDATE, p, held, 'false')
+    expect([balance(a), cell(p, total)]).toEqual([2000, '20'])
+  })
+
+  it('does not take a capped payment off again when a different qualifying answer is selected', async () => {
+    const status = column('Status', 'dropdown', { options: ['Draft', 'Paid', 'Posted'] })
+    const a = units[0]!
+    await invoke(IPC.CELL_UPDATE, a, C.balance, '5')
+    const form = saveForm({ grid_id: payments, name: 'Payment', fields: [
+      { kind: 'column', columnId: C.payUnit! }, { kind: 'column', columnId: status },
+      { kind: 'column', columnId: C.payAmount!, also: { ...payment(), when: { columnId: status, values: ['Paid', 'Posted'] } } },
+    ] })
+    const p = submitForm(form.id, null, { [status]: 'Paid', [C.payAmount!]: '20', [C.payUnit!]: [a] }).rowId
+    expect(balance(a)).toBe(0)
+    await invoke(IPC.CELL_UPDATE, a, C.balance, '100')
+    await invoke(IPC.CELL_UPDATE, p, status, 'Posted')
+    expect(balance(a)).toBe(100)
+    await invoke(IPC.CELL_UPDATE, p, status, 'Draft')
+    expect(balance(a)).toBe(105)
+    await invoke(IPC.CELL_UPDATE, p, status, 'Paid')
+    expect(balance(a)).toBe(100)
+  })
+
+  it('keeps the original rule when the form changes and never assigns it to an older payment', async () => {
+    const { approved, form, enter } = setup()
+    const a = units[0]!
+    const missing = enter(a).rowId
+    t.db.prepare('DELETE FROM settings WHERE key = ?').run(`form_carry:${missing}`)
+    submitForm(form.id, missing, { [approved]: 'true' })
+    expect(readCarryMemo(missing)).toBeNull()
+    expect(balance(a)).toBe(2000)
+    const p = enter(a, true).rowId
+    const legacy = submitForm(payForm().id, null, { [C.payAmount!]: '10', [C.payUnit!]: [a] }).rowId
+    submitForm(form.id, legacy, { [approved]: 'true' })
+    submitForm(form.id, legacy, { [approved]: 'false' })
+    expect(balance(a)).toBe(1950)
+    saveForm({ id: form.id, grid_id: payments, name: form.name,
+      fields: form.fields.map(f => f.kind === 'column' && f.columnId === C.payAmount ? { ...f, also: payment() } : f) })
+    submitForm(form.id, p, { [approved]: 'false' })
+    expect(balance(a)).toBe(1990)
+    submitForm(form.id, p, { [C.payAmount!]: '45' })
+    expect(balance(a)).toBe(1990)
+    await invoke(IPC.CELL_UPDATE, p, approved, 'true')
+    expect(balance(a)).toBe(1945)
+  })
+
+  function receiptLink(a: number) {
+    const grid = (t.db.prepare('SELECT grid_id FROM rows WHERE id = ?').get(a) as { grid_id: number }).grid_id
+    const add = t.db.prepare('INSERT INTO columns (grid_id, name, column_type, position, config) VALUES (?, ?, ?, 30, ?)')
+    const link = Number(add.run(grid, 'Receipts', 'link', JSON.stringify({ link_type_id: linkTypeOf(payments), direction: 'backward' })).lastInsertRowid)
+    return { grid, link }
+  }
+
+  it('tracks board moves and their Undo as well as a move by another form', async () => {
+    const status = column('Stage', 'dropdown', { options: ['Draft', 'Posted'], stage: { options: [{ value: 'Draft' }, { value: 'Posted' }] } })
+    const a = units[0]!
+    const { grid, link } = receiptLink(a)
+    const form = saveForm({ grid_id: payments, name: 'Enter', fields: [
+      { kind: 'column', columnId: C.payUnit! }, { kind: 'column', columnId: status },
+      { kind: 'column', columnId: C.payAmount!, also: { ...payment(), when: { columnId: status, values: ['Posted'] } } },
+    ] })
+    const p = submitForm(form.id, null, { [status]: 'Draft', [C.payAmount!]: '20', [C.payUnit!]: [a] }).rowId
+    const move = moveStage(p, status, 'Posted')
+    expect(balance(a)).toBe(1980)
+    undoStageMove(p, status, move)
+    expect(balance(a)).toBe(2000)
+    const post = saveForm({ grid_id: grid, name: 'Post', fields: [{ kind: 'column', columnId: link }],
+      move: { linkColumnId: link, stage: 'Posted', on: 'every' } })
+    const change = submitForm(post.id, a, {})
+    expect(balance(a)).toBe(1980)
+    undoFormSubmit(change)
+    expect(balance(a)).toBe(2000)
+    expect((await invoke(IPC.FORM_REDO, change)).ok).toBe(true)
+    expect(balance(a)).toBe(1980)
+  })
+
+  it('reverses an amount when another form clears its approval, with Undo and Redo', async () => {
+    const { approved, enter } = setup()
+    const a = units[0]!
+    const { grid, link } = receiptLink(a)
+    const p = enter(a, true).rowId
+    const clear = saveForm({ grid_id: grid, name: 'Withdraw', fields: [{ kind: 'column', columnId: link }],
+      clear: { linkColumnId: link, columnIds: [approved], on: 'every' } })
+    const change = submitForm(clear.id, a, {})
+    expect(balance(a)).toBe(2000)
+    undoFormSubmit(change)
+    expect(balance(a)).toBe(1960)
+    expect((await invoke(IPC.FORM_REDO, change)).ok).toBe(true)
+    expect(balance(a)).toBe(2000)
+    await invoke(IPC.CELL_UPDATE, p, approved, 'true')
+    expect(balance(a)).toBe(1960)
+  })
+
+  it.each([false, true])('replays the linked payment when another form approves it (creates a unit %s)', async created => {
+    const { approved, enter } = setup()
+    const a = units[0]!
+    const p = enter(a).rowId
+    const { grid, link } = receiptLink(a)
+    const confirm = Number(t.db.prepare("INSERT INTO columns (grid_id, name, column_type, position) VALUES (?, 'Confirm', 'checkbox', 31)").run(grid).lastInsertRowid)
+    const approval = saveForm({ grid_id: grid, name: 'Approve receipts', fields: [
+      { kind: 'column', columnId: link }, { kind: 'column', columnId: C.balance! },
+      { kind: 'column', columnId: confirm, also: { how: 'copy', linkColumnId: link, columnId: approved } },
+    ] })
+    const saved = await invoke(IPC.FORM_SUBMIT, approval.id, created ? null : a, { [link]: [p], [C.balance!]: '2000', [confirm]: 'true' })
+    expect(saved.ok, saved.error).toBe(true)
+    let change = saved.data as FormChange
+    const target = change.rowId
+    for (let i = 0; i < 2; i++) {
+      expect(balance(target)).toBe(1960)
+      expect(cell(p, approved)).toBe('true')
+      expect((await invoke(IPC.FORM_UNDO, change)).ok).toBe(true)
+      expect(unitOf(p)).toBe(a)
+      expect(balance(a)).toBe(2000)
+      expect(cell(p, approved)).toBe('false')
+      expect(Object.values(readCarryMemo(p)!.entries[0]!.applied).some(n => n !== 0)).toBe(false)
+      expect((await invoke(IPC.FORM_UNDO, change)).ok).toBe(false)
+      const redone = await invoke(IPC.FORM_REDO, change)
+      expect(redone.ok, redone.error).toBe(true)
+      change = redone.data as FormChange
+      expect((await invoke(IPC.FORM_REDO, change)).ok).toBe(false)
+    }
+    expect(balance(target)).toBe(1960)
+    await invoke(IPC.CELL_UPDATE, p, C.payAmount, '60')
+    expect(balance(target)).toBe(1940)
+    expect((await invoke(IPC.FORM_UNDO, change)).ok).toBe(false)
+    expect(balance(target)).toBe(1940)
+    await invoke(IPC.CELL_UPDATE, p, C.payAmount, '40')
+    t.db.close()
+    t.db = openEncryptedDb(t.dbPath)
+    expect((await invoke(IPC.FORM_UNDO, change)).ok).toBe(false)
+    expect(balance(target)).toBe(1960)
+    await invoke(IPC.CELL_UPDATE, p, approved, 'false')
+    expect(balance(target)).toBe(2000)
+  })
+
+  it('uses the final amount, approval and link together, without writing through an old link', () => {
+    const { approved, form, enter } = setup()
+    const [a, b] = units as [number, number]
+    const p = enter(a).rowId
+    const change = submitForm(form.id, p, { [approved]: 'true', [C.payAmount!]: '75', [C.payUnit!]: [b] })
+    expect(change.carried.map(c => [c.rowId, c.next])).toEqual([[b, '1925']])
+    undoFormSubmit(change)
+    expect([balance(a), balance(b)]).toEqual([2000, 2000])
+    expect(unitOf(p)).toBe(a)
+  })
+
+  it('reverses a charge before taking a payment off the same balance, even with the payment first', async () => {
+    const kind = column('Kind', 'dropdown', { options: ['Payment', 'Charge'] })
+    const a = units[0]!
+    await invoke(IPC.CELL_UPDATE, a, C.balance, '5')
+    const form = saveForm({ grid_id: payments, name: 'Entry', fields: [
+      { kind: 'column', columnId: C.payUnit! }, { kind: 'column', columnId: kind },
+      { kind: 'column', columnId: C.payAmount!, also: [
+        { ...payment(), when: { columnId: kind, values: ['Payment'] } },
+        { ...payment(), how: 'add', when: { columnId: kind, values: ['Charge'] } },
+      ] },
+    ] })
+    const p = submitForm(form.id, null, { [kind]: 'Charge', [C.payAmount!]: '20', [C.payUnit!]: [a] }).rowId
+    expect(balance(a)).toBe(25)
+    await invoke(IPC.CELL_UPDATE, p, kind, 'Payment')
+    expect(balance(a)).toBe(0)
+    await invoke(IPC.CELL_UPDATE, p, kind, null)
+    expect(balance(a)).toBe(5)
+  })
+
+  it('binds a pending amount to its original balance even when it has never applied', async () => {
+    const { approved, enter } = setup()
+    const a = units[0]!
+    const p = enter(a).rowId
+    const clear = saveForm({ grid_id: charges, name: 'Restart', fields: [{ kind: 'column', columnId: C.chargeUnit! }],
+      clear: { linkColumnId: C.chargeUnit!, columnIds: [C.balance!] } })
+    submitForm(clear.id, null, { [C.chargeUnit!]: [a] })
+    await invoke(IPC.CELL_UPDATE, a, C.balance, '70')
+    await invoke(IPC.CELL_UPDATE, p, approved, 'true')
+    expect(balance(a)).toBe(70)
+    removeLink(linkTypeOf(payments), p, a)
+    addLink(linkTypeOf(payments), p, a)
+    expect(balance(a)).toBe(70)
+  })
+
+  it('checks two answers changed on one form together before taking anything off', async () => {
+    const pay = column('Pay', 'checkbox')
+    const charge = column('Charge', 'checkbox')
+    const a = units[0]!
+    await invoke(IPC.CELL_UPDATE, a, C.balance, '5')
+    const form = saveForm({ grid_id: payments, name: 'Adjust', fields: [
+      { kind: 'column', columnId: C.payUnit! }, { kind: 'column', columnId: pay }, { kind: 'column', columnId: charge },
+      { kind: 'column', columnId: C.payAmount!, also: [
+        { ...payment(), when: { columnId: pay, values: ['true'] } },
+        { ...payment(), how: 'add', when: { columnId: charge, values: ['true'] } },
+      ] },
+    ] })
+    const p = submitForm(form.id, null, { [charge]: 'true', [C.payAmount!]: '20', [C.payUnit!]: [a] }).rowId
+    const change = submitForm(form.id, p, { [pay]: 'true', [charge]: 'false' })
+    expect(balance(a)).toBe(0)
+    undoFormSubmit(change)
+    expect(balance(a)).toBe(25)
+  })
+})
+
+describe('a form explicitly emptying a balance starts it over', () => {
+  const pay = (unit: number, amount: string) =>
+    submitForm(payForm().id, null, { [C.payName!]: 'P', [C.payUnit!]: [unit], [C.payAmount!]: amount })
+  const reset = (unit: number) => {
+    const form = saveForm({ grid_id: charges, name: 'Start over', fields: [{ kind: 'column', columnId: C.chargeUnit! }],
+      clear: { linkColumnId: C.chargeUnit!, columnIds: [C.balance!] } })
+    return submitForm(form.id, null, { [C.chargeUnit!]: [unit] })
+  }
+
+  it('keeps old edits, Trash, list Trash and relinks out of the new balance, even across reopening', async () => {
+    const [a, b] = units as [number, number]
+    const old = pay(a, '2000')
+    const other = pay(b, '10')
+    reset(a)
+    expect(cell(a, C.balance!)).toBeNull()
+    await invoke(IPC.CELL_UPDATE, a, C.balance, '80')
+    t.db.close()
+    t.db = openEncryptedDb(t.dbPath)
+    expect((await invoke(IPC.ROW_DELETE, old.rowId)).ok).toBe(true)
+    expect(balance(a)).toBe(80)
+    expect((await invoke(IPC.ROW_RESTORE_DELETED, old.rowId)).ok).toBe(true)
+    await invoke(IPC.CELL_UPDATE, old.rowId, C.payAmount, '25')
+    submitForm(payForm().id, old.rowId, { [C.payAmount!]: '30' })
+    expect(balance(a)).toBe(80)
+    addLink(linkTypeOf(payments), old.rowId, b)
+    expect([balance(a), balance(b)]).toEqual([80, 1960])
+    addLink(linkTypeOf(payments), old.rowId, a)
+    expect([balance(a), balance(b)]).toEqual([80, 1990])
+    // An older payment from elsewhere, first linked here, does count.
+    addLink(linkTypeOf(payments), other.rowId, a)
+    expect([balance(a), balance(b)]).toEqual([70, 2000])
+    trashList(payments)
+    expect(balance(a)).toBe(80)
+    restoreList(payments)
+    expect(balance(a)).toBe(70)
+  })
+
+  it('keeps the original and any earlier resets across Undo and Redo, even for an older memo', async () => {
+    const [a] = units as [number]
+    const old = pay(a, '100')
+    const key = `form_carry:${old.rowId}`
+    t.db.prepare("UPDATE settings SET value = json_remove(value, '$.seen') WHERE key = ?").run(key)
+    const first = reset(a)
+    expect(() => undoFormSubmit(old)).toThrow(/emptied/)
+    undoFormSubmit(first)
+    expect(balance(a)).toBe(1900)
+    await invoke(IPC.ROW_DELETE, old.rowId)
+    expect(balance(a)).toBe(2000)
+    await invoke(IPC.ROW_RESTORE_DELETED, old.rowId)
+    expect(redoFormSubmit(first)).toBe(true)
+    await invoke(IPC.CELL_UPDATE, a, C.balance, '80')
+    const current = pay(a, '10')
+    expect(balance(a)).toBe(70)
+    const second = reset(a)
+    expect(() => undoFormSubmit(first)).toThrow(/emptied/)
+    undoFormSubmit(second)
+    await invoke(IPC.ROW_DELETE, old.rowId)
+    expect(balance(a)).toBe(70)
+    await invoke(IPC.ROW_DELETE, current.rowId)
+    expect(balance(a)).toBe(80)
+    await invoke(IPC.ROW_RESTORE_DELETED, current.rowId)
+    expect(balance(a)).toBe(70)
+    expect(redoFormSubmit(second)).toBe(true)
+    await invoke(IPC.ROW_DELETE, current.rowId)
+    expect(cell(a, C.balance!)).toBeNull()
+  })
+
+  it('retires already trashed entries and leaves ordinary edits and new answers on existing records alone', async () => {
+    const [a] = units as [number]
+    const old = pay(a, '40')
+    const pending = submitForm(payForm().id, null, { [C.payName!]: 'R', [C.payUnit!]: [a] })
+    await invoke(IPC.ROW_DELETE, old.rowId)
+    reset(a)
+    await invoke(IPC.CELL_UPDATE, a, C.balance, '120')
+    await invoke(IPC.ROW_RESTORE_DELETED, old.rowId)
+    expect(balance(a)).toBe(120)
+    submitForm(payForm().id, pending.rowId, { [C.payAmount!]: '20' })
+    expect(balance(a)).toBe(100)
+    await invoke(IPC.CELL_UPDATE, a, C.balance, '85')
+    await invoke(IPC.ROW_DELETE, pending.rowId)
+    expect(balance(a)).toBe(105)
+  })
+
+  it('keeps an unassigned amount for its first link after reopening and retires it on the next clear', async () => {
+    const [a] = units as [number]
+    const pending = submitForm(payForm().id, null, { [C.payAmount!]: '15' })
+    undoFormSubmit(pending)
+    expect(redoFormSubmit(pending)).toBe(true)
+    const clear = reset(a)
+    await invoke(IPC.CELL_UPDATE, a, C.balance, '80')
+    t.db.close()
+    t.db = openEncryptedDb(t.dbPath)
+    // The persistent reset remains, but a previous session's snapshots cannot be replayed.
+    expect((await invoke(IPC.FORM_UNDO, clear)).ok).toBe(false)
+    await invoke(IPC.CELL_UPDATE, pending.rowId, C.payAmount, '25')
+    expect(balance(a)).toBe(80)
+    const link = submitForm(payForm().id, pending.rowId, { [C.payUnit!]: [a] })
+    expect(balance(a)).toBe(55)
+    undoFormSubmit(link)
+    expect(balance(a)).toBe(80)
+    submitForm(payForm().id, pending.rowId, { [C.payUnit!]: [a] })
+    expect(balance(a)).toBe(55)
+    removeLink(linkTypeOf(payments), pending.rowId, a)
+    expect(balance(a)).toBe(80)
+    reset(a)
+    await invoke(IPC.CELL_UPDATE, a, C.balance, '90')
+    addLink(linkTypeOf(payments), pending.rowId, a)
+    expect(balance(a)).toBe(90)
+  })
+
+  it('still requires a link when the form requires one', () => {
+    const form = saveForm({ grid_id: payments, name: 'With link', fields: payForm().fields.map(f =>
+      f.kind === 'column' && f.columnId === C.payUnit ? { ...f, required: true } : f) })
+    expect(() => submitForm(form.id, null, { [C.payAmount!]: '15' })).toThrow(/Please fill in: Unit/)
+  })
+
+  it.each([false, true])('replays an update and the next charge across multiple rounds (new linked record %s)', async linked => {
+    const [a] = units as [number]
+    const form = saveForm({ grid_id: payments, name: 'Restart', fields: [{ kind: 'column', columnId: C.payUnit! }],
+      clear: { on: 'every', linkColumnId: C.payUnit!, columnIds: [C.balance!] } })
+    const source = submitForm(payForm().id, null, { [C.payName!]: 'R' }).rowId
+    const targetGrid = (t.db.prepare('SELECT grid_id FROM rows WHERE id = ?').get(a) as { grid_id: number }).grid_id
+    const payload = { [C.payUnit!]: [linked ? -1 : a] }
+    const links = linked ? [{ tempId: -1, gridId: targetGrid, name: 'Another' }] : undefined
+    const saved = await invoke(IPC.FORM_SUBMIT, form.id, source, payload, {}, null, links)
+    expect(saved.ok, saved.error).toBe(true)
+    let update = saved.data as FormChange
+    expect(update.carryResetToken).toBeDefined()
+    const target = unitOf(source)!
+    const charge = submitForm(chargeForm().id, null, { [C.chargeUnit!]: [target], [C.chargeAmount!]: '35' })
+    for (let i = 0; i < 2; i++) {
+      expect(balance(target)).toBe(35)
+      expect((await invoke(IPC.FORM_UNDO, charge)).ok).toBe(true)
+      expect((await invoke(IPC.FORM_UNDO, update)).ok).toBe(true)
+      expect(balance(a)).toBe(2000)
+      const restored = await invoke(IPC.FORM_REDO, update)
+      expect(restored.ok, restored.error).toBe(true)
+      update = restored.data as FormChange
+      expect(unitOf(source)).toBe(target)
+      expect(cell(target, C.balance!)).toBeNull()
+      const redone = await invoke(IPC.FORM_REDO, charge)
+      expect(redone.ok, redone.error).toBe(true)
+    }
+    await invoke(IPC.ROW_DELETE, charge.rowId)
+    expect(balance(target)).toBe(0)
+  })
+
+  it('applies a new charge in the very same submit as a clear and keeps the marker private until purge', async () => {
+    const [a] = units as [number]
+    const old = pay(a, '10')
+    const form = saveForm({ grid_id: charges, name: 'New charge', fields: chargeForm().fields,
+      clear: { linkColumnId: C.chargeUnit!, columnIds: [C.balance!] } })
+    const change = submitForm(form.id, null, { [C.chargeName!]: 'A', [C.chargeUnit!]: [a], [C.chargeAmount!]: '50' })
+    expect(balance(a)).toBe(50)
+    undoFormSubmit(change)
+    expect(balance(a)).toBe(1990)
+    expect(redoFormSubmit(change)).toBe(true)
+    await invoke(IPC.ROW_DELETE, old.rowId)
+    expect(balance(a)).toBe(50)
+    await invoke(IPC.CELL_UPDATE, change.rowId, C.chargeAmount, '40')
+    expect(balance(a)).toBe(40)
+    const key = FORM_CARRY_RESET_PREFIX + a
+    const marker = () => t.db.prepare('SELECT 1 FROM settings WHERE key = ?').get(key)
+    expect(marker()).toBeDefined()
+    expect((await invoke(IPC.SETTINGS_GET_ALL)).data).not.toHaveProperty(key)
+    expect((await invoke(IPC.SETTINGS_GET, key)).ok).toBe(false)
+    expect((await invoke(IPC.SETTINGS_UPDATE, key, '{}')).ok).toBe(false)
+    await invoke(IPC.ROW_DELETE, a)
+    await invoke(IPC.ROW_PURGE, a)
+    expect(marker()).toBeUndefined()
   })
 })
 

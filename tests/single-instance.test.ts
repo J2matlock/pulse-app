@@ -45,7 +45,7 @@ vi.mock('../src/main/prefs', () => ({ prefs: () => ({ get: () => undefined, set:
 vi.mock('../src/main/login-item', () => ({ applyLoginItem: () => {}, startedHidden: () => false }))
 vi.mock('../src/main/attachment-files', () => ({ wipeOpenedFiles: () => calls.wipeOpenedFiles() }))
 vi.mock('../src/main/file-association', () => ({ extractPulseFileFromArgv: () => null, handleFileOpen: () => {} }))
-vi.mock('../src/main/auth', () => ({ checkSafeStorageAvailability: () => {}, getDbKey: () => null, lockApp: () => {} }))
+vi.mock('../src/main/auth', () => ({ getDbKey: () => null, lockApp: () => {} }))
 vi.mock('../src/main/import', () => ({ clearImportCache: () => {} }))
 vi.mock('../src/main/logger', () => ({
   logger: { info: () => {}, warn: () => {}, error: () => {} }, formatForwardedLogData: (d: unknown) => d,

@@ -1,0 +1,88 @@
+import { expect, test } from '@playwright/test'
+import { cleanup, launchApp, setupPassword, skipOnboarding } from './helpers'
+
+test('zoomed contacts keep search, keyboard selection and edits reachable', async () => {
+  test.setTimeout(120_000)
+  const ctx = await launchApp()
+  try {
+    const { window: page, electronApp } = ctx
+    await setupPassword(page, 'Temporary directory test only 46!')
+    await skipOnboarding(page)
+    await page.getByRole('grid').waitFor()
+    await page.evaluate(async () => {
+      type Api = { invoke: (channel: string, ...args: unknown[]) => Promise<{ ok: boolean; error?: string }> }
+      const { api } = window as unknown as { api: Api }
+      const result = await api.invoke('workspace:update', { features: { contactsDirectory: true } })
+      if (!result.ok) throw new Error(result.error)
+      await api.invoke('settings:update', 'onboarding_recovery_snooze_until', '2099-12-31')
+      location.hash = '#/contacts'
+    })
+    await page.getByRole('button', { name: 'Remind me later' }).click({ timeout: 2000 }).catch(() => {})
+    const resize = (zoom: number) => electronApp.evaluate(({ BrowserWindow }, factor) => {
+      const win = BrowserWindow.getAllWindows()[0]!
+      if (factor === 1) win.setSize(1280, 800)
+      else win.setSize(900, 600)
+      win.webContents.setZoomFactor(factor)
+    }, zoom)
+    await resize(2)
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    const add = page.locator('[data-tour="add-provider"]')
+    const field = page.locator('#contact-name')
+    const search = page.getByLabel('Search contacts', { exact: true })
+    const back = button('Back to contacts')
+    await add.press('Enter')
+    await expect(field).toBeFocused()
+    await expect(field).toBeInViewport()
+    await field.fill('Avery Mills')
+    await field.press('ControlOrMeta+Enter')
+    await expect(field).toHaveCount(0)
+    await expect(button('Avery Mills')).toBeVisible()
+    await expect(add).toBeFocused()
+    await add.press('Enter')
+    await field.fill('Bri Taylor')
+    await button('Save').click()
+    await expect(add).toBeFocused()
+    await page.keyboard.press('/')
+    await expect(search).toBeFocused()
+    await expect(search).toBeInViewport()
+    await search.fill('Avery')
+    await expect(button('Bri Taylor')).toHaveCount(0)
+    for (const mode of ['Show as a list', 'Show as cards']) {
+      await button(mode).press('Enter')
+      await expect(button(mode)).toHaveAttribute('aria-pressed', 'true')
+      await page.keyboard.press('ArrowDown')
+      await expect(button('Avery Mills')).toBeFocused()
+      await expect(button('Avery Mills')).toBeInViewport()
+      await page.keyboard.press('Enter')
+      await expect(back).toBeFocused()
+      await expect(back).toBeInViewport()
+      await expect(search).toBeHidden()
+      await page.getByRole('tab', { name: /^History/ }).press('Enter')
+      await expect(page.getByRole('tabpanel')).toBeVisible()
+      if (mode === 'Show as a list') await page.keyboard.press('Escape')
+      else await back.press('Enter')
+      await expect(button('Avery Mills')).toBeFocused()
+      await expect(search).toHaveValue('Avery')
+    }
+    await button('Avery Mills').press('Enter')
+    await button('Edit contact').press('Enter')
+    await field.fill('Avery Mills North')
+    await resize(1)
+    await expect(field).toHaveValue('Avery Mills North')
+    await resize(1.5)
+    await field.press('ControlOrMeta+Enter')
+    await expect(back).toBeFocused()
+    await back.press('Enter')
+    await expect(button('Avery Mills North')).toBeFocused()
+    await add.press('Enter')
+    await field.press('Escape')
+    await expect(add).toBeFocused()
+    await resize(1)
+    await button('Avery Mills North').press('Enter')
+    await expect(button('Edit contact')).toBeVisible()
+    await expect(back).toHaveCount(0)
+    await expect(search).toBeVisible()
+  } finally {
+    await cleanup(ctx)
+  }
+})

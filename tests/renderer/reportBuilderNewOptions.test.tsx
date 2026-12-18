@@ -2,7 +2,7 @@
 /** Report builder (app features 2026-11, feature 4): any number of days, match any, other lists, columns one link away. */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
-import { render, screen, fireEvent, act } from '@testing-library/react'
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 
 vi.mock('lucide-react', async () => (await import('./lucideMock')).lucideMock)
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }))
@@ -118,11 +118,11 @@ describe('the report builder', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Customers' }))
     await wait()
     expect(invoke.mock.calls.filter(c => c[0] === 'reports:fields').at(-1)).toEqual(['reports:fields', 1, 'deadlines', [2]])
-    expect(lastRun()).toMatchObject({ source: 'deadlines', lists: [2], columns: ['dl:list', 'dl:record', 'dl:rule', 'dl:state', 'dl:due'] })
+    await waitFor(() => expect(lastRun()).toMatchObject({ source: 'deadlines', lists: [2], columns: ['dl:list', 'dl:record', 'dl:rule', 'dl:state', 'dl:due'] }))
     expect(sentence()).toMatch(/in Jobs and Customers/)
     expect(screen.queryByTestId('report-link-notes')).toBeNull()
     fireEvent.click(screen.getByRole('checkbox', { name: 'Customers' }))
     await wait()
-    expect(lastRun().lists).toBeUndefined()
+    await waitFor(() => expect(lastRun().lists).toBeUndefined())
   })
 })

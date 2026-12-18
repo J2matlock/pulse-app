@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, act } from '@testing-library/react'
 
 // ── Global mocks ────────────────────────────────────────────────────────────
 
@@ -137,6 +137,7 @@ describe('ImportWizard', () => {
 
   describe('a full import', () => {
     const preview = {
+      previewId: 'a'.repeat(64),
       sheets: ['Sheet1'], activeSheet: 0, headers: ['Name', 'Notes'],
       rows: [['Al', 'Called Tuesday']],
       detectedColumns: [
@@ -273,6 +274,7 @@ describe('ImportWizard', () => {
         fireEvent.click(await screen.findByRole('button', { name: /^Import/ }))
         await screen.findByText(/We brought in 3/)
         const call = mockInvoke.mock.calls.find(c => c[0] === 'import:file')
+        expect(call?.[1]).toMatchObject({ previewId: preview.previewId })
         return call?.[1] as { skipHiddenRows?: boolean }
       }
 
@@ -498,6 +500,25 @@ describe('ImportWizard', () => {
       expect(rulesCall()?.[2]).toEqual([{ columnId: 9, repeat: 'due' }, { columnId: 10, repeat: 'every', n: 1, unit: 'months', followsNotes: ['visit', 'phone', 'email', 'meeting'] }])
     })
 
+    it('Escape, backdrop and Close keep the setup summary open if its answers could not be saved', async () => {
+      const beforeDone = vi.fn().mockResolvedValue('Choose another name.')
+      render(<ImportWizard open gridId={1} onClose={onClose} onImported={onImported} beforeDone={beforeDone} />)
+      fireEvent.click(screen.getByLabelText('Click to browse for a file, or drop a file here'))
+      fireEvent.click(await screen.findByRole('button', { name: 'Import' }))
+      await screen.findByRole('button', { name: 'Done' })
+      fireEvent.keyDown(window, { key: 'Escape' })
+      await screen.findByText('Choose another name.')
+      expect(document.activeElement?.getAttribute('role')).toBe('alert')
+      await act(async () => { fireEvent.click(document.querySelector('[data-dialog-backdrop]')!) })
+      expect(beforeDone).toHaveBeenCalledTimes(2)
+      expect(onImported).not.toHaveBeenCalled()
+      expect(onClose).not.toHaveBeenCalled()
+      beforeDone.mockResolvedValue(null)
+      fireEvent.click(screen.getByLabelText('Close'))
+      await vi.waitFor(() => expect(onImported).toHaveBeenCalledOnce())
+      expect(onClose).toHaveBeenCalledOnce()
+    })
+
     it('setup\'s slot shows at the top of the summary, and Done waits for its check', async () => {
       const beforeDone = vi.fn().mockResolvedValueOnce('Pick what each line of your spreadsheet is.').mockResolvedValue(null)
       render(<ImportWizard open={true} gridId={1} onClose={onClose} onImported={onImported} slot={<p>List name slot</p>} beforeDone={beforeDone} />)
@@ -542,6 +563,39 @@ describe('ImportWizard', () => {
     })
     const importCalls = () => mockInvoke.mock.calls.filter(c => c[0] === 'import:file')
     const choose = () => fireEvent.click(screen.getByLabelText('Click to browse for a file, or drop a file here'))
+
+    it('keeps one choice pending through setup and drops it when the wizard closes', async () => {
+      let release!: () => void
+      const onFileChosen = vi.fn(() => new Promise<void>(resolve => { release = resolve }))
+      const props = { gridId: 1, onClose, onImported, onFileChosen, summaryFirst: false }
+      const { rerender } = render(<ImportWizard {...props} open />)
+      choose()
+      await vi.waitFor(() => expect(onFileChosen).toHaveBeenCalledOnce())
+      fireEvent.keyDown(window, { key: 'Escape' })
+      fireEvent.click(document.querySelector('[data-dialog-backdrop]')!)
+      choose()
+      expect(onClose).not.toHaveBeenCalled()
+      expect(mockInvoke.mock.calls.filter(c => c[0] === 'app:show-file-dialog')).toHaveLength(1)
+      rerender(<ImportWizard {...props} open={false} />)
+      rerender(<ImportWizard {...props} open />)
+      await act(async () => { release() })
+      expect(importCalls()).toHaveLength(0)
+      expect(screen.getByText('Choose a file')).toBeTruthy()
+    })
+
+    it.each(['import:detect-columns', 'grid:get'])('a failed %s lookup stays available to retry without creating extra columns', async lookup => {
+      const base = mockInvoke.getMockImplementation()!
+      mockInvoke.mockImplementation((channel: string, ...args: unknown[]) => channel === lookup
+        ? Promise.resolve({ ok: false, error: 'Invalid grid ID' }) : base(channel, ...args))
+      render(<ImportWizard open gridId={1} onClose={onClose} onImported={onImported} summaryFirst={false} />)
+      choose()
+      expect((await screen.findByRole('alert')).textContent).toContain('columns')
+      expect(importCalls()).toHaveLength(0)
+      mockInvoke.mockImplementation(base)
+      choose()
+      expect(await screen.findByText('We brought in 80 clients')).toBeTruthy()
+      expect(importCalls()).toHaveLength(1)
+    })
 
     it('choosing a file goes straight to the summary: no other screen, one Import button', async () => {
       render(<ImportWizard open={true} gridId={1} onClose={onClose} onImported={onImported} />)

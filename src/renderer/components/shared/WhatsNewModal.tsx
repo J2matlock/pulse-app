@@ -11,7 +11,7 @@ interface Props {
 
 interface ReleaseEntry {
   version: string
-  date: string
+  date?: string
   items: string[]
 }
 
@@ -19,22 +19,18 @@ interface ReleaseEntry {
 export const RELEASES: ReleaseEntry[] = [
   {
     version: '4.0.0',
-    date: '2026-11-29',
     items: [
-      'Pulse starts clean so you can import your own spreadsheet, build {list:many} from scratch, or open any .pulse setup file',
-      'Safer setup updates: opening a newer .pulse file keeps your edits, pairs renamed columns, backs up first, and updates in one undoable step',
-      'Worked-out formula and summary columns add totals, counts, earliest or latest dates, and the next due date across linked {list:many}',
-      'Automatic board stage moves advance {a record} when a due date passes and return it when a figure clears, with {a activity} and one Undo',
-      'A built-in How do I…? help box with Pip, interactive build-it-yourself paths, and offline step-by-step on-screen walk-throughs',
-      'Free and open source under the GNU GPL v3 (GPL-3.0-only) license: use, share, and customize freely with zero accounts or feature locks',
-      'Luminous Bliss theme option in Settings → Appearance alongside Light, Dark, and System',
-      'Cleaner toolbar with direct Table and Board tabs, one-click board setup, and one-click column choices and link settings',
-      'Itemised letter tables, conditional lines, and ready-to-import bookkeeper exports (QuickBooks Online and plain CSV)',
-      'A second backup destination (a USB drive, or a folder Google Drive, OneDrive or Dropbox keeps in sync), memory-hard scrypt key wrapping, and immediate lock on sleep',
-      'Everyday mode (hide setup tools) in Settings → Words & features keeps columns, rules and other setup out of the way for people who only fill things in; anyone can switch it off',
-      'Undo reaches further: "Undo this import" takes back exactly what an import added, and deleting {a contact}, a category or one of the {priority:many} can be undone',
-      'The update check is now the only time Pulse goes online by itself: earlier versions also asked Google\'s servers for a spelling dictionary the first time they started on Windows and Linux, though nothing you entered in Pulse was sent, and this version no longer does',
-      'Pulse 3 can\'t open backups made by Pulse 4, or a computer\'s sign-in once Pulse 4 has unlocked it, and says "Incorrect password" if you try: use Pulse 4 on every computer that shares backups',
+      'Upgrading from Pulse 3? Keep a backup made in Pulse 3. After Pulse 4 updates your sign-in, Pulse 3 may say your password is wrong. Use Pulse 4 on every computer that opens your new backups.',
+      'Pulse is free and open source under the GNU GPL v3 (GPL-3.0-only). All features work without an account.',
+      'Start with a blank {list}, import a spreadsheet or open a .pulse setup file. You can review a newer setup before applying it. Pulse backs up first, keeps your edits and lets you undo the update.',
+      'Press F1 to ask Pip for help offline. Follow the highlights to learn a task in your own workspace. Pip also understands any guides that came with your setup.',
+      'Switch between Table and Board, choose a theme including Bliss, or turn on Everyday mode in Settings → Words & features to hide setup tools.',
+      'See totals, counts and dates across linked {list:many}. You can move {record:many} between board stages automatically when a deadline passes or a balance clears.',
+      'Build letters with tables and conditional lines. Save reports and export files for your bookkeeper to review, including QuickBooks Online formats.',
+      'Undo your last import. You can also undo deleting {a contact}, a category or one of your {priority:many}.',
+      'Pulse locks when your computer sleeps. Save an extra encrypted backup on a USB drive or in a synced folder and test it in Settings → Backup.',
+      'Direct Google Drive backup has ended. If you signed in through an older build, Pulse forgets the sign-in and tries to revoke it with Google. Copies already in Drive stay there.',
+      'Choose whether Pulse checks GitHub for updates in Settings → About. The check sends no workspace contents. Pulse no longer downloads spelling dictionaries on Windows or Linux.',
     ],
   },
   {
@@ -204,7 +200,7 @@ export function WhatsNewModal({ open, onClose }: Props): React.ReactElement | nu
                     <h3 className="text-base font-semibold text-slate-800 dark:text-slate-100">
                       v{release.version}
                     </h3>
-                    <span className="text-sm text-slate-500 dark:text-slate-400">{release.date}</span>
+                    {release.date && <span className="text-sm text-slate-500 dark:text-slate-400">{release.date}</span>}
                   </div>
                   <ul className="space-y-1.5">
                     {release.items.map((item, i) => (

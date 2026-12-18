@@ -112,7 +112,7 @@ function SnippetEditor({ initial, onSave, onClose, takenTriggers }: EditorProps)
               value={trigger}
               onChange={e => { setTrigger(e.target.value.replace(/\s/g, '')); setTriggerError('') }}
               onKeyDown={e => { if (e.key === 'Enter') expansionRef.current?.focus() }}
-              className={`flex-1 rounded-r-lg border px-3 py-2 font-mono text-base
+              className={`flex-1 min-w-0 rounded-r-lg border px-3 py-2 font-mono text-base
                           bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100
                           focus:outline-hidden focus:ring-3 focus:ring-blue-500
                           ${triggerError ? 'border-red-400' : 'border-slate-300 dark:border-slate-600'}`}
@@ -176,7 +176,7 @@ function SnippetEditor({ initial, onSave, onClose, takenTriggers }: EditorProps)
         {expansion.trim() && (
           <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 bg-slate-50 dark:bg-slate-900">
             <p className="text-sm font-medium text-slate-500 dark:text-slate-400 mb-1">Preview:</p>
-            <p className="text-base text-slate-800 dark:text-slate-200 whitespace-pre-wrap" style={{ fontSize: 15 }}>
+            <p className="text-base text-slate-800 dark:text-slate-200 whitespace-pre-wrap wrap-anywhere" style={{ fontSize: 15 }}>
               {preview}
             </p>
           </div>
@@ -247,12 +247,12 @@ export default function SnippetsView(): React.ReactElement {
     .sort((a, b) => a.trigger_text.localeCompare(b.trigger_text))
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="@container flex flex-col h-full overflow-y-auto">
       {/* Header */}
-      <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-700 space-y-1">
+      <div className="shrink-0 px-3 @min-[500px]:px-6 py-4 border-b border-slate-200 dark:border-slate-700 space-y-1">
         <div className="flex items-center gap-3 flex-wrap">
           <Zap className="w-5 h-5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
-          <h1 className="text-2xl font-semibold text-slate-800 dark:text-slate-100 flex-1 min-w-0">Snippets</h1>
+          <h1 className="text-2xl font-semibold text-slate-800 dark:text-slate-100 flex-1">Snippets</h1>
           <PrimaryButton
             data-primary-action
             onClick={() => { setEditTarget(null); setShowEditor(true) }}
@@ -266,9 +266,10 @@ export default function SnippetsView(): React.ReactElement {
       </div>
 
       {/* Search */}
-      <div className="px-6 py-3 border-b border-slate-100 dark:border-slate-700/50">
+      <div className="shrink-0 px-3 @min-[500px]:px-6 py-3 border-b border-slate-100 dark:border-slate-700/50">
         <input
           type="search"
+          aria-label="Search snippets"
           value={search}
           onChange={e => setSearch(e.target.value)}
           placeholder="Search snippets…"
@@ -278,7 +279,7 @@ export default function SnippetsView(): React.ReactElement {
       </div>
 
       {/* Snippet list */}
-      <div className="flex-1 overflow-y-auto px-6 py-4 space-y-6 max-w-3xl">
+      <div className="flex-none min-h-[160px] @min-[600px]:flex-1 @min-[600px]:overflow-y-auto px-3 @min-[500px]:px-6 py-4 space-y-6 max-w-3xl">
         {loading && (
           <p className="text-sm text-slate-500 dark:text-slate-400 text-center py-12">Loading…</p>
         )}
@@ -303,15 +304,15 @@ export default function SnippetsView(): React.ReactElement {
           <div className="border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden divide-y divide-slate-100 dark:divide-slate-700/50">
             {filtered.map(s => (
               <div key={s.id}
-                   className="flex items-start gap-3 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-700/30 group">
+                   className="flex flex-col @min-[600px]:flex-row items-start gap-3 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-700/30 group">
                 {/* Trigger */}
-                <span className="font-mono text-base font-semibold text-blue-700 dark:text-blue-400 flex-shrink-0 mt-0.5"
+                <span className="font-mono text-base font-semibold text-blue-700 dark:text-blue-400 wrap-anywhere max-w-full @min-[600px]:max-w-[35%] flex-shrink-0 mt-0.5"
                       style={{ fontSize: 15 }}>
                   /{s.trigger_text}
                 </span>
 
                 {/* Expansion preview */}
-                <span className="flex-1 text-base text-slate-600 dark:text-slate-300 line-clamp-2"
+                <span className="@min-[600px]:flex-1 min-w-0 wrap-anywhere text-base text-slate-600 dark:text-slate-300 line-clamp-2"
                       style={{ fontSize: 15 }}>
                   {s.expansion}
                 </span>

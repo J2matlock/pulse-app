@@ -10,25 +10,29 @@
  * stay as raw .db copies for speed.
  */
 
-import { copyFileSync, mkdirSync, readdirSync, unlinkSync, existsSync, statSync, statfsSync, lstatSync, rmSync, chmodSync, renameSync, openSync, closeSync, fsyncSync, createReadStream, createWriteStream } from 'fs'
+import { accessSync, constants, copyFileSync, mkdirSync, readdirSync, unlinkSync, existsSync, statSync, statfsSync, lstatSync, rmSync, chmodSync, renameSync, openSync, closeSync, fsyncSync, createReadStream, createWriteStream } from 'fs'
 import { join, dirname, basename, resolve, sep } from 'path'
-import { createHash } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import { pipeline } from 'stream/promises'
 import yazl from 'yazl'
 const yauzl = require('yauzl') as typeof import('yauzl')
 import { app } from 'electron'
 import { logger } from './logger'
-import { logNonFatal } from './ipc/ipc-utils'
+import { fileSessionGuard, logNonFatal } from './ipc/ipc-utils'
+import { publishNewBackup } from './backup-publication'
 import Store from 'electron-store'
 import { PRIVATE_FILE_MODE, ensurePrivateDir, makeFilePrivate, privateStoreOptions, tightenStore } from './private-files'
-import { getStoredDbPath, getDbKey, getKeyEnvelope, isValidKeyEnvelope, unwrapKeyEnvelope, adoptRestoredDbKey, type KeyEnvelope } from './auth'
-import { isNewerKeyEnvelope } from './key-format'
-import { checkNewPassword } from '../shared/passwordPolicy'
+import { getStoredDbPath, getDbKey, getKeyEnvelope, isValidKeyEnvelope, unwrapKeyEnvelope, adoptRestoredDbKey, restoreSlotTag, hasPendingKeySwitch, type KeyEnvelope } from './auth'
+import { hasPasswordSlotShape, isNewerKeyEnvelope } from './key-format'
+import { signInGuard } from './lockers'
+import { checkNewPassword, checkPasswordHint } from '../shared/passwordPolicy'
 import { MS_PER_DAY } from '../shared/constants'
+import { isPulseBackupPath, withPulseBackupExtension } from '../shared/fileName'
 import { LIMIT_MB_RANGE, formatBytes } from '../shared/attachments'
 import { getPortableDataDir, setEncryptionKey, resolveDatabasePath, latestSchemaVersion } from './database'
 import { liveGrid, notTrashedRow } from '../shared/liveRecords'
 import { applyCipherSettings } from './cipher-settings'
+import { storageOpenFailure } from './open-storage'
 import type { BackupContents, SecondPlaceTestResult } from '../shared/backupPlace'
 import { describeOwnCopy, ownCopiesFor, pruneOwnCopies, trustedPastMs, FUTURE_SLACK_MS, type OwnCopies, type PruneReport } from './backup-own-copies'
 export type { BackupContents, SecondPlaceTestResult } from '../shared/backupPlace'
@@ -41,7 +45,7 @@ const BetterSqlite3 = require('better-sqlite3-multiple-ciphers') as typeof impor
 export interface DatabaseBridge {
   pragma(sql: string): unknown
   exec(sql: string): void
-  prepare(sql: string): { run(...params: unknown[]): unknown }
+  prepare(sql: string): { run(...params: unknown[]): unknown; get(...params: unknown[]): unknown }
 }
 
 let _closeDatabase: (() => void) | null = null
@@ -56,22 +60,26 @@ export function setDatabaseBridge(fns: {
 }
 
 function closeDatabaseIfOpen(): void {
-  try {
-    _closeDatabase?.()
-  } catch (err) { logNonFatal('backup', 'closeDatabaseIfOpen', err) }
+  // A failed close may leave a live writer. Never swap files underneath it.
+  _closeDatabase?.()
 }
 
-/**
- * Atomic copy: write to temp file, fsync, then rename.
- * Prevents data corruption if power is lost mid-write.
- */
-function atomicCopyFileSync(src: string, dest: string): void {
-  const tmpDest = dest + '.tmp'
-  copyFileSync(src, tmpDest)
-  // fsync the temp file to ensure all data is flushed to disk before rename
-  const fd = openSync(tmpDest, 'r+')
+/** A failed flush must leave the last good copy in place. */
+function publishDbCopy(tmp: string, dest: string): void {
+  const fd = openSync(tmp, 'r+')
   try { fsyncSync(fd) } finally { closeSync(fd) }
-  renameSync(tmpDest, dest)
+  renameSync(tmp, dest)
+}
+
+function atomicCopyFileSync(src: string, dest: string): void {
+  const tmp = join(dirname(dest), `pulse-${randomUUID()}.db.tmp`)
+  copyFileSync(src, tmp, constants.COPYFILE_EXCL)
+  try {
+    publishDbCopy(tmp, dest)
+  } catch (err) {
+    try { unlinkSync(tmp) } catch (cleanupErr) { logNonFatal('backup', 'remove failed database copy', cleanupErr) }
+    throw err
+  }
 }
 
 /**
@@ -229,7 +237,13 @@ function readEncryptedDbInfo(dbFile: string, hexKey: string): { schemaVersion: n
     if (check !== 'ok') throw Object.assign(new Error('The backup database is malformed'), { code: 'SQLITE_CORRUPT' })
     // app_meta.schema_version is the app's migration level; PRAGMA schema_version is SQLite's schema cookie
     const row = db.prepare("SELECT value FROM app_meta WHERE key = 'schema_version'").get() as { value: string } | undefined
-    return { schemaVersion: row ? parseInt(row.value, 10) : 0, tableCount }
+    // Restorable backups always have a migration level. Only a brand new
+    // database may start without it. Don't let NaN bypass the upgrade guard.
+    const schemaVersion = Number(row?.value)
+    if (!row || !/^\d+$/.test(row.value) || !Number.isSafeInteger(schemaVersion) || schemaVersion < 1) {
+      throw Object.assign(new Error('The backup database version is malformed'), { code: 'SQLITE_CORRUPT' })
+    }
+    return { schemaVersion, tableCount }
   } finally {
     try { db?.close() } catch (err) { logNonFatal('backup', 'close encrypted DB after inspection', err) }
   }
@@ -246,43 +260,54 @@ function checkpointWal(): void {
   } catch (err) { logger.warn('backup', 'WAL checkpoint failed (DB may not be open)', err) }
 }
 
+/** SQLite can report a busy reader without throwing. The file alone may
+ * still lack committed edits in that case, so never publish that copy. */
+function checkpointForCopy(database: DatabaseBridge): void {
+  const rows = database.pragma('wal_checkpoint(TRUNCATE)')
+  const row = (Array.isArray(rows) ? rows[0] : rows) as { busy?: unknown; log?: unknown; checkpointed?: unknown } | undefined
+  if (!row || row.busy !== 0 || typeof row.log !== 'number' || row.log !== row.checkpointed) {
+    throw Object.assign(new Error('Could not save the latest changes into the database file'), { code: 'WAL_BUSY' })
+  }
+}
+
 /**
  * Before a restore: move every commit out of the WAL into the main file, and
  * refuse the restore if that didn't finish (A24-08). The safety copy is taken
  * from the main file and the WAL is deleted afterwards, so an incomplete
  * checkpoint (a reader still open, a busy lock) would lose the latest changes.
- * With the database closed there is nothing to checkpoint through, so this
- * does nothing, as before.
+ * A closed database may still have a journal after a crash.
  */
-function flushWalBeforeRestore(): void {
+function flushWalBeforeRestore(dbPath: string): void {
   let database: DatabaseBridge | null = null
   try { database = _getDb?.() ?? null } catch { database = null }
-  if (!database) return
-  let complete = false
+  if (!database) return requireStandaloneDatabase(dbPath)
   try {
-    const rows = database.pragma('wal_checkpoint(TRUNCATE)')
-    const row = (Array.isArray(rows) ? rows[0] : rows) as { busy?: unknown; log?: unknown; checkpointed?: unknown } | undefined
-    complete = !!row && row.busy === 0 && row.log === row.checkpointed
+    checkpointForCopy(database)
   } catch (err) {
     logger.warn('backup', 'WAL checkpoint before restore failed', err)
-  }
-  if (!complete) {
-    throw Object.assign(new Error('Could not save the latest changes into the database file before the restore'), { code: 'WAL_BUSY' })
+    throw Object.assign(new Error('Could not save the latest changes into the database file before the restore', { cause: err }), { code: 'WAL_BUSY' })
   }
 }
 
-/**
- * Remove stale WAL and SHM files so SQLite doesn't replay old journal
- * data on top of a freshly restored database.
- */
-function removeWalFiles(dbPath: string): void {
-  for (const suffix of ['-wal', '-shm']) {
-    const p = dbPath + suffix
-    if (existsSync(p)) {
-      try { unlinkSync(p) } catch (err) {
-        logger.warn('backup', `Could not remove WAL file ${p}`, err)
-      }
-    }
+const COMPANIONS = ['-wal', '-shm', '-journal'] as const
+
+function databaseFileSize(path: string): number | undefined {
+  const entry = lstatSync(path, { throwIfNoEntry: false })
+  if (entry && !entry.isFile()) throw new Error('Pulse could not safely move the files in its data folder.')
+  return entry?.size
+}
+
+/** Without SQLite to checkpoint, a nonempty journal may hold the only copy of recent edits. */
+function requireStandaloneDatabase(dbPath: string): void {
+  if (databaseFileSize(dbPath + '-wal') || databaseFileSize(dbPath + '-journal')) {
+    throw Object.assign(new Error('The database closed with changes not yet in its file'), { code: 'WAL_BUSY' })
+  }
+}
+
+function removeStaleCompanions(dbPath: string): void {
+  requireStandaloneDatabase(dbPath)
+  for (const suffix of COMPANIONS) {
+    if (databaseFileSize(dbPath + suffix) !== undefined) unlinkSync(dbPath + suffix)
   }
 }
 
@@ -324,7 +349,7 @@ function dataDriveFull(err: unknown): unknown {
  */
 function createAtomicDbSnapshot(dbPath: string, snapshotDir: string, opts?: { compact?: boolean; closedOk?: boolean }): string {
   const compact = opts?.compact ?? true
-  const tmpDbPath = join(snapshotDir, `pulse-snapshot-${Date.now()}.db`)
+  const tmpDbPath = join(snapshotDir, `pulse-snapshot-${Date.now()}-${randomUUID()}.db`)
 
   let database: DatabaseBridge | null = null
   try { database = _getDb?.() ?? null } catch (err) {
@@ -332,9 +357,7 @@ function createAtomicDbSnapshot(dbPath: string, snapshotDir: string, opts?: { co
     // Closed (just locked): SQLite folds the write-ahead log into the file when
     // the last connection closes, so the file alone is the whole database. If a
     // log with changes is still there, the file isn't complete: no copy.
-    let walBytes = 0
-    try { walBytes = statSync(`${dbPath}-wal`).size } catch { walBytes = 0 }
-    if (walBytes > 0) throw Object.assign(new Error('The database closed with changes not yet in its file'), { code: 'WAL_BUSY' })
+    requireStandaloneDatabase(dbPath)
     copyFileSync(dbPath, tmpDbPath)
     return tmpDbPath
   }
@@ -352,7 +375,7 @@ function createAtomicDbSnapshot(dbPath: string, snapshotDir: string, opts?: { co
     }
     try {
       database.pragma('locking_mode=EXCLUSIVE')
-      database.pragma('wal_checkpoint(TRUNCATE)')
+      checkpointForCopy(database)
       // On Windows, release EXCLUSIVE lock before copyFileSync so LockFileEx byte-range locks (>1 GiB) are cleared
       if (process.platform === 'win32') releaseExclusive()
       copyFileSync(dbPath, tmpDbPath)
@@ -372,6 +395,7 @@ function createAtomicDbSnapshot(dbPath: string, snapshotDir: string, opts?: { co
     // Fallback: checkpoint WAL then copy (less safe but works without DB bridge).
     // No exclusive lock possible without a DB handle — best-effort only.
     checkpointWal()
+    requireStandaloneDatabase(dbPath)
     copyFileSync(dbPath, tmpDbPath)
   }
 
@@ -412,8 +436,19 @@ export async function stopBackupsForErase(limitMs: number): Promise<void> {
   clearTimeout(timer)
 }
 
+// A local copy still opens with this install's key even when its envelope
+// is damaged. Never count it as portable or rotate away a good copy for it.
+function hasPortableCredentials(value: unknown): value is KeyEnvelope {
+  if (!isValidKeyEnvelope(value) || isNewerKeyEnvelope(value) || !hasPasswordSlotShape(value.wrapped_db_key_password)) return false
+  if (Buffer.byteLength(JSON.stringify(value)) > MAX_META_ENTRY_BYTES) return false
+  if (value.wrapped_db_key_recovery === undefined && value.salt_recovery === undefined && value.recovery_key_hash === undefined) return true
+  return !!value.salt_recovery && !!value.recovery_key_hash && !!value.wrapped_db_key_recovery &&
+    hasPasswordSlotShape(value.wrapped_db_key_recovery)
+}
+
 async function writePulseBackupFile(dbPath: string, destPath: string, backupType: string, erasedAtStart: number): Promise<number> {
-  const finalPath = destPath.endsWith('.pulse-backup') ? destPath : destPath + '.pulse-backup'
+  const finalPath = withPulseBackupExtension(destPath)
+  const stillCurrent = backupType === 'manual' ? fileSessionGuard() : null
   mkdirSync(dirname(finalPath), { recursive: true, mode: 0o700 })
 
   // Password/recovery-wrapped DB key so this backup can be opened on another
@@ -422,7 +457,12 @@ async function writePulseBackupFile(dbPath: string, destPath: string, backupType
   // snapshot: a re-encrypt (P-001) finishing during the awaits below would
   // otherwise pair the old-key snapshot with the new key's envelope.
   const envelope = getKeyEnvelope()
-  if (!envelope) logger.warn('backup', 'Key envelope unavailable — backup will only restore on this computer')
+  if (!envelope || !hasPortableCredentials(envelope)) {
+    const reason = backupType === 'pre-restore'
+      ? "Pulse couldn't save a copy of your current data that you can open after the restore. Nothing was replaced."
+      : "Pulse couldn't read the sign-in details needed to open this backup on another computer. No new backup was saved. Automatic local copies need this installation of Pulse."
+    throw Object.assign(new Error(reason), { code: 'PULSE_BACKUP_CREDENTIALS' })
+  }
 
   // Create an atomic snapshot via VACUUM INTO so the zip contains a
   // consistent point-in-time copy (no interleaved writes possible). It goes in
@@ -455,27 +495,37 @@ async function writePulseBackupFile(dbPath: string, destPath: string, backupType
       dbFilename: basename(dbPath),
       dbSha256: dbHash,
       has_stored_documents: hasStoredDocs,
-      has_key_envelope: !!envelope
+      has_key_envelope: true
     }
 
     // Streaming zip: never loads the entire DB into memory
     const zipfile = new yazl.ZipFile()
     zipfile.addFile(tmpDbPath, basename(dbPath))
     zipfile.addBuffer(Buffer.from(JSON.stringify(meta, null, 2)), 'backup-meta.json')
-    if (envelope) zipfile.addBuffer(Buffer.from(JSON.stringify(envelope)), KEY_ENVELOPE_ENTRY)
+    zipfile.addBuffer(Buffer.from(JSON.stringify(envelope)), KEY_ENVELOPE_ENTRY)
     zipfile.end()
 
     // Atomic write: stream to temp file then rename
-    const tmpZipPath = finalPath + '.tmp'
-    // Owner-only where the file system has modes (security sweep L4): encrypted,
-    // but it carries the key envelope, a target for offline password guessing
-    await pipeline(zipfile.outputStream, createWriteStream(tmpZipPath, { mode: PRIVATE_FILE_MODE }))
-    if (eraseCount !== erasedAtStart) {
-      try { unlinkSync(tmpZipPath) } catch (err) { logNonFatal('backup', 'remove a backup written during an erase', err) }
-      throw new Error(ERASED_DURING_BACKUP)
+    const tmpZipPath = join(dirname(finalPath), `pulse-${randomUUID()}.pulse-backup.tmp`)
+    const stream = createWriteStream(tmpZipPath, { flags: 'wx', mode: PRIVATE_FILE_MODE, flush: true })
+    // yazl reports snapshot read failures on the ZipFile itself, outside
+    // the pipeline. Fail the write too, so the old archive stays in place.
+    zipfile.on('error', (err: Error) => stream.destroy(err))
+    let created = false
+    stream.once('open', () => { created = true })
+    try {
+      await pipeline(zipfile.outputStream, stream)
+      if (eraseCount !== erasedAtStart) throw new Error(ERASED_DURING_BACKUP)
+      makeFilePrivate(tmpZipPath)
+      if (stillCurrent && !stillCurrent()) throw new Error('Pulse closed your data before it could save the backup.')
+      if (finalPath === destPath) renameSync(tmpZipPath, finalPath)
+      else publishNewBackup(tmpZipPath, finalPath)
+    } catch (err) {
+      if (created) {
+        try { unlinkSync(tmpZipPath) } catch (cleanupErr) { logNonFatal('backup', 'remove failed backup', cleanupErr) }
+      }
+      throw err
     }
-    makeFilePrivate(tmpZipPath)
-    renameSync(tmpZipPath, finalPath)
 
     return statSync(finalPath).size
   } finally {
@@ -489,21 +539,21 @@ async function writePulseBackupFile(dbPath: string, destPath: string, backupType
 // ──────────────────────────────────────────────────────────────────────────────
 
 export function getBackupDir(): string {
-  const dbPath = getStoredDbPath()
-  if (dbPath) {
-    return join(dbPath, '..', 'backups')
-  }
-  return join(app.getPath('userData'), 'backups')
+  // The stored absolute path may refer to another drive until the first unlock.
+  return join(getPortableDataDir(), 'backups')
 }
 
 const CRASH_LEFTOVER_AGE_MS = 60 * 60 * 1000
-const CRASH_LEFTOVER_DIR = /^(preview|verify|restore)-tmp-\d+$/
-const CRASH_LEFTOVER_FILE = /^(pulse-snapshot-\d+\.db|.+\.db\.tmp|.+\.pulse-backup\.tmp)$/
+const CRASH_LEFTOVER_DIR = /^(preview|verify|restore)-tmp-\d+(?:-[0-9a-f-]{36})?$/
+const CRASH_LEFTOVER_FILE = /^(pulse-snapshot-\d+(?:-[0-9a-f-]{36})?\.db|.+\.db\.tmp|.+\.pulse-backup\.tmp)$/
 
 /** Remove the leftovers in one folder that match, over an hour old; returns how many went */
 function removeLeftovers(dir: string, fileRe: RegExp, dirRe: RegExp | null, now: number): number {
   let names: string[]
-  try { names = readdirSync(dir) } catch { return 0 }
+  try {
+    if (!lstatSync(dir).isDirectory()) return 0
+    names = readdirSync(dir)
+  } catch { return 0 }
   let removed = 0
   for (const name of names) {
     const isDir = !!dirRe?.test(name)
@@ -540,11 +590,11 @@ export function cleanCrashLeftovers(now = Date.now()): number {
 }
 
 /** Only names a .pulse-backup run itself writes */
-const BACKUP_LEFTOVER_FILE = /^(pulse-snapshot-\d+\.db|.+\.pulse-backup\.tmp)$/
+const BACKUP_LEFTOVER_FILE = /^(pulse-snapshot-\d+(?:-[0-9a-f-]{36})?\.db|.+\.pulse-backup\.tmp)$/
 
 /**
  * Remove what an interrupted .pulse-backup run left in a backup destination
- * (P-006): snapshot copies (`pulse-snapshot-<digits>.db`, written there by
+ * (P-006): snapshot copies (`pulse-snapshot-<time>[-<id>].db`, written there by
  * older versions) and half-written archives (`*.pulse-backup.tmp`) more than
  * an hour old. Nothing else in the person's folder is touched, nor anything
  * newer (a backup still being written). Returns how many were removed.
@@ -567,6 +617,20 @@ function nowTimestamp(now = new Date()): string {
   ].join('')
 }
 
+// A second restore in one second (or a clock change) must never overwrite
+// either the file being restored or a previously moved-aside database.
+function unusedCopyPath(dir: string, prefix: string, extension: string): string {
+  return freeCopyPath(join(dir, prefix + nowTimestamp()), extension)
+}
+
+function freeCopyPath(base: string, extension: string): string {
+  let path = base + extension
+  const taken = (): boolean => !!lstatSync(path, { throwIfNoEntry: false }) ||
+    (extension.endsWith('.db') && COMPANIONS.some(s => lstatSync(path + s, { throwIfNoEntry: false })))
+  for (let n = 1; taken(); n++) path = `${base}-${n}${extension}`
+  return path
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // Layer 1 — Auto-backup on close (rolling 5)
 // ──────────────────────────────────────────────────────────────────────────────
@@ -585,12 +649,12 @@ export async function runAutoBackup(): Promise<void> {
     // VACUUM INTO rewrites the entire DB which blocks during large databases.
     const tmpSnapshotPath = createAtomicDbSnapshot(dbPath, backupDir, { compact: false, closedOk: true })
     try {
-      renameSync(tmpSnapshotPath, destPath)
+      // Both paths are in backupDir. Never overwrite a previous copy in
+      // place, even if a second backup within the same second fails.
+      publishDbCopy(tmpSnapshotPath, destPath)
     } catch (err) {
-      // rename may fail across filesystems; fall back to copy+delete
-      logNonFatal('backup', 'rename snapshot failed, falling back to copy', err)
-      copyFileSync(tmpSnapshotPath, destPath)
-      try { unlinkSync(tmpSnapshotPath) } catch (err2) { logNonFatal('backup', 'cleanup snapshot after copy fallback', err2) }
+      try { unlinkSync(tmpSnapshotPath) } catch (err2) { logNonFatal('backup', 'cleanup failed snapshot', err2) }
+      throw err
     }
     if (process.platform !== 'win32') {
       try { chmodSync(destPath, 0o600) } catch (err) { logNonFatal('backup', 'chmod auto-backup file', err) }
@@ -599,8 +663,6 @@ export async function runAutoBackup(): Promise<void> {
   } catch (caught) {
     // Auto-backups are written next to the data, so a full disk is the data's drive
     const err = dataDriveFull(caught)
-    // Clean up partial file
-    try { if (existsSync(destPath)) unlinkSync(destPath) } catch (err2) { logNonFatal('backup', 'cleanup partial auto-backup file', err2) }
     // Settings shows this word for word, so it's the plain-language reason, not ENOSPC and a path
     recordAutoBackupFailure(describeBackupError(err))
     throw err
@@ -663,7 +725,7 @@ function pruneAutoBackups(dir: string, justMade: string): void {
 }
 
 /** Pulse's name for a scheduled backup */
-const SCHEDULED_NAME = /^pulse-scheduled-\d{8}-\d{6}\.pulse-backup$/
+const SCHEDULED_NAME = /^pulse-scheduled-\d{8}-\d{6}(?:-\d+)?\.pulse-backup$/
 
 /**
  * Only for Pulse's own folders (the data folder is owner-only); `except`, the
@@ -672,20 +734,18 @@ const SCHEDULED_NAME = /^pulse-scheduled-\d{8}-\d{6}\.pulse-backup$/
  * back (less than a day, which rankStamp still trusts) the new copy can sort
  * as the oldest and would be the one removed.
  */
-export function pruneBackups(dir: string, prefix: string, suffix: string, keep: number, except?: string): void {
+export function pruneBackups(dir: string, prefix: string, suffix: string, keep: number, except?: string, source?: string): void {
   // Oldest first by the YYYYMMDD-HHmmss stamp in the name, wherever it sits: in
   // "pulse-pre-migration-v9-to-v10-<stamp>.db" the versions come first, and as
   // text "v47" sorts before "v9" (A24-13). Names without a stamp go first, then
   // stamps ahead of now (the clock was ahead when they were made)
   const now = Date.now()
   const stamp = (f: string): string => rankStamp(f, now)
-  const files = readdirSync(dir)
-    .filter(f => f.startsWith(prefix) && f.endsWith(suffix) && f !== except)
+  const all = readdirSync(dir).filter(f => f.startsWith(prefix) && f.endsWith(suffix))
+  const files = all.filter(f => f !== except && f !== source)
     .sort((a, b) => stamp(a).localeCompare(stamp(b)) || (a < b ? -1 : a > b ? 1 : 0))
 
-  const keepsJustMade = !!except && except.startsWith(prefix) && except.endsWith(suffix)
-  while (files.length > (keepsJustMade ? keep - 1 : keep)) {
-    const oldest = files.shift()!
+  for (const oldest of files.slice(0, Math.max(0, all.length - keep))) {
     try { unlinkSync(join(dir, oldest)) } catch (err) {
       logger.warn('backup', `Could not prune old backup ${oldest}`, err)
     }
@@ -736,9 +796,9 @@ export function listAutoBackupsRich(): AutoBackupEntry[] {
  * so its database is extracted to a private temp folder first and removed after.
  */
 export async function withBackupDbFile<T>(backupPath: string, fn: (dbFile: string) => T): Promise<T> {
-  if (!backupPath.endsWith('.pulse-backup')) return fn(backupPath)
+  if (!isPulseBackupPath(backupPath)) return fn(backupPath)
   if (statSync(backupPath).size > maxBackupBytes()) throw new Error(tooBigToRestore())
-  const tmpDir = join(getBackupDir(), `preview-tmp-${Date.now()}`)
+  const tmpDir = join(getBackupDir(), `preview-tmp-${Date.now()}-${randomUUID()}`)
   mkdirSync(tmpDir, { recursive: true, mode: 0o700 })
   let zip: OpenZipResult | null = null
   try {
@@ -774,8 +834,9 @@ export async function verifyBackup(backupPath: string, hexKey?: string): Promise
   let dbToCheck = backupPath
   let tmpDir: string | null = null
   let hasEnvelope = false
+  let portable = false
 
-  if (backupPath.endsWith('.pulse-backup')) {
+  if (isPulseBackupPath(backupPath)) {
     let zip: OpenZipResult | null = null
     try {
       const compressedSize = statSync(backupPath).size
@@ -786,7 +847,11 @@ export async function verifyBackup(backupPath: string, hexKey?: string): Promise
       const dbEntry = zip.entries.find(e => isSafeDbEntryName(e.entryName))
       if (!dbEntry) return { valid: false, error: 'No database file found in archive' }
       hasEnvelope = zip.entries.some(e => e.entryName === KEY_ENVELOPE_ENTRY)
-      tmpDir = join(getBackupDir(), `verify-tmp-${Date.now()}`)
+      if (hasEnvelope) {
+        try { portable = hasPortableCredentials(JSON.parse((await zip.readEntry(KEY_ENVELOPE_ENTRY)).toString('utf8'))) }
+        catch { /* The database may still be usable on this install. */ }
+      }
+      tmpDir = join(getBackupDir(), `verify-tmp-${Date.now()}-${randomUUID()}`)
       mkdirSync(tmpDir, { recursive: true, mode: 0o700 })
       dbToCheck = join(tmpDir, dbEntry.entryName)
       // Validate extracted path stays within tmpDir
@@ -831,7 +896,7 @@ export async function verifyBackup(backupPath: string, hexKey?: string): Promise
 
   try {
     const { schemaVersion, tableCount } = readEncryptedDbInfo(dbToCheck, hexKey ?? getDbKey().toString('hex'))
-    return { valid: true, schemaVersion, tableCount, hasKeyEnvelope: hasEnvelope }
+    return { valid: true, schemaVersion, tableCount, hasKeyEnvelope: portable }
   } catch (err) {
     // This install's key doesn't open it. With a key envelope inside, it was made
     // by another Pulse (another computer, or before a reinstall) and can still be
@@ -865,7 +930,7 @@ export async function ownBackupMadeAt(backupPath: string, hexKey: string): Promi
  * backup's file name.
  */
 export async function getBackupMadeInfo(backupPath: string): Promise<{ madeAt: string | null; appVersion: string | null }> {
-  if (backupPath.endsWith('.pulse-backup')) {
+  if (isPulseBackupPath(backupPath)) {
     let zip: OpenZipResult | null = null
     try {
       zip = await openZip(backupPath)
@@ -1004,7 +1069,7 @@ async function performScheduledBackup(config: PersistentScheduledConfig): Promis
   cleanBackupLeftovers(destDir)
   if (resolve(destDir) !== resolve(getBackupDir())) cleanBackupLeftovers(getBackupDir())
   const madeAt = new Date()
-  const destPath = join(destDir, `pulse-scheduled-${nowTimestamp()}.pulse-backup`)
+  const destPath = unusedCopyPath(destDir, 'pulse-scheduled-', '.pulse-backup')
   await createPulseBackup(dbPath, destPath, 'scheduled')
   let pruned: Pick<PersistentScheduledConfig, 'ownCopies' | 'lastPrune'> = {}
   if (isOutsideDataFolder(destDir)) {
@@ -1102,9 +1167,9 @@ export class BackupOpenError extends Error {}
  * counted. Nothing is restored; the extracted copy is removed.
  */
 export async function openBackupWithSecret(backupPath: string, secret: string): Promise<BackupContents> {
-  if (!backupPath.endsWith('.pulse-backup')) throw new BackupOpenError("This isn't a backup another computer can open: only .pulse-backup files carry what it needs.")
+  if (!isPulseBackupPath(backupPath)) throw new BackupOpenError("This isn't a backup another computer can open: only .pulse-backup files carry what it needs.")
   if (statSync(backupPath).size > maxBackupBytes()) throw new BackupOpenError(tooBigToRestore())
-  const tmpDir = join(getBackupDir(), `verify-tmp-${Date.now()}`)
+  const tmpDir = join(getBackupDir(), `verify-tmp-${Date.now()}-${randomUUID()}`)
   mkdirSync(tmpDir, { recursive: true, mode: 0o700 })
   let zip: OpenZipResult | null = null
   let dbKey: Buffer | null = null
@@ -1130,9 +1195,13 @@ export async function openBackupWithSecret(backupPath: string, secret: string): 
     }
     const hex = dbKey.toString('hex')
     try {
-      readEncryptedDbInfo(extracted, hex)
+      const { schemaVersion } = readEncryptedDbInfo(extracted, hex)
+      if (schemaVersion > latestSchemaVersion()) throw new BackupOpenError(NEWER_BACKUP)
       return countContents(extracted, hex)
-    } catch { throw new BackupOpenError("This backup didn't open. It may be damaged. Make a new one with \"Back up now\".") }
+    } catch (err) {
+      if (err instanceof BackupOpenError) throw err
+      throw new BackupOpenError("This backup didn't open. It may be damaged. Make a new one with \"Back up now\".")
+    }
   } finally {
     if (dbKey) dbKey.fill(0)
     zip?.close()
@@ -1186,7 +1255,7 @@ export function describeBackupError(err: unknown): string {
   if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') return 'Pulse isn\'t allowed to save in the backup folder. Choose a different folder.'
   if (code === 'PULSE_DATA_DRIVE_FULL' || code === 'SQLITE_FULL') return "The drive that holds your Pulse data is full, so the backup couldn't be made. Free up space on that drive, then try again. Settings → Backup shows how much room Pulse's own backups use."
   if (code === 'ENOSPC') return 'The backup drive is full. Free up space or choose a different folder.'
-  if (code === 'PULSE_TOO_BIG' && err instanceof Error) return err.message
+  if ((code === 'PULSE_TOO_BIG' || code === 'PULSE_BACKUP_CREDENTIALS' || code === 'PULSE_BACKUP_EXISTS') && err instanceof Error) return err.message
   if (err instanceof Error && err.message === 'Database file not found') return 'Pulse couldn\'t find your data file to back up.'
   return 'The backup couldn\'t be saved. Try again, or choose a different folder.'
 }
@@ -1219,8 +1288,8 @@ export async function runManualBackup(destPath: string): Promise<ManualBackupRes
     throw new Error('Database file not found')
   }
 
-  const finalPath = destPath.endsWith('.pulse-backup') ? destPath : destPath + '.pulse-backup'
-  const sizeBytes = await createPulseBackup(dbPath, finalPath, 'manual')
+  const finalPath = withPulseBackupExtension(destPath)
+  const sizeBytes = await createPulseBackup(dbPath, destPath, 'manual')
   if (isOutsideDataFolder(dirname(finalPath))) recordOffsiteBackup(finalPath)
   await afterPulseBackup(finalPath)
 
@@ -1233,14 +1302,30 @@ export async function runManualBackup(destPath: string): Promise<ManualBackupRes
 
 const MAX_PRE_MIGRATION_BACKUPS = 5
 
+// The name is the marker, so a stop immediately after the atomic rename can't
+// leave an unmarked original. A later attempt may start at a higher version.
+const ACTIVE_MIGRATION_COPY = /^pulse-pre-migration-v\d+-to-v\d+-\d{8}-\d{6}(?:-\d+)?-(pending|retry)\.db$/
+
+/** After a successful upgrade both copies can age out normally again. */
+export function finishMigrationBackup(dbPath: string): void {
+  const dir = join(dirname(dbPath), 'backups')
+  try {
+    if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return
+    for (const name of readdirSync(dir).filter(f => ACTIVE_MIGRATION_COPY.test(f))) {
+      const base = join(dir, name.replace(/-(pending|retry)\.db$/, ''))
+      renameSync(join(dir, name), freeCopyPath(base, '.db'))
+    }
+  } catch (err) { logNonFatal('backup', 'release migration safety copies', err) }
+}
+
 /** Safety copies made before a restore: the newest few are kept, since each is a whole database (files included) */
 const MAX_PRE_RESTORE_COPIES = 3
 
 /** `justMade`, the safety copy this restore just wrote, is never removed */
-function prunePreRestoreCopies(dir: string, justMade: string): void {
+function prunePreRestoreCopies(dir: string, justMade: string, source: string): void {
   try {
-    pruneBackups(dir, 'pulse-pre-restore-', '.db', MAX_PRE_RESTORE_COPIES, basename(justMade))
-    pruneBackups(dir, 'pulse-pre-restore-', '.pulse-backup', MAX_PRE_RESTORE_COPIES, basename(justMade))
+    pruneBackups(dir, 'pulse-pre-restore-', '.db', MAX_PRE_RESTORE_COPIES, basename(justMade), basename(source))
+    pruneBackups(dir, 'pulse-pre-restore-', '.pulse-backup', MAX_PRE_RESTORE_COPIES, basename(justMade), basename(source))
   } catch (err) { logNonFatal('backup', 'prune pre-restore copies', err) }
 }
 
@@ -1257,7 +1342,7 @@ export async function backupBeforeUpdate(): Promise<string> {
   if (!dbPath || !existsSync(dbPath)) throw new Error('Database file not found')
   const dir = getBackupDir()
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const dest = join(dir, `pulse-before-update-${nowTimestamp()}.pulse-backup`)
+  const dest = unusedCopyPath(dir, 'pulse-before-update-', '.pulse-backup')
   await createPulseBackup(dbPath, dest, 'before-update')
   try { pruneBackups(dir, 'pulse-before-update-', '.pulse-backup', MAX_BEFORE_UPDATE_COPIES, basename(dest)) } catch (err) { logNonFatal('backup', 'prune before-update copies', err) }
   return dest
@@ -1274,18 +1359,18 @@ export function runPreMigrationBackup(
   dbPath: string,
   database: DatabaseBridge
 ): void {
-  if (!existsSync(dbPath)) return  // fresh install, nothing to protect
+  // Only upgrades of existing workspaces get here. A missing source is a failure.
+  if (!existsSync(dbPath)) throw new Error('The data file is missing.')
 
   try {
-    const backupDir = getBackupDir()
+    const backupDir = join(dirname(dbPath), 'backups')
     mkdirSync(backupDir, { recursive: true, mode: 0o700 })
 
     // Flush WAL into the main DB file so the copy is self-consistent.
     // Use exclusive lock to prevent writes between checkpoint and copy.
-    const destPath = join(
-      backupDir,
-      `pulse-pre-migration-v${fromVersion}-to-v${toVersion}-${nowTimestamp()}.db`
-    )
+    const active = readdirSync(backupDir).filter(f => ACTIVE_MIGRATION_COPY.test(f))
+    const original = active.find(f => f.endsWith('-pending.db'))
+    const destPath = unusedCopyPath(backupDir, `pulse-pre-migration-v${fromVersion}-to-v${toVersion}-`, original ? '-retry.db' : '-pending.db')
     let released = false
     const releaseExclusive = (): void => {
       if (released) return
@@ -1296,7 +1381,7 @@ export function runPreMigrationBackup(
     }
     try {
       database.pragma('locking_mode=EXCLUSIVE')
-      database.pragma('wal_checkpoint(TRUNCATE)')
+      checkpointForCopy(database)
       // On Windows, release EXCLUSIVE lock before atomicCopyFileSync so LockFileEx byte-range locks (>1 GiB) are cleared
       if (process.platform === 'win32') releaseExclusive()
       atomicCopyFileSync(dbPath, destPath)
@@ -1307,12 +1392,19 @@ export function runPreMigrationBackup(
       try { chmodSync(destPath, 0o600) } catch (err) { logNonFatal('backup', 'chmod pre-migration backup file', err) }
     }
 
-    pruneBackups(backupDir, 'pulse-pre-migration-', '.db', MAX_PRE_MIGRATION_BACKUPS, basename(destPath))
+    // Retire a previous retry only once its replacement is safely on disk.
+    for (const prior of active) {
+      if (!prior.endsWith('-retry.db')) continue
+      try { unlinkSync(join(backupDir, prior)) } catch (err) { logNonFatal('backup', 'remove old migration retry copy', err) }
+    }
+    pruneBackups(backupDir, 'pulse-pre-migration-', '.db', MAX_PRE_MIGRATION_BACKUPS, basename(destPath), original)
 
     logger.info('backup', `Pre-migration backup saved: ${destPath}`)
   } catch (err) {
-    // Log but don't block — a failed backup is better than blocking a required migration
-    logger.error('backup', 'Pre-migration backup failed (migrations will still run)', err)
+    // Earlier migrations may commit before a later one fails. Only a full
+    // copy can put the workspace back at its original version.
+    logger.error('backup', 'Pre-migration backup failed. Upgrade paused.', err)
+    throw err
   }
 }
 
@@ -1329,7 +1421,7 @@ export const RESTORE_UNDER_WAY = 'A restore is already under way. Wait for it to
 export const RESTORE_WAIT_MS = 60_000
 
 /**
- * Run a restore from Settings. A lock asked for meanwhile (the idle timer,
+ * Run a restore from Settings or the lock screen. A lock asked for meanwhile (the idle timer,
  * Ctrl+L, sleep, the tray) waits for it through restoreDone(): a restore
  * closes the database and reopens it with the key at the end, so a lock in
  * between left nothing to open it with, rolled the restore back and said the
@@ -1390,34 +1482,28 @@ export async function restoreFromDb(backupDbPath: string): Promise<string> {
   stopIfLockWentAhead()
 
   // Checkpoint WAL so the safety copy captures all recent changes; stop if it can't
-  flushWalBeforeRestore()
+  flushWalBeforeRestore(dbPath)
+  // A raw file with its own live journal may have verified successfully
+  // through SQLite, but copying only that file would omit its latest edits.
+  requireStandaloneDatabase(backupDbPath)
 
   // Safety backup before restore
   const safetyDir = getBackupDir()
   mkdirSync(safetyDir, { recursive: true, mode: 0o700 })
-  const safetyPath = join(safetyDir, `pulse-pre-restore-${nowTimestamp()}.db`)
+  const safetyPath = unusedCopyPath(safetyDir, 'pulse-pre-restore-', '.db')
   if (existsSync(dbPath)) {
     atomicCopyFileSync(dbPath, safetyPath)
-    prunePreRestoreCopies(safetyDir, safetyPath)
   }
 
   // Close DB before overwriting to avoid file-lock issues (especially on Windows)
   closeDatabaseIfOpen()
 
-  try {
-    // Remove stale WAL/SHM BEFORE overwriting so SQLite doesn't replay
-    // old journal data on top of the restored file
-    removeWalFiles(dbPath)
-    // Atomic copy: temp file → fsync → rename prevents corruption on power loss
-    atomicCopyFileSync(backupDbPath, dbPath)
-  } catch (err) {
-    // Rollback: restore the safety backup if overwrite failed
-    if (existsSync(safetyPath)) {
-      try { atomicCopyFileSync(safetyPath, dbPath) } catch (restoreErr) { logger.error('backup', 'Safety copy restore failed', restoreErr) }
-    }
-    throw err
-  }
+  // Atomic publication leaves the original in place on failure. Never write
+  // the safety copy over it if a journal appeared after the checkpoint.
+  removeStaleCompanions(dbPath)
+  atomicCopyFileSync(backupDbPath, dbPath)
 
+  prunePreRestoreCopies(safetyDir, safetyPath, backupDbPath)
   return safetyPath
 }
 
@@ -1440,21 +1526,20 @@ export async function restoreFromPulseBackup(backupZipPath: string): Promise<str
   stopIfLockWentAhead()
 
   // Checkpoint WAL so the safety copy captures all recent changes; stop if it can't
-  flushWalBeforeRestore()
+  flushWalBeforeRestore(dbPath)
 
   // Safety backup before touching anything
   const safetyDir = getBackupDir()
   mkdirSync(safetyDir, { recursive: true, mode: 0o700 })
-  const safetyPath = join(safetyDir, `pulse-pre-restore-${nowTimestamp()}.db`)
+  const safetyPath = unusedCopyPath(safetyDir, 'pulse-pre-restore-', '.db')
   if (existsSync(dbPath)) {
     atomicCopyFileSync(dbPath, safetyPath)
-    prunePreRestoreCopies(safetyDir, safetyPath)
   }
 
   // Close DB before overwriting to avoid file-lock issues (especially on Windows)
   closeDatabaseIfOpen()
 
-  const tmpDir = join(safetyDir, `restore-tmp-${Date.now()}`)
+  const tmpDir = join(safetyDir, `restore-tmp-${Date.now()}-${randomUUID()}`)
   mkdirSync(tmpDir, { recursive: true, mode: 0o700 })
 
   let zip: OpenZipResult | null = null
@@ -1495,22 +1580,15 @@ export async function restoreFromPulseBackup(backupZipPath: string): Promise<str
     // Reading the backup may have taken long enough for a lock to go ahead (restoreDone)
     stopIfLockWentAhead()
     // Remove stale WAL/SHM BEFORE overwriting, then atomic copy
-    removeWalFiles(dbPath)
+    removeStaleCompanions(dbPath)
     atomicCopyFileSync(extractedPath, dbPath)
-
-  } catch (err) {
-    // Restore the safety backup if anything went wrong. Not after a lock went
-    // ahead: the data wasn't touched, and the person may have signed in again
-    if (!restoreGivenUp && existsSync(safetyPath)) {
-      try { atomicCopyFileSync(safetyPath, dbPath) } catch (restoreErr) { logger.error('backup', 'Safety copy restore failed', restoreErr) }
-    }
-    throw err
   } finally {
     zip?.close()
     // Always remove temp dir — even on error, to avoid unencrypted DB data residue
     try { rmSync(tmpDir, { recursive: true, force: true }) } catch (err) { logNonFatal('backup', 'cleanup restore temp dir', err) }
   }
 
+  prunePreRestoreCopies(safetyDir, safetyPath, backupZipPath)
   return safetyPath
 }
 
@@ -1678,21 +1756,43 @@ export function getBackupInfo(): BackupInfo {
 // New computer / lost credentials
 // ──────────────────────────────────────────────────────────────────────────────
 
+// Take the database out of service first and put it back last. If any part
+// fails, reverse the completed moves before returning control to the caller.
+function moveDatabaseFiles(from: string, to: string, puttingBack = false): void {
+  const parts = ['', ...COMPANIONS]
+  if (parts.some(s => databaseFileSize(to + s) !== undefined)) {
+    throw new Error('Pulse found other files where it needed to put the data back.')
+  }
+  const moved: string[] = []
+  try {
+    for (const suffix of puttingBack ? parts.reverse() : parts) {
+      if (databaseFileSize(from + suffix) === undefined) continue
+      renameSync(from + suffix, to + suffix)
+      moved.push(suffix)
+    }
+  } catch (err) {
+    // If the drive itself has become unavailable, leave the main file
+    // offline rather than make it possible to open it without its journal.
+    try {
+      for (const suffix of moved.reverse()) renameSync(to + suffix, from + suffix)
+    } catch (rollbackErr) {
+      logger.error('backup', 'Could not undo a partial database move', rollbackErr)
+    }
+    throw err
+  }
+}
+
 /**
  * If a database file already exists where a NEW one is about to be created,
- * move it (and its WAL/SHM) aside instead of letting a fresh key clobber it.
+ * move it and any journals aside instead of letting a fresh key clobber it.
  * The orphan can still be recovered later with a backup's key envelope.
- * Returns the new path, or null if there was nothing to move.
+ * Returns the new base path, even for a companion without its main file,
+ * or null if there was nothing to move.
  */
 export function moveAsideExistingDatabase(dbPath: string, prefix = 'pulse-orphaned-'): string | null {
-  if (!existsSync(dbPath) || statSync(dbPath).size === 0) return null
-  const dest = join(dirname(dbPath), `${prefix}${nowTimestamp()}.db`)
-  renameSync(dbPath, dest)
-  for (const suffix of ['-wal', '-shm']) {
-    if (existsSync(dbPath + suffix)) {
-      try { renameSync(dbPath + suffix, dest + suffix) } catch (err) { logNonFatal('backup', `move aside ${suffix}`, err) }
-    }
-  }
+  if (databaseFileSize(dbPath) === undefined && !COMPANIONS.some(s => databaseFileSize(dbPath + s) !== undefined)) return null
+  const dest = unusedCopyPath(dirname(dbPath), prefix, '.db')
+  moveDatabaseFiles(dbPath, dest)
   return dest
 }
 
@@ -1703,6 +1803,60 @@ export function moveAsideExistingDatabase(dbPath: string, prefix = 'pulse-orphan
  * the restore was cut short in between (Pulse killed, power lost).
  */
 const MOVED_FOR_RESTORE = 'pulse-moved-for-restore-'
+const PREVIOUS_SLOT = MOVED_FOR_RESTORE + 'slot-'
+
+function previousSlotFile(dbPath: string): string | null {
+  const tag = restoreSlotTag()
+  return tag ? join(dirname(dbPath), PREVIOUS_SLOT + tag + '.db') : null
+}
+
+/** The move itself is the durable record of the restore in progress. New
+ * credentials commit it by changing the sign-in salt. On interruption the
+ * previous salt still names exactly the files that need to go back. */
+function beginRestoreMove(dbPath: string): string | null {
+  if (databaseFileSize(dbPath) === undefined && !COMPANIONS.some(s => databaseFileSize(dbPath + s) !== undefined)) return null
+  const previous = previousSlotFile(dbPath)
+  if (!previous) return moveAsideExistingDatabase(dbPath, PREVIOUS_SLOT + 'unknown-')
+  if (databaseFileSize(previous) !== undefined) {
+    // A second explicit restore may be the only way past a damaged original.
+    // Keep that original under its slot name. If we stop again before publishing
+    // the new sign-in, neither tentative replacement can pass for the original.
+    return moveAsideExistingDatabase(dbPath, PREVIOUS_SLOT + 'retry-')
+  }
+  // A stop while reversing a move can leave only companions at the old
+  // destination. Keep those bytes, and never mix them into another file.
+  moveAsideExistingDatabase(previous, PREVIOUS_SLOT + 'retry-')
+  moveDatabaseFiles(dbPath, previous)
+  return previous
+}
+
+function legacyRestoreNames(dir: string): string[] {
+  return readdirSync(dir).filter(f => f.startsWith(MOVED_FOR_RESTORE) && !f.startsWith(PREVIOUS_SLOT) && f.endsWith('.db'))
+    .sort((a, b) => b.slice(0, -3).localeCompare(a.slice(0, -3), 'en', { numeric: true }))
+}
+
+/** A stop during the copy can leave no live file at all. Opening that path
+ * normally would create an empty database and hide the interrupted restore. */
+export function recoverMissingDatabase(hexKey: string): boolean {
+  const dbPath = resolveDatabasePath()
+  // During re-encryption only the live file can decide between key slots.
+  if (hasPendingKeySwitch()) return false
+  const previous = previousSlotFile(dbPath)
+  if (previous && databaseFileSize(previous) !== undefined) {
+    // The incoming backup can use the very same key as the previous data.
+    // Resolve this before opening it or running migrations.
+    requireStandaloneDatabase(dbPath)
+    if (!putBackMovedFile(dbPath, previous, hexKey)) throw new Error('The previous database could not be opened after an interrupted restore.')
+    return true
+  }
+  if (databaseFileSize(dbPath)) return false
+  // A kill between moving the main file and its WAL leaves an ambiguous
+  // pair. Never discard the log or silently open an older checkpoint.
+  requireStandaloneDatabase(dbPath)
+  if (!legacyRestoreNames(dirname(dbPath)).length) return false
+  if (!putBackDatabaseARestoreMovedAside(hexKey)) throw new Error('The previous database could not be opened after an interrupted restore.')
+  return true
+}
 
 /**
  * The password was right but the data didn't open: if a restore was cut short
@@ -1713,24 +1867,35 @@ const MOVED_FOR_RESTORE = 'pulse-moved-for-restore-'
  */
 export function putBackDatabaseARestoreMovedAside(hexKey: string): boolean {
   const dbPath = resolveDatabasePath()
+  if (!databaseFileSize(dbPath)) requireStandaloneDatabase(dbPath)
+  if (hasPendingKeySwitch()) return false
   const dir = dirname(dbPath)
-  let names: string[]
-  try {
-    names = readdirSync(dir).filter(f => f.startsWith(MOVED_FOR_RESTORE) && f.endsWith('.db')).sort().reverse()
-  } catch { return false }
-  for (const name of names) {
-    const moved = join(dir, name)
-    try { readEncryptedDbInfo(moved, hexKey) } catch { continue }
-    const aside = moveAsideExistingDatabase(dbPath)
-    removeWalFiles(dbPath)
-    renameSync(moved, dbPath)
-    for (const suffix of ['-wal', '-shm']) {
-      if (existsSync(moved + suffix)) renameSync(moved + suffix, dbPath + suffix)
-    }
-    logger.warn('backup', `A restore was cut short before its sign-in was written; the data from before it is back in place${aside ? ` (the restored file is at ${aside})` : ''}`)
-    return true
+  // Older releases had only a timestamp. Don't keep searching further back
+  // if the most recent candidate cannot be opened with this key.
+  const name = legacyRestoreNames(dir)[0]
+  return name ? putBackMovedFile(dbPath, join(dir, name), hexKey) : false
+}
+
+function putBackMovedFile(dbPath: string, moved: string, hexKey: string): boolean {
+  if (!databaseFileSize(moved)) return false
+  for (const suffix of COMPANIONS) databaseFileSize(moved + suffix)
+  // Even read-only inspection may create WAL files with the main file's
+  // permissions. Don't create read-only journals that would block retry.
+  accessSync(moved, constants.R_OK | constants.W_OK)
+  try { readEncryptedDbInfo(moved, hexKey) } catch (err) {
+    // A temporarily inaccessible copy might hold the most recent work.
+    if (storageOpenFailure(err)) throw err
+    return false
   }
-  return false
+  const aside = moveAsideExistingDatabase(dbPath)
+  try {
+    moveDatabaseFiles(moved, dbPath, true)
+  } catch (err) {
+    if (aside) moveDatabaseFiles(aside, dbPath, true)
+    throw err
+  }
+  logger.warn('backup', `A restore was cut short before its sign-in was written; the data from before it is back in place${aside ? ` (the restored file is at ${aside})` : ''}`)
+  return true
 }
 
 export const LOCKED_DURING_RESTORE = 'Pulse locked before the restore finished, so nothing was changed. Sign in and try the restore again.'
@@ -1756,17 +1921,20 @@ async function stageBackupForNewInstall(opts: {
   backupPath: string
   secret: string
   newPassword: string
+  hint: string
 }): Promise<StagedBackupRestore> {
   const { backupPath, secret, newPassword } = opts
-  if (!backupPath.endsWith('.pulse-backup')) throw new Error('Choose a .pulse-backup file')
+  if (!isPulseBackupPath(backupPath)) throw new Error('Choose a .pulse-backup file')
   if (!existsSync(backupPath)) throw new Error('Backup file not found')
   if (statSync(backupPath).size > maxBackupBytes()) throw new Error(tooBigToRestore())
   const pwCheck = checkNewPassword(newPassword ?? '')
   if (!pwCheck.ok) throw new Error(pwCheck.message ?? 'Choose a stronger password')
+  const problem = checkPasswordHint(newPassword, opts.hint) ?? checkPasswordHint(secret, opts.hint)
+  if (problem) throw new Error(problem)
 
   const dataDir = getPortableDataDir()
   ensurePrivateDir(dataDir)
-  const tmpDir = join(dataDir, `restore-tmp-${Date.now()}`)
+  const tmpDir = join(dataDir, `restore-tmp-${Date.now()}-${randomUUID()}`)
   mkdirSync(tmpDir, { recursive: true, mode: 0o700 })
 
   let zip: OpenZipResult | null = null
@@ -1829,40 +1997,46 @@ async function commitStagedBackup(staged: StagedBackupRestore, opts: {
   beforeCommit?: () => void
 }): Promise<string | null> {
   const dbPath = resolveDatabasePath()
-  // Under a name that says "restore not finished" until the new sign-in is written (putBackDatabaseARestoreMovedAside)
-  const orphaned = moveAsideExistingDatabase(dbPath, MOVED_FOR_RESTORE)
-  if (orphaned) logger.warn('backup', `Existing database moved aside before restore: ${orphaned}`)
-  try {
-    removeWalFiles(dbPath)
+  // Keep the previous database at its normal path during password preparation.
+  // From publication to the credential write there must be no await, even if
+  // the backup uses the same database key as the workspace it will replace.
+  const swap: { orphaned: string | null; installed: boolean } = { orphaned: null, installed: false }
+  const install = (): void => {
+    opts.beforeCommit?.()
+    swap.orphaned = beginRestoreMove(dbPath)
+    if (swap.orphaned) logger.warn('backup', `Existing database moved aside before restore: ${swap.orphaned}`)
     atomicCopyFileSync(staged.extractedPath, dbPath)
+    swap.installed = true
     if (process.platform !== 'win32') {
       try { chmodSync(dbPath, 0o600) } catch (err) { logNonFatal('backup', 'chmod restored DB', err) }
     }
-    await adoptRestoredDbKey(staged.dbKey, staged.envelope, opts.newPassword, opts.hint, dbPath, { beforeCommit: opts.beforeCommit, recoveryUsed: staged.recoveryUsed })
+  }
+  try {
+    await adoptRestoredDbKey(staged.dbKey, staged.envelope, opts.newPassword, opts.hint, dbPath, { beforeCommit: install, recoveryUsed: staged.recoveryUsed })
   } catch (err) {
+    const { orphaned, installed } = swap
     // Put the database that was there back, so a failed restore changes nothing on disk
     if (orphaned) {
       try {
-        removeWalFiles(dbPath)
-        if (existsSync(dbPath)) unlinkSync(dbPath)
-        renameSync(orphaned, dbPath)
-        for (const suffix of ['-wal', '-shm']) {
-          if (existsSync(orphaned + suffix)) renameSync(orphaned + suffix, dbPath + suffix)
-        }
+        if (installed) unlinkSync(dbPath)
+        moveDatabaseFiles(orphaned, dbPath, true)
       } catch (rollbackErr) { logger.error('backup', `Could not put the previous database back; it is at ${orphaned}`, rollbackErr) }
+    } else if (installed) {
+      // First install: don't leave a working database without its sign-in.
+      try { unlinkSync(dbPath) } catch (cleanupErr) { logNonFatal('backup', 'remove incomplete restore', cleanupErr) }
     }
     throw err
   }
+  const { orphaned } = swap
   if (!orphaned) return null
   // Check, then delete: the original goes only while its safety copy is still there
   if (opts.dropOrphanIfSaved && savedCopyExists(opts.dropOrphanIfSaved)) {
     try {
-      if (existsSync(orphaned)) unlinkSync(orphaned)
-      removeWalFiles(orphaned)
+      removeStaleCompanions(orphaned)
+      unlinkSync(orphaned)
+      return null
     } catch (err) { logNonFatal('backup', 'remove orphaned database after pre-restore safety backup', err) }
-    return null
-  }
-  if (opts.dropOrphanIfSaved) logger.warn('backup', 'The safety copy is missing, so the previous database is kept')
+  } else if (opts.dropOrphanIfSaved) logger.warn('backup', 'The safety copy is missing, so the previous database is kept')
   // The restore is finished: kept under the usual name, so it's never taken for one a cut-short restore left
   try { return moveAsideExistingDatabase(orphaned) ?? orphaned } catch (err) {
     logNonFatal('backup', 'rename the previous database after a restore', err)
@@ -1886,9 +2060,15 @@ export async function restoreBackupOnNewInstall(opts: {
   newPassword: string
   hint: string
 }): Promise<{ schemaVersion: number }> {
+  const signIn = signInGuard()
+  const check = (): void => {
+    signIn()
+    stopIfLockWentAhead()
+  }
   const staged = await stageBackupForNewInstall(opts)
   try {
-    await commitStagedBackup(staged, { newPassword: opts.newPassword, hint: opts.hint })
+    check()
+    await commitStagedBackup(staged, { newPassword: opts.newPassword, hint: opts.hint, beforeCommit: check })
     logger.info('backup', 'Backup restored on new install', { schemaVersion: staged.schemaVersion })
     return { schemaVersion: staged.schemaVersion }
   } finally {
@@ -1922,9 +2102,13 @@ export async function restoreOtherPulseBackup(opts: {
     stopIfLockWentAhead()
     const safetyDir = getBackupDir()
     mkdirSync(safetyDir, { recursive: true, mode: 0o700 })
-    const safetyPath = join(safetyDir, `pulse-pre-restore-${nowTimestamp()}.pulse-backup`)
+    const safetyPath = unusedCopyPath(safetyDir, 'pulse-pre-restore-', '.pulse-backup')
+    // The snapshot is synchronous, but compressing and saving it may take
+    // seconds. Don't replace a workspace that received edits in that gap.
+    const changes = _getDb?.().prepare('SELECT total_changes() AS n')
+    const readChanges = (): number | undefined => (changes?.get() as { n: number } | undefined)?.n
+    const before = readChanges()
     await createPulseBackup(dbPath, safetyPath, 'pre-restore')
-    prunePreRestoreCopies(safetyDir, safetyPath)
     // Locked while the backup was read or the safety copy written (a lock that didn't
     // wait, or one that stopped waiting): replacing the data now would set a key again
     // behind the lock screen, so nothing is changed
@@ -1933,12 +2117,16 @@ export async function restoreOtherPulseBackup(opts: {
       try { getDbKey() } catch { throw new Error(LOCKED_DURING_RESTORE) }
     }
     stillUnlocked()
+    if (before !== readChanges()) {
+      throw new Error('Your data changed while Pulse was saving a copy. Nothing was replaced. Please try the restore again.')
+    }
     closeDatabaseIfOpen()
     const keptOriginal = await commitStagedBackup(staged, {
       newPassword: opts.newPassword, hint: opts.hint, dropOrphanIfSaved: safetyPath,
       // The new sign-in takes about a second to prepare: check again just before it is written
       beforeCommit: stillUnlocked,
     })
+    prunePreRestoreCopies(safetyDir, safetyPath, opts.backupPath)
     logger.info('backup', 'Backup from another Pulse restored', { schemaVersion: staged.schemaVersion })
     // Name a file that is there: the safety copy, or the original when that copy went missing
     return { safetyPath: keptOriginal ?? safetyPath, schemaVersion: staged.schemaVersion }

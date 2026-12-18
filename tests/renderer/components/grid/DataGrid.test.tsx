@@ -105,22 +105,11 @@ vi.mock('@dnd-kit/utilities', () => ({
   CSS: { Transform: { toString: () => '' } },
 }))
 
-// Mock @tanstack/react-virtual to render all items without needing container dimensions
-vi.mock('@tanstack/react-virtual', () => ({
-  useVirtualizer: ({ count }: { count: number }) => ({
-    getVirtualItems: () =>
-      Array.from({ length: count }, (_, i) => ({
-        index: i,
-        start: i * 44,
-        end: (i + 1) * 44,
-        size: 44,
-        key: i,
-      })),
-    getTotalSize: () => count * 44,
-    measureElement: vi.fn(),
-    scrollToIndex: vi.fn(),
-  }),
-}))
+// Give the real virtualizer a viewport. jsdom has no layout of its own.
+beforeEach(() => {
+  const height = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(440)
+  return () => height.mockRestore()
+})
 
 // Mock heavy child components to isolate DataGrid logic
 vi.mock('../../../../src/renderer/components/grid/GridContextMenu', () => ({
@@ -324,6 +313,16 @@ describe('DataGrid', () => {
       expect(headers.length).toBe(TEST_COLUMNS.length + 5)
     })
 
+    it('runs the current search again when only the tags change', async () => {
+      setupStores({ searchQuery: 'urgent', rowTagsMap: new Map([[1, ['urgent']]]) })
+      renderDataGrid()
+      await flushEffects()
+      expect(useGridStore.getState().sortedRowIds).toEqual([1])
+      act(() => { useGridStore.setState({ rowTagsMap: new Map([[2, ['urgent']]]) }) })
+      await flushEffects()
+      expect(useGridStore.getState().sortedRowIds).toEqual([2])
+    })
+
     it('renders rows with cell values', async () => {
       renderDataGrid()
       await flushEffects()
@@ -347,6 +346,17 @@ describe('DataGrid', () => {
       act(() => { fireEvent.focus(cells[5]!) })
       const after = dataCells()
       expect(after.filter(c => c.tabIndex === 0)).toEqual([after[5]])
+    })
+
+    it('tabs to the first fully visible record instead of a buffered or clipped one', async () => {
+      setupStores({ rows: makeTestRows(24) })
+      const { container } = renderDataGrid()
+      await flushEffects()
+      const scroller = container.querySelector('.overflow-auto')!
+      fireEvent.scroll(scroller, { target: { scrollTop: 56 } })
+      const stops = dataCells().filter(c => c.tabIndex === 0)
+      expect(stops).toHaveLength(1)
+      expect(stops[0]!.closest('[data-row-index]')?.getAttribute('data-row-index')).toBe('2')
     })
 
     it('shows empty state when no rows', async () => {
@@ -731,6 +741,80 @@ describe('DataGrid', () => {
         await flushEffects()
         await frames()
       }
+
+      it('saves on blur without pulling focus back from the Help search box', async () => {
+        const save = instantSave()
+        render(<MemoryRouter><DataGrid /><div role="dialog" data-help-window=""><input aria-label="Help search" /></div></MemoryRouter>)
+        await flushEffects()
+        const cell = cellAt(1, 1)
+        act(() => { cell.focus() })
+        fireEvent.keyDown(cell, { key: 'Enter' })
+        fireEvent.change(cell.querySelector('input')!, { target: { value: 'Rosa' } })
+        const help = screen.getByLabelText('Help search')
+        act(() => { help.focus() })
+        await frames()
+        expect(save).toHaveBeenCalledWith(1, 1, 'Rosa')
+        expect(document.activeElement).toBe(help)
+      })
+
+      it.each(['hidden column', 'filtered record', 'different list'])('releases Tab and provides a valid entry after a %s', async change => {
+        setupStores({ loadedGridId: 1 })
+        renderDataGrid()
+        await flushEffects()
+        act(() => { cellAt(1, 3).focus() })
+        act(() => {
+          if (change === 'hidden column') useGridStore.setState({ columns: TEST_COLUMNS.filter(c => c.id !== 3) })
+          else if (change === 'filtered record') useGridStore.setState({ searchQuery: 'Client 2' })
+          else useGridStore.setState({ activeGridId: 2, loadedGridId: 2, columns: [makeColumn(9, 'Other')], rows: [makeRow(20)] })
+        })
+        expect(document.activeElement).toBe(document.body)
+        expect(fireEvent.keyDown(document.body, { key: 'Tab' })).toBe(true)
+        const cells = dataCells()
+        expect(cells.filter(c => c.tabIndex === 0)).toEqual([cells[0]])
+        act(() => { pulseEvents.emit('grid:focus-cell') })
+        await frames()
+        expect(document.activeElement).toBe(cells[0])
+      })
+
+      it('Tab enters the visible window after scrolling the focused cell out of the DOM', async () => {
+        setupStores({ rows: makeTestRows(100) })
+        const { container } = renderDataGrid()
+        await flushEffects()
+        act(() => { cellAt(1, 3).focus() })
+        fireEvent.scroll(container.querySelector('.overflow-auto')!, { target: { scrollTop: 50 * 44 } })
+        expect(document.activeElement).toBe(document.body)
+        expect(cellAt(51, 1).tabIndex).toBe(0)
+        fireEvent.keyDown(document.body, { key: 'Tab' })
+        await frames()
+        expect(document.activeElement).toBe(cellAt(51, 1))
+      })
+
+      it('keeps a draft above or below the virtual window until the user commits it', async () => {
+        setupStores({ rows: makeTestRows(100) })
+        const save = instantSave()
+        const { container } = renderDataGrid()
+        await flushEffects()
+        const scroller = container.querySelector('.overflow-auto')!
+        const scrollTo = (index: number) => fireEvent.scroll(scroller, { target: { scrollTop: index * 44 } })
+        scrollTo(40)
+        const cell = cellAt(41, 1)
+        act(() => { cell.focus() })
+        fireEvent.keyDown(cell, { key: 'Enter' })
+        const editor = cell.querySelector('input')!
+        fireEvent.change(editor, { target: { value: 'Rosa' } })
+        for (const index of [80, 0, 40]) {
+          scrollTo(index)
+          expect(cellAt(index + 1, 1)).toBeTruthy()
+          expect(cellAt(25, 1)).toBeNull()
+          expect(document.activeElement).toBe(editor)
+          expect(editor.value).toBe('Rosa')
+        }
+        expect(save).not.toHaveBeenCalled()
+        fireEvent.keyDown(editor, { key: 'Enter' })
+        await frames()
+        expect(save).toHaveBeenCalledWith(41, 1, 'Rosa')
+        expect(document.activeElement).toBe(cellAt(42, 1))
+      })
 
       it('Enter on the last record keeps focus on the cell just saved, and the arrows still move', async () => {
         const save = instantSave()

@@ -13,6 +13,7 @@ import type { RecordKind } from '../../../shared/types'
 import { guessArticle } from '../../../shared/vocab'
 import { ownWordsProblem } from '../../../shared/listWords'
 import { safeInvoke } from '../../utils/safeInvoke'
+import { currentSession } from '../../utils/workspaceSession'
 import { friendlyError } from '../../utils/friendlyError'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { ImportWizard } from '../../components/grid/ImportWizard'
@@ -54,7 +55,9 @@ export function SpreadsheetStart({ resume, onCancel, onFinished, onProgress }: P
   const [rows, setRows] = useState<RowsAnswer>(NO_ANSWER)
   const [error, setError] = useState<string | null>(null)
   const updateWorkspace = useWorkspaceStore(s => s.update)
+  const [current] = useState(currentSession)
   const importDone = useRef(false)
+  const hadPreview = useRef(false)
   const importUndone = useRef(false)
   /** The name and words last saved, so they're written once */
   const savedName = useRef(resume?.listName ?? DEFAULT_NAME)
@@ -65,11 +68,12 @@ export function SpreadsheetStart({ resume, onCancel, onFinished, onProgress }: P
     setError(null)
     try {
       const res = await safeInvoke(IPC.GRID_CREATE, DEFAULT_NAME)
+      if (!current()) return
       if (!res.ok) { setError("We couldn't create the list — try again"); return }
       setGridId(res.data)
       onProgress({ step: 'sheet-import', gridId: res.data, listName: DEFAULT_NAME })
     } catch { setError("We couldn't create the list — try again") }
-  }, [onProgress])
+  }, [onProgress, current])
 
   // The list is made for this import straight away: choosing the file is the first question
   useEffect(() => {
@@ -80,16 +84,18 @@ export function SpreadsheetStart({ resume, onCancel, onFinished, onProgress }: P
 
   async function saveName(name: string): Promise<string | null> {
     const next = name.trim().slice(0, 200)
-    if (gridId === null || !next || next === savedName.current) return null
+    if (!next) return 'Give your list a name.'
+    if (!current() || gridId === null || next === savedName.current) return null
     const res = await safeInvoke(IPC.GRID_UPDATE, gridId, { name: next })
     if (!res.ok) return friendlyError(res.error, "We couldn't rename the list — try again")
+    if (!current()) return null
     savedName.current = next
     onProgress({ step: 'sheet-import', gridId, listName: next })
     return null
   }
 
   async function saveWords(answer: RowsAnswer): Promise<string | null> {
-    if (gridId === null) return null
+    if (!current() || gridId === null) return null
     const chosen = chosenWords(answer)
     if ('problem' in chosen) return chosen.problem
     const key = `${chosen.one}|${chosen.many}|${chosen.kind}`
@@ -99,6 +105,7 @@ export function SpreadsheetStart({ resume, onCancel, onFinished, onProgress }: P
       // The list keeps its own words too (as the guided start does), so a later template's words don't rename it
       const listRes = await safeInvoke(IPC.GRID_SETTINGS_UPDATE, gridId, { record_kind: chosen.kind, vocab: { record: term } })
       if (!listRes.ok) return friendlyError(listRes.error, "We couldn't save that — try again")
+      if (!current()) return null
       await updateWorkspace({ vocab: { record: term } })
       savedWords.current = key
       return null
@@ -109,6 +116,8 @@ export function SpreadsheetStart({ resume, onCancel, onFinished, onProgress }: P
 
   /** The file was read: name the list after it and guess what each line is, before the summary shows */
   async function fileChosen(path: string, preview: { headers: string[] }) {
+    if (!current()) return
+    hadPreview.current = true
     const name = listNameFromFile(path) || DEFAULT_NAME
     setListName(name)
     await saveName(name)
@@ -127,13 +136,14 @@ export function SpreadsheetStart({ resume, onCancel, onFinished, onProgress }: P
   }
 
   function cancel() {
+    if (!current()) return
     if (importDone.current) { void onFinished(); return }
     if (gridId !== null) {
       const id = gridId
-      // The list was made only for this import. Left empty, it's removed for good rather than
-      // piling up "My list" entries in the Trash; after an undone import its records wait there.
-      const keep = importUndone.current
-      void safeInvoke(IPC.GRID_DELETE, id).then(r => { if (r.ok && !keep) void safeInvoke(IPC.GRID_PURGE, id) })
+      // Only a brand-new list that never reached preview is known to be empty.
+      // After Undo and remapping, even a blank sheet can have records in Trash.
+      const keep = !!resume || hadPreview.current || importUndone.current
+      void safeInvoke(IPC.GRID_DELETE, id).then(r => { if (r.ok && current() && !keep) void safeInvoke(IPC.GRID_PURGE, id) })
     }
     onProgress(null)
     onCancel()
@@ -165,8 +175,8 @@ export function SpreadsheetStart({ resume, onCancel, onFinished, onProgress }: P
       <div>
         <label htmlFor="setup-sheet-list-name" className={labelCls}>List name</label>
         <input id="setup-sheet-list-name" className={field} value={listName} maxLength={200}
-          onChange={e => setListName(e.target.value)}
-          onBlur={() => { void saveName(listName).then(p => { if (p) setError(p) }) }} />
+          onChange={e => { setListName(e.target.value); setError(null) }}
+          onBlur={() => { void saveName(listName).then(setError) }} />
       </div>
       <div>
         <label htmlFor="setup-sheet-rows" className={labelCls}>Each line of your spreadsheet is one…</label>

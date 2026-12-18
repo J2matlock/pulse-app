@@ -9,10 +9,11 @@ import { render, screen, act, cleanup, fireEvent } from '@testing-library/react'
 vi.mock('lucide-react', async () => (await import('../../lucideMock')).lucideMock)
 vi.mock('motion/react', () => ({
   // The toast card is a motion.div now (Q6): keep its DOM props, drop motion's own
-  motion: new Proxy({}, { get: () => (props: Record<string, unknown>) => {
+  // A fresh component on each render would detach the focused button.
+  motion: { div: (props: Record<string, unknown>) => {
     const { children, initial: _i, animate: _a, exit: _e, transition: _t, variants: _v, ...rest } = props
     return <div {...rest}>{children as React.ReactNode}</div>
-  } }),
+  } },
   AnimatePresence: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }))
 
@@ -55,6 +56,30 @@ describe('UndoToast', () => {
     act(() => { useUndoStore.setState({ toast: { description: 'Redo didn\'t work' }, undoStack: [step('Something')] }) })
     render(<UndoToast />)
     expect(screen.queryByRole('button', { name: /^Undo/ })).toBeNull()
+  })
+
+  it('keeps the countdown paused until both keyboard focus and the pointer leave', () => {
+    vi.useFakeTimers()
+    try {
+      act(() => { useUndoStore.getState().pushWithToast(step('Added a reminder')) })
+      render(<UndoToast />)
+      const undo = screen.getByRole('button', { name: /^Undo/ })
+      const notice = screen.getByRole('status')
+      fireEvent.mouseEnter(notice)
+      act(() => undo.focus())
+      fireEvent.mouseLeave(notice)
+      act(() => vi.advanceTimersByTime(12_000))
+      expect(document.activeElement).toBe(undo)
+      fireEvent.mouseEnter(notice)
+      act(() => undo.blur())
+      act(() => vi.advanceTimersByTime(12_000))
+      expect(screen.getByRole('status')).toBe(notice)
+      fireEvent.mouseLeave(notice)
+      act(() => vi.advanceTimersByTime(12_000))
+      expect(screen.queryByRole('status')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('shows a second action that runs and closes the toast', () => {

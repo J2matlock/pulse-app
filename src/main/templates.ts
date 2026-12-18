@@ -20,6 +20,7 @@ import { invalidateColumnCache } from './column-cache'
 import { logger } from './logger'
 import { usesHumanServicesWords } from './vocab'
 import { freshAutoNumberConfig } from './auto-number'
+import { atomicWriteFileSync } from './export-files'
 import { buildSafeSetClause, logNonFatal, assertSafePath } from './ipc/ipc-utils'
 import type { Column, ChecklistTemplate, AlertRule } from '../shared/types'
 import { RULE_KINDS, type RuleKind } from '../shared/deadlineEngine'
@@ -328,18 +329,7 @@ export function writePulseFile(pulseFile: PulseFile, destPath: string): void {
   // picked in a dialog are fine, system folders aren't. A home-or-data-folder check here
   // refused a USB drive and showed the raw path (F-034).
   assertSafePath(destPath)
-  // Atomic write to prevent corruption on power loss or disk-full
-  const { writeFileSync: ws, openSync, fsyncSync, closeSync, unlinkSync, renameSync } = require('fs') as typeof import('fs')
-  const tmp = destPath + '.tmp'
-  try {
-    ws(tmp, JSON.stringify(pulseFile, null, 2), 'utf-8')
-    const fd = openSync(tmp, 'r+')
-    try { fsyncSync(fd) } finally { closeSync(fd) }
-    renameSync(tmp, destPath)
-  } catch (err) {
-    try { unlinkSync(tmp) } catch (err2) { logNonFatal('templates', 'writePulseFile cleanup tmp', err2) }
-    throw err
-  }
+  atomicWriteFileSync(destPath, JSON.stringify(pulseFile, null, 2), 'utf-8')
 }
 
 // ──────────────────────────────────────────────────────────────────────────────

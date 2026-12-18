@@ -1,8 +1,8 @@
 /**
  * A grouped report as horizontal bars: one line per group, bar length is the
  * number. One color (length carries the value), labels and values in text
- * colors, a tooltip per bar. The table below stays the full, accessible view,
- * so the bars are hidden from screen readers.
+ * colors, a tooltip per bar. The full builder has an accessible table below.
+ * On a card, the labels and amounts are the only account of each group.
  */
 import React from 'react'
 import { formatReportCell, type ReportColumn, type ReportResult } from '../../../shared/reports'
@@ -27,27 +27,33 @@ export function ReportChart({ result, valueKey, maxBars }: {
   const latest = !!group.bucket
   const rows = !maxBars ? result.rows : latest ? result.rows.slice(-maxBars) : result.rows.slice(0, maxBars)
   const hidden = result.rows.length - rows.length
-  const nums = rows.map(r => { const v = r[value.key]; return typeof v === 'number' && v > 0 ? v : 0 })
-  const max = Math.max(...nums, 0)
-  if (max === 0) return null
+  const nums = rows.map(row => {
+    const n = row[value.key]
+    return typeof n === 'number' && Number.isFinite(n) ? n : 0
+  })
+  const low = Math.min(...nums, 0)
+  const range = Math.max(...nums, 0) - low
+  const zero = range ? -low / range * 100 : 0
   return (
-    <div aria-hidden="true" className="space-y-[2px]">
-      <p className="text-sm text-slate-500 dark:text-slate-400 pb-1">{value.label}</p>
+    <span aria-hidden={maxBars ? undefined : true} className="block space-y-[2px]">
+      <span className="block text-base text-slate-600 dark:text-slate-300 pb-1">{value.label}</span>
       {rows.map((r, i) => {
         const label = formatReportCell(r[group.key] ?? null, group.kind, group.bucket)
         const shown = formatReportCell(r[value.key] ?? null, value.kind)
-        const pct = (nums[i]! / max) * 100
+        const pct = range ? nums[i]! / range * 100 : 0
         return (
-          <div key={i} className="flex items-center gap-3 rounded-sm hover:bg-slate-50 dark:hover:bg-slate-800/60" title={`${label}: ${shown}`} style={{ minHeight: 30 }}>
-            <span className="w-40 flex-shrink-0 truncate text-base text-slate-700 dark:text-slate-200">{label}</span>
-            <span className="flex-1 min-w-0 h-5 flex items-center">
-              {nums[i]! > 0 && <span className="h-5 rounded-r bg-blue-600 dark:bg-blue-400" style={{ width: `max(${pct}%, 4px)` }} />}
+          <span key={i} className="flex items-center gap-2 rounded-sm hover:bg-slate-50 dark:hover:bg-slate-800/60" title={`${label}: ${shown}`} style={{ minHeight: 30 }}>
+            <span className="min-w-0 basis-1/3 truncate text-base text-slate-700 dark:text-slate-200">{label}</span>
+            <span className="relative flex-1 min-w-0 h-5 overflow-hidden" aria-hidden="true">
+              {pct !== 0 && <span className="absolute inset-y-0 rounded-sm bg-blue-600 dark:bg-blue-400"
+                style={{ left: `${zero + Math.min(0, pct)}%`, width: `${Math.abs(pct)}%` }} />}
+              {low < 0 && <span className="absolute inset-y-0 border-l border-slate-700 dark:border-slate-200" style={{ left: `min(${zero}%, calc(100% - 1px))` }} />}
             </span>
-            <span className="w-24 flex-shrink-0 text-right tabular-nums text-base text-slate-800 dark:text-slate-100">{shown}</span>
-          </div>
+            <span className="min-w-0 basis-1/3 text-right tabular-nums text-base text-slate-800 dark:text-slate-100 [overflow-wrap:anywhere]">{shown}</span>
+          </span>
         )
       })}
-      {hidden > 0 && <p className="text-sm text-slate-500 dark:text-slate-400 pt-1">and {hidden} {latest ? 'earlier' : 'more'}…</p>}
-    </div>
+      {hidden > 0 && <span className="block text-base text-slate-600 dark:text-slate-300 pt-1">and {hidden} {latest ? 'earlier' : 'more'}…</span>}
+    </span>
   )
 }

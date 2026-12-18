@@ -13,7 +13,7 @@ import type { GuideStep, HelpTopic, TemplateTip, TopicSections } from './types'
 import { AUTO_MOVE_OPS, AUTO_MOVE_OP_WORDS, type AutoMoveOp } from '../autoMoves'
 import {
   OPERATOR_LABELS, filterNeedsValue, formatYmd, isFilterActive, parseThresholds, presetWords,
-  type DateBucket, type DatePreset, type ReportOperator, type ValueFn,
+  type DateBucket, type DatePreset, type FilterMatch, type ReportOperator, type ValueFn,
 } from '../reports'
 import { describeFormula, describeSummary, isWorkedOutType, type SummaryConfig } from '../workedOut'
 import { portableFormulaSchema, portableLinkTarget, portableSummarySchema, workedOutColumnProblem } from '../workedOutPortable'
@@ -120,7 +120,9 @@ export const TIP_TOPIC_PREFIX = 'tip:'
 /** A help note written in the app ("Write a help note for this setup…") */
 export const NOTE_TOPIC_PREFIX = 'note:'
 
-const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x'
+// Leave common names readable. Escape punctuation (including literal dashes)
+// so “A-B”, “A B” and names in other alphabets don't share a topic.
+const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9 ]/gu, ch => `~${ch.codePointAt(0)!.toString(16)}~`).replaceAll(' ', '-')
 const g = (target: GuideStep['target'], what: string, why: string, next: string, place?: GuideStep['place']): GuideStep =>
   (place ? { target, do: what, why, next, place } : { target, do: what, why, next })
 const andList = (xs: string[]): string => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`)
@@ -216,6 +218,8 @@ export function scanLetterPlaceholders(content: string): { placeholders: string[
 }
 
 export interface ReportConfigLike {
+  match?: FilterMatch
+  includeArchived?: boolean
   filters?: Array<{ field: string; operator: ReportOperator; value: string }>
   anyOf?: Array<{ field: string; operator: ReportOperator; value: string }>
   dateRange?: { field: string; from?: string; to?: string; preset?: DatePreset; days?: number }
@@ -231,13 +235,20 @@ export function summarizeReportConfig(config: ReportConfigLike, fieldLabel: (id:
   sort?: string | null
 } {
   const filters: string[] = []
-  const pushFilter = (f: { field: string; operator: ReportOperator; value: string }) => {
-    if (!isFilterActive(f)) return
+  const describe = (f: { field: string; operator: ReportOperator; value: string }) => {
     const op = OPERATOR_LABELS[f.operator] ?? f.operator
-    filters.push(`${fieldLabel(f.field)} ${op}${filterNeedsValue(f.operator) ? ` ${f.value}` : ''}`)
+    return `${fieldLabel(f.field)} ${op}${filterNeedsValue(f.operator) ? ` ${f.value}` : ''}`
   }
-  for (const f of config.filters ?? []) pushFilter(f)
-  for (const f of config.anyOf ?? []) pushFilter(f)
+  // The two groups are tested independently. Joining all the conditions
+  // with "and" can describe a report that could never match anything.
+  function addGroup(group: ReportConfigLike['filters'], any: boolean) {
+    const conditions = (group ?? []).filter(isFilterActive).map(describe)
+    if (any && conditions.length > 1) filters.push(`(${conditions.join(' or ')})`)
+    else filters.push(...conditions)
+  }
+  addGroup(config.filters, config.match === 'any')
+  addGroup(config.anyOf, true)
+  if (config.includeArchived) filters.push('including archived {record:many}')
   if (config.dateRange) {
     const r = config.dateRange
     const when = r.preset
@@ -275,7 +286,7 @@ function ruleDoneStep(r: SetupList['rules'][number], one: string): string {
   if (r.workedOut) return `${r.column} is worked out, so it updates by itself: there is nothing to mark done.`
   const kind = r.kind ?? 'interval'
   switch (kind) {
-    case 'quota': return `Each note logged on the ${one} counts toward it. When it runs out or ends, "Renew…" on the dashboard opens the ${one} to set new dates and how many are allowed.`
+    case 'quota': return `The rule counts matching {activity:many} or a summary column. Using up the allowance makes it overdue even before the end date. When it runs out or ends, "Renew…" on the dashboard opens the ${one} to set new dates and how many are allowed.`
     case 'meter': return `Mark it done on the dashboard or the ${one}'s page when it is done; Pulse asks for the reading.`
     case 'sequence': return `Mark each step done on the dashboard or the ${one}'s page as it happens; the next step comes due after it.`
     case 'missing': return `Fill in ${r.column} on the ${one}: it stops being due by itself. There is no Done for it; Extend… gives more time.`
@@ -416,14 +427,14 @@ export function setupTopics(s: SetupSummary): HelpTopic[] {
           f.also.length ? `${andList(f.also)}.` : '',
           prefillText,
         ].filter(Boolean).join(' '),
-        steps: [`Open ${l.name}.`, `Click "Use a form" and choose ${f.name}.`, 'Fill it in and save.'],
+        steps: [`Open ${l.name}.`, `Click "Use a form" and choose ${f.name}.`, 'Check your answers and any new names in link questions. They are saved together. One Undo takes back the form and any new linked {record:many} it created.'],
         asks: [f.name, `${f.name} form`, `fill in ${f.name}`, `where is the ${f.name} form`, `what does ${f.name} form update`],
         words: [...f.also, ...(f.fields ?? []), ...(f.prefills ?? [])],
         screens: ['grid'],
         feature: 'forms',
         go: { screen: 'grid', list: l.name },
         guide: [g({ list: l.name, form: f.name }, `Click "Use a form", then ${f.name}.`, f.also.length ? `${andList(f.also)}.` : `It adds or updates ${l.many}.`, 'The form opens to fill in.')],
-        related: ['form-fill'],
+        related: ['form-fill', 'form-also-in-step'],
         ...(formFits.length ? { sections: { fits: formFits } } : {}),
       })
     }
@@ -488,7 +499,7 @@ export function setupTopics(s: SetupSummary): HelpTopic[] {
       screens: ['templates', 'profile'],
       feature: 'checklists',
       go: { screen: 'templates' },
-      guide: [g({ label: c.name }, `This is the ${c.name} checklist.`, c.addedWhen.length ? `It is added ${andList(c.addedWhen)}.` : 'You add it to a record by hand.', 'Click it to see or change its items.', { screen: 'templates' })],
+      guide: [g({ label: c.name, template: 'checklist' }, `This is the ${c.name} checklist.`, c.addedWhen.length ? `It is added ${andList(c.addedWhen)}.` : 'You add it to a record by hand.', 'Click it to see or change its items.', { screen: 'templates' })],
     })
   }
   for (const lt of s.letters) {
@@ -504,7 +515,8 @@ export function setupTopics(s: SetupSummary): HelpTopic[] {
         lt.placeholders?.length ? `It fills in ${andList(lt.placeholders)}.` : '',
         lt.tables?.length ? `It includes ${lt.tables.length === 1 ? 'a table' : 'tables'} of linked ${andList(lt.tables)}.` : '',
       ].filter(Boolean).join(' '),
-      steps: ['Click "Letters" in the sidebar to read or change it.', 'On a record\'s page, click "Make a letter…" and choose it.'],
+      steps: ['Click "Letters" in the sidebar to read or change it.', 'On {a record}\'s page, click "Make a letter…" and choose it.', 'Read the whole draft. If any parts need review, use "Select next part" to replace or remove them before printing. Keep them as written only if intentional.'],
+      related: ['letter-make', 'letter-batch'],
       asks: [lt.name, `${lt.name} letter`, `print the ${lt.name} letter`, `make the ${lt.name} letter`, ...(lt.tables?.length ? [`what does ${lt.name} letter include`] : [])],
       ...(lt.forList || lt.placeholders?.length || lt.tables?.length ? {
         words: [...(lt.forList ? [lt.forList] : []), ...(lt.placeholders ?? []), ...(lt.tables ?? [])],
@@ -512,9 +524,16 @@ export function setupTopics(s: SetupSummary): HelpTopic[] {
       screens: ['letters', 'profile'],
       feature: 'letters',
       go: { screen: 'letters' },
-      guide: [g({ label: lt.name }, `This is the ${lt.name} letter.`, lt.forList ? `It is written for ${lt.forList}.` : 'It is filled in from a record.', 'Click it to read or change it.', { screen: 'letters' })],
+      guide: [g({ label: lt.name, template: 'letter' }, `This is the ${lt.name} letter.`, lt.forList ? `It is written for ${lt.forList}.` : 'It is filled in from a record.', 'Click it to read or change it.', { screen: 'letters' })],
       ...(letterFits.length ? { sections: { fits: letterFits } } : {}),
     })
+  }
+  // The same name can also appear twice (for example two saved reports).
+  const counts = new Map<string, number>()
+  for (const topic of out) {
+    const n = (counts.get(topic.id) ?? 0) + 1
+    counts.set(topic.id, n)
+    if (n > 1) topic.id += `:${n}`
   }
   return out
 }
@@ -528,19 +547,20 @@ export function setupTopics(s: SetupSummary): HelpTopic[] {
 export function tipTopic(tip: TemplateTip, i: number): HelpTopic {
   const steps = tip.steps ?? []
   const intro = tip.intro && tip.intro.trim() !== tip.body.trim() ? `${tip.intro}\n\n${tip.body}` : tip.body
-  // "Take me there": the tip's own list, else the first thing its steps point at
-  const firstList = steps.flatMap(s => (s.target && 'list' in s.target ? [s.target.list] : []))[0]
-  const firstReport = steps.some(s => s.target && 'report' in s.target)
-  const list = tip.list ?? firstList
+  // A check can be about a list but start in Reports. Both ways into
+  // the instructions should lead to the same screen in that case.
+  const first = steps.find(s => s.target)?.target
+  const list = tip.list ?? (first && 'list' in first ? first.list : undefined)
   return {
     id: `${tip.own ? NOTE_TOPIC_PREFIX : TIP_TOPIC_PREFIX}${tip.id ?? i}`,
     area: 'setup',
     title: tip.title,
     intro,
-    steps: steps.map(s => s.do),
+    // No guide bubble will show the cautions on a step without a target.
+    steps: steps.map(s => s.target ? s.do : [s.do, s.why, s.next].join(' ')),
     asks: tip.asks?.length ? tip.asks : [tip.title],
     ...(tip.covers?.length ? { words: tip.covers } : {}),
-    go: list ? { screen: 'grid', list } : firstReport ? { screen: 'reports' } : { screen: 'grid' },
+    go: first && 'report' in first ? { screen: 'reports' } : list ? { screen: 'grid', list } : { screen: 'grid' },
     guide: steps.flatMap(s => (s.target ? [g(s.target, s.do, s.why, s.next, 'report' in s.target ? { screen: 'reports' } : undefined)] : [])),
     needs: [],
     ...(tip.when ? { when: tip.when } : {}),

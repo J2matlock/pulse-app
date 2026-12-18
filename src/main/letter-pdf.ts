@@ -10,6 +10,8 @@
  */
 import { autoTable, lastTableY, type AutoTableDoc } from './export-shared'
 import type { LetterTable } from '../shared/letterTable'
+import { letterParts } from '../shared/letterParts'
+import type { CellHookData } from 'jspdf-autotable'
 
 export interface LetterLayout { margin: number; fontSize: number; lineH: number }
 
@@ -29,6 +31,11 @@ function drawLines(doc: AutoTableDoc, text: string, y: number, l: LetterLayout):
 
 function drawTable(doc: AutoTableDoc, t: LetterTable, y: number, l: LetterLayout): number {
   const n = t.head.length
+  // A statement can use eight columns plus a running balance. Give wide
+  // tables the list PDF's side margins and narrower gutters so a date or
+  // amount doesn't lose its last digit to a second line at 11 pt.
+  const wide = n >= 7
+  const side = wide ? Math.min(14, l.margin) : l.margin
   const right = (i: number) => t.align[i] === 'right'
   const foot: Array<Array<string | Record<string, unknown>>> = []
   if (t.totals) foot.push(t.totals.map((v, i) => ({ content: v, styles: { halign: right(i) ? 'right' : 'left' } })))
@@ -47,32 +54,25 @@ function drawTable(doc: AutoTableDoc, t: LetterTable, y: number, l: LetterLayout
     showHead: 'everyPage',
     showFoot: 'lastPage',
     rowPageBreak: 'avoid',
-    margin: { left: l.margin, right: l.margin, top: l.margin, bottom: l.margin },
-    styles: { font: 'helvetica', fontSize: 11, textColor: 0, cellPadding: 1.5, lineColor: 0, lineWidth: 0, overflow: 'linebreak' },
+    margin: { left: side, right: side, top: l.margin, bottom: l.margin },
+    styles: { font: 'helvetica', fontSize: 11, textColor: 0,
+      cellPadding: wide ? { top: 1.5, bottom: 1.5, left: 1, right: 1 } : 1.5,
+      lineColor: 0, lineWidth: 0, overflow: 'linebreak' },
     headStyles: { fontStyle: 'bold', textColor: 0, lineColor: 0, lineWidth: { bottom: 0.35 } },
     footStyles: { fontStyle: 'bold', textColor: 0, lineColor: 0, lineWidth: { top: 0.35 } },
-    columnStyles: Object.fromEntries(t.head.map((_, i) => [i, { halign: right(i) ? 'right' : 'left' }])),
+    // columnStyles only affects the body. Put each numeric heading directly
+    // above its figures, including on subsequent pages.
+    didParseCell: ({ section, column, cell }: CellHookData) => {
+      if (section !== 'foot' && right(column.index)) cell.styles.halign = 'right'
+    },
   })
   return lastTableY(doc) + l.lineH
 }
 
 /** Draw a letter from y (the first line's baseline); returns where the next line would go */
 export function drawLetter(doc: AutoTableDoc, text: string, tables: LetterTable[] | undefined, y: number, l: LetterLayout): number {
-  let at = 0
-  let afterTable = false
-  for (const t of tables ?? []) {
-    const i = text.indexOf(t.text, at)
-    if (i < 0) continue
-    let before = text.slice(at, i)
-    // The table was put on a line of its own: those line breaks aren't lines of text
-    if (afterTable && before.startsWith('\n')) before = before.slice(1)
-    if (before.endsWith('\n')) before = before.slice(0, -1)
-    if (before) y = drawLines(doc, before, y, l)
-    y = t.empty ? drawLines(doc, t.text, y, l) : drawTable(doc, t, y, l)
-    at = i + t.text.length
-    afterTable = true
+  for (const part of letterParts(text, tables)) {
+    y = 'table' in part ? drawTable(doc, part.table, y, l) : drawLines(doc, part.text, y, l)
   }
-  let rest = text.slice(at)
-  if (afterTable && rest.startsWith('\n')) rest = rest.slice(1)
-  return rest || !afterTable ? drawLines(doc, rest, y, l) : y
+  return y
 }

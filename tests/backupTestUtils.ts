@@ -18,6 +18,13 @@ import { allMigrations } from './helpers'
 /** A fixed 256-bit DB key for tests (64 lowercase hex chars, as getDbKey().toString('hex') gives) */
 export const PROD_TEST_KEY_HEX = '0123456789abcdef'.repeat(4)
 
+/** Structural stand-in for suites that mock auth. The new-install suites use real credentials. */
+export const TEST_KEY_ENVELOPE = {
+  v: 1,
+  salt_password: 'a'.repeat(64),
+  wrapped_db_key_password: `s1:${'b'.repeat(24)}:${'c'.repeat(32)}:${'d'.repeat(128)}`,
+}
+
 /** Open a database the way production does: cipher, then the hex key, defaults for everything else. */
 export function openProdFormatDb(dbPath: string, hexKey = PROD_TEST_KEY_HEX): Database {
   const db = new BetterSqlite3(dbPath) as Database

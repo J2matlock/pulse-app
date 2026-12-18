@@ -2,6 +2,8 @@
  * Batch documents, postcards and address labels (generalization W10 §3.1–3.2).
  * One PDF: a document per record (or two postcards per sheet), in name order.
  */
+import { createHash } from 'node:crypto'
+import { letterPartsToReview, type BatchLetterReview } from '../shared/letterReview'
 import { getDb } from './database'
 import { jsPDF } from './export-shared'
 import { resolvePlaceholders } from './placeholders'
@@ -45,12 +47,12 @@ export function batchRowIds(t: DocTarget): number[] {
   return out
 }
 
-/** Text in a box; lines that don't fit are dropped and the last one ends in "…" */
-function textInBox(doc: InstanceType<typeof jsPDF>, text: string, x: number, y: number, w: number, h: number, lineH: number): void {
-  const lines = doc.splitTextToSize(text, w) as string[]
-  const max = Math.max(1, Math.floor(h / lineH))
-  const shown = lines.length > max ? [...lines.slice(0, max - 1), `${lines[max - 1]!.replace(/\s+\S*$/, '')}…`] : lines
-  shown.forEach((line, i) => doc.text(line, x, y + i * lineH))
+/** Fixed-size paper can't continue on another page. Stop before saving a
+ * partial address or a reminder with its last instructions missing. */
+function textInBox(doc: InstanceType<typeof jsPDF>, text: string, x: number, y: number, w: number, h: number, lineH: number, overflow: string): void {
+  const lines = doc.splitTextToSize(text.trimEnd(), w) as string[]
+  if (lines.length * lineH > h) throw new DocumentError(overflow)
+  lines.forEach((line, i) => doc.text(line, x, y + i * lineH))
 }
 
 /** Where each postcard goes on a letter sheet: two 6×4 in cards, centered */
@@ -89,13 +91,17 @@ export function previewBatch(templateId: number | null, target: DocTarget): { co
 }
 
 /** One PDF of a document for each record */
-export function buildBatchPdf(templateId: number, target: DocTarget, page: DocPage): { pdf: InstanceType<typeof jsPDF>; count: number; unknown: string[] } {
+export function buildBatchPdf(templateId: number, target: DocTarget, page: DocPage): { pdf: InstanceType<typeof jsPDF>; count: number; unknown: string[]; review?: BatchLetterReview } {
   const template = getDb().prepare('SELECT content FROM letter_templates WHERE id = ?').get(templateId) as { content: string } | undefined
   if (!template) throw new DocumentError('That document template no longer exists.')
   const rowIds = batchRowIds(target)
   if (rowIds.length === 0) throw new DocumentError('There is nobody to make documents for.')
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' })
   const unknown = new Set<string>()
+  // A confirmation covers exactly these recipients and this text. Re-check on
+  // save, since linked values or the template can change between requests.
+  const digest = createHash('sha256').update(JSON.stringify([templateId, target.gridId, page]))
+  let unfinished = 0
   doc.setFont('helvetica', 'normal')
   // Tables of linked records are read for every record of the batch at once, not letter by letter
   const today = new Date()
@@ -103,6 +109,8 @@ export function buildBatchPdf(templateId: number, target: DocTarget, page: DocPa
   rowIds.forEach((rowId, i) => {
     const filled = resolvePlaceholders(template.content, rowId, target.gridId, today, { tables })
     filled.unknown.forEach(u => unknown.add(u))
+    digest.update(JSON.stringify([rowId, filled.text, filled.tables]))
+    if (letterPartsToReview(template.content, filled.text, filled.empty, filled.unknown).length) unfinished++
     if (page === 'letter') {
       if (i > 0) doc.addPage()
       // A long document continues on more pages; the next one starts fresh
@@ -112,11 +120,20 @@ export function buildBatchPdf(templateId: number, target: DocTarget, page: DocPa
       if (i > 0 && slot === 0) doc.addPage()
       const b = postcardPositions()[slot]!
       cutMarks(doc, b)
+      // A postcard uses the table's plain text. Its spaces align only in a
+      // fixed-width font, and wrapping any one row would shift the amounts.
+      const blocks = filled.tables?.filter(table => !table.empty) ?? []
+      doc.setFont(blocks.length ? 'courier' : 'helvetica', 'normal')
       doc.setFontSize(11)
-      textInBox(doc, filled.text, b.x + 8, b.y + 12, b.w - 16, b.h - 18, 5)
+      if (blocks.some(table => table.text.split('\n').some(line => doc.getTextWidth(line) > b.w - 16))) {
+        throw new DocumentError(`The table on postcard ${i + 1} won't fit. Choose Letter to keep the columns lined up.`)
+      }
+      textInBox(doc, filled.text, b.x + 8, b.y + 12, b.w - 16, b.h - 18, 5,
+        `The text on postcard ${i + 1} won't fit. Choose Letter to keep the full text or shorten the template.`)
     }
   })
-  return { pdf: doc, count: rowIds.length, unknown: [...unknown] }
+  const review = unfinished ? { count: unfinished, total: rowIds.length, token: digest.digest('hex') } : undefined
+  return { pdf: doc, count: rowIds.length, unknown: [...unknown], review }
 }
 
 /** Avery label geometry, in mm from the top-left of a letter sheet */
@@ -148,7 +165,8 @@ export function buildLabelsPdf(target: DocTarget, addressColumnId: number, layou
     if (i > 0 && i % slots.length === 0) doc.addPage()
     const b = slots[i % slots.length]!
     const text = [e.name, ...e.address!.split(/\r?\n/).map(l => l.trim()).filter(Boolean)].filter(Boolean).join('\n')
-    textInBox(doc, text, b.x + 3, b.y + 3 + lineH, b.w - 6, b.h - 4, lineH)
+    textInBox(doc, text, b.x + 3, b.y + 3 + lineH, b.w - 6, b.h - 4, lineH,
+      `The name and address on label ${i + 1} won't fit. ${layout === 'avery-5160' ? 'Try the larger Avery 5163 labels or shorten the address.' : 'Check the address for extra lines.'}`)
   })
   return { pdf: doc, count: entries.length, skipped: rowIds.length - entries.length }
 }

@@ -19,7 +19,8 @@ function u64(buf: Buffer, at: number): number {
   return Number(buf.readBigUInt64LE(at))
 }
 
-async function readAt(fh: FileHandle, at: number, len: number): Promise<Buffer> {
+async function readAt(fh: FileHandle | Buffer, at: number, len: number): Promise<Buffer> {
+  if (Buffer.isBuffer(fh)) return fh.subarray(at, at + len)
   const buf = Buffer.alloc(len)
   await fh.read(buf, 0, len, at)
   return buf
@@ -31,10 +32,10 @@ async function readAt(fh: FileHandle, at: number, len: number): Promise<Buffer> 
  * record and each entry's ZIP64 extra field. null when the file isn't a
  * readable zip (exceljs then reports its own error).
  */
-export async function zipUncompressedSize(filePath: string): Promise<number | null> {
-  const fh = await open(filePath, 'r')
+export async function zipUncompressedSize(source: string | Buffer): Promise<number | null> {
+  const fh = typeof source === 'string' ? await open(source, 'r') : source
   try {
-    const { size } = await fh.stat()
+    const size = Buffer.isBuffer(fh) ? fh.length : (await fh.stat()).size
     if (size < 22) return null
     const tailLen = Math.min(size, EOCD_SEARCH)
     const tailStart = size - tailLen
@@ -87,6 +88,6 @@ export async function zipUncompressedSize(filePath: string): Promise<number | nu
     }
     return total
   } finally {
-    await fh.close()
+    if (!Buffer.isBuffer(fh)) await fh.close()
   }
 }

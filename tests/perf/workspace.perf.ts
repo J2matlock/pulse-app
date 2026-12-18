@@ -138,7 +138,7 @@ function useConnection(db: Database): void {
   state.stmts.clear()
 }
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 async function invoke<T = unknown>(channel: string, ...args: unknown[]): Promise<T> {
   const h = handlers.get(channel)
   if (!h) throw new Error(`No handler for ${channel}`)

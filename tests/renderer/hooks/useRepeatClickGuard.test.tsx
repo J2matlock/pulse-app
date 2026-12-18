@@ -212,7 +212,7 @@ describe('data-allow-repeat opt-outs', () => {
     .map(f => [relative(root, f).split('\\').join('/'), (readFileSync(f, 'utf8').match(/data-allow-repeat=/g) ?? []).length] as const)
     .filter(([, n]) => n > 0))
 
-  it('lists the steppers and arrows meant to be clicked fast', () => {
+  it('lists the controls meant to be clicked fast', () => {
     expect(found).toEqual({
       'components/contacts/CategoryManager.tsx': 1,      // the colour swatch cycles colours
       'components/forms/FormBuilder.tsx': 2,             // move field up / down
@@ -223,6 +223,7 @@ describe('data-allow-repeat opt-outs', () => {
       'components/grid/FindReplaceBar.tsx': 1,           // previous / next match
       'components/grid/ImportPreviewStep.tsx': 1,        // column-name row up / down
       'components/help/GuideOverlay.tsx': 3,             // the guide's Back, Show this step again, Next
+      'components/help/PipMascot.tsx': 1,                // five fast greetings make Pip dizzy
       'components/layout/TopBar.tsx': 2,                 // undo, redo
       'components/stages/StageSettingsDialog.tsx': 1,    // move stage earlier / later
       'views/CalendarView.tsx': 2,                       // previous / next month, week or day

@@ -26,6 +26,7 @@ const h = vi.hoisted(() => {
     dir: fs.mkdtempSync(path.join(os.tmpdir(), 'pulse-keyswitch-')) as string,
     // One object per store name; a write replaces the object, like conf rewriting the file
     stores: new Map<string, Record<string, unknown>>(),
+    failPromotion: false,
   }
 })
 
@@ -55,7 +56,10 @@ vi.mock('electron-store', () => ({
     delete(k: string) { const next = { ...this.data }; delete next[k]; this.write(next) }
     clear() { this.write({}) }
     get store() { return { ...this.data } }
-    set store(v: Record<string, unknown>) { this.write({ ...v }) }
+    set store(v: Record<string, unknown>) {
+      if (h.failPromotion && this.name === 'pulse-secure') throw new Error('ENOSPC')
+      this.write({ ...v })
+    }
     get path() { return undefined }
   },
 }))
@@ -141,7 +145,8 @@ const setMarker = (v: string) => m.db.getDb().prepare("INSERT OR REPLACE INTO ap
 /** Set up Pulse with OLD_PWD and a recovery key, open the data, and write a marker */
 async function setUp(): Promise<{ oldHex: string; recoveryKey: string }> {
   await m.auth.setupPassword(OLD_PWD, 'old hint', dbPath())
-  m.db.openDatabase()
+  m.db.openDatabase({ allowCreate: true })
+  m.auth.settleUnlockedKey()
   const recoveryKey = await m.auth.generateRecoveryKey()
   setMarker('kept')
   return { oldHex: m.auth.getDbKey().toString('hex'), recoveryKey }
@@ -160,6 +165,25 @@ afterEach(() => {
 })
 
 describe('change password and re-encrypt (P-001)', () => {
+  it('can finish the first setup after a crash but never recreates an established workspace', async () => {
+    await m.auth.setupPassword(OLD_PWD, '', dbPath())
+    expect(m.auth.workspaceCreationPending()).toBe(true)
+    const interrupted = captureDisk()
+    await restartFrom(interrupted)
+    await m.auth.verifyAndUnlock(OLD_PWD)
+    m.ks.openWithUnlockKeys(() => m.db.openDatabase({ allowCreate: m.auth.workspaceCreationPending() }))
+    setMarker('existing')
+    expect(h.stores.get(SECURE)?.creating_workspace).toBeUndefined()
+    const established = captureDisk()
+    await restartFrom({ ...established, files: new Map() })
+    expect(m.auth.workspaceCreationPending()).toBe(false)
+    expect(await unlock(OLD_PWD)).toBe('open failed (missing)')
+    expect(existsSync(dbPath())).toBe(false)
+    await restartFrom(established)
+    expect(await unlock(OLD_PWD)).toBe('opened')
+    expect(marker()).toBe('existing')
+  })
+
   it('gives the data a new key: the new password opens it, the old password, old key and recovery key do not', async () => {
     const { oldHex, recoveryKey } = await setUp()
     expect(await m.ks.changePasswordAndReencrypt(OLD_PWD, NEW_PWD, 'new hint')).toBe('switched')
@@ -182,6 +206,49 @@ describe('change password and re-encrypt (P-001)', () => {
     expect(marker()).toBe('kept')
     expect(m.db.getDb().pragma('integrity_check', { simple: true })).toBe('ok')
   }, 60_000)
+
+  it('locks if both the rekey and discarding the pending slot fail', async () => {
+    await setUp()
+    h.failPromotion = true
+    try {
+      const rekey = () => { throw new Error('No room') }
+      expect(await m.ks.changePasswordAndReencrypt(OLD_PWD, NEW_PWD, '', { rekey })).toBe('locked')
+      expect(m.auth.isUnlocked()).toBe(false)
+      expect(m.auth.hasPendingKeySwitch()).toBe(true)
+    } finally { h.failPromotion = false }
+    expect(await unlock(OLD_PWD)).toBe('opened')
+    expect(marker()).toBe('kept')
+  })
+
+  it('a failed promotion locks and leaves both slots for the next sign-in', async () => {
+    await setUp()
+    h.failPromotion = true
+    try {
+      expect(await m.ks.changePasswordAndReencrypt(OLD_PWD, NEW_PWD, 'new hint')).toBe('locked')
+      expect(m.auth.isUnlocked()).toBe(false)
+      expect(() => m.db.getDb()).toThrow()
+      expect(m.auth.hasPendingKeySwitch()).toBe(true)
+      expect(await unlock(NEW_PWD)).toBe('open failed (credential-write)')
+      expect(m.auth.hasPendingKeySwitch()).toBe(true)
+      expect(m.auth.isUnlocked()).toBe(false)
+      expect(() => m.db.getDb()).toThrow()
+    } finally { h.failPromotion = false }
+    expect(await unlock(NEW_PWD)).toBe('opened')
+    expect(marker()).toBe('kept')
+    expect(m.auth.hasPendingKeySwitch()).toBe(false)
+  })
+
+  it('a lock while checking the password cancels re-encryption without reopening the session', async () => {
+    await setUp()
+    await expect(m.ks.changePasswordAndReencrypt(OLD_PWD, NEW_PWD, OLD_PWD.toUpperCase())).rejects.toThrow(/hint/)
+    const changing = m.ks.changePasswordAndReencrypt(OLD_PWD, NEW_PWD, 'new hint')
+    lock()
+    await expect(changing).rejects.toThrow(/locked/)
+    expect(m.auth.isUnlocked()).toBe(false)
+    expect(m.auth.hasPendingKeySwitch()).toBe(false)
+    expect(await unlock(OLD_PWD)).toBe('opened')
+    expect(marker()).toBe('kept')
+  })
 
   it('refuses a wrong current password and changes nothing', async () => {
     const { oldHex } = await setUp()
@@ -339,6 +406,7 @@ describe('a crash at any point leaves data that opens with the old or the new pa
 async function killMidRekey(path: string, fromHex: string, toHex: string): Promise<boolean> {
   const driver = createRequire(import.meta.url).resolve('better-sqlite3-multiple-ciphers')
   const script = join(h.dir, 'rekey-child.cjs')
+  const ready = join(h.dir, 'ready')
   writeFileSync(script, `
     const B = require(${JSON.stringify(driver)})
     const db = new B(${JSON.stringify(path)})
@@ -347,12 +415,21 @@ async function killMidRekey(path: string, fromHex: string, toHex: string): Promi
     db.pragma('schema_version')
     db.pragma('wal_checkpoint(TRUNCATE)')
     db.pragma('journal_mode = DELETE')
-    process.stdout.write('ready\\n')
+    require('fs').writeFileSync(${JSON.stringify(ready)}, 'ready')
     db.pragma("rekey='${toHex}'")
   `)
-  const child = spawn(process.execPath, [script], { stdio: ['ignore', 'pipe', 'ignore'] })
+  const child = spawn(process.execPath, [script], { stdio: 'ignore' })
   const exited = new Promise<void>(resolve => child.on('exit', () => resolve()))
-  await new Promise<void>(resolve => child.stdout.once('data', () => resolve()))
+  // Do not rely on inherited stdout pipes to signal readiness. If the driver
+  // cannot load, fail quickly without printing the script (it contains keys).
+  const start = Date.now()
+  while (!existsSync(ready)) {
+    if (child.exitCode !== null || Date.now() - start > 15_000) {
+      child.kill('SIGKILL')
+      throw new Error(`Rekey helper did not open the test database (${child.exitCode ?? child.signalCode})`)
+    }
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
   const journal = path + '-journal'
   const deadline = Date.now() + 20_000
   // Busy-wait (no awaits) so the kill lands while the journal is being written

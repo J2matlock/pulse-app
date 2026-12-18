@@ -38,9 +38,9 @@ export function StatusBar(): React.ReactElement {
 
   return (
     <footer
-      className={`flex items-center gap-4 px-4 overflow-hidden bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex-shrink-0 ${
+      className={`flex items-center flex-wrap gap-x-4 gap-y-1 px-4 max-h-[30vh] overflow-auto bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex-shrink-0 ${
         shown ? 'border-t border-slate-200 dark:border-slate-700' : ''}`}
-      style={{ height: shown ? 36 : 0 }}
+      style={shown ? { minHeight: 36 } : { height: 0 }}
     >
       {/* Save status: always in place (even while the bar is folded away) so a change is read out */}
       <div className="flex items-center gap-1.5 text-sm empty:hidden" aria-live="polite" aria-atomic="true" role="status">

@@ -27,12 +27,17 @@ const LICENSE_FILES = ['LICENSE', 'THIRD_PARTY_LICENSES.txt', 'TERMS.md', 'PRIVA
 function writeStagingPackage(root, staging, pkg, buildOverrides) {
   const stagingPkg = {
     name: pkg.name,
+    desktopName: pkg.desktopName,
+    license: pkg.license,
     version: pkg.version,
     description: pkg.description,
     author: pkg.author,
     main: pkg.main,
     homepage: pkg.homepage,
     dependencies: pkg.dependencies,
+    // npm resolves the locked tree with the root's override rules. Omitting
+    // them here can bring back the older ranges shipped by ExcelJS.
+    overrides: pkg.overrides,
     build: { ...pkg.build, ...buildOverrides },
   }
   fs.writeFileSync(path.join(staging, 'package.json'), JSON.stringify(stagingPkg, null, 2))

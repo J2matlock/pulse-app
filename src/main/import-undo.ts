@@ -14,6 +14,10 @@ import { canNameRecords } from '../shared/types'
 import { putBackLinks, removeLink } from './links'
 import type { LinkRef } from '../shared/links'
 
+/** Both batches returned to the wizard must fit in one Undo request. */
+export const MAX_IMPORT_ROWS = 50_000
+export const MAX_IMPORT_COLUMNS = 200
+
 export interface ImportUndoRecord {
   gridId: number
   newRowIds: number[]
@@ -35,6 +39,11 @@ export class ImportUndoError extends Error {}
 const lastImports = new Map<number, ImportUndoRecord>()
 /** The connection the records belong to: a lock, a restore or another database opens a new one, and they're forgotten */
 let recordsDb: unknown = null
+
+export function clearImportUndo(): void {
+  lastImports.clear()
+  recordsDb = null
+}
 
 function forFreshConnection(): void {
   const db = getDb()
@@ -66,6 +75,11 @@ export function undoImport(gridId: number, rowIds: number[], extra?: { createdCo
   // The wizard names created columns from the summary when the result had none listed
   const colIds = named(extra?.createdColumnIds, rec.createdColumnIds)
   const linkedRowIds = named(extra?.createdLinkedRowIds, rec.createdLinkedRowIds)
+  // A delayed Undo from a previous import must neither roll back the newer
+  // import's settings nor consume its one chance to undo.
+  if (!rows.length && !colIds.length && !linkedRowIds.length) {
+    throw new ImportUndoError("Only the most recent import here can be undone.")
+  }
 
   const db = getDb()
   let moved = 0

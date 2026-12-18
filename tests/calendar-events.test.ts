@@ -34,7 +34,7 @@ vi.mock('../src/main/database', async () => {
 })
 vi.mock('../src/main/logger', () => ({ logger: { info: () => {}, warn: () => {}, debug: () => {}, error: () => {} } }))
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 const call = async <T = unknown>(channel: string, ...args: unknown[]): Promise<{ ok: boolean; data: T; error?: string }> =>
   await handlers.get(channel)!(fakeEvent, ...args) as { ok: boolean; data: T; error?: string }
 

@@ -10,9 +10,9 @@
  * apostrophe in front of such text (so a typed "'=x" survives a round trip).
  */
 function looksLikeFormula(v: string): boolean {
-  if (/^[=+\-@\t\r]/.test(v)) return true
-  if (/\r?\n[=+\-@]/.test(v)) return true
-  return v.startsWith("'") && looksLikeFormula(v.slice(1))
+  // A long run of apostrophes must not overflow the stack. Readers may
+  // strip leading spaces (or split on either kind of line break).
+  return /^'*[\t\r]/.test(v) || /(?:^'*|[\r\n])[^\S\r\n]*[=+\-@]/.test(v)
 }
 
 /**

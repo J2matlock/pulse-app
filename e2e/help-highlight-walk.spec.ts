@@ -19,13 +19,17 @@
  *      guides that open menus and boxes, walked again clicking each box.
  * PULSE_PIP_WALK=1 does 3 for every built-in guide, both ways (about 17
  * minutes); PULSE_PIP_ONLY=<regex> limits 3 to the topics it matches. Results
- * are written to test-results/pip-walk/*.json.
+ * are written to test-results/pip-walk/*.json. Set PULSE_TEMPLATES_DIR to a
+ * folder of sample .pulse files and PULSE_PIP_SETUPS=tips or all, then run
+ * with --grep 'external setup' to check only those guides.
  *
  * Run with `npm run build` first, then on this machine
  * `env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 npx playwright test e2e/help-highlight-walk.spec.ts --workers=1`.
  */
 import { test, expect, type Page } from '@playwright/test'
-import { mkdirSync, writeFileSync } from 'fs'
+import type { PortableTip } from '../src/shared/starters/helpTips'
+import { HELP_TOPICS, helpTopic } from '../src/shared/help/topics'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { launchApp, setupPassword, startSetup, applyTemplateInSetup, cleanup, TEMPLATE_FIXTURES, type AppContext } from './helpers'
 
@@ -183,8 +187,10 @@ async function walk(page: Page, guide: string, all: boolean): Promise<StepCheck[
 
 const CSS = { escape: (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, ch => `\\${ch}`) }
 
-/** Opens a topic from the Help page and starts its guide; false when it has none here */
+/** A missing button is expected only for a declared text-only topic. */
 async function showMe(page: Page, id: string): Promise<boolean> {
+  const topic = helpTopic(id)
+  if (!topic) throw new Error('Unknown built-in guide ' + id)
   await page.evaluate(() => { window.location.hash = '#/help' })
   const btn = page.locator(`[data-help-topic="${id}"]`).first()
   await btn.waitFor({ state: 'visible', timeout: 8000 })
@@ -192,12 +198,16 @@ async function showMe(page: Page, id: string): Promise<boolean> {
   const help = page.locator('[data-help-window]')
   await help.locator(`#help-topic-${CSS.escape(id)}`).waitFor({ state: 'visible', timeout: 6000 })
   const show = help.getByRole('button', { name: 'Show me', exact: true })
-  if (!(await show.isVisible().catch(() => false))) return false
+  if (!topic.guide.length) {
+    await expect(show, id).toHaveCount(0)
+    return false
+  }
+  await expect(show, id).toBeVisible()
   await show.click(FAST)
   // A forced click lands on whatever is on top at that spot; if the guide didn't start, click it properly
   if (!(await page.locator('[data-help-bubble]').waitFor({ state: 'visible', timeout: 3000 }).then(() => true, () => false))) {
     await page.screenshot({ path: join(OUT, `not-started-${id.replace(/\W/g, '_')}.png`) }).catch(() => {})
-    await show.click({ timeout: 5000 }).catch(() => {})
+    await show.click({ timeout: 5000 })
   }
   return true
 }
@@ -288,6 +298,24 @@ async function walkSetupGuides(page: Page): Promise<StepCheck[]> {
 }
 
 const bad = (r: StepCheck[]) => r.filter(x => x.kind === 'bad' || x.kind === 'none')
+
+test('five quick greetings in F1 Help reach Pip through the app click guard', async () => {
+  const page = await launchWith(KILN)
+  await page.keyboard.press('F1')
+  const help = page.getByRole('dialog', { name: 'How do I…?' })
+  const pip = help.getByTestId('pip-mascot')
+  const button = pip.getByRole('button', { name: /Say hello to Pip/ })
+  // Observe real browser click counts at the button, after document capture.
+  await button.evaluate(el => {
+    el.addEventListener('click', event => {
+      if (event instanceof MouseEvent) el.setAttribute('data-clicks', (el.getAttribute('data-clicks') ?? '') + event.detail)
+    })
+  })
+  await button.click({ clickCount: 5, delay: 25 })
+  await expect(button).toHaveAttribute('data-clicks', '12345')
+  await expect(pip).toContainText('Whoa, the stars are spinning!')
+  await expect(help).toBeVisible()
+})
 
 test('a setup\'s own guides, every step, and the box follows its control as the window changes', async () => {
   const page = await launchWith(KILN)
@@ -395,23 +423,50 @@ test('a help note that starts a form from a record\'s Linked block: the box stay
   await dismissAll(page)
 })
 
+test('Pip leads from a folded toolbar to Filter in a small window at 200% zoom', async () => {
+  const page = await launchWith(TEMPLATE_FIXTURES.library)
+  await ctx!.electronApp.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0]!
+    w.setSize(900, 600)
+    w.webContents.setZoomFactor(2)
+  })
+  await page.locator('[data-help-list="Books"]').click()
+  const views = page.getByRole('button', { name: /Views & filters/ })
+  await expect(views).toHaveAttribute('aria-expanded', 'false')
+  await page.keyboard.press('F1')
+  const win = page.getByRole('dialog', { name: 'How do I…?' })
+  await win.getByLabel('What do you want to do?').fill('filter the list')
+  await win.getByRole('list', { name: 'Answers, best first' }).getByRole('button').first().click()
+  await win.getByRole('button', { name: 'Show me', exact: true }).click()
+  await expect(page.locator('[data-guide-hint]')).toContainText('Views & filters')
+  await expect.poll(() => settle(page)).toMatchObject({ kind: 'box', on: expect.stringContaining('Views & filters') })
+  await views.click()
+  await expect.poll(() => settle(page)).toMatchObject({ kind: 'box', on: 'button "Filter"' })
+  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: /^Show only/ })).toBeInViewport({ ratio: 0.85 })
+})
+
 test('built-in guides and the tour: every box on its control, or a reason', async () => {
   const page = await launchWith(TEMPLATE_FIXTURES.library)
-  const ids: string[] = await page.evaluate(async () => {
-    window.location.hash = '#/help'
-    await new Promise(r => setTimeout(r, 600))
-    return [...new Set([...document.querySelectorAll('[data-help-topic]')].map(b => b.getAttribute('data-help-topic')!).filter(Boolean))]
-  })
+  await page.evaluate(() => { window.location.hash = '#/help' })
+  const builtIns = page.locator('[data-help-topic]')
+  await expect(builtIns.first()).toBeVisible()
+  const ids = await builtIns.evaluateAll(items => [...new Set(items.map(b => b.getAttribute('data-help-topic')!).filter(Boolean))])
+  expect([...ids].sort()).toEqual(HELP_TOPICS.map(topic => topic.id).sort())
   const steps: StepCheck[] = []
   const t0 = Date.now()
   const name = FULL ? 'built-in-full' : 'built-in-sample'
   // The default run takes every sixth topic, first step to last; the full run takes them all
   const only = process.env.PULSE_PIP_ONLY ? new RegExp(process.env.PULSE_PIP_ONLY) : null
   const pick = only ? ids.filter(id => only.test(id)) : FULL ? ids : ids.filter((_, i) => i % 6 === 0)
+  expect(pick.length, 'No topic matched').toBeGreaterThan(0)
   for (const [i, id] of pick.entries()) {
     await dismissAll(page)
-    if (!(await showMe(page, id).catch(() => false))) continue
-    steps.push(...await walk(page, id, true))
+    if (!await showMe(page, id)) continue
+    const seen = await walk(page, id, true)
+    const total = Number(/ of (\d+)$/.exec(seen[0]?.step ?? '')?.[1])
+    expect(seen.map(s => s.step), id).toEqual(Array.from({ length: total }, (_, j) => `Step ${j + 1} of ${total}`))
+    steps.push(...seen)
     if (i % 10 === 9) save(name, { done: i + 1, of: pick.length, seconds: Math.round((Date.now() - t0) / 1000), steps })
   }
   await dismissAll(page)
@@ -425,9 +480,10 @@ test('built-in guides and the tour: every box on its control, or a reason', asyn
   // Clicking through these would change the app for every guide after them: text size zooms
   // the page, and Everyday mode makes setup guides answer with a refusal instead of starting
   const changesEverything = new Set(['set-text-size', 'set-everyday-mode'])
-  for (const [i, id] of (only ? pick : FULL ? ids : CLICK_GUIDES).filter(x => !changesEverything.has(x)).entries()) {
+  const clickIds = (only ? pick : FULL ? ids : CLICK_GUIDES).filter(x => !changesEverything.has(x))
+  for (const [i, id] of clickIds.entries()) {
     await dismissAll(page)
-    if (!(await showMe(page, id).catch(() => false))) continue
+    if (!await showMe(page, id)) continue
     clicked.push(...await clickWalk(page, `${id} (clicked)`))
     if (i % 10 === 9) save(`${name}-clicked`, { done: i + 1, steps: clicked })
   }
@@ -435,6 +491,80 @@ test('built-in guides and the tour: every box on its control, or a reason', asyn
   const all = [...steps, ...clicked]
   const guides = new Set(steps.map(s => s.guide)).size
   save(name, { guides, clickedGuides: new Set(clicked.map(s => s.guide)).size, seconds: Math.round((Date.now() - t0) / 1000), steps: all })
-  expect(guides).toBeGreaterThan(only ? 0 : FULL ? 200 : 30)
+  expect(guides).toBe(1 + pick.filter(id => helpTopic(id)?.guide.length).length)
+  expect(new Set(clicked.map(s => s.guide)).size).toBe(clickIds.filter(id => helpTopic(id)?.guide.length).length)
   expect(bad(all), JSON.stringify(bad(all), null, 2)).toEqual([])
 })
+
+// Run external setups without committing their contents as app fixtures.
+// Starting a topic by its index keeps similarly named entries distinct.
+const externalDirectory = process.env.PULSE_TEMPLATES_DIR
+const checkSetups = process.env.PULSE_PIP_SETUPS
+if (externalDirectory && checkSetups) {
+  const files = readdirSync(externalDirectory).filter(name => name.endsWith('.pulse')).sort()
+  if (!files.length) throw new Error('No setup files in PULSE_TEMPLATES_DIR')
+  for (const [index, name] of files.entries()) {
+    test('external setup ' + (index + 1) + ' — every authored help note and guide', async () => {
+      test.setTimeout(900_000)
+      const path = join(externalDirectory, name)
+      const file: { helpTips?: PortableTip[] } = JSON.parse(readFileSync(path, 'utf8'))
+      const tips = file.helpTips ?? []
+      const page = await launchWith(path)
+      const win = page.getByRole('dialog', { name: 'How do I…?' })
+      const region = win.getByRole('region', { name: 'This setup' })
+      const checks: StepCheck[] = []
+      const textOnly: string[] = []
+      const saveRun = () => save('setup-' + (index + 1), { tips: tips.length, textOnly, checks })
+      const open = async () => {
+        await page.keyboard.press('F1')
+        await expect(region).toBeVisible()
+        const expand = region.getByRole('button', { name: 'This setup', exact: true })
+        if (await expand.getAttribute('aria-expanded') === 'false') await expand.click()
+        await expect(region.locator('li > button:first-child').first()).toBeVisible()
+      }
+      await open()
+      const entries = region.locator('li > button:first-child')
+      const count = await entries.count()
+      await expect(region.getByRole('button', { name: /^Change the tip / })).toHaveCount(tips.length)
+      await dismissAll(page)
+      // The longer pass includes every topic made from the live workspace.
+      const total = checkSetups === 'all' ? count : tips.length
+      for (let i = 0; i < total; i++) {
+        await open()
+        const entry = entries.nth(i)
+        const title = (await entry.innerText()).trim()
+        const edit = entry.locator('..').getByRole('button', { name: /^Change the tip / })
+        const tip = i < tips.length ? tips.find(t => t.title === title) : undefined
+        if (i < tips.length) {
+          await expect(edit).toHaveCount(1)
+          expect(tip, title).toBeDefined()
+        }
+        await entry.click()
+        await expect(win.locator('h2[id^="help-topic-"]')).toHaveText(title)
+        const show = win.getByRole('button', { name: 'Show me', exact: true })
+        const expected = tip?.steps?.filter(step => step.target).length ?? 0
+        if (tip && !expected) {
+          await expect(show).toHaveCount(0)
+          textOnly.push(title)
+        } else {
+          await expect(show).toBeEnabled()
+          await show.click()
+          const steps = await walk(page, title, true)
+          checks.push(...steps)
+          saveRun()
+          const declared = Number(/ of (\d+)$/.exec(steps[0]?.step ?? '')?.[1])
+          expect(steps.length, title).toBeGreaterThan(0)
+          expect(steps.length, title).toBe(tip ? expected : declared)
+          expect(steps.map(s => s.step), title).toEqual(steps.map((_, j) => 'Step ' + (j + 1) + ' of ' + steps.length))
+        }
+        await dismissAll(page)
+      }
+      saveRun()
+      const missed = checks.filter(step => step.kind !== 'box')
+      console.log('Setup', index + 1, '·', total, 'topics,', textOnly.length, 'text-only,', checks.length, 'steps,', missed.length, 'unavailable')
+      // These are complete, freshly installed samples. A user-friendly fallback
+      // still means the guide failed to find a control during this walkthrough.
+      expect(missed, JSON.stringify(missed)).toEqual([])
+    })
+  }
+}

@@ -160,7 +160,7 @@ export function CloudBackupPanel(): React.ReactElement {
       )}
       {folders.length === 0 && (
         <p className="text-sm text-slate-600 dark:text-slate-300 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 p-3">
-          No synced cloud folder was detected automatically. Install Google Drive for Desktop, OneDrive, or Dropbox — or click <strong>Choose a folder…</strong> above under <em>A second place for backups</em> to pick any synced folder or USB drive.
+          No synced cloud folder was detected automatically. Under <em>A second place for backups</em>, use <strong>Choose a folder…</strong> or <strong>Change folder…</strong> to pick a folder your sync app already watches or a USB drive.
         </p>
       )}
     </>

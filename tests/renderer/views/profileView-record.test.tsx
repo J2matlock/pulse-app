@@ -166,6 +166,33 @@ describe('Prev/Next starts each record clean (1.2)', () => {
 })
 
 describe('A record opens from anywhere (1.24)', () => {
+  it.each(['#/grid', '#/profile/2'])('a late lookup cannot take the user back after navigating to %s', async destination => {
+    const loadGrid = vi.fn()
+    setGrid({ loadGrid })
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    let started = false
+    invokeMock.fn = async channel => {
+      if (channel !== 'row:locate') return { ok: true, data: [] }
+      started = true
+      await pending
+      return { ok: true, data: { gridId: 2, status: 'active', archivedReason: null } }
+    }
+    const original = window.location.href
+    try {
+      window.history.replaceState(null, '', '#/profile/7?gridId=1')
+      renderAt('/profile/7?gridId=1')
+      await flush()
+      expect(started).toBe(true)
+      window.history.replaceState(null, '', destination)
+      release()
+      await flush()
+      expect(loadGrid).not.toHaveBeenCalled()
+    } finally {
+      window.history.replaceState(null, '', original)
+    }
+  })
+
   it('opens a record from another list by switching to that list', async () => {
     const loadGrid = vi.fn(async (gridId: number) => {
       setGrid({ activeGridId: gridId, isLoading: true })

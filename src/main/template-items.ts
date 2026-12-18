@@ -53,6 +53,9 @@ const TABLES = [...new Set(Object.values(KIND_TABLE))] as ItemTable[]
 
 /** Template ids that don't name one template: every old single-list file opens as "setup-file" */
 const SHARED_IDS = new Set(['setup-file'])
+/** Unrelated "Save my setup" exports share this ID. Keep their help tips,
+ * but even a previously recorded copy can't establish an update's identity. */
+export const SHARED_SETUP_ID = 'my-setup'
 /** Whether what a file brings is remembered as that template's (not for the shared ids) */
 export const tracksTemplate = (id: string): boolean => !SHARED_IDS.has(id)
 
@@ -416,7 +419,7 @@ export function dbShape(db: Db, kind: UpdateKind, id: number): Shape | null {
  * forms and reports name columns; they're read against the list it goes on
  * (`gridId`), so a list that isn't here yet gives the file's own settings.
  */
-export function fileShape(db: Db, item: FileItem, gridId: number | undefined): Shape {
+export function fileShape(db: Db, item: FileItem, gridId: number | undefined, gridIds: Record<string, number>): Shape {
   const e = item.entry
   switch (item.kind) {
     case 'list': {
@@ -457,7 +460,9 @@ export function fileShape(db: Db, item: FileItem, gridId: number | undefined): S
       if (gridId === undefined) return { config: r.config }
       try {
         const cols = db.prepare('SELECT id, name, column_type, config, is_name_column, position FROM columns WHERE grid_id = ? ORDER BY position').all(gridId) as Array<{ id: number; name: string; column_type: string; config: string | null; is_name_column: number; position: number }>
-        const cfg = resolveColumns(r.config, cols, gridId) as Record<string, unknown>
+        // The owning list alone cannot resolve a deadline report grouped by
+        // list. Use the same mapping as the writer, including the other lists.
+        const cfg = resolveColumns(r.config, cols, gridId, gridIds) as Record<string, unknown>
         return { config: validateReportConfig(gridId, { ...cfg, ...(r.description ? { about: r.description } : {}) }).config }
       } catch { return { config: null, invalid: true } }
     }
@@ -493,11 +498,24 @@ export interface ProvRow {
 }
 
 export function provenanceOf(db: Db, templateId: string): Map<string, ProvRow> {
-  const rows = db.prepare('SELECT * FROM template_items WHERE template_id = ?').all(templateId) as ProvRow[]
+  // Older builds could remember a column or report on a second copy of a
+  // list under the original's key. Never edit a different list's item.
+  // Keep missing rows so a deliberate deletion is still respected.
+  const rows = db.prepare(`
+    SELECT i.* FROM template_items i
+    LEFT JOIN template_items parent ON parent.template_id = i.template_id AND parent.kind = 'list' AND parent.item_key = i.list_key
+    LEFT JOIN columns c ON i.kind IN ('column', 'stage') AND c.id = i.item_id
+    LEFT JOIN forms f ON i.kind = 'form' AND f.id = i.item_id
+    LEFT JOIN report_definitions r ON i.kind = 'report' AND r.id = i.item_id
+    LEFT JOIN contact_requirements q ON i.kind = 'requirement' AND q.id = i.item_id
+    LEFT JOIN link_types l ON i.kind = 'link' AND l.id = i.item_id
+    WHERE i.template_id = ? AND COALESCE(c.grid_id, f.grid_id, r.grid_id, q.grid_id, l.from_grid_id, parent.item_id) IS parent.item_id
+  `).all(templateId) as ProvRow[]
   return new Map(rows.map(r => [`${r.kind}:${r.item_key}`, r]))
 }
 
 export function sourceOf(db: Db, templateId: string): { name: string; version: number | null; variant: string | null } | undefined {
+  if (templateId === SHARED_SETUP_ID) return undefined
   return db.prepare('SELECT name, version, variant FROM template_sources WHERE template_id = ?').get(templateId) as { name: string; version: number | null; variant: string | null } | undefined
 }
 
@@ -532,9 +550,18 @@ export function rememberSource(db: Db, s: Starter, variant: string | null, updat
 export function recordTemplateItems(db: Db, s: Starter, variant: string | null, listKeys: string[], gridIds: Record<string, number>,
   renamed: Record<string, string>, before: Record<ItemTable, number>): void {
   if (SHARED_IDS.has(s.id)) return
-  rememberSource(db, s, variant, false)
   const known = provenanceOf(db, s.id)
-  for (const item of fileItems(s, variant, listKeys)) {
+  const installed = sourceOf(db, s.id)
+  let keys = listKeys
+  if (installed && liveListCount(db, s.id)) {
+    // Adding lists alongside an existing installation isn't an update.
+    // Keep its version and its entire item tree, including missing children.
+    // A previously unselected list of the same layout can still join it.
+    if (installed.variant && installed.variant !== variant) return
+    keys = listKeys.filter(key => !known.has(`list:${key}`))
+    if (!keys.length) return
+  } else rememberSource(db, s, variant, false)
+  for (const item of fileItems(s, variant, keys)) {
     const directListId = item.kind === 'list' ? ownGet(gridIds, item.key) : undefined
     const found = item.kind === 'list' ? (directListId !== undefined ? { id: directListId } : 'none') : findByName(db, item, gridIds, renamed)
     if (typeof found !== 'object' || found.id <= before[KIND_TABLE[item.kind]]) continue
@@ -542,7 +569,7 @@ export function recordTemplateItems(db: Db, s: Starter, variant: string | null, 
     const prev = known.get(`${item.kind}:${item.key}`)
     if (prev && isAlive(db, prev.kind, prev.item_id)) continue
     const gridId = item.listKey ? ownGet(gridIds, item.listKey) : undefined
-    rememberItem(db, s.id, item, found.id, fingerprint(dbShape(db, item.kind, found.id)), fingerprint(fileShape(db, item, gridId)))
+    rememberItem(db, s.id, item, found.id, fingerprint(dbShape(db, item.kind, found.id)), fingerprint(fileShape(db, item, gridId, gridIds)))
   }
 }
 
@@ -580,5 +607,5 @@ export function templateSources(db: Db): TemplateSourceInfo[] {
 /** The one template this setup came from, if there is exactly one ("Save my setup" keeps its id and version) */
 export function singleTemplateSource(db: Db): { id: string; version: number | null } | null {
   const all = templateSources(db)
-  return all.length === 1 ? { id: all[0]!.id, version: all[0]!.version } : null
+  return all.length === 1 && all[0]!.id !== SHARED_SETUP_ID ? { id: all[0]!.id, version: all[0]!.version } : null
 }

@@ -6,6 +6,7 @@
 import { getDb } from './database'
 import { word } from './vocab'
 import { setCellWithHistory } from './cell-write'
+import { carryChanged } from './carry-hooks'
 import { applyChecklistTemplate } from './checklist-apply'
 import { columnAffectsDisplayName, refreshDisplayNames } from './display-names'
 import { canBeStage, columnOptionLabels, stageConfigOf, stageConfigSchema, type StageConfig, type StageDurations, type StageMoveResult, type StageSummary } from '../shared/stages'
@@ -184,6 +185,8 @@ export function undoStageMove(rowId: number, columnId: number, move: StageMoveRe
     if (items.length) db.prepare(`DELETE FROM checklist_items WHERE row_id = ? AND id IN (${inList(items)})`).run(rowId, ...items)
     db.prepare("UPDATE rows SET updated_at = datetime('now') WHERE id = ?").run(rowId)
     if (cols.some(c => columnAffectsDisplayName(col.grid_id, c))) refreshDisplayNames(col.grid_id, [rowId])
+    // A stage may decide whether a form's amount counts. This direct write bypasses setCellWithHistory.
+    carryChanged([rowId], { kind: 'edit', columnId })
   })()
 }
 

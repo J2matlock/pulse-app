@@ -5,6 +5,7 @@ import type { FormFrom } from './utils/formPreset'
 
 type PulseEvents = {
   'checklist:changed': { rowId: number }
+  'manualcontacts:changed': { rowId: number }
   'linkedproviders:changed': { rowId: number }
   'deadline:changed': undefined
   'followup:changed': undefined

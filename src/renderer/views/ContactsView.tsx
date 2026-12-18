@@ -15,11 +15,11 @@ import { BookUser, Plus, Settings2, Upload, Download, Printer } from 'lucide-rea
 import toast from 'react-hot-toast'
 import { IPC } from '../../shared/ipc-channels'
 import { safeInvoke } from '../utils/safeInvoke'
-import { isEditableElement } from '../utils/domHelpers'
+import { escapeBelongsElsewhere, isEditableElement } from '../utils/domHelpers'
 import { isMod, keyOf } from '../utils/keys'
 import { copyText } from '../hooks/useCopyFeedback'
 import { useVocab } from '../hooks/useVocab'
-import { PrimaryButton } from '../components/ui/Button'
+import { PrimaryButton, SecondaryButton } from '../components/ui/Button'
 import { MenuButton } from '../components/ui/RowMenu'
 import { PurposeLine } from '../components/shared/PurposeLine'
 import { friendlyError } from '../utils/friendlyError'
@@ -58,6 +58,44 @@ export default function ContactsView() {
   const [importExportMode, setImportExportMode] = useState<'import' | 'export' | null>(null)
   const [focusedIndex, setFocusedIndex] = useState(-1)
   const searchInputRef = useRef<HTMLInputElement>(null)
+  const directoryRef = useRef<HTMLDivElement>(null)
+  const addRef = useRef<HTMLButtonElement>(null)
+  const editRef = useRef<HTMLButtonElement>(null)
+  const backRef = useRef<HTMLButtonElement>(null)
+  const returnTo = useRef<'add' | 'edit' | null>(null)
+  const [compact, setCompact] = useState(false)
+  const showDetails = !!selectedProvider && !showForm
+  const directoryHidden = compact && (showForm || showDetails)
+
+  // The sidebar can expand independently of the window. Reserve 420px for
+  // details only if that still leaves a usable directory beside them.
+  useEffect(() => {
+    const node = directoryRef.current
+    if (!node || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setCompact(entry.contentRect.width < 850)
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [initialLoadDone])
+
+  const closeDetails = useCallback((search = false) => {
+    void selectProvider(null)
+    requestAnimationFrame(() => {
+      const origin = !search && directoryRef.current?.querySelector<HTMLButtonElement>(`[data-open-contact="${selectedProviderId}"]`)
+      ;(origin || searchInputRef.current)?.focus()
+    })
+  }, [selectProvider, selectedProviderId])
+
+  useEffect(() => {
+    if (showForm) return
+    // Saving finishes asynchronously. Wait until the directory is no longer
+    // inert and the form has left the focus stack before returning focus.
+    if (compact && showDetails) backRef.current?.focus()
+    else if (returnTo.current === 'edit') editRef.current?.focus()
+    else if (returnTo.current === 'add') addRef.current?.focus()
+    returnTo.current = null
+  }, [compact, showDetails, selectedProviderId, showForm])
 
   useEffect(() => {
     loadCategories()
@@ -80,6 +118,24 @@ export default function ContactsView() {
     }
   }, [selectedProvider])
 
+  const listContainerRef = useRef<HTMLDivElement>(null)
+  const cardContainerRef = useRef<HTMLDivElement>(null)
+  const estimateListSize = useCallback(() => 48, [])
+  const estimateCardSize = useCallback(() => 120, [])
+  const listVirtualizer = useVirtualizer({
+    count: viewMode === 'list' ? providers.length : 0,
+    getScrollElement: () => listContainerRef.current,
+    estimateSize: estimateListSize,
+    overscan: 10,
+  })
+  const cardVirtualizer = useVirtualizer({
+    count: viewMode === 'cards' ? providers.length : 0,
+    getScrollElement: () => cardContainerRef.current,
+    estimateSize: estimateCardSize,
+    overscan: 5,
+  })
+  const virtualizer = viewMode === 'cards' ? cardVirtualizer : listVirtualizer
+
   // Keyboard shortcuts for ContactsView
   useEffect(() => {
     function handler(e: KeyboardEvent) {
@@ -88,9 +144,19 @@ export default function ContactsView() {
       // contact underneath it and Enter would then confirm on the wrong one.
       if (document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"]')) return
       if (active instanceof Element && active.closest('[role="dialog"], [role="alertdialog"]')) return
+      const isInput = isEditableElement(active) || active instanceof HTMLSelectElement
+      if (compact && showDetails) {
+        if (e.key === 'Escape' && !escapeBelongsElsewhere(e)) {
+          e.preventDefault()
+          closeDetails()
+        } else if (e.key === '/' && !isInput && !e.defaultPrevented) {
+          e.preventDefault()
+          closeDetails(true)
+        }
+        return
+      }
       // In the detail panel, arrows scroll and Ctrl+C copies what's selected there.
       if (active instanceof Element && active.closest('[data-contact-detail-panel]')) return
-      const isInput = isEditableElement(active) || active instanceof HTMLSelectElement
 
       if (e.key === '/' && !isInput) {
         e.preventDefault()
@@ -100,9 +166,6 @@ export default function ContactsView() {
         e.preventDefault()
         handleAddProvider()
       }
-      if (e.key === 'Escape' && showForm) {
-        // handled by ContactForm
-      }
 
       // Arrow key navigation through provider list
       // Read providers/selectedProvider from store to avoid stale closure
@@ -111,23 +174,20 @@ export default function ContactsView() {
       const currentSelectedProvider = storeState.selectedProvider
 
       if (!isInput && !showForm) {
-        if (e.key === 'ArrowDown') {
+        if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && currentProviders.length) {
           e.preventDefault()
-          setFocusedIndex(prev => {
-            const next = Math.min(prev + 1, currentProviders.length - 1)
-            if (currentProviders[next]) selectProvider(currentProviders[next].id)
-            return next
-          })
+          const index = active?.closest<HTMLElement>('[data-index]')?.dataset.index
+          const start = index == null ? focusedIndex : Number(index)
+          const next = Math.max(0, Math.min(start + (e.key === 'ArrowDown' ? 1 : -1), currentProviders.length - 1))
+          const p = currentProviders[next]
+          if (!p) return
+          setFocusedIndex(next)
+          if (!compact) void selectProvider(p.id)
+          // In a single pane, arrows browse the names and Enter opens one.
+          virtualizer.scrollToIndex?.(next, { align: 'auto' })
+          requestAnimationFrame(() => directoryRef.current?.querySelector<HTMLButtonElement>(`[data-open-contact="${p.id}"]`)?.focus())
         }
-        if (e.key === 'ArrowUp') {
-          e.preventDefault()
-          setFocusedIndex(prev => {
-            const next = Math.max(prev - 1, 0)
-            if (currentProviders[next]) selectProvider(currentProviders[next].id)
-            return next
-          })
-        }
-        if (e.key === 'Enter' && focusedIndex >= 0 && currentProviders[focusedIndex]) {
+        if (e.key === 'Enter' && !(active instanceof HTMLButtonElement) && focusedIndex >= 0 && currentProviders[focusedIndex]) {
           e.preventDefault()
           selectProvider(currentProviders[focusedIndex].id)
         }
@@ -147,40 +207,15 @@ export default function ContactsView() {
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [showForm, focusedIndex, selectProvider, handleAddProvider, handleEditProvider])
-
-  const handleFormSaved = useCallback(() => {
-    setShowForm(false)
-    setEditingProvider(null)
-  }, [])
+  }, [showForm, focusedIndex, selectProvider, handleAddProvider, handleEditProvider, compact, showDetails, closeDetails, virtualizer])
 
   const handleFormClosed = useCallback(() => {
+    returnTo.current = editingProvider ? 'edit' : 'add'
     setShowForm(false)
     setEditingProvider(null)
-  }, [])
+  }, [editingProvider])
 
   const hasActiveFilters = !!(filterParams.search || filterParams.categoryId != null || filterParams.availabilityStatus || filterParams.starred)
-
-  // Virtual scrolling for provider list — must be declared before any early returns (Rules of Hooks)
-  const listContainerRef = useRef<HTMLDivElement>(null)
-  const cardContainerRef = useRef<HTMLDivElement>(null)
-
-  const estimateListSize = useCallback(() => 48, [])   // ~44px row + 4px gap
-  const estimateCardSize = useCallback(() => 120, [])   // approximate card height
-
-  const listVirtualizer = useVirtualizer({
-    count: viewMode === 'list' ? providers.length : 0,
-    getScrollElement: () => listContainerRef.current,
-    estimateSize: estimateListSize,
-    overscan: 10,
-  })
-
-  const cardVirtualizer = useVirtualizer({
-    count: viewMode === 'cards' ? providers.length : 0,
-    getScrollElement: () => cardContainerRef.current,
-    estimateSize: estimateCardSize,
-    overscan: 5,
-  })
 
   if (!initialLoadDone) {
     return (
@@ -192,11 +227,13 @@ export default function ContactsView() {
 
   return (
     <>
-      <div className="flex-1 flex h-full overflow-hidden">
+      <div ref={directoryRef} className="relative flex-1 flex h-full overflow-hidden">
         {/* Left panel */}
-        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        {/* Keep the list mounted and measured behind the narrow detail view,
+            so Back can restore the same search, scroll position and focus. */}
+        <div inert={directoryHidden || showForm} className={`flex-1 flex flex-col min-w-0 overflow-y-auto ${directoryHidden ? 'absolute inset-0 invisible' : ''}`}>
           {/* Header bar */}
-          <div className="px-6 pt-3 pb-3 border-b border-slate-200 dark:border-slate-700 flex flex-col gap-1">
+          <div className="shrink-0 px-4 sm:px-6 pt-3 pb-3 border-b border-slate-200 dark:border-slate-700 flex flex-col gap-1">
             <div className="flex flex-wrap items-center gap-3">
             {/* The page word and the people word together, so "Contacts" and "providers" read as one thing (E-25) */}
             <h1 className="text-2xl font-semibold text-slate-800 dark:text-slate-100 min-w-0">
@@ -217,7 +254,7 @@ export default function ContactsView() {
                 } },
                 { label: 'Categories…', description: `Add, rename or remove ${t('contact')} categories`, icon: <Settings2 size={16} />, onSelect: () => setShowCategoryManager(true) },
               ]} />
-              <PrimaryButton data-tour="add-provider" data-primary-action onClick={handleAddProvider}
+              <PrimaryButton ref={addRef} data-tour="add-provider" data-primary-action onClick={handleAddProvider}
                 title={`Add new ${t('contact')} (N)`} icon={<Plus size={16} />}>
                 Add {t('contact', { cap: true })}
               </PrimaryButton>
@@ -227,13 +264,13 @@ export default function ContactsView() {
           </div>
 
           {/* Filter bar */}
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-700">
+          <div className="shrink-0 px-4 py-3 border-b border-slate-200 dark:border-slate-700">
             <ContactFilterBar viewMode={viewMode} onViewModeChange={setViewMode} searchInputRef={searchInputRef} />
           </div>
 
           {/* Contact list */}
           {providers.length === 0 ? (
-            <div className="flex-1 overflow-y-auto p-4">
+            <div className="flex-1 min-h-fit p-4">
               {hasActiveFilters ? (
                 // A search that finds nothing gets words, not the empty-state action (Q8)
                 <div className="text-center py-12">
@@ -254,7 +291,7 @@ export default function ContactsView() {
               )}
             </div>
           ) : viewMode === 'cards' ? (
-            <div ref={cardContainerRef} className="flex-1 overflow-y-auto p-4">
+            <div ref={cardContainerRef} className="flex-1 min-h-[min(50vh,240px)] overflow-y-auto p-4">
               <div style={{ height: cardVirtualizer.getTotalSize(), position: 'relative' }}>
                 {cardVirtualizer.getVirtualItems().map(virtualItem => {
                   const p = providers[virtualItem.index]
@@ -288,7 +325,7 @@ export default function ContactsView() {
               </div>
             </div>
           ) : (
-            <div ref={listContainerRef} className="flex-1 overflow-y-auto p-4">
+            <div ref={listContainerRef} className="@container flex-1 min-h-[min(50vh,240px)] overflow-y-auto p-4">
               <div style={{ height: listVirtualizer.getTotalSize(), position: 'relative' }}>
                 {listVirtualizer.getVirtualItems().map(virtualItem => {
                   const p = providers[virtualItem.index]
@@ -326,16 +363,23 @@ export default function ContactsView() {
 
         {/* Right panel. With no contacts at all there's nothing to pick, so the empty
             directory gets the whole width instead of two empty panels side by side */}
-        {(showForm || providers.length > 0 || hasActiveFilters) && (
-        <div data-contact-detail-panel className="w-[420px] border-l border-slate-200 dark:border-slate-700 flex-shrink-0 overflow-hidden bg-white dark:bg-slate-900">
+        {(showForm || showDetails || (!compact && (providers.length > 0 || hasActiveFilters))) && (
+        <div data-contact-detail-panel className={`border-l border-slate-200 dark:border-slate-700 flex-shrink-0 bg-white dark:bg-slate-900 ${compact ? 'w-full overflow-y-auto' : 'w-[420px] overflow-hidden'}`}>
+          {compact && showDetails && (
+            <SecondaryButton ref={backRef} aria-describedby="contact-detail-name" className="m-3" onClick={() => closeDetails()}>
+              Back to {t('contact', { many: true })}
+            </SecondaryButton>
+          )}
           {showForm ? (
-            <ContactForm provider={editingProvider} onClose={handleFormClosed} onSaved={handleFormSaved} />
+            <ContactForm provider={editingProvider} onClose={handleFormClosed} />
           ) : selectedProviderId && selectedProvider ? (
             <ContactDetail
               key={selectedProvider.id}
               provider={selectedProvider}
+              compact={compact}
+              editRef={editRef}
               onEdit={handleEditProvider}
-              onDeleted={() => selectProvider(null)}
+              onDeleted={() => closeDetails()}
             />
           ) : (
             // No action: the list on the left is the action (Q8)

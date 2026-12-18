@@ -171,6 +171,8 @@ describe('a "Total" line at the bottom', () => {
     expect(totalsRowLabel([['Al', '2'], ['', 'TOTALS', '$1,200.50', '']])).toBe('TOTALS')
     expect(totalsRowLabel([['Al', '2'], ['Grand total', '']])).toBe('Grand total')
     expect(totalsRowLabel([['Al', '2'], ['Total Care Inc', 'Main St']])).toBeNull()
+    expect(totalsRowLabel([['Al', '2'], ['Total Care Inc', '42']])).toBeNull()
+    expect(totalsRowLabel([['Al', '2'], ['Grand total:', '42']])).toBe('Grand total:')
     expect(totalsRowLabel([['Al', '2'], ['Totally fine', '1']])).toBeNull()
     expect(totalsRowLabel([['Total', '2']])).toBeNull()
   })

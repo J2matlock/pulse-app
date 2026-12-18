@@ -18,9 +18,15 @@ function drift(f: PipFrame, t: number, ctx: PipCtx, scale = 1): void {
   f.nodes.forEach((n, i) => {
     const isAmbient = ambient.includes(i)
     const s = (isAmbient ? 0.95 : 0.3) * scale
-    n.x += Math.sin(t * 1.7 + i * 1.3) * s
-    n.y += Math.cos(t * 1.4 + i * 0.9) * s
-    if (isAmbient) n.opacity *= 0.84 + 0.16 * Math.sin(t * 2.6 + i * 1.9)
+    // Two slow, unequal periods prevent the whole sky wobbling in unison.
+    const phase = i * 1.91
+    const depth = Math.cos(t * 1.43 + phase)
+    n.x += (0.74 * Math.sin(t * 1.7 + i * 1.3) + 0.26 * Math.cos(t * 0.91 + phase)) * s
+    n.y += (0.82 * Math.cos(t * 1.4 + i * 0.9) + 0.18 * depth) * s
+    if (isAmbient) {
+      n.opacity *= 0.85 + 0.15 * depth
+      n.r *= 1 + depth * 0.1 * scale
+    }
   })
 }
 
@@ -70,6 +76,11 @@ const idle: MoodLoop = (f, t, ctx) => {
   // Now and then the pulse runs once round the ring (at once on arrival)
   const u = (t % 6.5) / 1.5
   if (u < 1) addPulse(f, [7, 8, 9, 10, 11, 12, 7], easeInOutCubic(u), { trail: 5, spread: 0.1 })
+  // A single tiny glint drifts between the corners of the resting face.
+  const age = t % 7.3
+  const sparkle = bump(age, 3.7, 4.6) ** 2
+  const corner = f.nodes[Math.floor(t / 7.3) % 2 ? 8 : 12]
+  if (corner && sparkle) addGlint(f, corner.x, corner.y, 4.8 * sparkle, { opacity: sparkle, color: WHITE, local: true, spin: age * 60 })
   // Arrival: the eyes open wide and the smile lifts
   const ent = bump(t, 0, 0.8)
   for (const i of ctx.rest.eyes) {
@@ -95,12 +106,18 @@ const welcome: MoodLoop = (f, t, ctx) => {
     const phase = (TAU * u) / 0.64
     const hand = 17 * first * Math.sin(phase) * env
     // The fingers lag the hand, so the wave whips through
-    const fingers = hand + 11 * first * Math.sin(phase - 0.9) * env
+    const fingers = hand + 8 * first * Math.sin(phase - 0.9) * env
+    // Shoulder and face counterbalance the hand, then lag it on the way back.
+    f.body.rot -= 3 * Math.sin(phase - 0.35) * env
+    f.body.tx -= 1.2 * Math.sin(phase - 0.35) * env
     const pivot = f.nodes[7]
     const px = pivot?.x ?? 66
     const py = pivot?.y ?? 57
     rotateNodes(f, WELCOME_HAND, hand, px, py)
-    rotateNodes(f, WELCOME_FINGERS, fingers, px, py)
+    WELCOME_FINGERS.forEach((i, j) => {
+      const tip = f.nodes[i]
+      if (tip) [tip.x, tip.y] = rotateAbout(tip.x, tip.y, fingers + 3 * env * Math.sin(phase - 0.34 * j), px, py)
+    })
     const tip = f.nodes[11]
     const flick = Math.max(0, Math.sin(phase - 0.9)) ** 8 * env
     if (tip && flick > 0.05) addGlint(f, tip.x + 2.5, tip.y - 3, 3.6 * flick, { color: AMBER, opacity: flick, local: true, spin: 20 })
@@ -132,13 +149,15 @@ const listening: MoodLoop = (f, t, ctx) => {
     const w = 0.5 + 0.5 * Math.sin((TAU * t) / 1.5 - (i - 9) * 0.7)
     n.opacity *= 0.55 + 0.45 * w
     n.r *= 0.9 + 0.25 * w
+    n.x += 1.9 * w
+    n.color = mixColor(n.color, WHITE, 0.26 * w * w)
   }
   // Soft ripples spread from the ear
   const ear = f.nodes[10]
   const [ex, ey] = ear ? bodyToWorld(f.body, ear.x, ear.y) : [64, 46]
   for (let k = 0; k < 2; k += 1) {
     const age = (((t + k * 0.8) % 1.6) + 1.6) % 1.6 / 1.6
-    const fade = 1 - age
+    const fade = (1 - age) * smoothstep(0, 0.09, age)
     addRing(f, { cx: ex, cy: ey, r: 4 + 22 * easeOutCubic(age), color: CYAN, opacity: 0.5 * fade * fade, width: 0.5 + 1.6 * fade })
   }
   const ent = bump(t, 0, 0.7)
@@ -155,7 +174,7 @@ const thinking: MoodLoop = (f, t, ctx) => {
   drift(f, t, ctx, 0.35)
   // Two gears: the outer ring orbits one way, the inner triangle the other.
   // The entrance gives the ring a fast spin that slows into the steady turn
-  const outer = 38 * t + 110 * easeOutCubic(t / 1.1)
+  const outer = 38 * t + 82 * smoothstep(0, 1.1, t)
   const inner = -58 * t
   rotateNodes(f, THINK_OUTER, outer, 48, 48)
   rotateNodes(f, THINK_INNER, inner, 48, 48)
@@ -164,6 +183,16 @@ const thinking: MoodLoop = (f, t, ctx) => {
   const align = clamp((Math.cos((mismatch * Math.PI) / 60) - 0.55) / 0.45)
   for (const e of f.edges) {
     if ((e.from === 1 && e.to === 7) || (e.from === 2 && e.to === 8) || (e.from === 3 && e.to === 9)) e.weight *= align
+  }
+  // A projected tilt separates the nearer points from the farther ones.
+  const tilt = 0.14 * Math.sin(t * 1.54)
+  for (const i of THINK_OUTER) {
+    const star = f.nodes[i]
+    if (!star) continue
+    const z = (star.y - 48) / 30
+    star.x += z * 7 * tilt
+    star.y -= z * 16 * Math.abs(tilt)
+    star.r *= 1 + z * 0.2
   }
   // Three stars light in turn
   const step = (t / 0.42) % 3
@@ -191,8 +220,10 @@ const puzzled: MoodLoop = (f, t, ctx) => {
   const dot = f.nodes[8]
   if (dot) {
     const u = ((t + 0.4) % 1.6) / 1.6
-    const hop = Math.sin(Math.PI * clamp(u / 0.5))
-    dot.y -= 5 * hop
+    const flight = clamp(u / 0.5)
+    const hop = flight * (1 - flight) * 4
+    dot.y -= 6 * hop
+    dot.x += 1.4 * Math.sin(TAU * flight)
     dot.r *= u < 0.5 ? 1 : 1 + 0.25 * bump(u, 0.5, 0.65)
   }
   const spark = f.nodes[15]
@@ -215,12 +246,16 @@ const guiding: MoodLoop = (f, t, ctx) => {
   const u = (t % cycle) / cycle
   // Wind up, thrust, ease back: the light reaches the tip as the thrust peaks
   const thrust = u < 0.22 ? easeOutCubic(u / 0.22) * 1.08 : u < 0.86 ? 1.08 * (1 - easeInOutCubic((u - 0.22) / 0.64)) : -0.25 * bump(u, 0.86, 1)
-  const amp = t < cycle ? 5 : 3.4
+  const amp = 3.4 + 1.6 * (1 - smoothstep(0.2, cycle, t))
   f.body.tx += dx * amp * thrust
   f.body.ty += dy * amp * thrust
   const v = (u + 0.33) % 1
   if (v < 0.55) addPulse(f, SHAFT, v / 0.55, { trail: 4, spread: 0.18, color: WHITE, size: 1.7 })
-  const peak = clamp(1 - Math.abs(u - 0.22) / 0.14)
+  const peak = bump(u, 0.08, 0.36) ** 2
+  // The glow stays behind the leading point. Both tail stars lag the push.
+  f.aura.x += dx * 9 * peak
+  f.aura.y += dy * 9 * peak
+  moveNodes(f, [11, 12], -dx * thrust * 1.9, -dy * thrust * 1.9)
   const tip = f.nodes[0]
   if (tip) {
     tip.r *= 1 + 0.6 * peak
@@ -256,6 +291,10 @@ const thumbsUp: MoodLoop = (f, t, ctx) => {
   const u = (t + 2.0) % 2.4
   const g = bump(u, 0.15, 0.6)
   moveNodes(f, THUMB, 0, -1.8 * g)
+  f.body.rot -= 6 * g
+  f.body.ty -= 1.5 * g
+  const approval = (u - 0.47) / 0.63
+  if (approval > 0 && approval < 1) addPulse(f, [5, 6, 7, 8, 9, 10, 11, 12, 2], approval, { size: 1.65, color: WHITE })
   const tip = f.nodes[5]
   if (tip && g > 0) {
     addGlint(f, tip.x + 2, tip.y - 2, 6.5 * g, { color: WHITE, opacity: g, local: true, spin: 45 * u })
@@ -271,7 +310,8 @@ const celebrate: MoodLoop = (f, t, ctx) => {
   f.body.px = 48
   f.body.py = 82
   const bu = (t % 0.9) / 0.9
-  f.body.ty -= 3.2 * Math.sin(Math.PI * bu)
+  f.body.ty -= 3.4 * 4 * bu * (1 - bu)
+  f.body.rot += 4 * Math.sin(TAU * t / 1.8)
   const squash = 0.06 * (1 - smoothstep(0, 0.14, bu)) + 0.06 * smoothstep(0.88, 1, bu)
   f.body.sy *= 1 - squash
   f.body.sx *= 1 + squash * 0.8
@@ -327,7 +367,7 @@ const eureka: MoodLoop = (f, t, ctx) => {
   drift(f, t, ctx, 0.5)
   f.aura.warm = Math.max(f.aura.warm, 0.8)
   // One slow flare as the idea lands (well under three a second)
-  const flash = t < 0.14 ? t / 0.14 : clamp(1 - (t - 0.14) / 0.55)
+  const flash = smoothstep(0, 0.14, t) * (1 - smoothstep(0.14, 0.69, t))
   f.aura.intensity += 0.9 * flash
   f.aura.scale *= 1 + 0.25 * flash
   f.rim += 0.6 * flash
@@ -336,7 +376,7 @@ const eureka: MoodLoop = (f, t, ctx) => {
   const count = ctx.compact ? 6 : RAY_COUNT
   for (let j = 0; j < count; j += 1) {
     const ang = Math.PI * (-1.1 + (1.2 * j) / (count - 1))
-    const shoot = t < 0.8 ? easeOutCubic(t / 0.5) * (1 - 0.4 * smoothstep(0.4, 0.8, t)) : 0
+    const shoot = easeOutCubic(t / 0.45) * (1 - smoothstep(0.32, 0.86, t))
     const beat = 0.5 + 0.5 * Math.sin((TAU * t) / 1.8 - j * 0.45)
     const inner = 21 + 2 * beat
     const outer = inner + 4 + 6 * beat + 14 * shoot
@@ -375,6 +415,13 @@ const calm: MoodLoop = (f, t, ctx) => {
     n.opacity *= 0.62 + 0.38 * (0.5 + 0.5 * Math.sin((TAU * t) / (4 + hash01(i) * 3) + i))
   })
   const u = (t % 8) / 4
+  const exhale = u - 1
+  if (exhale > 0) {
+    const settle = bump(exhale, 0.03, 0.93) ** 2
+    const hand = f.nodes[13]
+    if (hand) addGlint(f, hand.x, hand.y, 4 * settle, { color: AMBER, opacity: settle * 0.75, local: true, spin: exhale * 70 })
+    f.aura.warm += 0.25 * settle
+  }
   if (u < 1) addPulse(f, CALM_RING, easeInOutCubic(u), { trail: 5, spread: 0.08, size: 1.3, glow: 0.6 })
   f.aura.intensity *= 0.92 + 0.08 * Math.sin((TAU * t) / 5.5)
 }

@@ -7,9 +7,10 @@ import { atomicWriteFileSync } from '../export-shared'
 import { extname } from 'node:path'
 import { z } from 'zod'
 import { IPC } from '../../shared/ipc-channels'
+import { textLength } from '../../shared/textLength'
 import { QUERY_LIMITS } from '../../shared/query-limits'
 import { ok, fail, buildSafeSetClause, validId, notifyCaseLogChanged, assertSafePath, humanizeError, GENERIC_ERROR_MESSAGE, PATH_REFUSED_MESSAGE } from './ipc-utils'
-import { handlersFor, idArg, idListArg, textArg } from './ipc-define'
+import { handlersFor, idArg, idListArg, schemaArg, textArg } from './ipc-define'
 import { getDb } from '../database'
 import type { ChecklistItem, ChecklistTemplate, ChecklistGroup } from '../../shared/types'
 import { applyChecklistTemplate, ChecklistApplyError } from '../checklist-apply'
@@ -38,6 +39,37 @@ interface RestoredItem {
   is_archived: number; created_at: string; template_source_id: number | null; recurrence_rule: string | null; group_id: number | null
 }
 
+// Older items can hold an ISO timestamp or SQLite's space-separated UTC
+// timestamp. Validate the whole value while preserving the original for Undo.
+const calendarDay = z.iso.date()
+const timestamp = z.iso.datetime({ offset: true, local: true })
+const checklistDate = z.string().check(textLength({ max: 64 })).refine(value =>
+  calendarDay.safeParse(value).success || timestamp.safeParse(value.replace(' ', 'T')).success
+).nullable()
+const detail = z.string().check(textLength({ max: 5000 })).nullable()
+const itemFields = {
+  description: detail,
+  due_date: checklistDate,
+  category: detail,
+  priority: z.enum(['low', 'normal', 'high', 'urgent']),
+  recurrence_rule: z.string().check(textLength({ max: 1000 })).nullable(),
+}
+const newItemFields = z.object({ ...itemFields, group_id: idArg().nullable() }).partial().optional()
+const itemUpdates = z.object({
+  ...itemFields,
+  title: z.string().check(textLength({ min: 1, max: 500 })),
+  is_completed: z.literal([0, 1]),
+  completed_at: checklistDate,
+  completed_by: detail,
+  is_archived: z.literal([0, 1]),
+  position: z.number().int().nonnegative(),
+}).partial()
+const itemOptions = z.object({
+  silent: z.boolean().optional(),
+  // This is a comparison against an existing stored value, never a new date.
+  expectedDue: z.string().check(textLength({ max: 64 })).nullable().optional(),
+}).optional()
+
 const define = handlersFor('ipc-checklists')
 
 export function registerChecklistHandlers(): void {
@@ -49,17 +81,14 @@ export function registerChecklistHandlers(): void {
     return ok(items)
   })
 
-  // extra's fields are checked in the body, as before
   define(IPC.CHECKLIST_CREATE_ITEM, [
-    idArg(), textArg('Title is required (max 1000 chars)', { max: 1000, notBlank: true }), z.custom<Partial<ChecklistItem> | undefined>(),
+    idArg(), textArg('Title is required (max 1000 chars)', { max: 1000, notBlank: true }),
+    schemaArg(newItemFields, 'Invalid payload'),
   ], (rowId, title, extra) => {
-    if (extra !== undefined && (extra === null || typeof extra !== 'object' || Array.isArray(extra))) return fail('Invalid payload')
-    if (extra?.description !== undefined && typeof extra.description !== 'string') return fail('Invalid description')
-    if (extra?.priority !== undefined && !['low', 'normal', 'high', 'urgent'].includes(extra.priority)) return fail('Invalid priority')
     const db = getDb()
     if (!db.prepare(`SELECT 1 FROM rows r WHERE id = ? AND ${NOT_TRASHED_ROW}`).get(rowId)) return fail('Row not found')
     if (extra?.group_id != null) {
-      if (!validId(extra.group_id) || !db.prepare('SELECT 1 FROM checklist_groups WHERE id = ? AND row_id = ?').get(extra.group_id, rowId)) {
+      if (!db.prepare('SELECT 1 FROM checklist_groups WHERE id = ? AND row_id = ?').get(extra.group_id, rowId)) {
         return fail('Invalid ID')
       }
     }
@@ -78,23 +107,14 @@ export function registerChecklistHandlers(): void {
    * restores the original entry instead (audit S-23).
    */
   // The update's fields are checked in the body, in order, as before
-  define(IPC.CHECKLIST_UPDATE_ITEM, [idArg(), z.custom<Partial<ChecklistItem>>(), z.custom<{ silent?: boolean; expectedDue?: string | null } | undefined>()], (id, updates, opts) => {
-    if (!updates || typeof updates !== 'object' || Array.isArray(updates)) return fail('Invalid payload')
-    const silent = !!opts && typeof opts === 'object' && opts.silent === true
-    // A tick sent with the due date it was shown with is done once: a second tick of the same
-    // item (listed twice, or ticked in two places) finds it done or moved on and changes nothing
-    const expectedDue = !!opts && typeof opts === 'object' && 'expectedDue' in opts ? (typeof opts.expectedDue === 'string' ? opts.expectedDue : null) : undefined
-    // Validate field values when present
-    if (updates.title !== undefined && (typeof updates.title !== 'string' || updates.title.length === 0 || updates.title.length > 500)) return fail('Invalid title (max 500 chars)')
-    if (updates.description !== undefined && updates.description !== null && (typeof updates.description !== 'string' || updates.description.length > 5000)) return fail('Invalid description (max 5000 chars)')
-    if (updates.due_date !== undefined && updates.due_date !== null) {
-      if (typeof updates.due_date !== 'string' || !/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?/.test(updates.due_date)) return fail('Invalid due_date (must be ISO date string)')
-    }
-    if (updates.recurrence_rule !== undefined && updates.recurrence_rule !== null && (typeof updates.recurrence_rule !== 'string' || updates.recurrence_rule.length > 1000)) return fail('Invalid recurrence_rule (max 1000 chars)')
+  define(IPC.CHECKLIST_UPDATE_ITEM, [
+    idArg(), schemaArg(itemUpdates, 'Invalid payload'), schemaArg(itemOptions, 'Invalid request'),
+  ], (id, updates, opts) => {
+    const silent = opts?.silent === true
+    // Two ticks for the same occurrence must only advance the item once.
+    const expectedDue = opts?.expectedDue
     const db = getDb()
-    const allowed = ['title', 'description', 'is_completed', 'due_date', 'completed_at',
-      'completed_by', 'category', 'priority', 'position', 'is_archived', 'recurrence_rule'] as const
-    const result = buildSafeSetClause(updates as Record<string, unknown>, allowed)
+    const result = buildSafeSetClause(updates, Object.keys(itemUpdates.shape))
     if (!result) return fail('No valid fields to update')
 
     // Wrap read-then-write in a transaction to prevent race conditions
@@ -229,7 +249,8 @@ export function registerChecklistHandlers(): void {
 
   // The item is checked in the body, field by field, as before
   define(IPC.CHECKLIST_RESTORE_ITEM, [z.custom<RestoredItem>()], (item) => {
-    if (!item || typeof item.id !== 'number' || typeof item.row_id !== 'number') return fail('Invalid item format')
+    if (!item || !validId(item.id) || !validId(item.row_id) || (item.group_id != null && !validId(item.group_id))
+      || (item.template_source_id != null && !validId(item.template_source_id))) return fail('Invalid item format')
     if (!item.title || typeof item.title !== 'string' || item.title.length > 1000) return fail('Give the item a title (up to 1,000 characters).')
     if (item.created_at) {
       const d = new Date(item.created_at)

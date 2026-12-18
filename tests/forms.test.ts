@@ -146,6 +146,24 @@ describe('submitting a form', () => {
     expect(submitForm(f.id, r, {}, { 4: 'x' }).previous).toEqual({})
   })
 
+  it('keeps a link hidden by Trash through an unrelated save and undo of a replacement', () => {
+    const other = seedGrid(t.db, { name: 'Staff', rowCount: 2, columnCount: 1 })
+    const lt = saveLinkType({ from_grid_id: g.gridId, to_grid_id: other.gridId, label_forward: 'Worker', label_backward: 'Clients', cardinality: 'many_to_one' })
+    const link = Number(t.db.prepare("INSERT INTO columns (grid_id, name, column_type, position, config) VALUES (?, 'Worker', 'link', 9, ?)").run(g.gridId, JSON.stringify({ link_type_id: lt.id, direction: 'forward', log_changes: true })).lastInsertRowid)
+    const f = saveForm({ grid_id: g.gridId, name: 'Update', fields: [{ kind: 'column', columnId: phone }, { kind: 'column', columnId: link }] })
+    const row = g.rowIds[0]!
+    const links = () => t.db.prepare('SELECT to_row_id FROM record_links WHERE from_row_id = ?').all(row)
+    submitForm(f.id, row, { [link]: [other.rowIds[0]!] })
+    t.db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now') WHERE id = ?").run(other.rowIds[0])
+    submitForm(f.id, row, { [link]: [], [phone]: '555-1111' })
+    expect(links()).toEqual([{ to_row_id: other.rowIds[0] }])
+    const change = submitForm(f.id, row, { [link]: [other.rowIds[1]!] })
+    expect(links()).toEqual([{ to_row_id: other.rowIds[1] }])
+    undoFormSubmit(change)
+    expect(links()).toEqual([{ to_row_id: other.rowIds[0] }])
+    expect(t.db.prepare("SELECT COUNT(*) AS n FROM case_log WHERE row_id = ? AND log_type = 'system'").get(row)).toEqual({ n: 0 })
+  })
+
   it('a required checkbox must be ticked; link fields set links', () => {
     const other = seedGrid(t.db, { name: 'Staff', rowCount: 2, columnCount: 1 })
     const lt = saveLinkType({ from_grid_id: g.gridId, to_grid_id: other.gridId, label_forward: 'Worker', label_backward: 'Clients', cardinality: 'many_to_one' })

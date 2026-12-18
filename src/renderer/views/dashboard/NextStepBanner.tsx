@@ -33,7 +33,7 @@ export function NextStepBanner({ step }: { step: NextStep | null }): React.React
   return (
     <div data-testid="next-step" className="mb-6 flex min-h-11 flex-wrap items-center gap-x-4 gap-y-2">
       {/* The sentence is announced when it changes (after a Done); the button isn't */}
-      <div role="status" className="flex min-w-0 flex-1 items-center gap-2">
+      <div role="status" className="flex min-w-0 flex-[1_1_18rem] items-center gap-2">
         <span className="flex-shrink-0">{ICON[step.kind]}</span>
         <div className="min-w-0">
           <p className="text-base font-medium text-slate-800 dark:text-slate-100">{step.sentence}</p>
@@ -41,9 +41,9 @@ export function NextStepBanner({ step }: { step: NextStep | null }): React.React
         </div>
       </div>
       {step.kind === 'next' ? (
-        <SecondaryButton size="compact" onClick={() => navigate(step.path)}>{step.action}</SecondaryButton>
+        <SecondaryButton className="max-w-full py-2 wrap-anywhere" onClick={() => navigate(step.path)}>{step.action}</SecondaryButton>
       ) : (
-        <PrimaryButton size="compact" data-primary-action onClick={() => navigate(step.path)}>{step.action}</PrimaryButton>
+        <PrimaryButton className="max-w-full py-2 wrap-anywhere" data-primary-action onClick={() => navigate(step.path)}>{step.action}</PrimaryButton>
       )}
     </div>
   )

@@ -41,7 +41,9 @@ export async function launchApp(options?: {
 
   const electronApp = await _electron.launch({
     // Its own app folder too, so a copy of Pulse the person has open doesn't hold the one-at-a-time lock
-    args: [MAIN_ENTRY, `--user-data-dir=${join(dataDir, 'electron')}`],
+    // No test profile needs the user's desktop keyring. Exercise the same
+    // Linux fallback as a computer without a vault, across every relaunch.
+    args: [MAIN_ENTRY, `--user-data-dir=${join(dataDir, 'electron')}`, ...(process.platform === 'linux' ? ['--password-store=basic'] : [])],
     env: {
       ...process.env,
       PULSE_DATA_DIR: dataDir,
@@ -60,7 +62,7 @@ export async function launchApp(options?: {
   await electronApp.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0];
     if (!win) return;
-    const [w, h] = win.getSize();
+    const [w = 0, h = 0] = win.getSize();
     if (w < 1280 || h < 800) win.setSize(Math.max(w, 1280), Math.max(h, 800));
   });
 
@@ -207,7 +209,7 @@ export async function startBlank(window: Page, listName = 'Members'): Promise<vo
   await window.getByRole('button', { name: 'Finish' }).click();
   await finishSetup(window);
   // Setup may end on the dashboard; the list is a click away
-  await window.evaluate(() => { window.location.hash = '#/grid'; });
+  await window.evaluate(() => { globalThis.location.hash = '#/grid'; });
   await window.waitForSelector('[role="grid"]', { timeout: 20000 }).catch(() => {});
 }
 

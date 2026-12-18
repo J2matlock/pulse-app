@@ -25,6 +25,7 @@ import { liveGrid, liveRow, notTrashedRow } from '../shared/liveRecords'
 import { formulaConfigOf, summaryConfigOf, periodBounds, limitBounds, actsAs, formulaInputKind as inputKind, type SummaryConfig } from '../shared/workedOut'
 import { readStoredFormula, type FormulaNode } from '../shared/formula'
 import { localDateString, yearStartMonth, YEAR_START_KEY } from '../shared/dates'
+import { MIN_YEAR, MAX_YEAR } from '../shared/ymd'
 import { linkColumnSpecs, linkValueSql } from '../shared/links'
 
 export interface WorkedOutColumn { id: number; grid_id: number; name: string; column_type: string; config: string | null }
@@ -115,13 +116,23 @@ const asciiLower = (s: string): string => s.replace(/[A-Z]/g, c => c.toLowerCase
  * shared/numbers.ts parseNumberCell for everything a number column holds.
  */
 export function numberSql(text: string): string {
-  return `(SELECT CASE WHEN s != '' AND s GLOB '[-+0-9.]*' AND s GLOB '*[0-9.]' AND s GLOB '*[0-9]*' AND s NOT GLOB '*[^-+0-9.eE]*' THEN CAST(s AS REAL) END
-    FROM (SELECT REPLACE(REPLACE(REPLACE(REPLACE(${text}, '$', ''), ',', ''), ' ', ''), char(9), '') AS s))`
+  // CAST accepts just a numeric prefix. Check the whole mantissa and optional
+  // exponent first so e.g. a retained "1-2" never contributes 1 to a total.
+  const cleaned = ["'$'", "','", "' '", 'char(9)', 'char(10)', 'char(13)', 'char(160)', 'char(8239)']
+    .reduce((sql, ch) => `replace(${sql},${ch},'')`, text)
+  return `(SELECT CASE WHEN s GLOB '*[0-9]*' AND s NOT GLOB '*[^-+0-9.eE]*'
+    AND s NOT GLOB '*[^eE][-+]*' AND s NOT GLOB '*.*.*'
+    AND (s NOT GLOB '*[eE]*' OR (s GLOB '*[0-9]*[eE]*[0-9]' AND s NOT GLOB '*[eE]*[eE.]*'))
+    AND abs(CAST(s AS REAL)) <= ${Number.MAX_VALUE} THEN CAST(s AS REAL) END
+    FROM (SELECT ${cleaned} AS s))`
 }
 
 /** A stored cell's text as 'YYYY-MM-DD', or NULL when it isn't a date */
 export function dateSql(text: string): string {
-  return `(SELECT CASE WHEN s GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]*' THEN substr(s, 1, 10) END FROM (SELECT ${text} AS s))`
+  // Round-trip the calendar date so SQLite's rollover of Feb 31 can't
+  // win an earliest/latest comparison or silently change a day count.
+  return `(SELECT CASE WHEN s BETWEEN '${MIN_YEAR}-01-01' AND '${MAX_YEAR}-12-31'
+    AND date(s, '+0 days') = s THEN s END FROM (SELECT substr(${text}, 1, 10) AS s))`
 }
 
 export class WorkedOutBuilder {
@@ -433,9 +444,9 @@ export function workedOutSelects(db: Database, columns: WorkedOutColumn[], opts:
 }
 
 /** The worked-out columns among a list's columns, as SQL for its pivot query (periods from today) */
-export function gridWorkedOut(db: Database, columns: Array<{ id: number; grid_id?: number; name?: string; column_type: string; config: string | null }>, gridId: number): Array<{ columnId: number; sql: string }> {
+export function gridWorkedOut(db: Database, columns: Array<{ id: number; grid_id?: number; name?: string; column_type: string; config: string | null }>, gridId: number, today = localDateString()): Array<{ columnId: number; sql: string }> {
   if (!columns.some(c => c.column_type === 'summary' || c.column_type === 'formula')) return []
-  return workedOutSelects(db, columns.map(c => ({ id: c.id, grid_id: c.grid_id ?? gridId, name: c.name ?? '', column_type: c.column_type, config: c.config })), { today: localDateString(), pivot: true })
+  return workedOutSelects(db, columns.map(c => ({ id: c.id, grid_id: c.grid_id ?? gridId, name: c.name ?? '', column_type: c.column_type, config: c.config })), { today, pivot: true })
 }
 
 /** A column's value on the record `r`, as SQL: its cell, or the SQL that works out a summary or calculation */

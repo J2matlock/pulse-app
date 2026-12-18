@@ -154,10 +154,11 @@ nothing. A new need: add it to `GUIDE_NEEDS`, `NEED_TOPIC`, `NEED_WORDS`,
 
 ## Guide steps ("Show me")
 
-`step(target, do, why, next, place?)` from `topics/helpers.ts`. The guide only
-ever navigates and points: it never clicks, types or changes anything. `place`
-on a step (usually the first) takes the person to the right screen first;
-the topic's `needs` (above) say what has to exist for the guide to work.
+`step(target, do, why, next, place?)` from `topics/helpers.ts`. The guide navigates and points. The pointer never clicks or types.
+An optional "Do this step for me" button runs a built-in quick action only
+when the person chooses it. The text beside the button explains the change.
+Everyday mode hides setup changes. A `place` on a step takes the person to
+the right screen. The topic's `needs` say what has to exist for it to work.
 
 Targets, best first:
 
@@ -179,6 +180,14 @@ these name things and are found when the guide runs; case doesn't matter):
 | `{ list: 'Units', stage: 'Rented' }` | that lane on the list's board |
 | `{ list: 'Units', firstRecord: true }` | the list's first record |
 | `{ report: 'Rent owed' }` | the report's card on Reports |
+
+The renderer matches named controls by their exact names. Keep the
+`data-help-list`, `data-help-report`, `data-help-letter` and
+`data-help-checklist` markers on the buttons that open those entries.
+Form buttons and questions use `data-help-form` or `data-help-column` with
+`data-help-grid` for the list. Board lanes use `data-lane-key` because their
+accessible names also include a changing count. These markers belong to the
+app. Template files still use the named targets in the table.
 
 A name that no longer exists is said plainly ("There's no list called … in
 this setup any more") and the guide carries on.
@@ -306,7 +315,7 @@ names their folder: `PULSE_TEMPLATES_DIR=/path/to/templates npm test -- tests/he
 
 | Test | Holds |
 |-|-|
-| `tests/help/topics.test.ts` | unique ids, every area has topics, every topic whole, each ask finds its topic first, related/paths/recipes exist, the question replay (`tests/help/questions.ts`) at 85 % first and 95 % in the top three |
+| `tests/help/topics.test.ts` | unique ids, every area has topics, every topic whole, each ask finds its topic first, related/paths/recipes exist, the question replay (`tests/help/questions.ts`) at 87 % first and 98 % in the top three |
 | `tests/help/guideTargets.test.ts` | every `tour` mark and `css` selector is set somewhere in the renderer; every place is a real screen and tab |
 | `tests/renderer/help/faqLabelsExist.test.ts` | every quoted label, guide label target and option label exists; every FAQ entry is folded into a topic |
 | `tests/help/coverage.test.ts` | every feature in every fixture template (and `PULSE_TEMPLATES_DIR`) maps to a topic; file-only ones to a `fileOnly` topic |

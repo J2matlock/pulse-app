@@ -19,6 +19,7 @@ import type { SetupSummary } from '../../../shared/help/setup'
 import type { GuideQuickAction } from '../../../shared/help/types'
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
 import { EverydayModeBanner } from './everydayModeHelp'
+import { currentSession } from '../../utils/workspaceSession'
 import { changesSetup, runQuickAction } from './quickActions'
 
 interface Props {
@@ -156,7 +157,7 @@ function nextLaunchpadStep(setup: SetupSummary, listCount: number, skipped: Read
       label: 'Step 4 of 7: Add your first deadline rule',
       description: 'Make due dates change color ahead of time and show up on your Dashboard.',
       topicId: 'dl-add-rule',
-      quickAction: { kind: 'open-deadline-rule', summary: 'Open the deadline rule editor for a date column.' },
+      quickAction: { kind: 'open-deadline-rule', summary: 'Open the rule editor, adding a Due date column if needed.' },
     }
   }
   if (!hasLinks && !skipped.has('link')) {
@@ -219,8 +220,11 @@ export function BuildPathsSection({ compact = false, startOpen = false }: Props)
   const totalLists = Math.max(listCount, setup.lists.length)
   const hasRules = setup.lists.some(l => l.rules.length > 0)
   const hasForms = setup.lists.some(l => l.forms.length > 0)
-  const showLaunchpad = totalLists <= 1 || (!hasRules && !hasForms)
   const nextStep = nextLaunchpadStep(setup, listCount, skipped)
+  // The second list is part of step 5. Keep the remaining steps available even after a rule exists.
+  const laterStep = nextStep.id === 'link' || nextStep.id === 'form' || nextStep.id === 'output'
+  const [showSteps, setShowSteps] = useState(false)
+  const showLaunchpad = totalLists <= 1 || (!hasRules && !hasForms) || laterStep || skipped.size > 0 || showSteps
 
   function skip(id: LaunchpadStepId | null) {
     if (!id) return
@@ -237,10 +241,12 @@ export function BuildPathsSection({ compact = false, startOpen = false }: Props)
   }
 
   async function runLaunchpadQuick(action: GuideQuickAction) {
+    const active = currentSession()
     setQuickBusy(true)
     setQuickDone(null)
     try {
       const res = await runQuickAction(action)
+      if (!active()) return
       if (res.ok) {
         flashPip('thumbs-up', 1800)
         setQuickDone(res.message)
@@ -253,7 +259,9 @@ export function BuildPathsSection({ compact = false, startOpen = false }: Props)
     }
   }
 
-  const launchpadCard = showLaunchpad && (
+  const launchpadCard = !showLaunchpad ? (
+    <SecondaryButton onClick={() => setShowSteps(true)}>Show all setup steps and goals</SecondaryButton>
+  ) : (
     <div
       data-testid="diy-launchpad"
       className="rounded-lg border-2 border-blue-200 dark:border-blue-700 bg-blue-50/70 dark:bg-slate-800 p-4 space-y-3"
@@ -272,21 +280,26 @@ export function BuildPathsSection({ compact = false, startOpen = false }: Props)
         </p>
       )}
       <div className="flex items-center gap-2 flex-wrap">
-        <PrimaryButton
-          size="compact"
-          icon={<MousePointer2 className="w-4 h-4" />}
-          onClick={() => startGuide(nextStep.topicId)}
-        >
-          Show me
-        </PrimaryButton>
-        {nextStep.quickAction && !(everydayMode && changesSetup(nextStep.quickAction.kind)) && (
-          <SecondaryButton
+        {nextStep.id && (
+          <PrimaryButton
             size="compact"
-            disabled={quickBusy}
-            onClick={() => void runLaunchpadQuick(nextStep.quickAction!)}
+            icon={<MousePointer2 className="w-4 h-4" />}
+            onClick={() => startGuide(nextStep.topicId)}
           >
-            Do this step for me
-          </SecondaryButton>
+            Show me
+          </PrimaryButton>
+        )}
+        {nextStep.quickAction && !(everydayMode && changesSetup(nextStep.quickAction.kind)) && (
+          <>
+            <SecondaryButton
+              size="compact"
+              disabled={quickBusy}
+              onClick={() => void runLaunchpadQuick(nextStep.quickAction!)}
+            >
+              Do this step for me
+            </SecondaryButton>
+            <span className="text-base text-slate-700 dark:text-slate-200">{f(nextStep.quickAction.summary)}</span>
+          </>
         )}
         {nextStep.id && nextStep.id !== 'list' && (
           // Not every setup needs a board, a link or a form: skipping moves on to the next step

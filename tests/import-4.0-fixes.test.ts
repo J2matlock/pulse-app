@@ -754,6 +754,27 @@ describe('6. Full IMPORT_UNDO cleanup (created columns & created linked rows)', 
     expect(testDb.db.prepare('SELECT id FROM columns WHERE grid_id = ? AND is_name_column = 1').all(gridId)).toEqual([{ id: columnIds[0] }])
   })
 
+  it('refuses an earlier Undo without taking away the latest choices or its Undo', async () => {
+    const { gridId, columnIds } = makeGrid('Units', [
+      { name: 'Name', isName: true }, { name: 'Color', type: 'dropdown', config: '{"options":[]}' },
+    ])
+    const add = (name: string, color: string) => executeImport({
+      gridId, filePath: writeCsv(name + '.csv', `Name,Color\n${name},${color}\n`), cleanData: true, duplicateStrategy: 'none',
+      columnMappings: columnIds.map((action, sourceIndex) => ({ action, sourceIndex })),
+    })
+    const config = () => testDb.db.prepare('SELECT config FROM columns WHERE id = ?').pluck().get(columnIds[1])
+    const first = await add('Alpha', 'Blue')
+    const before = config()
+    const latest = await add('Beta', 'Green')
+    const after = config()
+    expect(after).not.toBe(before)
+    expect(await invokeIpc(IPC.IMPORT_UNDO, gridId, first.newRowIds)).toMatchObject({ ok: false })
+    expect(config()).toBe(after)
+    expect(await invokeIpc(IPC.IMPORT_UNDO, gridId, [...first.newRowIds, ...latest.newRowIds])).toMatchObject({ ok: true, data: { moved: 1 } })
+    expect(config()).toBe(before)
+    expect(testDb.db.prepare('SELECT id FROM rows WHERE deleted_at IS NULL').pluck().all()).toEqual(first.newRowIds)
+  })
+
   it('takes back the choices and Board lanes it added to existing columns', async () => {
     const statusCfg = JSON.stringify({ options: [{ label: 'Open', color: '#22c55e' }], stage: { options: [{ value: 'Open' }] } })
     const dropCfg = JSON.stringify({ options: ['Housing'] })

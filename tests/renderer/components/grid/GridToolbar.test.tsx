@@ -95,7 +95,7 @@ vi.mock('../../../../src/renderer/components/grid/SupervisorReportDialog', () =>
 }))
 vi.mock('../../../../src/renderer/components/grid/FilterBar', () => ({
   FilterBar: () => null,
-  FilterControls: () => <div data-testid="filter-controls">FilterControls</div>,
+  FilterControls: () => <div data-testid="filter-controls" data-tour="filter-controls">FilterControls</div>,
 }))
 vi.mock('../../../../src/renderer/components/grid/GroupingBar', () => ({
   GroupingBar: () => <div data-testid="grouping-bar">GroupingBar</div>,
@@ -126,6 +126,7 @@ vi.mock('../../../../src/renderer/components/shared/ColumnSelectDialog', () => (
 import { useGridStore } from '../../../../src/renderer/stores/gridStore'
 import { useAlertStore } from '../../../../src/renderer/stores/alertStore'
 import { GridToolbar, toolbarTierFor } from '../../../../src/renderer/components/grid/GridToolbar'
+import { resolveGuideTarget } from '../../../../src/renderer/components/help/findTarget'
 import { pulseEvents, queueGridAction } from '../../../../src/renderer/events'
 import type { Column } from '../../../../src/shared/types'
 import { setWords, setFeatures, EXISTING_FEATURES } from '../../vocabFixture'
@@ -268,6 +269,31 @@ describe('GridToolbar', () => {
     expect(screen.getByRole('menuitem', { name: 'Add a column…' })).toBeTruthy()
     widthSpy.mockRestore()
     vi.unstubAllGlobals()
+  })
+
+  it('leaves room for the list at high zoom and gives Pip a route to the folded controls', () => {
+    expect(toolbarTierFor(402)).toBe('compact')
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} })
+    const widthSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(402)
+    try {
+      render(<GridToolbar />)
+      const toggle = screen.getByRole('button', { name: 'Views & filters' })
+      const views = document.getElementById(toggle.getAttribute('aria-controls')!)!
+      expect(views.hidden).toBe(true)
+      expect(toggle.getAttribute('aria-expanded')).toBe('false')
+      expect(resolveGuideTarget({ tour: 'filter-controls' }).el).toBe(toggle)
+      fireEvent.click(toggle)
+      expect(views.hidden).toBe(false)
+      expect(toggle.getAttribute('aria-expanded')).toBe('true')
+      expect(resolveGuideTarget({ tour: 'filter-controls' }).el).toBe(screen.getByTestId('filter-controls'))
+      fireEvent.click(toggle)
+      expect(views.hidden).toBe(true)
+      fireEvent.click(screen.getByRole('button', { name: /^More/ }))
+      expect(screen.getByRole('menuitem', { name: 'Reports' })).toBeTruthy()
+    } finally {
+      widthSpy.mockRestore()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('offers Find and replace by mouse from the More menu (UX-B-15)', () => {

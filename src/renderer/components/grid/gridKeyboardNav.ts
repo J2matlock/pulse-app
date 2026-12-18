@@ -2,6 +2,7 @@ import type { Column, GridRow } from '../../../shared/types'
 import { isNotTypedColumnType, storesNoCells } from '../../../shared/types'
 import { formatCellForClipboard, checkPaste } from './gridHelpers'
 import toast from 'react-hot-toast'
+import { currentSession } from '../../utils/workspaceSession'
 import { friendlyError } from '../../utils/friendlyError'
 import { copyText } from '../../hooks/useCopyFeedback'
 import { columnHasDeadlineRule, openDeadlineCard } from '../deadlines/openDeadlineCard'
@@ -165,6 +166,7 @@ export function handleCellKeyDown(
     case 'V':
       if ((e.ctrlKey || e.metaKey) && !editing) {
         e.preventDefault()
+        const stillOpen = currentSession()
         const pasteTargetRowId = rowId
         const pasteTargetColId = columnId
         const pasteTargetCol = columns.find(c => c.id === columnId)
@@ -172,11 +174,13 @@ export function handleCellKeyDown(
           if (!pasteTargetCol) return
           try {
             const text = await navigator.clipboard.readText()
-            if (!text) return
+            if (!stillOpen() || !text) return
             const checked = checkPaste(text, pasteTargetCol)
             if ('error' in checked) toast.error(friendlyError(checked.error))
             else void updateCell(pasteTargetRowId, pasteTargetColId, checked.value)
-          } catch { /* clipboard access denied */ }
+          } catch {
+            if (stillOpen()) toast.error("Pulse couldn't read the clipboard. Copy the value and try again.")
+          }
         })()
       }
       break

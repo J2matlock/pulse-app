@@ -117,7 +117,7 @@ export function registerAcuityHandlers(): void {
     return ok(true)
   }, { write: true })
 
-  define(IPC.ACUITY_TOGGLE, [idArg(), z.unknown()], (gridId, enabled) => {
+  define(IPC.ACUITY_TOGGLE, [idArg(), z.boolean('Invalid request')], (gridId, enabled) => {
     const db = getDb()
     db.prepare('UPDATE grids SET acuity_enabled = ? WHERE id = ?').run(enabled ? 1 : 0, gridId)
     return ok(true)

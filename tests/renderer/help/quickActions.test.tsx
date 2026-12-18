@@ -6,8 +6,9 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
+import toast from 'react-hot-toast'
 
 vi.mock('lucide-react', async () => (await import('../lucideMock')).lucideMock)
 vi.mock('react-hot-toast', () => ({
@@ -106,6 +107,22 @@ describe('runQuickAction', () => {
     expect(loadRuntime).toHaveBeenCalled()
   })
 
+  it('does not continue a quick action after locking, even when the original write succeeded', async () => {
+    const pending = runQuickAction({ kind: 'create-starter-list', summary: 'Create list' })
+    pulseEvents.emit('app:locking')
+    expect(await pending).toMatchObject({ ok: false, message: expect.stringContaining('locked') })
+    expect(loadGrid).not.toHaveBeenCalled()
+    expect(loadRuntime).not.toHaveBeenCalled()
+    expect(window.location.hash).toBe('#/help')
+  })
+
+  it('reports a load failure without saying the new list opened', async () => {
+    loadGrid.mockResolvedValueOnce(undefined)
+    const r = await runQuickAction({ kind: 'create-starter-list', summary: 'Create list' })
+    expect(r).toMatchObject({ ok: false, message: expect.stringContaining("couldn't open") })
+    expect(window.location.hash).toBe('#/help')
+  })
+
   it('create-starter-list uses an explicit listName when provided', async () => {
     const res = await runQuickAction({ kind: 'create-starter-list', summary: 'Create list' }, { listName: 'Fleet' })
     expect(res.ok).toBe(true)
@@ -171,6 +188,16 @@ describe('runQuickAction', () => {
     expect(setViewMode).toHaveBeenCalledWith('board')
     expect(window.location.hash).toBe('#/grid')
     expect(loadRuntime).toHaveBeenCalled()
+  })
+
+  it('explains why a report cannot be made on a completely blank workspace', async () => {
+    useGridStore.setState({ gridListLoaded: true })
+    try {
+      const result = await runQuickAction({ kind: 'open-new-report', summary: 'New report' })
+      expect(result.ok).toBe(false)
+      expect(result.message).toContain('something to count')
+      expect(window.location.hash).toBe('#/help')
+    } finally { useGridStore.setState({ gridListLoaded: false }) }
   })
 
   it('open-new-report navigates to #/reports?new=1 and refreshes runtime', async () => {
@@ -281,8 +308,16 @@ describe('runQuickAction', () => {
     useEverydayModeStore.setState({ everydayMode: false })
   })
 
+  it('does not bypass Undo and try again when Add fails', async () => {
+    const addRow = vi.fn(async () => {})
+    useGridStore.setState({ activeGridId: 5, loadedGridId: 5, rows: [], lastAddedRowId: 77, addRow } as never)
+    expect((await runQuickAction({ kind: 'add-starter-record', summary: 'x' })).ok).toBe(false)
+    expect(addRow).toHaveBeenCalledOnce()
+    expect(window.api.invoke).not.toHaveBeenCalledWith('row:create', 5)
+  })
+
   it('add-starter-record writes "Example" into the name column, not the first text column', async () => {
-    const updateCell = vi.fn(async () => {})
+    const updateCell = vi.fn(async () => true)
     useGridStore.setState({
       grids: [{ id: 5, name: 'Members' }],
       activeGridId: 5,
@@ -298,6 +333,21 @@ describe('runQuickAction', () => {
     const res = await runQuickAction({ kind: 'add-starter-record', summary: 'x' })
     expect(res.ok).toBe(true)
     expect(updateCell).toHaveBeenCalledWith(900, 11, 'Example')
+  })
+
+  it('never puts example text in an unrelated column and acknowledges an existing record', async () => {
+    const updateCell = vi.fn()
+    const addRow = vi.fn(async () => useGridStore.setState({ rows: [{ row_id: 901 }], lastAddedRowId: 901 } as never))
+    useGridStore.setState({
+      activeGridId: 5, loadedGridId: 5,
+      columns: [{ id: 10, name: 'Notes', column_type: 'text', is_name_column: 0 }],
+      addRow, updateCell,
+    } as never)
+    const action = quickActionForNeed('record')!
+    expect((await runQuickAction(action)).ok).toBe(true)
+    expect((await runQuickAction(action)).message).toContain('already has')
+    expect(addRow).toHaveBeenCalledTimes(1)
+    expect(updateCell).not.toHaveBeenCalled()
   })
 
   it('provides safe starter quick actions for record and recordPage prerequisites', () => {
@@ -320,7 +370,9 @@ describe('TopicView quick actions and prerequisites', () => {
       hiddenColumns: [],
       rows: [],
       createGrid: vi.fn(async () => 11),
-      loadGrid: vi.fn(async () => {}),
+      loadGrid: vi.fn(async (id: number) => {
+        useGridStore.setState({ activeGridId: id, loadedGridId: id })
+      }),
       addColumn: vi.fn(async () => 22),
     } as never)
     useHelpStore.setState({
@@ -329,6 +381,35 @@ describe('TopicView quick actions and prerequisites', () => {
       pipFlash: null,
       loadRuntime: vi.fn(async () => {}),
     } as never)
+  })
+
+  it('Take me there keeps the current record even when it is not first in the list', async () => {
+    window.location.hash = '#/profile/55?gridId=1'
+    useGridStore.setState({ activeGridId: 1, loadedGridId: 1, rows: [{ row_id: 1 }, { row_id: 55 }] } as never)
+    render(<MemoryRouter><TopicView topicId="rec-details" section={null} /></MemoryRouter>)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Take me there' })) })
+    expect(window.location.hash).toBe('#/profile/55?gridId=1')
+    expect(toast).not.toHaveBeenCalled()
+  })
+
+  it('a pending Take me there request cannot reopen a record or show a stale warning after locking', async () => {
+    let finish!: () => void
+    const wait = new Promise<void>(resolve => { finish = resolve })
+    const loadGrid = vi.fn(async () => {
+      await wait
+      useGridStore.setState({ loadedGridId: 1, rows: [{ row_id: 55 }] } as never)
+    })
+    useGridStore.setState({ activeGridId: 1, isLoading: false, loadGrid })
+    render(<MemoryRouter><TopicView topicId="rec-details" section={null} /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: 'Take me there' }))
+    expect(loadGrid).toHaveBeenCalledWith(1)
+    await act(async () => {
+      pulseEvents.emit('app:locked')
+      finish()
+      await wait
+    })
+    expect(window.location.hash).toBe('#/help')
+    expect(toast).not.toHaveBeenCalled()
   })
 
   it('renders "Do this step for me" on list-new and shows confirmation when run', async () => {
@@ -350,6 +431,24 @@ describe('TopicView quick actions and prerequisites', () => {
     expect(useHelpStore.getState().pipFlash).toBe('thumbs-up')
     // Gone once it has run: a second click would make a second list
     expect(screen.queryByRole('button', { name: 'Do this step for me' })).toBeNull()
+  })
+
+  it('shows thinking only on a slow action and clears it on failure', async () => {
+    vi.useFakeTimers()
+    try {
+      let finish!: (id: null) => void
+      useGridStore.setState({ createGrid: () => new Promise<null>(resolve => { finish = resolve }) })
+      const onThinking = vi.fn()
+      render(<MemoryRouter><TopicView topicId="list-new" section={null} onThinking={onThinking} /></MemoryRouter>)
+      fireEvent.click(screen.getByRole('button', { name: 'Do this step for me' }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(299) })
+      expect(onThinking).not.toHaveBeenCalled()
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+      expect(onThinking).toHaveBeenLastCalledWith(true)
+      await act(async () => { finish(null) })
+      expect(onThinking).toHaveBeenLastCalledWith(false)
+      expect(screen.getByRole('alert').textContent).toContain('Could not make')
+    } finally { vi.useRealTimers() }
   })
 
   it('renders "Set up a starter one for me" inside unmet prerequisites box', () => {
@@ -396,7 +495,30 @@ describe('TopicView quick actions and prerequisites', () => {
       render(<MemoryRouter><TopicView topicId="set-words" section={null} /></MemoryRouter>)
       expect(screen.getByTestId('help-everyday-mode-banner')).toBeTruthy()
     } finally {
-      useEverydayModeStore.setState({ everydayMode: false })
+      act(() => useEverydayModeStore.setState({ everydayMode: false }))
+    }
+  })
+
+  it('explains why sample cleanup is hidden even though the Data tab is available', () => {
+    useEverydayModeStore.setState({ everydayMode: true })
+    try {
+      render(<MemoryRouter><TopicView topicId="start-sample-data" section={null} /></MemoryRouter>)
+      expect(screen.getByRole('button', { name: 'Turn off Everyday mode' })).toBeTruthy()
+    } finally {
+      act(() => useEverydayModeStore.setState({ everydayMode: false }))
+    }
+  })
+
+  it('leaves reporting and adding links available without a setup warning in Everyday mode', () => {
+    setFeatures({ links: true })
+    useEverydayModeStore.setState({ everydayMode: true })
+    try {
+      const { rerender } = render(<MemoryRouter><TopicView topicId="report-new" section={null} /></MemoryRouter>)
+      expect(screen.queryByTestId('help-everyday-mode-banner')).toBeNull()
+      rerender(<MemoryRouter><TopicView topicId="link-record" section={null} /></MemoryRouter>)
+      expect(screen.queryByTestId('help-everyday-mode-banner')).toBeNull()
+    } finally {
+      act(() => useEverydayModeStore.setState({ everydayMode: false }))
     }
   })
 

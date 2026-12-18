@@ -1,5 +1,5 @@
 import toast from 'react-hot-toast'
-import React, { useRef, useMemo, useState, useEffect, useCallback } from 'react'
+import React, { useRef, useMemo, useState, useEffect, useLayoutEffect, useCallback } from 'react'
 import { parseDbTimestamp } from '../../../shared/dates'
 import { useTable, type SortingState } from '@tanstack/react-table'
 import { gridFeatures, type GridTableRow } from './gridTable'
@@ -397,8 +397,11 @@ export function DataGrid(): React.ReactElement {
   // state by value, so it gets a new data array when they land.
   const tableData = useMemo(() => {
     void deadlineContext
+    // A tag can change on the record page while every cell stays the same.
+    // Search includes tags, so the table must reapply its global filter too.
+    void rowTagsMap
     return filteredRows.slice()
-  }, [filteredRows, deadlineContext])
+  }, [filteredRows, deadlineContext, rowTagsMap])
 
   const table = useTable({
     features: gridFeatures,
@@ -454,18 +457,34 @@ export function DataGrid(): React.ReactElement {
 
   visualRowIdsRef.current = visualRowIds
 
+  // A saved view, filter or list switch can remove the cell completely.
+  // Forget it before Tab or "Skip to the list" tries to focus it again.
+  // Scrolling away is different: those records are still in visualRowIds.
+  useLayoutEffect(() => {
+    if (focusedCell && (!columnMap.has(focusedCell.columnId) || !visualRowIds.includes(focusedCell.rowId))) {
+      clearFocusedCell()
+    }
+    if (editingCell && (!columnMap.has(editingCell.columnId) || !visualRowIds.includes(editingCell.rowId))) {
+      setEditingCell(null)
+    }
+  }, [focusedCell, editingCell, columnMap, visualRowIds, clearFocusedCell, setEditingCell])
+
   // Group headers are their own height, so scrolling to a record lands on it (AUDIT-132).
   // The Collapse all bar sits above the list, outside the scroll area and the grid (AUDIT-042)
   const sizeOf = useMemo(() => isGroupedFromHook
     ? (i: number) => displayItems[i]?.kind === 'group-header' ? GROUP_HEADER_HEIGHT : rowHeight
     : undefined, [isGroupedFromHook, displayItems, rowHeight])
 
-  // Virtual scrolling (extracted hook)
-  const { virtualRows, totalSize: totalHeight, paddingTop, paddingBottom, scrollToRow } = useGridVirtualizer({
+  // Include group headers when locating the open editor in the virtual list.
+  const editingIndex = useMemo(() => editingCell
+    ? displayItems.findIndex(item => item.kind === 'row' && tableRows[item.tableRowIndex]?.original.row_id === editingCell.rowId)
+    : -1, [editingCell, displayItems, tableRows])
+  const { virtualizer, virtualRows, totalSize: totalHeight, paddingTop, paddingBottom, scrollToRow } = useGridVirtualizer({
     parentRef: containerRef,
     count: isGroupedFromHook ? displayItems.length : tableRows.length,
     rowHeight,
     sizeOf,
+    editingIndex,
   })
 
   /** Bring a record into view, whether or not the list is grouped */
@@ -480,22 +499,47 @@ export function DataGrid(): React.ReactElement {
   // Roving tab stop (audit G-32): the list is one Tab stop, and arrows move
   // inside it. The stop is the focused cell while it's on screen, otherwise
   // the first cell of the first record on screen.
-  const renderedRowIds: number[] = []
+  // Virtual rows include a buffer above and below the viewport. Tabbing
+  // into that buffer would scroll back several records after a wheel scroll.
+  const top = virtualizer.scrollOffset ?? 0
+  const bottom = top + (virtualizer.scrollRect?.height || Infinity)
+  let firstVisible: number | undefined
+  let firstWhole: number | undefined
+  let focusVisible = false
   for (const vr of virtualRows) {
+    if (vr.end <= top || vr.start >= bottom) continue
     const item = isGroupedFromHook ? displayItems[vr.index] : undefined
     const row = isGroupedFromHook
       ? (item?.kind === 'row' ? tableRows[item.tableRowIndex] : undefined)
       : tableRows[vr.index]
-    if (row) renderedRowIds.push(row.original.row_id)
+    if (!row) continue
+    const id = row.original.row_id
+    firstVisible ??= id
+    if (vr.start >= top && vr.end <= bottom) firstWhole ??= id
+    if (focusedCell?.rowId === id) focusVisible = true
   }
+  const entryId = firstWhole ?? firstVisible
   const firstCol = columns.find(c => c.is_visible !== 0)
   const tabStopRef = useRef<{ rowId: number; columnId: number } | null>(null)
-  const tabStop = focusedCell && renderedRowIds.includes(focusedCell.rowId)
+  const tabStop = focusedCell && focusVisible
     ? focusedCell
-    : renderedRowIds[0] !== undefined && firstCol
-      ? { rowId: renderedRowIds[0], columnId: firstCol.id }
+    : entryId !== undefined && firstCol
+      ? { rowId: entryId, columnId: firstCol.id }
       : null
-  tabStopRef.current = tabStop
+  // Only tab order changes as a new record reaches the top. Move the
+  // stop before paint without redrawing two complete rows on every step.
+  // Recheck even for the same IDs in case the cell was remounted.
+  const previousStop = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    tabStopRef.current = tabStop
+    const cell = tabStop
+      ? containerRef.current?.querySelector<HTMLElement>(`[data-row-id="${tabStop.rowId}"][data-col-id="${tabStop.columnId}"]`) ?? null
+      : null
+    const previous = previousStop.current
+    if (previous && previous !== cell) previous.tabIndex = -1
+    if (cell && cell.tabIndex !== 0) cell.tabIndex = 0
+    previousStop.current = cell
+  })
 
   // Find & Replace: the active match comes into view (G-27)
   useEffect(() => {
@@ -565,6 +609,16 @@ export function DataGrid(): React.ReactElement {
       if (!lit || !KEYS.has(e.key) || e.defaultPrevented || e.altKey) return
       if (document.activeElement !== document.body && document.activeElement !== null) return
       if (editingCellRef.current || document.querySelector(OPEN_LAYER)) return
+      // Scrolling the focused row out of the virtual window leaves focus
+      // on the page. Tab should enter where we are now, without jumping back.
+      const stop = tabStopRef.current
+      if (e.key === 'Tab' && stop?.rowId !== lit.rowId) {
+        if (stop && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+          e.preventDefault()
+          focusCell(stop.rowId, stop.columnId)
+        }
+        return
+      }
       const el = containerRef.current?.querySelector<HTMLElement>(`[data-row-id="${lit.rowId}"][data-col-id="${lit.columnId}"]`)
       e.preventDefault()
       if (!el) { focusCell(lit.rowId, lit.columnId); return }
@@ -638,7 +692,6 @@ export function DataGrid(): React.ReactElement {
       editingColId={editingCell?.columnId ?? null}
       focusedRowId={focusedCell?.rowId ?? null}
       focusedColId={focusedCell?.columnId ?? null}
-      tabStopColId={tabStop?.rowId === row.original.row_id ? tabStop.columnId : null}
       columns={columns}
       allColumns={allColumns}
       columnMap={columnMap}
@@ -706,6 +759,30 @@ export function DataGrid(): React.ReactElement {
   const colCount = leadingColCount + columns.length + (everydayMode ? 0 : 1)
   const rowCount = 1 + (isGrouped ? displayItems.length : tableRows.length)
   const isEmpty = tableRows.length === 0 && !isLoading
+
+  function renderItem(index: number) {
+    const item = displayItems[index]
+    if (!item) return null
+    if (item.kind === 'row') {
+      const row = tableRows[item.tableRowIndex]
+      return row ? renderSortableRow(row, item.tableRowIndex, index + 2) : null
+    }
+    return (
+      <GroupHeaderItem
+        key={`grp-${item.groupKey}-${index}`}
+        value={item.value}
+        count={item.count}
+        groupKey={item.groupKey}
+        isCollapsed={item.isCollapsed}
+        bucketColor={activeCustomGroup?.buckets.find(b => b.label === item.value)?.color}
+        height={GROUP_HEADER_HEIGHT}
+        ariaRowIndex={index + 2}
+        colCount={colCount}
+        onToggle={handleToggleGroup}
+        onContextMenu={e => { e.preventDefault(); setGroupContextMenu({ x: e.clientX, y: e.clientY }) }}
+      />
+    )
+  }
 
   return (
     <div
@@ -777,40 +854,12 @@ export function DataGrid(): React.ReactElement {
           <div role="rowgroup" style={{ position: 'relative', height: totalHeight }}>
             {paddingTop > 0 && <div style={{ height: paddingTop }} />}
 
-            {virtualRows.map(vr => {
-              if (isGrouped) {
-                const item = displayItems[vr.index]
-                if (!item) return null
-                if (item.kind === 'group-header') {
-                  const headerBucketColor = activeCustomGroup
-                    ? activeCustomGroup.buckets.find(b => b.label === item.value)?.color
-                    : undefined
-                  return (
-                    <GroupHeaderItem
-                      key={`grp-${item.groupKey}-${vr.index}`}
-                      value={item.value}
-                      count={item.count}
-                      groupKey={item.groupKey}
-                      isCollapsed={item.isCollapsed}
-                      bucketColor={headerBucketColor}
-                      height={GROUP_HEADER_HEIGHT}
-                      ariaRowIndex={vr.index + 2}
-                      colCount={colCount}
-                      onToggle={handleToggleGroup}
-                      onContextMenu={e => { e.preventDefault(); setGroupContextMenu({ x: e.clientX, y: e.clientY }) }}
-                    />
-                  )
-                }
-                // kind === 'row' in grouped mode
-                const row = tableRows[item.tableRowIndex]
-                if (!row) return null
-                return renderSortableRow(row, item.tableRowIndex, vr.index + 2)
-              }
-
-              // Ungrouped mode
-              const row = tableRows[vr.index]
-              if (!row) return null
-              return renderSortableRow(row, vr.index, vr.index + 2)
+            {virtualRows.flatMap((vr, i) => {
+              const item = renderItem(vr.index)
+              // A distant editor leaves a gap above or below the drawn window.
+              const previous = virtualRows[i - 1]
+              if (!previous || previous.end === vr.start) return item
+              return [<div key="editor-gap" aria-hidden="true" style={{ height: vr.start - previous.end }} />, item]
             })}
 
             {paddingBottom > 0 && <div style={{ height: paddingBottom }} />}

@@ -105,6 +105,27 @@ describe('making one letter', () => {
 })
 
 describe('making one letter: telling people apart', () => {
+  it('fits the widest row of either table and still selects the next part by its original position', async () => {
+    const row = 'Library'.padEnd(96) + 'Returned'
+    const text = `A\nB\n${row}\n[time]`
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'grid:get') return { ok: true, data: { columns: [{ id: 9, is_name_column: 1 }], rows: [people[0]] } }
+      if (channel === 'letter-template:generate') return { ok: true, data: {
+        text, unknown: [], tables: [{ text: 'A', empty: false }, { text: 'B\n' + row, empty: false }],
+      } }
+      return { ok: true, data: null }
+    })
+    render(<GenerateLetterModal template={{ ...template, content: 'Visit [time]' }} grids={[{ id: 1, name: 'Intake' }] as never} onClose={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('option', { name: 'Person 001' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
+    const box = await screen.findByLabelText('Generated letter:') as HTMLTextAreaElement
+    expect(box.style.minWidth).toContain(`${row.length}ch`)
+    expect(box.value).toBe(text)
+    fireEvent.click(screen.getByRole('button', { name: 'Select next part' }))
+    expect(document.activeElement).toBe(box)
+    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe('[time]')
+  })
+
   it('shows the full name, so two people with the same first name differ', async () => {
     invoke.mockImplementation(async (channel: string) => {
       if (channel === 'grid:get') return { ok: true, data: {
@@ -167,13 +188,41 @@ describe('making one letter: empty profile details', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'Maria Garcia' }))
     fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
     const box = await screen.findByLabelText('Generated letter:') as HTMLTextAreaElement
+    expect((screen.getByRole('button', { name: 'Copy' }) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.change(box, { target: { value: 'Dear Maria, see you Tuesday. From [your name]' } })
     fireEvent.change(within(screen.getByTestId('inline-profile-quickfill')).getByPlaceholderText('Your name'), { target: { value: 'Linda' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save & fill in letter' }))
     await waitFor(() => expect((screen.getByLabelText('Generated letter:') as HTMLTextAreaElement).value).toBe('Dear Maria, see you Tuesday. From Linda'))
     expect(invoke).toHaveBeenCalledWith(IPC.SETTINGS_UPDATE, 'profile_name', 'Linda')
     expect(invoke.mock.calls.filter(c => c[0] === 'letter-template:generate')).toHaveLength(1)
+    expect((screen.getByRole('button', { name: 'Copy' }) as HTMLButtonElement).disabled).toBe(false)
     expect(screen.queryByTestId('inline-profile-quickfill')).toBeNull()
+  })
+
+  it('visits every manual field in order and enables all three outputs once they are filled', async () => {
+    const manual = { ...template, content: 'To {{name}}\r\n[time] at [place]\r\n[ ] Bring this letter' }
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'grid:get') return { ok: true, data: { columns: [{ id: 9, is_name_column: 1 }], rows: people } }
+      if (channel === 'letter-template:generate') return { ok: true, data: { text: manual.content.replace('{{name}}', 'Maria'), unknown: [] } }
+      return { ok: true, data: null }
+    })
+    render(<GenerateLetterModal template={manual} grids={[{ id: 1, name: 'Intake' }] as never} onClose={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('option', { name: 'Maria Garcia' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
+    const box = await screen.findByLabelText('Generated letter:') as HTMLTextAreaElement
+    const next = screen.getByRole('button', { name: 'Select next part' })
+    const buttons = [/Print/, /Copy/, /Save as PDF/].map(name => screen.getByRole('button', { name }) as HTMLButtonElement)
+    expect(buttons.every(b => b.disabled)).toBe(true)
+    for (const part of ['[time]', '[place]', '[time]']) {
+      fireEvent.click(next)
+      expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe(part)
+    }
+    fireEvent.change(box, { target: { value: box.value.replace('[time]', 'Noon') } })
+    expect(buttons.every(b => b.disabled)).toBe(true)
+    fireEvent.change(box, { target: { value: box.value.replace('[place]', 'Library') } })
+    expect(buttons.every(b => !b.disabled)).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Select next part' })).toBeNull()
+    expect(box.value).toContain('[ ] Bring this letter')
   })
 
   it('knows the holes main leaves for blank profile details', () => {
@@ -188,7 +237,7 @@ describe('letter editor preview', () => {
   it('shows typed details by their plain names', () => {
     render(<EditTemplateModal template={null} onSave={vi.fn()} onClose={vi.fn()} />)
     const preview = screen.getByRole('region', { name: 'Preview' })
-    expect(preview.textContent).toContain('Type your letter on the left')
+    expect(preview.textContent).toContain('Type your letter in the Content box')
     fireEvent.change(screen.getByLabelText(/^Content/), { target: { value: 'Dear {{name}}, I am {{my_name}}. {{today}}' } })
     expect(within(preview).getByTestId('template-text').textContent).toBe('Dear Name of the client, I am Your name. Today\'s date')
   })

@@ -3,6 +3,7 @@
  * they're due (overdue first, then later, then nothing due, then done or
  * paused), numbers and money as numbers, dates by their ISO value.
  */
+import { parseNumberCell } from '../../../shared/numbers'
 import type { Column, GridRow, ParsedAlertRule } from '../../../shared/types'
 import { computeDaysUntil, evaluateRuleForRow } from '../../utils/deadlineCalc'
 import { useGridStore } from '../../stores/gridStore'
@@ -40,8 +41,7 @@ export function numberCompare(columnId: number, desc: IsDesc = ASC): Cmp {
   return (ra, rb) => {
     const parse = (v: unknown) => {
       if (typeof v === 'number') return Number.isFinite(v) ? v : null
-      const n = typeof v === 'string' && v.trim() !== '' ? Number(v.replace(/[$,]/g, '')) : NaN
-      return isNaN(n) ? null : n
+      return typeof v === 'string' ? parseNumberCell(v) : null
     }
     const a = parse(ra[`col_${columnId}`]), b = parse(rb[`col_${columnId}`])
     return nullsLast(a, b, desc) ?? (a! - b!)

@@ -585,7 +585,7 @@ export default function DashboardView(): React.ReactElement {
         })}
         {shown.length < items.length && (
           <div className="flex items-center gap-3 px-4 py-3 flex-wrap border-t border-slate-200 dark:border-slate-700">
-            <p className="flex-1 min-w-0 text-base text-slate-600 dark:text-slate-300">
+            <p className="flex-[1_1_15rem] min-w-0 text-base text-slate-600 dark:text-slate-300">
               Showing the soonest {shown.length.toLocaleString()} of {items.length.toLocaleString()}.
             </p>
             <SecondaryButton size="compact" onClick={cap.onShowAll} data-testid="dashboard-show-all">
@@ -622,9 +622,9 @@ export default function DashboardView(): React.ReactElement {
       <div className="mb-6" ref={tabsRef}>
         {/* Top tab bar */}
         <div className="bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
-          <div data-tour="dashboard-tabs" className="flex border-b border-slate-200 dark:border-slate-700 overflow-x-auto overflow-y-hidden">
+          <div data-tour="dashboard-tabs" className="flex flex-wrap border-b border-slate-200 dark:border-slate-700">
             {/* Only tabs inside the tablist; the color guide link sits beside it */}
-            <div className="flex" role="tablist" aria-label="Dashboard views" onKeyDown={onTabListKeyDown}>
+            <div className="flex flex-wrap" role="tablist" aria-label="Dashboard views" onKeyDown={onTabListKeyDown}>
             {TOP_TABS.map(tab => (
               <button
                 key={tab.key}
@@ -644,7 +644,7 @@ export default function DashboardView(): React.ReactElement {
             ))}
             </div>
             {/* The one color key, as a pop-up from a link: it doesn't push the due rows down (UX D-21) */}
-            <ColorKeyPopover rules={rulesInUse} label="What do the colors mean?" triggerVariant="link" buttonClassName="ml-auto px-4 whitespace-nowrap"
+            <ColorKeyPopover rules={rulesInUse} label="What do the colors mean?" triggerVariant="link" buttonClassName="ml-auto min-h-[44px] px-4"
               intro="The stripe on the left of each row: red = late or due today, orange = due this week, yellow = due this month.">
               What do the colors mean?
             </ColorKeyPopover>
@@ -659,7 +659,7 @@ export default function DashboardView(): React.ReactElement {
           {/* Done explains itself here, not only in a hover tooltip (UX D-04) */}
           {(topTab === 'priority' || topTab === 'overdue') && (
             <div className="flex items-center gap-3 px-4 py-1 border-b border-slate-200 dark:border-slate-700 flex-wrap">
-              <p className="flex-1 min-w-0 text-base text-slate-600 dark:text-slate-300">
+              <p className="flex-[1_1_15rem] min-w-0 text-base text-slate-600 dark:text-slate-300">
                 Done puts today's date in and starts the next cycle. Use "Done on…" if it happened earlier.
               </p>
               {renderSelectToggle()}
@@ -671,7 +671,7 @@ export default function DashboardView(): React.ReactElement {
                   aria-label="Search what's due"
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
-                  className="input w-48 py-1.5 text-base"
+                  className="input w-48 max-w-full py-1.5 text-base"
                   style={{ minHeight: 44 }}
                 />
               )}
@@ -758,11 +758,11 @@ export default function DashboardView(): React.ReactElement {
 
   return (
     <div className="h-full overflow-auto bg-white dark:bg-slate-900">
-      <div className="max-w-4xl xl:max-w-6xl mx-auto px-6 py-6">
-        {/* The buttons wrap among themselves, right-aligned, instead of dropping under the title */}
-        <div className="flex items-start gap-3 mb-6">
+      <div className="max-w-4xl xl:max-w-6xl mx-auto px-6 py-6 wrap-anywhere">
+        {/* Keep the buttons right-aligned, wrapping below the title when necessary */}
+        <div className="flex flex-wrap items-start gap-3 mb-6">
           <h1 className="text-2xl font-semibold text-slate-800 dark:text-slate-100 shrink-0 py-2">Dashboard</h1>
-          <div className="flex flex-1 min-w-0 flex-wrap justify-end gap-3">
+          <div className="flex flex-1 flex-wrap justify-end gap-3">
             {/* The occasional actions share one menu; Customize stays out (UX D-19) */}
             <PrintExportMenu items={printExportItems} />
             {/* The dashboard covers every list, so ask which one the letters are for (audit D-35) */}

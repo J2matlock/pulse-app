@@ -36,11 +36,20 @@ describe('useCopyFeedback (simple)', () => {
     const { result } = renderHook(() => useCopyFeedback())
 
     await act(async () => {
-      await result.current.copyToClipboard('hello')
+      expect(await result.current.copyToClipboard('hello')).toBe(true)
     })
 
     expect(result.current.copied).toBe(true)
     expect(mockCopyToClipboard).toHaveBeenCalledWith('hello')
+  })
+
+  it('reports a failed retry even when the previous success timer is still active', async () => {
+    const { result } = renderHook(() => useCopyFeedback())
+    await act(async () => { expect(await result.current.copyToClipboard('first')).toBe(true) })
+    mockCopyToClipboard.mockResolvedValueOnce({ ok: false, error: 'Copy failed.' })
+    await act(async () => { expect(await result.current.copyToClipboard('second')).toBe(false) })
+    expect(result.current.copied).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('resets copied to false after COPY_FEEDBACK_MS', async () => {
@@ -76,7 +85,7 @@ describe('useCopyFeedback (simple)', () => {
     const { result } = renderHook(() => useCopyFeedback())
 
     await act(async () => {
-      await result.current.copyToClipboard('fail')
+      expect(await result.current.copyToClipboard('fail')).toBe(false)
     })
     // Should remain false since the copy threw
     expect(result.current.copied).toBe(false)

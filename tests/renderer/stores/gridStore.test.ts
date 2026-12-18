@@ -91,6 +91,17 @@ describe('gridStore', () => {
   })
 
   describe('loadGrid', () => {
+    it('keeps the initial empty context when the list has no readings, steps, extensions or completions', async () => {
+      const empty = useGridStore.getInitialState().deadlineContext
+      useGridStore.setState({ deadlineContext: empty })
+      mockInvoke.mockImplementation(async (channel: string) => ({ ok: true, data: channel === IPC.GRID_GET_FULL
+        ? { grid: { id: 1, name: 'Test' }, rows: [makeRow(1)], columns: [], hiddenColumns: [], cellFormats: [], rowTagsMap: {}, savedViews: [], tagsColSetting: '0', viewModeSetting: 'table' }
+        : { meter: {}, quota: {}, progress: {}, extensions: {}, previous: {}, finished: {} } }))
+      await useGridStore.getState().loadGrid(1)
+      await vi.waitFor(() => expect(mockInvoke).toHaveBeenCalledWith(IPC.GRID_DEADLINE_CONTEXT, 1))
+      expect(useGridStore.getState().deadlineContext).toBe(empty)
+    })
+
     it('sets isLoading true then false after load completes', async () => {
       const mockGrid: Partial<Grid> = { id: 1, name: 'Test', sort_config: '[]' }
       mockInvoke.mockResolvedValue({
@@ -187,6 +198,55 @@ describe('gridStore', () => {
   })
 
   describe('refreshRows (R2)', () => {
+    it('checks the database again but an identical answer keeps the table and overdue count intact', async () => {
+      const rows = [makeRow(1, { col_3: 'Still here' })]
+      const rowTagsMap = new Map([[1, ['urgent']]])
+      const sampleRows = { 1: 5 }
+      const deadlineContext = { meter: {}, quota: {}, progress: {}, extensions: {}, previous: {}, finished: { '1:7': ['2026-10-05'] } }
+      useGridStore.setState({ activeGridId: 1, rows, rowTagsMap, sampleRows, deadlineContext, showTagsColumn: true })
+      mockInvoke.mockImplementation(async (channel: string) => ({ ok: true, data: structuredClone(channel === IPC.GRID_GET_FULL
+        ? { rows, rowTagsMap: Object.fromEntries(rowTagsMap), sampleRows }
+        : deadlineContext) }))
+      const before = useGridStore.getState()
+      await before.refreshRows()
+      await vi.waitFor(() => expect(mockInvoke).toHaveBeenCalledWith(IPC.GRID_DEADLINE_CONTEXT, 1))
+      expect(mockInvoke).toHaveBeenCalledWith(IPC.GRID_GET_FULL, 1, false)
+      expect(useGridStore.getState()).toBe(before)
+
+      await before.refreshRows({ dayChanged: true })
+      expect(useGridStore.getState().rows[0]).not.toBe(rows[0])
+      expect(useGridStore.getState().rows).toEqual(rows)
+    })
+
+    it('compares every value, including hidden, added or removed columns, order, flags, tags and samples', async () => {
+      const rows = [makeRow(1), makeRow(2, { col_9: 'Old' }), makeRow(3, { col_9: null }), makeRow(4), makeRow(5), makeRow(6)]
+      useGridStore.setState({ activeGridId: 1, rows, rowTagsMap: new Map([[1, ['first']]]), sampleRows: { 1: 5 }, showTagsColumn: true })
+      const fresh = [makeRow(1), makeRow(2, { col_9: 'New' }), makeRow(3, { col_12: null }), makeRow(4, { is_starred: 1 }), makeRow(6), makeRow(5)]
+      mockInvoke.mockImplementation(async (channel: string) => ({ ok: true, data: channel === IPC.GRID_GET_FULL
+        ? { rows: fresh, rowTagsMap: { 1: ['second'] }, sampleRows: {} }
+        : null }))
+      await useGridStore.getState().refreshRows()
+      const s = useGridStore.getState()
+      expect(s.rows[0]).toBe(rows[0])
+      expect(s.rows).toStrictEqual(fresh)
+      expect(s.rowTagsMap.get(1)).toEqual(['second'])
+      expect(s.sampleRows).toEqual({})
+    })
+
+    it('applies a nested change in deadline data, then ignores a response overtaken by a reload', async () => {
+      const old = { meter: {}, quota: {}, progress: { '1:7': [{ step: 1, anchor: '2026-10-05' }] }, extensions: {} }
+      const next = { ...old, progress: { '1:7': [{ step: 1, anchor: '2026-10-06' }] } }
+      useGridStore.setState({ activeGridId: 1, deadlineContext: old })
+      mockInvoke.mockResolvedValueOnce({ ok: true, data: structuredClone(next) })
+      await useGridStore.getState().refreshDeadlineContext()
+      expect(useGridStore.getState().deadlineContext).toStrictEqual(next)
+      mockInvoke.mockResolvedValueOnce({ ok: true, data: old })
+      const pending = useGridStore.getState().refreshDeadlineContext()
+      useGridStore.setState(s => ({ _loadVersion: s._loadVersion + 1 }))
+      await pending
+      expect(useGridStore.getState().deadlineContext).toStrictEqual(next)
+    })
+
     it('reads the records again in place: a record restored elsewhere shows, the selection stays', async () => {
       useGridStore.setState({ activeGridId: 1, isLoading: false, rows: [makeRow(1)], selectedRowIds: new Set([1]), sortedRowIds: [1] })
       mockInvoke.mockImplementation(async (channel: string) => channel === 'grid:get-full'
@@ -250,6 +310,29 @@ describe('gridStore', () => {
       expect(useGridStore.getState().sampleKeepPrompt).toBeNull()
     })
 
+    it('leaves the mark and offers a retry if keeping the entry failed', async () => {
+      useGridStore.setState({ activeGridId: 1, sampleRows: { 1: 0 }, sampleKeepPrompt: 1 })
+      mockInvoke.mockResolvedValue({ ok: false, error: 'Could not save' })
+      await useGridStore.getState().answerSampleRow(1, 'keep')
+      expect(useGridStore.getState().sampleRows).toEqual({ 1: 0 })
+      expect(useGridStore.getState().sampleKeepPrompt).toBe(1)
+      await useGridStore.getState().answerSampleRow(1, 'later')
+      expect(useGridStore.getState().sampleKeepPrompt).toBeNull()
+      expect(useGridStore.getState().sampleRows).toEqual({ 1: 0 })
+    })
+
+    it('a late answer cannot change a sample with the same ID after locking', async () => {
+      const { pulseEvents } = await import('../../../src/renderer/events')
+      useGridStore.setState({ sampleRows: { 1: 0 }, sampleKeepPrompt: 1 })
+      mockInvoke.mockResolvedValueOnce({ ok: true, data: true })
+      const save = useGridStore.getState().answerSampleRow(1, 'keep')
+      pulseEvents.emit('app:locking')
+      useGridStore.setState({ sampleRows: { 1: 2 }, sampleKeepPrompt: 1 })
+      await save
+      expect(useGridStore.getState().sampleRows).toEqual({ 1: 2 })
+      expect(useGridStore.getState().sampleKeepPrompt).toBe(1)
+    })
+
     it('"just a sample" keeps the mark but never asks again', async () => {
       useGridStore.setState({ activeGridId: 1, rows: [makeRow(1)], columns: [makeColumn(5, 'Name')], sampleRows: { 1: 0 }, sampleKeepPrompt: 1 })
       mockInvoke.mockResolvedValue({ ok: true, data: true })
@@ -301,6 +384,17 @@ describe('gridStore', () => {
       const updatedRow = useGridStore.getState().rows.find(r => r.row_id === 1)
       expect((updatedRow as Record<string, unknown>)['col_5']).toBe('original')
       expect(useGridStore.getState().saveError).toBeTruthy()
+    })
+
+    it.each(['A', null])('undo after overlapping saves puts the stored value %s back', async previous => {
+      useGridStore.setState({ activeGridId: 1, rows: [{ ...makeRow(1), col_5: previous }], columns: [makeColumn(5, 'Notes')] })
+      mockInvoke.mockResolvedValueOnce({ ok: false, error: 'Rejected' })
+        .mockResolvedValueOnce({ ok: true, data: { sysLogId: null, previous } })
+        .mockResolvedValueOnce({ ok: true, data: { sysLogId: null, previous: 'C' } })
+      const { updateCell } = useGridStore.getState()
+      await Promise.all([updateCell(1, 5, 'B'), updateCell(1, 5, 'C')])
+      await useUndoStore.getState().undo()
+      expect(mockInvoke).toHaveBeenCalledWith(IPC.CELL_UPDATE, 1, 5, previous, { silent: true })
     })
 
     it('a failed save does not undo a newer edit to the same cell (AUDIT-130)', async () => {
@@ -416,7 +510,7 @@ describe('gridStore', () => {
       useGridStore.setState({ activeGridId: 1, rows: [row], columns: [makeColumn(5, 'Notes')] })
       mockInvoke.mockReset()
       mockInvoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'cell:update'
-        ? { ok: true, data: { sysLogId: args[3] ? null : 77, previous: null } } : { ok: true, data: true })
+        ? { ok: true, data: { sysLogId: args[3] ? null : 77, previous: args[2] === 'new' ? 'old' : 'new' } } : { ok: true, data: true })
       await useGridStore.getState().updateCell(1, 5, 'new')
       expect(mockInvoke).toHaveBeenLastCalledWith('cell:update', 1, 5, 'new')
       await useUndoStore.getState().undo()

@@ -30,6 +30,37 @@ export type { FilterOperator } from '../../shared/types'
 // Re-export slice types for consumers that import from gridStore
 export type { SavedView } from './gridFilterSlice'
 
+// Match loadGridDeadlineContext's empty answer so a new list with no
+// readings or completions doesn't immediately redraw every record.
+function emptyDeadlineContext(): GridState['deadlineContext'] {
+  return { meter: {}, quota: {}, progress: {}, extensions: {}, previous: {}, finished: {} }
+}
+
+/** The grid IPC payloads compared here contain only plain objects, arrays and
+ * primitive values. Check every key, including removed columns and nested
+ * deadline details. An unchanged timestamp alone says nothing about linked
+ * values, file counts, or an optimistic edit still being saved. */
+function sameGridData(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  if (Array.isArray(a) && Array.isArray(b) && a.length !== b.length) return false
+  const left = a as Record<string, unknown>
+  const right = b as Record<string, unknown>
+  const keys = Object.keys(left)
+  if (keys.length !== Object.keys(right).length) return false
+  for (const key of keys) {
+    if (!Object.hasOwn(right, key) || !sameGridData(left[key], right[key])) return false
+  }
+  return true
+}
+
+/** Keep the table model and the Overdue count's per-record answers when a
+ * fresh read agrees. A move in the returned order is a change too. */
+function reconcileRows(current: GridRow[], fresh: GridRow[]): GridRow[] {
+  const rows = fresh.map((row, i) => sameGridData(current[i], row) ? current[i]! : row)
+  return rows.length === current.length && rows.every((row, i) => row === current[i]) ? current : rows
+}
 
 // Only the newest list-of-lists fetch may land, so a slow one from before setup can't wipe the new lists
 let _gridListSeq = 0
@@ -52,13 +83,14 @@ export const useGridStore = create<GridState>((set, get) => ({
   loadedGridId: null,
   loadError: null,
   showArchived: false,
-  deadlineContext: { meter: {}, quota: {}, progress: {}, extensions: {} },
+  deadlineContext: emptyDeadlineContext(),
   refreshDeadlineContext: async () => {
-    const gridId = get().activeGridId
+    const { activeGridId: gridId, _loadVersion: version } = get()
     if (!gridId) return
     try {
       const ctx = await invoke(IPC.GRID_DEADLINE_CONTEXT, gridId)
-      if (get().activeGridId === gridId && ctx && typeof ctx === 'object' && ctx.meter) set({ deadlineContext: ctx })
+      if (get().activeGridId !== gridId || get()._loadVersion !== version) return
+      if (ctx?.meter && !sameGridData(get().deadlineContext, ctx)) set({ deadlineContext: ctx })
     } catch (err) {
       rlog.warn('GridStore', 'Could not refresh deadline context', err)
     }
@@ -97,7 +129,7 @@ export const useGridStore = create<GridState>((set, get) => ({
       rlog.warn('GridStore', 'Could not refresh worked-out values', err)
     }
   },
-  refreshRows: async () => {
+  refreshRows: async (options) => {
     const { activeGridId: gridId, _loadVersion: version, isLoading, showArchived } = get()
     if (!gridId || isLoading) return
     const editsSeen = cellEditsSeen()
@@ -105,12 +137,19 @@ export const useGridStore = create<GridState>((set, get) => ({
       const data = await invoke(IPC.GRID_GET_FULL, gridId, showArchived)
       // A list opened or loaded meanwhile wins
       if (get()._loadVersion !== version || get().activeGridId !== gridId || !data || !Array.isArray(data.rows)) return
-      const rowTagsMap = new Map(Object.entries(data.rowTagsMap ?? {}).map(([k, v]) => [Number(k), v]))
-      set({
-        rows: withUnsavedEdits(data.rows, editsSeen),
-        rowTagsMap,
-        sampleRows: data.sampleRows ?? {},
-      })
+      const current = get()
+      const fresh = withUnsavedEdits(data.rows, editsSeen)
+      // At midnight even the same dates can have new colors, sort order and filter matches.
+      const rows = options?.dayChanged ? fresh : reconcileRows(current.rows, fresh)
+      const tags = data.rowTagsMap ?? {}
+      const rowTagsMap = sameGridData(Object.fromEntries(current.rowTagsMap), tags)
+        ? current.rowTagsMap
+        : new Map(Object.entries(tags).map(([k, v]) => [Number(k), v]))
+      const samples = data.sampleRows ?? {}
+      const sampleRows = sameGridData(current.sampleRows, samples) ? current.sampleRows : samples
+      if (rows !== current.rows || rowTagsMap !== current.rowTagsMap || sampleRows !== current.sampleRows) {
+        set({ rows, rowTagsMap, sampleRows })
+      }
       void get().refreshDeadlineContext()
       // The first tag added on a record's page brings the Tags column in (G-37), unless it was turned off
       if (!get().showTagsColumn && rowTagsMap.size > 0) {
@@ -256,9 +295,7 @@ export const useGridStore = create<GridState>((set, get) => ({
         } catch { /* table it is */ }
       }
       // Meter readings and the like for deadline colors; the grid shows without them first
-      void invoke(IPC.GRID_DEADLINE_CONTEXT, gridId)
-        .then(ctx => { if (get()._loadVersion === version && ctx && typeof ctx === 'object' && ctx.meter) set({ deadlineContext: ctx }) })
-        .catch(err => rlog.warn('GridStore', 'Could not load deadline context', err))
+      if (get()._loadVersion === version) void get().refreshDeadlineContext()
     } catch (err) {
       rlog.error('GridStore', 'Failed to load grid', err)
       if (get()._loadVersion !== version) return
@@ -270,7 +307,7 @@ export const useGridStore = create<GridState>((set, get) => ({
         // Another list's records must not show under this one's name (AUDIT-041)
         set({
           isLoading: false, columns: [], hiddenColumns: [], rows: [], cellFormats: new Map(), rowTagsMap: new Map(),
-          sampleRows: {}, deadlineContext: { meter: {}, quota: {}, progress: {}, extensions: {} },
+          sampleRows: {}, deadlineContext: emptyDeadlineContext(),
           loadError: `We couldn't open this ${wordNow('list')}.`,
         })
       }
@@ -402,7 +439,7 @@ pulseEvents.on('app:locked', () => {
     flashRowId: null,
     leavingRowIds: new Set<number>(),
     pinnedRowId: null,
-    deadlineContext: { meter: {}, quota: {}, progress: {}, extensions: {} },
+    deadlineContext: emptyDeadlineContext(),
     loadedGridId: null,
     isLoading: false,
     // A load still on its way back is dropped

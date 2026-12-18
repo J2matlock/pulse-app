@@ -1,5 +1,6 @@
 /** The guide's bubble never covers what it points at, and stays where it was put (6e). */
 import { describe, it, expect } from 'vitest'
+import { fitRect } from '../../../src/renderer/components/help/HelpWindow'
 import { overlaps, placeBubble, farCorner } from '../../../src/renderer/components/help/guidePlacement'
 
 const VW = 1280
@@ -37,6 +38,19 @@ describe('where the bubble goes', () => {
     const b = placeBubble(null, SIZE, VW, VH, { x: 5000, y: -300 }).box
     expect(b.x + b.w).toBeLessThanOrEqual(VW)
     expect(b.y).toBeGreaterThanOrEqual(0)
+  })
+
+  it('fits enlarged help and a tall guide on a narrow viewport, with room to use the target', () => {
+    const control = { x: 10, y: 152, w: 300, h: 44 }
+    const { box } = placeBubble(control, { w: 580, h: 780 }, 320, 360, null)
+    expect(overlaps(box, control)).toBe(false)
+    expect(box.h).toBeGreaterThanOrEqual(96)
+    for (const b of [box, fitRect({ x: 400, y: 600, w: 550, h: 900 }, 320, 360)]) {
+      expect(b.x).toBeGreaterThanOrEqual(0)
+      expect(b.y).toBeGreaterThanOrEqual(0)
+      expect(b.x + b.w).toBeLessThanOrEqual(320)
+      expect(b.y + b.h).toBeLessThanOrEqual(360)
+    }
   })
 
   it('the far corner is away from the target', () => {

@@ -4,16 +4,18 @@
  * screen never does (JSON tag lists, link separators, "last done" dates).
  */
 import { linkValueText } from './links'
-import { formatDue, type DeadlineResult } from './deadlineEngine'
+import { formatDue, isUsedUp, type DeadlineResult } from './deadlineEngine'
+import { parseNumberCell } from './numbers'
+import { toYmd } from './ymd'
 
 export type DateFormat = 'iso' | 'us' | 'eu'
 
 /** A YYYY-MM-DD (or ISO date-time) value in the chosen format; anything else unchanged */
 export function formatDateAs(value: string, fmt: DateFormat): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(value)
-  if (!m) return value
-  const [, y, mo, d] = m
-  if (fmt === 'iso') return `${y}-${mo}-${d}`
+  const date = toYmd(value)
+  if (!date) return value
+  if (fmt === 'iso') return date
+  const [y, mo, d] = date.split('-')
   if (fmt === 'us') return `${mo}/${d}/${y}`
   return `${d}/${mo}/${y}`
 }
@@ -33,8 +35,8 @@ export function cellText(columnType: string, raw: string | number | null, opts: 
     case 'checkbox': return (value === 'true' || value === '1') ? 'Yes' : 'No'
     case 'date': return formatDateAs(value, opts.dateFormat ?? 'iso')
     case 'currency': {
-      const n = parseFloat(value)
-      return isNaN(n) ? value : '$' + USD.format(n)
+      const n = parseNumberCell(value)
+      return n === null ? value : '$' + USD.format(n)
     }
     case 'tag': {
       try {
@@ -53,8 +55,11 @@ export function deadlineText(res: DeadlineResult | undefined, lastDone: string |
   if (!res) return ''
   if (res.state === 'done') return `Done${lastDone ? ` ${formatDue(lastDone.slice(0, 10))}` : ''}`
   if (res.state === 'paused') return 'Paused'
+  if (!res.due && res.upcoming) return `Next ${formatDue(res.upcoming)}`
   if (!res.due || res.daysUntil === null) return ''
+  if (isUsedUp(res)) return res.missing ? res.label ?? 'Missing' : `${res.label ?? 'All used'} · ends ${formatDue(res.due)}`
   const d = res.daysUntil
   const when = d < 0 ? `${-d} day${d === -1 ? '' : 's'} late` : d === 0 ? 'today' : `in ${d} day${d === 1 ? '' : 's'}`
+  if (res.missing) return `${res.label ?? 'Missing'} · ${when}`
   return `${res.label ? `${res.label} · ` : ''}${formatDue(res.due)} · ${when}${res.estimated ? ' (estimated)' : ''}`
 }

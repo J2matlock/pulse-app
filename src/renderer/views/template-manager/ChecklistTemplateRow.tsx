@@ -20,11 +20,11 @@ export function ChecklistTemplateRow({ template, onEdit, onDelete, onExport }: C
   })()
 
   return (
-    <tr className="border-b border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/30 transition-colors">
-      <td className="px-4 py-3">
+    <tr className="border-b border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/30 transition-colors @max-[460px]/checklists:grid @max-[460px]/checklists:grid-cols-[auto_1fr]">
+      <td className="px-4 py-3 wrap-anywhere @max-[460px]/checklists:col-span-2">
         <div className="flex items-center gap-2">
           {/* The name opens it too, as a letter's name does */}
-          <button type="button" onClick={() => onEdit(template)}
+          <button type="button" data-help-checklist={template.name} onClick={() => onEdit(template)}
             className="hit-44 text-left text-base font-medium text-slate-800 dark:text-slate-100 hover:underline rounded-lg focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500">
             {template.name}
           </button>
@@ -34,19 +34,19 @@ export function ChecklistTemplateRow({ template, onEdit, onDelete, onExport }: C
           <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{template.description}</p>
         )}
       </td>
-      <td className="px-4 py-3 text-base text-slate-600 dark:text-slate-300 whitespace-nowrap">
+      <td className="px-4 py-3 text-base text-slate-600 dark:text-slate-300 whitespace-nowrap @max-[460px]/checklists:py-0">
         {itemCount} item{itemCount !== 1 ? 's' : ''}
       </td>
-      <td className="px-4 py-3 whitespace-nowrap">
+      <td className="px-4 py-3 whitespace-nowrap @max-[460px]/checklists:whitespace-normal @max-[460px]/checklists:py-0">
         {template.is_recurring === 1 ? (
           <span className="text-base text-slate-600 dark:text-slate-300">
             Every {template.recurrence_days ?? '?'} days
           </span>
         ) : (
-          <span className="text-sm text-slate-500 dark:text-slate-400">No</span>
+          <span className="text-sm text-slate-500 dark:text-slate-400"><span className="hidden @max-[460px]/checklists:inline">Recurring? </span>No</span>
         )}
       </td>
-      <td className="px-4 py-3">
+      <td className="px-4 py-3 @max-[460px]/checklists:col-span-2">
         <div className="flex items-center justify-end gap-2 whitespace-nowrap">
           <IconButton label="Export template" icon={<Download className="w-4 h-4" />} onClick={() => onExport(template)} />
           <IconButton label="Edit template" icon={<Pencil className="w-4 h-4" />} onClick={() => onEdit(template)} />

@@ -32,10 +32,17 @@ describe('security summary wording', () => {
 
   it('says one thing about backups: the ones Pulse makes are encrypted, exports are not', () => {
     expect(SECURITY_SUMMARY_TEXT).toContain('Backups Pulse makes are encrypted')
+    expect(SECURITY_SUMMARY_TEXT).toContain('password or recovery key from when the backup was made')
     const notEncrypted = SECURITY_SUMMARY_TEXT.split('\n').filter(l => /not encrypted/.test(l))
     expect(notEncrypted).toHaveLength(1)
     expect(notEncrypted[0]).toMatch(/exported PDFs and CSVs/)
     expect(notEncrypted[0]).not.toMatch(/backup/i)
+  })
+
+  it('warns that an opened attachment may remain outside the encrypted database', () => {
+    expect(SECURITY_SUMMARY_TEXT).toMatch(/unencrypted copy.*temporary files folder.*tmp-open/)
+    expect(SECURITY_SUMMARY_TEXT).toMatch(/tries to remove it after 10 minutes.*viewer may keep/)
+    expect(SECURITY_SUMMARY_TEXT).toMatch(/password hint is visible on the lock screen/)
   })
 
   it('names HIPAA and FERPA, leaves the call to the compliance office, and claims no compliance', () => {

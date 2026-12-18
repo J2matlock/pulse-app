@@ -58,7 +58,7 @@ vi.mock('../src/main/database', async () => {
   }
 })
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 
 async function invoke(channel: string, ...args: unknown[]): Promise<any> {
   const handler = handlers.get(channel)
@@ -279,6 +279,12 @@ describe('CASE_LOG_DELETE', () => {
 })
 
 describe('CASE_LOG_TOGGLE_PIN', () => {
+  it('rejects a string without pinning the entry', async () => {
+    const e = await createEntry('Pinnable')
+    expect(await invoke(IPC.CASE_LOG_TOGGLE_PIN, e.data.id, 'false')).toMatchObject({ ok: false })
+    expect(testDb.db.prepare('SELECT is_pinned FROM case_log WHERE id = ?').get(e.data.id)).toEqual({ is_pinned: 0 })
+  })
+
   it('pins and unpins an entry', async () => {
     const e = await createEntry('Pinnable')
     let r = await invoke(IPC.CASE_LOG_TOGGLE_PIN, e.data.id, true) as any
@@ -365,6 +371,12 @@ describe('CASE_LOG_COMPLETE_FOLLOWUP / UNCOMPLETE', () => {
 })
 
 describe('CASE_LOG_RESTORE', () => {
+  it('checks both IDs before accepting a note snapshot', async () => {
+    for (const entry of [{ id: -1, row_id: rowId }, { id: 9, row_id: 1.5 }]) {
+      expect(await invoke(IPC.CASE_LOG_RESTORE, entry)).toEqual({ ok: false, error: 'Invalid entry format' })
+    }
+  })
+
   it('brings back a note whose type was archived since (undo)', async () => {
     testDb.db.prepare("INSERT INTO activity_types (key, label, position, is_archived) VALUES ('old_kind', 'Old kind', 10, 1)").run()
     const r = await invoke(IPC.CASE_LOG_RESTORE, {
@@ -593,6 +605,33 @@ describe('notes dated by when they happened', () => {
     expect(cellValue()).toBe(day(-1))
   })
 
+  it('Undo deletes a recent note then voids it on the next cycle after its delete window closes', async () => {
+    const r = await createEntry('Visit', 'visit')
+    const entry = (await invoke(IPC.CASE_LOG_GET, rowId)).data[0]
+    const state = () => testDb.db.prepare('SELECT voided_at, voided_reason FROM case_log WHERE id = ?').get(r.data.id)
+    const recent = await invoke(IPC.CASE_LOG_DELETE, r.data.id, true)
+    expect(recent.ok).toBe(true)
+    expect(recent.data.voided).toBeFalsy()
+    expect(state()).toBeUndefined()
+    expect(cellValue()).toBeNull()
+    expect((await invoke(IPC.CASE_LOG_RESTORE, entry)).ok).toBe(true)
+    expect(cellValue()).toBe(localDateString())
+    testDb.db.prepare("UPDATE case_log SET created_at = datetime('now', '-1 hour') WHERE id = ?").run(entry.id)
+    for (let i = 0; i < 2; i++) {
+      const expired = await invoke(IPC.CASE_LOG_DELETE, entry.id, true)
+      expect(expired.data.voided).toBe(true)
+      expect(state()).toEqual({ voided_at: expect.any(String), voided_reason: 'Undone' })
+      expect(cellValue()).toBeNull()
+      expect((await invoke(IPC.CASE_LOG_UNVOID, entry.id, { undoOnly: true })).ok).toBe(true)
+      expect(cellValue()).toBe(localDateString())
+      expect(state()).toEqual({ voided_at: null, voided_reason: null })
+    }
+    await invoke(IPC.CASE_LOG_VOID, entry.id, 'Different reason')
+    expect((await invoke(IPC.CASE_LOG_UNVOID, entry.id, { undoOnly: true })).ok).toBe(false)
+    expect((await invoke(IPC.CASE_LOG_DELETE, entry.id, true)).ok).toBe(false)
+    expect(state()).toMatchObject({ voided_reason: 'Different reason' })
+  })
+
   it('deleting a note puts back the date it moved, and restoring moves it again', async () => {
     const r = await createEntry('Visit', 'visit')
     const entry = (await invoke(IPC.CASE_LOG_GET, rowId)).data[0]
@@ -619,4 +658,16 @@ describe('notes dated by when they happened', () => {
     expect((await invoke(IPC.CASE_LOG_RESTORE, entry)).ok).toBe(true)
     expect(localDay(note(r.data.id).occurred_at)).toBe(day(-3))
   })
+})
+
+it('only a successful composer save clears the draft, in the same transaction', async () => {
+  const key = 'note_draft:' + rowId
+  testDb.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(key, 'draft')
+  const draft = () => testDb.db.prepare('SELECT value FROM settings WHERE key = ?').get(key)
+  expect((await invoke(IPC.CASE_LOG_CREATE, rowId, 'Unrelated', 'note', null)).ok).toBe(true)
+  expect(draft()).toBeTruthy()
+  expect((await invoke(IPC.CASE_LOG_CREATE, rowId, 'Invalid', 'invalid_type', null, undefined, null, true)).ok).toBe(false)
+  expect(draft()).toBeTruthy()
+  expect((await invoke(IPC.CASE_LOG_CREATE, rowId, 'Saved', 'note', null, undefined, null, true)).ok).toBe(true)
+  expect(draft()).toBeUndefined()
 })

@@ -187,6 +187,7 @@ function SortableGridItem({
         </div>
       ) : (
         <button
+          data-help-list={grid.name}
           onClick={onNavigate}
           className={`
             flex items-center gap-3 w-full px-3 text-left

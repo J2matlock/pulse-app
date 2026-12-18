@@ -42,7 +42,7 @@ vi.mock('../src/main/database', () => ({
 import { createLinkedRecord, saveLinkType } from '../src/main/links'
 import { exportWorkspaceStarter } from '../src/main/starters'
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 async function invoke<T = unknown>(channel: string, ...args: unknown[]): Promise<{ ok: boolean; data?: T; error?: string }> {
   return await handlers.get(channel)!(fakeEvent, ...args) as { ok: boolean; data?: T; error?: string }
 }

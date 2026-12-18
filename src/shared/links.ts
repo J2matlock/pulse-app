@@ -58,6 +58,8 @@ export interface LinkRef { typeId: number; fromRowId: number; toRowId: number }
 
 /** What an add or remove changed, so undo can put it back */
 export interface LinkChange {
+  /** Session token for an atomic Undo and Redo through the link picker. */
+  undoToken?: string
   added: LinkRef | null
   removed: LinkRef[]
   /** Change notes written on the records (voided on undo) */

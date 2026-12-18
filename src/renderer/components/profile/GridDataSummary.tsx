@@ -374,7 +374,7 @@ export function GridDataSummary({ row, columns, alertRules, gridId, onCellSave }
       ) : (
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd} accessibility={dragA11y}>
           <SortableContext items={shownCols.map(c => c.id)} strategy={rectSortingStrategy}>
-            <dl className="grid grid-cols-2 gap-0 divide-y divide-slate-100 dark:divide-slate-700/50">
+            <dl className="grid grid-cols-1 @min-[480px]:grid-cols-2 gap-0 divide-y divide-slate-100 dark:divide-slate-700/50">
               {shownCols.map(col => (
                 <SortableCard
                   key={col.id}

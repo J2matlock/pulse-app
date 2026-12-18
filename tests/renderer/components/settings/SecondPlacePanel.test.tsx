@@ -52,12 +52,12 @@ beforeEach(() => {
 })
 
 describe('A second place for backups (Settings)', () => {
-  it('explains why in two sentences, says the copies are encrypted and that Pulse sends nothing, then chooses a folder', async () => {
+  it('explains encryption, which secret to test and who handles syncing, then chooses a folder', async () => {
     render(<SecondPlacePanel mode="settings" />)
     expect(screen.getByRole('heading', { name: 'A second place for backups' })).toBeTruthy()
     expect(screen.getByText(/Mega, Dropbox, Google Drive or OneDrive/)).toBeTruthy()
-    expect(screen.getByText(/nobody can read them without your Pulse password or recovery key/)).toBeTruthy()
-    expect(screen.getByText(/never connects to the internet itself/)).toBeTruthy()
+    expect(screen.getByText(/encrypted backup.*password or recovery key you had when the backup was made/)).toBeTruthy()
+    expect(screen.getByText(/your sync service handles the upload/)).toBeTruthy()
     fireEvent.click(await screen.findByRole('button', { name: 'Choose a folder…' }))
     await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith(IPC.BACKUP_PLACE_CHOOSE))
     expect((await screen.findByTestId('second-place-dir')).textContent).toBe(DIR)
@@ -89,9 +89,9 @@ describe('A second place for backups (Settings)', () => {
       .toMatch(/3 files in this folder have names like Pulse's copies, but Pulse didn't make them here .* left them alone and doesn't count them as your backups/)
   })
 
-  it('says plainly that a copy is only as safe as the password', () => {
+  it('warns that someone holding a backup can keep guessing the password', () => {
     render(<SecondPlacePanel mode="setup" />)
-    expect(screen.getByTestId('second-place-password-caveat').textContent).toMatch(/only be as safe as your password.*use a long one.*recovery key on paper, somewhere other than next to the computer/)
+    expect(screen.getByTestId('second-place-password-caveat').textContent).toMatch(/keep guessing your password.*use a long one.*recovery key on paper, somewhere other than next to the computer/)
   })
 
   it('shows a folder that can\'t be found and a copy that failed', async () => {
@@ -112,6 +112,7 @@ describe('A second place for backups (Settings)', () => {
 
   it('at first run offers only the choice, not the tests and the plan', async () => {
     render(<SecondPlacePanel mode="setup" />)
+    expect(screen.getByText(/In Settings > Backup, use "Test my backup"/)).toBeTruthy()
     expect(await screen.findByRole('button', { name: 'Choose a folder…' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Print the backup plan' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Test my backup' })).toBeNull()

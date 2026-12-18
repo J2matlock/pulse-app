@@ -181,7 +181,7 @@ vi.mock('../../src/main/contacts', async () => {
 import { SAFE_IDENT, validId } from '../../src/main/ipc/ipc-utils'
 
 // Helper to invoke a captured handler with a valid sender frame
-const validEvent = { senderFrame: { parent: null } }
+const validEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
   const handler = handlers.get(channel)
   if (!handler) throw new Error(`No handler for ${channel}`)

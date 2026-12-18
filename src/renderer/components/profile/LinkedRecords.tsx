@@ -256,7 +256,7 @@ export function LinkedRecords({ rowId, name, onCount, onFormItems }: {
                 <div role="group" aria-label={`Use a form for a new one in ${block.other_grid_name}`} className="flex flex-wrap items-center gap-2">
                   <span className="text-base text-slate-600 dark:text-slate-300">Or use a form:</span>
                   {(formsByGrid[block.other_grid_id] ?? NO_FORMS).map(f => (
-                    <SecondaryButton key={f.id} size="compact" onClick={() => startForm(block, f)}>{f.name}</SecondaryButton>
+                    <SecondaryButton key={f.id} data-help-form={f.name} data-help-grid={block.other_grid_id} size="compact" onClick={() => startForm(block, f)}>{f.name}</SecondaryButton>
                   ))}
                 </div>
               )}

@@ -1,5 +1,14 @@
 const WIN_RESERVED_NAME_RE = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*|$)/i
 
+/** Keep the exact path from the picker, including on case-sensitive drives. */
+export function isPulseBackupPath(path: string): boolean {
+  return /\.pulse-backup$/i.test(path)
+}
+
+export function withPulseBackupExtension(path: string): string {
+  return isPulseBackupPath(path) ? path : path + '.pulse-backup'
+}
+
 /**
  * A default file name for a save dialog that keeps accented and non-Latin
  * letters ("José Núñez", "Ольга"). Only characters that Windows, macOS or

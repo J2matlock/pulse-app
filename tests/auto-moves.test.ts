@@ -12,7 +12,8 @@ vi.mock('../src/main/database', () => ({ getDb: () => t.db, cachedStmt: (_k: str
 import { saveStageConfig, moveStage, StageError } from '../src/main/stages'
 import { runAutoMoves, recentAutoMoves, markAutoMovesSeen, undoAutoMoves, setColumnAutoMoves } from '../src/main/auto-moves'
 import { trackSampleRows } from '../src/main/sample-marks'
-import { planSampleRemoval } from '../src/main/sample-data'
+import { answerSampleRow, markSampleRows, planSampleRemoval } from '../src/main/sample-data'
+import { createAppointment, updateAppointment } from '../src/main/appointments'
 import { localDateString } from '../src/shared/dates'
 import { addDays } from '../src/shared/ymd'
 import type { AutoMove } from '../src/shared/autoMoves'
@@ -145,6 +146,37 @@ describe('when a deadline becomes overdue', () => {
     expect(cell(rows[2]!, status)).toBe('Rented')
     expect(cell(rows[0]!, status)).toBe('Rented')
     expect(planSampleRemoval().remove).toEqual([rows[3]])
+  })
+
+  it('preserves original sample appointments across a move and its Undo', () => {
+    const rowId = rows[0]!
+    const visit = createAppointment({ row_id: rowId, title: 'Weekly check', start_at: TODAY, all_day: true })
+    markSampleRows([rowId])
+    expect(runAutoMoves().rowIds).toEqual([rowId])
+    expect(planSampleRemoval().remove).toEqual([rowId])
+    undoAutoMoves([recentAutoMoves().items[0]!.id])
+    expect(planSampleRemoval().remove).toEqual([rowId])
+    updateAppointment(visit.ids[0]!, { location: 'Workshop' })
+    t.db.prepare('UPDATE appointments SET updated_at = created_at WHERE id = ?').run(visit.ids[0])
+    expect(planSampleRemoval().keep).toEqual([rowId])
+  })
+
+  it('distinguishes automatic checklist items from items added before or after a practice move', () => {
+    const before = rows[0]!, after = rows[2]!
+    put(after, due, addDays(TODAY, -3))
+    markSampleRows([before, after])
+    for (const rowId of [before, after]) {
+      answerSampleRow(rowId, 'sample')
+      put(rowId, owed, '15')
+    }
+    const add = t.db.prepare("INSERT INTO checklist_items (row_id, title) VALUES (?, 'Collect keys')")
+    add.run(before)
+    expect(runAutoMoves().moved).toBe(2)
+    expect(planSampleRemoval()).toMatchObject({ keep: [before], remove: [after] })
+    add.run(after)
+    undoAutoMoves(recentAutoMoves().items.map(m => m.id))
+    expect(planSampleRemoval().keep).toEqual([before, after])
+    expect(t.db.prepare('SELECT title FROM checklist_items').pluck().all()).toEqual(['Collect keys', 'Collect keys'])
   })
 
   it('lists the moves since the person last looked, and undoes them as the board does', () => {

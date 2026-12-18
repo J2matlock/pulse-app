@@ -9,6 +9,7 @@
 import { app, Menu, Tray, nativeImage, type BrowserWindow } from 'electron'
 import { join } from 'path'
 import { prefs } from './prefs'
+import { cancelPendingSignIn } from './lockers'
 import { registerCloseHook } from './database'
 import { runAutoBackup, recordAutoBackupFailure, describeBackupError, copyBeforeClosingIfSet, LOCK_COPY_MS } from './backup'
 import { snapshotForLock, setLockedSnapshot, setReminderShowGate, type LockedSnapshot } from './reminders'
@@ -140,21 +141,26 @@ export function setTrayMode(on: boolean): boolean {
 export function closeToTray(win: BrowserWindow): Promise<void> {
   if (pendingLock) return pendingLock
   win.hide()
+  // A password check or restore can still be preparing the first live key.
+  // Don't let it unlock the hidden window. No backup or lock is needed yet.
+  if (!hooks?.isUnlocked()) {
+    cancelPendingSignIn()
+    return Promise.resolve()
+  }
+  const active = hooks
   pendingLock = (async () => {
     try {
-      if (hooks?.isUnlocked()) {
-        try {
-          // A copy outside this computer if anything changed, waited for briefly (6d)
-          await copyBeforeClosingIfSet(LOCK_COPY_MS)
-          await Promise.race([runAutoBackup(), new Promise(resolve => setTimeout(resolve, 12000))])
-        } catch (err) {
-          logNonFatal('tray', 'auto-backup on close to tray', err)
-          try { recordAutoBackupFailure(describeBackupError(err)) } catch (recErr) { logNonFatal('tray', 'record backup failure', recErr) }
-        }
-        // Until this settles the window is still unlocked; "Open", a second launch
-        // and a reminder click wait for it through afterTrayLock()
-        try { await hooks.lock('window closed to the tray') } catch (err) { logNonFatal('tray', 'lock on close to tray', err) }
+      try {
+        // A copy outside this computer if anything changed, waited for briefly (6d)
+        await copyBeforeClosingIfSet(LOCK_COPY_MS)
+        await Promise.race([runAutoBackup(), new Promise(resolve => setTimeout(resolve, 12000))])
+      } catch (err) {
+        logNonFatal('tray', 'auto-backup on close to tray', err)
+        try { recordAutoBackupFailure(describeBackupError(err)) } catch (recErr) { logNonFatal('tray', 'record backup failure', recErr) }
       }
+      // Until this settles the window is still unlocked; "Open", a second launch
+      // and a reminder click wait for it through afterTrayLock()
+      try { await active.lock('window closed to the tray') } catch (err) { logNonFatal('tray', 'lock on close to tray', err) }
       logger.info('tray', 'Running in the background')
     } finally {
       pendingLock = null

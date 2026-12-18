@@ -71,6 +71,8 @@ vi.mock('../../../src/renderer/views/template-manager/ChecklistTemplateRow', () 
 // ── Import (after mocks) ─────────────────────────────────────────────────────
 
 import TemplateManagerView from '../../../src/renderer/views/TemplateManagerView'
+import { safeInvoke } from '../../../src/renderer/utils/safeInvoke'
+import { IPC } from '../../../src/shared/ipc-channels'
 import { useEverydayModeStore } from '../../../src/renderer/stores/everydayModeStore'
 import { useGridStore } from '../../../src/renderer/stores/gridStore'
 import { fireEvent } from '@testing-library/react'
@@ -101,6 +103,15 @@ describe('TemplateManagerView', () => {
     } finally {
       useEverydayModeStore.setState({ everydayMode: false })
     }
+  })
+
+  it('keeps both parts of a list name containing a slash in the suggested file name', async () => {
+    useGridStore.setState({ grids: [{ id: 1, name: 'Intake/Waitlist', is_active: 1 }], activeGridId: 1 } as never)
+    render(<MemoryRouter><TemplateManagerView /></MemoryRouter>)
+    await flushEffects()
+    fireEvent.click(screen.getByTitle(/as a layout file/))
+    await flushEffects()
+    expect(safeInvoke).toHaveBeenCalledWith(IPC.APP_SHOW_SAVE_DIALOG, expect.objectContaining({ defaultPath: 'IntakeWaitlist.pulse' }))
   })
 
   it('sees a list made while the page is open, and the picker starts on the open list', async () => {

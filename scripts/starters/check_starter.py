@@ -269,6 +269,11 @@ def check_lists(lists, sample, label):
                     other = link_other.get((l['key'], st['link'].lower()))
                     if other is None: errors.append(f'{where}: "{st["link"]}" is not a link column of {l["key"]}')
                     elif st['column'] not in names_by_list.get(other, set()): errors.append(f'{where}: "{st["column"]}" is not a column of {other}')
+                    elif 'fullAmount' in st:
+                        question = col_info.get((l['key'], fld['column'].strip().lower()))
+                        source = col_info.get((other, st['column'].strip().lower()))
+                        if st['fullAmount'] is not True or not all(c and c['column_type'] == 'currency' for c in (question, source)):
+                            errors.append(f'{where}: fullAmount must be true and both columns must be currency')
                 if fld.get('fixed') is not None or fld.get('offer'):
                     where = f'{where0}: {fld["column"]}'
                     c = col_info.get((l['key'], fld['column'].strip().lower()))

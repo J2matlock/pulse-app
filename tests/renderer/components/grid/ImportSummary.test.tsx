@@ -11,7 +11,7 @@ import { guessRepeats } from '../../../../src/renderer/utils/repeatGuess'
 import { setWords } from '../../vocabFixture'
 
 const preview: ImportPreview = {
-  sheets: ['Caseload'], activeSheet: 0,
+  previewId: 'a'.repeat(64), sheets: ['Caseload'], activeSheet: 0,
   headers: ['First Name', 'Last Name', 'Last visit', 'Annual review', 'Notes'],
   rows: [['Maria', 'Garcia', '2026-09-01', 'TBD', 'Prefers mornings']],
   detectedColumns: [

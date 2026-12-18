@@ -16,10 +16,11 @@ import { pulseEvents } from '../events'
 
 export type SetupStart = 'welcome' | 'start' | 'template-file' | 'sheet-name' | 'blank'
 
-export type AuthState = 'checking' | 'needs-setup' | 'locked' | 'recovery' | 'onboarding' | 'ready'
+export type AuthState = 'checking' | 'setup-error' | 'needs-setup' | 'locking' | 'locked' | 'recovery' | 'onboarding' | 'ready'
 
 interface UseAuthGatingReturn {
   authState: AuthState
+  retryCheck: () => void
   /** Where setup starts: the welcome screen, or (shown again with no lists left) one of its starting points */
   setupStart: SetupStart
   setShowOnboarding: (v: boolean) => void
@@ -27,15 +28,16 @@ interface UseAuthGatingReturn {
 }
 
 export function useAuthGating(): UseAuthGatingReturn {
-  const { isLocked, isPasswordSetup, recoverySession } = useSettingsStore(useShallow(s => ({
+  const { isLocked, lockPending, isPasswordSetup, recoverySession } = useSettingsStore(useShallow(s => ({
     isLocked: s.isLocked,
+    lockPending: s.lockPending,
     isPasswordSetup: s.isPasswordSetup,
     recoverySession: s.recoverySession,
   })))
   const setPasswordSetup = useSettingsStore(s => s.setPasswordSetup)
   const loadRules = useAlertStore(s => s.loadRules)
 
-  const [isChecking, setIsChecking] = useState(true)
+  const [setupCheck, setSetupCheck] = useState<'checking' | 'failed' | 'done'>('checking')
   const [onboardingChecked, setOnboardingChecked] = useState(false)
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [setupStart, setSetupStart] = useState<SetupStart>('welcome')
@@ -43,22 +45,21 @@ export function useAuthGating(): UseAuthGatingReturn {
   useEffect(() => pulseEvents.on('setup:open', ({ step }) => { setSetupStart(step); setShowOnboarding(true) }), [])
   const prevLockedRef = useRef(true)
 
-  // On app load, check if password has been set up
+  // Only an explicit "no password" can start a new workspace. A transport
+  // failure mustn't look like a first launch to someone with existing data.
   useEffect(() => {
+    if (setupCheck !== 'checking') return
+    let cancelled = false
     async function checkSetup() {
-      try {
-        const result = await safeInvoke(IPC.AUTH_IS_SETUP)
-        if (result.ok) {
-          setPasswordSetup(result.data)
-        }
-      } catch {
-        setPasswordSetup(false)
-      } finally {
-        setIsChecking(false)
-      }
+      const result = await safeInvoke(IPC.AUTH_IS_SETUP)
+      if (cancelled) return
+      if (!result?.ok || typeof result.data !== 'boolean') { setSetupCheck('failed'); return }
+      setPasswordSetup(result.data)
+      setSetupCheck('done')
     }
-    checkSetup()
-  }, [setPasswordSetup])
+    void checkSetup().catch(() => { if (!cancelled) setSetupCheck('failed') })
+    return () => { cancelled = true }
+  }, [setPasswordSetup, setupCheck])
 
   // Load alert rules and optionally show onboarding when unlocked
   useEffect(() => {
@@ -140,8 +141,12 @@ export function useAuthGating(): UseAuthGatingReturn {
 
   // Derive the auth state
   let authState: AuthState = 'ready'
-  if (isChecking) {
+  if (setupCheck === 'failed') {
+    authState = 'setup-error'
+  } else if (setupCheck === 'checking') {
     authState = 'checking'
+  } else if (lockPending) {
+    authState = 'locking'
   } else if (!isPasswordSetup) {
     authState = 'needs-setup'
   } else if (isLocked) {
@@ -156,6 +161,7 @@ export function useAuthGating(): UseAuthGatingReturn {
 
   return {
     authState,
+    retryCheck: () => setSetupCheck('checking'),
     setupStart,
     setShowOnboarding,
     completeOnboarding,

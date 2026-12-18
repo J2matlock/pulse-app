@@ -1,12 +1,14 @@
 import { existsSync } from 'fs'
+import { randomUUID } from 'crypto'
 import { extname, resolve } from 'path'
+import { fileURLToPath } from 'url'
 import { execFileSync } from 'child_process'
 import { PRODUCT_NAME } from '../shared/constants'
 import { assertSafePath, rememberUserChosenPaths } from './ipc/ipc-utils'
 
 // ── Pending import state ─────────────────────────────────────────────────────
 
-let pendingPulseImport: string | null = null
+let pendingPulseImport: { filePath: string; receipts: WeakMap<object, string> } | null = null
 
 /**
  * Scan argv for a .pulse file path.
@@ -15,8 +17,18 @@ let pendingPulseImport: string | null = null
  */
 export function extractPulseFileFromArgv(argv: string[]): string | null {
   for (let i = argv.length - 1; i >= 0; i--) {
-    const arg = argv[i]!
+    let arg = argv[i]!
     if (arg.startsWith('-')) continue
+    // AppImage's %U desktop entry may supply a local file URI instead of a path.
+    if (/^file:/i.test(arg)) {
+      try {
+        const uri = new URL(arg)
+        if (uri.hostname || uri.pathname.startsWith('//')) continue
+        arg = fileURLToPath(uri)
+      } catch {
+        continue
+      }
+    } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(arg)) continue
     if (extname(arg).toLowerCase() === '.pulse') return arg
   }
   return null
@@ -43,16 +55,28 @@ export function handleFileOpen(filePath: string, baseDir?: string, opts: { fromO
   } catch {
     return false
   }
-  pendingPulseImport = resolved
+  pendingPulseImport = { filePath: resolved, receipts: new WeakMap() }
   return true
 }
 
-/** Renderer calls this to check for a pending file-open request. */
+/** Keep the selected path available to main across a lock. */
 export function getPendingImport(): string | null {
-  return pendingPulseImport
+  return pendingPulseImport?.filePath ?? null
 }
 
-/** Renderer calls this after handling the import preview. */
+/** A second open (even of the same path) or a new database connection after
+ * unlock needs a fresh receipt. A preview from before either cannot clear it. */
+export function pendingImportId(session: object): string | null {
+  if (!pendingPulseImport) return null
+  const { receipts } = pendingPulseImport
+  const existing = receipts.get(session)
+  if (existing) return existing
+  const id = randomUUID()
+  receipts.set(session, id)
+  return id
+}
+
+/** Called after a matching preview was handled or when erasing everything. */
 export function clearPendingImport(): void {
   pendingPulseImport = null
 }

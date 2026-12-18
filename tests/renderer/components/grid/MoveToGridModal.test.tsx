@@ -34,7 +34,8 @@ vi.mock('../../../../src/renderer/utils/animations', () => ({
   modalPanelVariants: {},
 }))
 
-vi.mock('../../../../src/renderer/utils/safeInvoke', () => ({
+vi.mock('../../../../src/renderer/utils/safeInvoke', async importActual => ({
+  ...await importActual<typeof import('../../../../src/renderer/utils/safeInvoke')>(),
   safeInvoke: vi.fn().mockResolvedValue({ ok: true, data: [] }),
 }))
 
@@ -242,15 +243,14 @@ describe('ColumnCarryPreview: a same-named column of another kind', () => {
   })
 })
 
-describe('A bulk move that fails partway', () => {
-  it('keeps an Undo step for the records that moved and says how many moved', async () => {
+describe('Atomic bulk transfers', () => {
+  it('replays a whole batch with its own token', async () => {
     const { safeInvoke } = await import('../../../../src/renderer/utils/safeInvoke')
     const { useUndoStore } = await import('../../../../src/renderer/stores/undoStore')
-    const toast = (await import('react-hot-toast')).default
     useUndoStore.setState({ undoStack: [], redoStack: [], toast: null, isUndoing: false })
     vi.mocked(safeInvoke).mockImplementation(async (channel: string, ...args: unknown[]) => {
       if (channel === 'grid:get-all') return { ok: true, data: [{ id: 1, name: 'Renters' }, { id: 2, name: 'Past renters' }] }
-      if (channel === 'row:move-to-grid') return args[0] === 3 ? { ok: false, error: 'boom' } : { ok: true, data: { rowId: args[0], links: [], acuityLevelId: null } }
+      if (channel === 'row:transfer-many') return { ok: true, data: 'token' }
       if (channel === 'grid:get') return { ok: true, data: { columns: [], hiddenColumns: [] } }
       return { ok: true, data: [] }
     })
@@ -259,12 +259,14 @@ describe('A bulk move that fails partway', () => {
     fireEvent.change(await screen.findByRole('combobox'), { target: { value: '2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Move 4' }))
     await vi.waitFor(() => expect(onDone).toHaveBeenCalled())
-    expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('Moved 2 of 4 clients to Past renters')
+    expect(safeInvoke).toHaveBeenCalledWith(IPC.ROW_TRANSFER_MANY, 'move', 1, 2, [1, 2, 3, 4])
     expect(useUndoStore.getState().undoStack).toHaveLength(1)
-    expect(useUndoStore.getState().undoStack[0].description).toBe('Moved 2 clients to Past renters')
-    vi.mocked(safeInvoke).mockClear()
+    expect(useUndoStore.getState().undoStack[0].description).toBe('Moved 4 clients to Past renters')
     await useUndoStore.getState().undo()
-    expect(vi.mocked(safeInvoke).mock.calls.filter(c => c[0] === IPC.ROW_MOVE_TO_GRID).map(c => [c[1], c[2]])).toEqual([[1, 1], [2, 1]])
+    await useUndoStore.getState().redo()
+    expect(vi.mocked(safeInvoke).mock.calls.filter(c => c[0] === IPC.ROW_TRANSFER_REPLAY)).toEqual([
+      [IPC.ROW_TRANSFER_REPLAY, 'token', 'undo'], [IPC.ROW_TRANSFER_REPLAY, 'token', 'redo'],
+    ])
   })
 
   it('says nothing changed when the first one fails', async () => {
@@ -273,7 +275,7 @@ describe('A bulk move that fails partway', () => {
     useUndoStore.setState({ undoStack: [], redoStack: [], toast: null, isUndoing: false })
     vi.mocked(safeInvoke).mockImplementation(async (channel: string) => {
       if (channel === 'grid:get-all') return { ok: true, data: [{ id: 1, name: 'Renters' }, { id: 2, name: 'Past renters' }] }
-      if (channel === 'row:move-to-grid') return { ok: false, error: 'boom' }
+      if (channel === 'row:transfer-many') return { ok: false, error: 'boom' }
       return { ok: true, data: { columns: [], hiddenColumns: [] } }
     })
     const onDone = vi.fn()
@@ -283,5 +285,68 @@ describe('A bulk move that fails partway', () => {
     expect(await screen.findByText(/nothing was changed/)).toBeTruthy()
     expect(onDone).not.toHaveBeenCalled()
     expect(useUndoStore.getState().undoStack).toHaveLength(0)
+  })
+})
+
+describe('large transfers yield to a lock and keep one resumable Undo step', () => {
+  async function open(run: (channel: string, ...args: unknown[]) => Promise<unknown>) {
+    const { useUndoStore } = await import('../../../../src/renderer/stores/undoStore')
+    const store = useUndoStore.getState()
+    store.clear()
+    vi.mocked(safeInvoke).mockClear()
+    vi.mocked(safeInvoke).mockImplementation((async (channel: string, ...args: unknown[]) => {
+      if (channel === IPC.GRID_GET_ALL) return { ok: true, data: [{ id: 1, name: 'Current' }, { id: 2, name: 'Previous' }] }
+      if (channel === IPC.GRID_GET) return { ok: true, data: { columns: [], hiddenColumns: [] } }
+      return run(channel, ...args)
+    }) as typeof safeInvoke)
+    const done = vi.fn()
+    render(<BulkMoveToGridModal rowIds={Array.from({ length: 2001 }, (_, i) => i + 1)} sourceGridId={1} sourceColumns={[]} onDone={done} onCancel={vi.fn()} />)
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Move 2001' }))
+    return { done, store, useUndoStore }
+  }
+
+  it('stops after the active group, leaving the completed records undoable', async () => {
+    const active = Promise.withResolvers<unknown>()
+    const { done, useUndoStore } = await open(async () => active.promise)
+    const stop = screen.getByRole('button', { name: 'Stop after this group' })
+    stop.focus()
+    expect(document.activeElement).toBe(stop)
+    expect(screen.getByRole('status').textContent).toContain('0 of 2001')
+    fireEvent.click(stop)
+    active.resolve({ ok: true, data: 'first' })
+    await waitFor(() => expect(done).toHaveBeenCalled())
+    expect(vi.mocked(safeInvoke).mock.calls.filter(c => c[0] === IPC.ROW_TRANSFER_MANY)).toHaveLength(1)
+    expect(useUndoStore.getState().undoStack[0]?.description).toBe('Moved 1000 clients to Previous')
+  })
+
+  it('undoes in reverse and resumes with the failed group, then redoes in order', async () => {
+    let started = 0
+    let failures = 2
+    const { done, store } = await open(async (channel, token) => {
+      if (channel === IPC.ROW_TRANSFER_MANY) return { ok: true, data: String(++started) }
+      if (failures && token === '2') { failures--; return { ok: false, error: 'Pulse is busy for a moment. Please try again.' } }
+      return { ok: true, data: true }
+    })
+    await waitFor(() => expect(done).toHaveBeenCalled())
+    await store.undo()
+    await store.undo()
+    await store.undo()
+    await store.redo()
+    expect(vi.mocked(safeInvoke).mock.calls.filter(c => c[0] === IPC.ROW_TRANSFER_REPLAY).map(c => c.slice(1))).toEqual([
+      ['3', 'undo', '1'], ['2', 'undo'], ['2', 'undo'], ['2', 'undo'], ['1', 'undo'], ['1', 'redo'], ['2', 'redo'], ['3', 'redo'],
+    ])
+  })
+
+  it('never starts another group after lock, even if the first answer arrives late', async () => {
+    const { pulseEvents } = await import('../../../../src/renderer/events')
+    const { done, useUndoStore } = await open(async () => {
+      pulseEvents.emit('app:locked')
+      return { ok: true, data: 'old' }
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(vi.mocked(safeInvoke).mock.calls.filter(c => c[0] === IPC.ROW_TRANSFER_MANY)).toHaveLength(1)
+    expect(done).not.toHaveBeenCalled()
+    expect(useUndoStore.getState().undoStack).toEqual([])
   })
 })

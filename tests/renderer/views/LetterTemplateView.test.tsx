@@ -134,6 +134,40 @@ describe('LetterTemplateView', () => {
   it('with no templates, the right panel does not ask to select one', async () => {
     render(<MemoryRouter><LetterTemplateView /></MemoryRouter>)
     await flushEffects()
-    expect(screen.queryByText('Choose a template on the left to read or change it.')).toBeNull()
+    expect(screen.queryByText('Choose a template to read or change it.')).toBeNull()
+  })
+
+  it('keeps both guide targets and returns focus to the selected letter from the stacked preview', async () => {
+    const letters = ['First letter', 'Second letter'].map((name, id) => ({
+      name, id: id + 1, description: '', content: 'Text of ' + name, is_system: 0, created_at: '', updated_at: '',
+    }))
+    mockSafeInvoke.mockImplementation(async (channel: string) => ({
+      ok: true, data: channel === IPC.LETTER_TEMPLATE_GET_ALL ? letters : [],
+    }))
+    render(<MemoryRouter><LetterTemplateView /></MemoryRouter>)
+    await flushEffects()
+    const first = screen.getByRole('button', { name: 'First letter', pressed: true })
+    const second = screen.getByRole('button', { name: 'Second letter' })
+    expect(first.dataset.helpLetter).toBe('First letter')
+    expect(second.dataset.helpLetter).toBe('Second letter')
+    const back = screen.getByRole('button', { name: 'Back to letters' })
+    // jsdom has no layout. Only a visible return button signals a stacked preview.
+    Object.defineProperty(back, 'getClientRects', { value: () => [new DOMRect()] })
+    back.scrollIntoView = vi.fn()
+    fireEvent.click(second)
+    await act(async () => { await new Promise<number>(resolve => requestAnimationFrame(resolve)) })
+    expect(document.activeElement).toBe(back)
+    expect(back.scrollIntoView).toHaveBeenCalled()
+    expect(first.getAttribute('aria-pressed')).toBe('false')
+    expect(second.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('template-text').textContent).toBe('Text of Second letter')
+    fireEvent.click(back)
+    expect(document.activeElement).toBe(second)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit template' }))
+    fireEvent.click(screen.getByText('save-mock'))
+    await flushEffects()
+    expect(mockSafeInvoke).toHaveBeenCalledWith(IPC.LETTER_TEMPLATE_UPDATE, 2, {
+      name: 'Fresh letter', description: '', content: 'Hi',
+    })
   })
 })

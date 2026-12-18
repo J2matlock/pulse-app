@@ -4,7 +4,8 @@
  * do, what it is for and what happens next. One step at a time: nothing moves
  * on unless the person presses Next, or turns on "Keep going by itself".
  *
- * It never clicks, types or changes anything. Everything but the bubble lets
+ * The pointer never clicks. An optional quick action runs only when the
+ * person explicitly requests it. Everything but the bubble lets
  * clicks through, so the person does each step themselves. When a step's
  * target isn't on screen it says what to do first, or takes them there
  * (navigation only).
@@ -18,7 +19,8 @@ import { useGridStore } from '../../stores/gridStore'
 import { useEverydayMode } from '../../stores/everydayModeStore'
 import { useVocab } from '../../hooks/useVocab'
 import { featureNow } from '../../hooks/useFeature'
-import { motionReduced } from '../../utils/reducedMotion'
+import { useDelayedFlag } from '../../hooks/useBusyAction'
+import { currentSession } from '../../utils/workspaceSession'
 import { modHelp } from '../../utils/keys'
 import { FEATURES } from '../../../shared/features'
 import type { GuideQuickAction, GuideStep, HelpPlace, HelpTopic, NamedTarget } from '../../../shared/help/types'
@@ -29,8 +31,8 @@ import { EVERYDAY_MODE_HELP_TEXT, isEverydayLockedTarget, turnOffEverydayModeFro
 import { atPlace, bestGridForTopic, coveringLayer, ensureFirstRecordOpen, findTarget, gridNamed, isNamed, namedProblem, normLabel, placeHash, prepareNamed, resolveGuideTarget, screenOfHash, type GridFeatureNeed, type ResolveContext } from './findTarget'
 import { goToPlace } from './TopicView'
 import { FEATURE_TOPIC } from '../../../shared/help/needs'
-import { pointerSpot, placeBubble, type Box, type Side } from './guidePlacement'
-import { PipMascot, type PipMood } from './PipMascot'
+import { EDGE, pointerSpot, placeBubble, type Box, type Side } from './guidePlacement'
+import { PipMascot, usePipReducedMotion, type PipMood } from './PipMascot'
 import { OPENS_BUILDER_ACTIONS, changesSetup, runQuickAction } from './quickActions'
 
 /** The bubble's width at its normal size */
@@ -163,7 +165,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
   const last = guide.index === guide.steps.length - 1
   // This guide is what another one needs first ("Show me how to do that first")
   const afterThis = guide.then?.[0] ? findTopic(guide.then[0]) : undefined
-  const reduced = motionReduced()
+  const reduced = usePipReducedMotion()
 
   const [target, setTarget] = useState<Box | null>(null)
   const [hint, setHint] = useState<string | null>(null)
@@ -179,9 +181,12 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
   const [viewport, setViewport] = useState({ w: window.innerWidth, h: window.innerHeight })
   const [pipFlash, setPipFlash] = useState<'thumbs-up' | 'celebrate' | null>(null)
   const [quickBusy, setQuickBusy] = useState(false)
+  const thinking = useDelayedFlag(quickBusy)
   const [quickDoneMsg, setQuickDoneMsg] = useState<string | null>(null)
   const [quickErrMsg, setQuickErrMsg] = useState<string | null>(null)
   const bubbleRef = useRef<HTMLDivElement>(null)
+  const pipRef = useRef<HTMLSpanElement>(null)
+  const [pointAngle, setPointAngle] = useState(0)
   const innerRef = useRef<HTMLDivElement>(null)
   const scrolledFor = useRef<string>('')
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -205,7 +210,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
     setQuickErrMsg(null)
     setQuickBusy(false)
     if (advanceTimerRef.current) { clearTimeout(advanceTimerRef.current); advanceTimerRef.current = null }
-  }, [guide.index, guide.topicId])
+  }, [guide.index, guide.topicId, guide.steps])
 
   useEffect(() => () => {
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
@@ -231,14 +236,14 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
     const bestGrid = bestGridForTopic(needs, letterList)
 
     if (isNamed(step.target)) {
-      prepareNamed(step.target)
+      prepareNamed(step.target, () => cancelled)
     } else if (stepPlace?.screen === 'profile') {
       if (!window.location.hash.startsWith('#/profile/')) {
         const targetGrid = stepPlace.list ? gridNamed(stepPlace.list) : bestGridForTopic([...needs, 'recordPage'], letterList)
         void ensureFirstRecordOpen(targetGrid?.id, () => cancelled)
       }
     } else if (stepPlace?.list) {
-      goToPlace(stepPlace, needs)
+      void goToPlace(stepPlace, needs)
     } else if (stepPlace) {
       if (stepPlace.screen === 'grid') {
         const gs = useGridStore.getState()
@@ -412,7 +417,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
         if ((scrolledFor.current !== stepKey || settling) && needsScrollIntoView(el, clipped)) {
           scrolledFor.current = stepKey
           el.scrollIntoView?.({ block: 'center', inline: 'center' })
-          if (typeof requestAnimationFrame !== 'undefined') requestAnimationFrame(() => { if (!coveringLayer(el)) syncBox(el) })
+          if (typeof requestAnimationFrame !== 'undefined') requestAnimationFrame(() => { if (!cancelled && activeEl === el && !coveringLayer(el)) syncBox(el) })
         } else if (scrolledFor.current !== stepKey && !settling) {
           scrolledFor.current = stepKey
         }
@@ -479,7 +484,10 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
 
   // The pointer glides to the target (jumps with reduced motion), then the step counts as shown
   useEffect(() => {
-    if (!target) return
+    if (!target) {
+      setArrived(false)
+      return
+    }
     const spot = pointerSpot(target)
     // "Show this step again" starts the glide over from the middle of the window
     setPointer(p => (p.x === spot.x && p.y === spot.y ? p : spot))
@@ -495,10 +503,10 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
 
   // "Keep going by itself": move on a while after the pointer arrives, unless paused
   useEffect(() => {
-    if (!guide.auto || guide.paused || !arrived) return
+    if (!guide.auto || guide.paused || !arrived || quickBusy) return
     const timer = setTimeout(() => next(), AUTO_STEP_MS[speed])
     return () => clearTimeout(timer)
-  }, [guide.auto, guide.paused, arrived, speed, next, guide.index])
+  }, [guide.auto, guide.paused, arrived, speed, next, guide.index, quickBusy])
 
   useEffect(() => {
     const onResize = () => setViewport({ w: window.innerWidth, h: window.innerHeight })
@@ -506,17 +514,21 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
-  // The bubble's drawn size: its normal size times the scale the person chose
+  // At high zoom, reflow before scaling. Measure the full content so a
+  // temporary height limit near one target doesn't stick on later steps.
+  const width = Math.min(BUBBLE_W, (viewport.w - 2 * EDGE) / scale)
+  const contentRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => { if (contentRef.current) contentRef.current.scrollTop = 0 }, [stepKey])
   useLayoutEffect(() => {
     const el = innerRef.current
     if (!el) return
-    const measure = () => setSize({ w: Math.round(BUBBLE_W * scale), h: Math.round(el.offsetHeight * scale) || 260 })
+    const measure = () => setSize({ w: Math.round(width * scale), h: Math.ceil((el.offsetHeight + 4) * scale) || 260 })
     measure()
     if (typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [scale, guide.index, missing, hint, quickDoneMsg, quickErrMsg, stepQuickAction])
+  }, [scale, width, guide.index, missing, hint, quickDoneMsg, quickErrMsg, stepQuickAction])
 
   // Keyboard users land in the bubble when the guide starts; F6 comes back to it from the app
   useEffect(() => {
@@ -530,13 +542,47 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
 
   const { box, tail } = placeBubble(target, size, viewport.w, viewport.h, guide.bubbleAt, guide.bubbleAtStep === guide.index)
 
+  // The arrow lives in the top corner. The centre of a tall bubble can
+  // be well below Pip, especially after zooming or dragging the guide.
+  useLayoutEffect(() => {
+    const pip = pipRef.current
+    const content = contentRef.current
+    if (!pip || !content || !target) return
+    const aim = () => {
+      const r = pip.getBoundingClientRect()
+      const dx = target.x + target.w / 2 - (r.left + r.width / 2)
+      const dy = target.y + target.h / 2 - (r.top + r.height / 2)
+      setPointAngle(Math.round(Math.atan2(dy, dx) * 180 / Math.PI))
+    }
+    aim()
+    content.addEventListener('scroll', aim)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(aim)
+    observer?.observe(pip)
+    return () => {
+      observer?.disconnect()
+      content.removeEventListener('scroll', aim)
+    }
+  }, [target, box.x, box.y, scale])
+
   const moveBy = useCallback((dx: number, dy: number) => {
     setBubbleAt({ x: box.x + dx, y: box.y + dy })
   }, [box.x, box.y, setBubbleAt])
 
   function onKeyDown(e: React.KeyboardEvent) {
     // Keys typed into the bubble's own switch or buttons stay theirs, apart from these
+    if (e.altKey || e.ctrlKey || e.metaKey) return
     const k = e.key
+    // At high zoom the directions can be taller than the space next to
+    // the target. Scroll them without moving the highlighted page.
+    const content = contentRef.current
+    if (content && content.scrollHeight > content.clientHeight && (k === 'PageUp' || k === 'PageDown' || k === 'Home' || k === 'End')) {
+      const page = Math.max(1, content.clientHeight - 24)
+      if (k === 'Home' || k === 'End') content.scrollTop = k === 'Home' ? 0 : content.scrollHeight
+      else content.scrollTop += k === 'PageUp' ? -page : page
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
     let handled = true
     if (e.shiftKey && k.startsWith('Arrow')) {
       moveBy(k === 'ArrowLeft' ? -MOVE_STEP : k === 'ArrowRight' ? MOVE_STEP : 0, k === 'ArrowUp' ? -MOVE_STEP : k === 'ArrowDown' ? MOVE_STEP : 0)
@@ -554,6 +600,9 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
   // Drag the bubble anywhere; a press that doesn't move is a click, answered with a jiggle
   function onPointerDown(e: React.PointerEvent) {
     if ((e.target as HTMLElement).closest('button, input, select, a, [data-corner]')) return
+    const content = contentRef.current
+    if (content && content.scrollHeight > content.clientHeight && content.contains(e.target as Node) &&
+        (e.pointerType === 'touch' || e.clientX >= content.getBoundingClientRect().left + content.clientWidth * scale)) return
     e.preventDefault()
     const startX = e.clientX
     const startY = e.clientY
@@ -606,31 +655,31 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
 
   const glide = reduced ? 'none' : `transform ${GLIDE_MS[speed]}ms cubic-bezier(0.33, 0, 0.2, 1)`
   const what = missingMessage()
-  const pointAngle = target
-    ? Math.round(
-        Math.atan2(
-          target.y + target.h / 2 - (box.y + box.h / 2),
-          target.x + target.w / 2 - (box.x + box.w / 2),
-        ) * 180 / Math.PI
-      )
-    : null
   const pipMood = (
+    thinking ? 'thinking' :
     pipFlash ? pipFlash :
-    what && !what.calm ? 'puzzled' :
-    last ? 'celebrate' :
+    what ? (what.calm ? 'calm' : 'puzzled') :
+    !target ? 'calm' :
+    last && !hint && arrived ? 'celebrate' :
     'guiding'
   ) as PipMood
 
   function handleNext() {
-    if (last) useHelpStore.getState().flashPip('celebrate', 1600)
+    if (last && !what && !hint) useHelpStore.getState().flashPip('celebrate', 1600)
     next()
   }
 
   async function handleStepQuickAction(action: GuideQuickAction) {
+    const active = currentSession()
+    const sameStep = () => {
+      const now = useHelpStore.getState().guide
+      return active() && now?.steps === guide.steps && now.index === guide.index
+    }
     setQuickBusy(true)
     setQuickErrMsg(null)
     try {
       const res = await runQuickAction(action)
+      if (!sameStep()) return
       if (!res.ok) {
         setQuickErrMsg(res.message)
         return
@@ -640,7 +689,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
         useHelpStore.getState().completeGuide()
         return
       }
-      setQuickDoneMsg(action.kind === 'enable-feature' ? res.message : 'Done — want to see where it went?')
+      setQuickDoneMsg(res.message)
       if (last || guide.topicId !== 'start-what-first') {
         flashLocalPip('celebrate', 1100)
         useHelpStore.getState().flashPip('celebrate', 1800)
@@ -650,6 +699,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
       if (advanceTimerRef.current) clearTimeout(advanceTimerRef.current)
       advanceTimerRef.current = setTimeout(() => {
         advanceTimerRef.current = null
+        if (!sameStep()) return
         if (guide.topicId === 'start-what-first' && guide.index === 0) {
           next()
         } else {
@@ -657,12 +707,12 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
         }
       }, 1100)
     } finally {
-      setQuickBusy(false)
+      if (sameStep()) setQuickBusy(false)
     }
   }
 
   function missingMessage(): { text: string; calm?: boolean; action?: { label: string; run: () => void } } | null {
-    if (gone) return { text: `${gone} You can carry on with Next.` }
+    if (gone) return { text: `${gone} ${last ? 'Choose “Done” to finish.' : 'You can carry on with “Next”.'}` }
     if (!missing) return null
     const label = 'label' in step.target ? f(step.target.label) : ''
     if (covered === 'own') return { text: COVERED_TEXT }
@@ -696,6 +746,12 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
       return { text: 'This is on another screen.', action: { label: 'Take me there', run: () => { const h = placeHash(stepPlace); if (h) window.location.hash = h } } }
     }
     const curScreen = screenOfHash(window.location.hash)?.screen
+    if (curScreen === 'profile' && guide.topicId === 'file-open') {
+      return { calm: true, text: 'I cannot see a file to open here. Check the Files section or open {a record} that already has a file.' }
+    }
+    if (curScreen === 'reports' && (guide.topicId === 'report-export' || guide.topicId === 'report-pin') && !document.querySelector('#report-preview, [data-help-report]')) {
+      return { calm: true, text: 'I cannot see a report yet. If there are no saved reports, choose “New report” and set up the report you need first.' }
+    }
     if (curScreen === 'trash' && typeof document !== 'undefined' && document.body.textContent?.includes('The Trash is empty')) {
       return {
         calm: true,
@@ -707,13 +763,13 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
       if (nLabel === 'see what moved') {
         return {
           calm: true,
-          text: `Nothing has moved on the board by itself since you last looked. When ${t('record', { many: true })} move automatically, "See what moved" appears here.`,
+          text: `Look for “See what moved” when ${t('record', { many: true })} move automatically. If nothing has moved or the card is hidden, this button won't appear.`,
         }
       }
       if (nLabel === 'done' || nLabel === 'extend' || nLabel === 'select several') {
         return {
           calm: true,
-          text: `Nothing is due or overdue on the dashboard right now — you're all caught up. When something comes due, "${label}" appears next to it here.`,
+          text: `I can't see “${label}” here. Check what's due and any filters on the dashboard. If you're all caught up, this action may be hidden.`,
         }
       }
     }
@@ -743,7 +799,10 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
         },
       }
     }
-    if (isNamed(step.target)) return { text: `I can't see ${namedWords(step.target)} on the screen yet. It may have been renamed or removed: press Next to carry on, or do the step before it first.` }
+    if (isNamed(step.target)) {
+      const instruction = last ? 'Choose “Done” to finish.' : 'Press “Next” to carry on.'
+      return { text: `I can't see ${namedWords(step.target)} on the screen yet. It may have been renamed or removed. ${instruction}` }
+    }
     const backAction = guide.index > 0 ? { label: `Go back to Step ${guide.index}`, run: () => back() } : undefined
     // A first step has no step before it to point back to
     if (guide.index === 0) {
@@ -804,99 +863,105 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
         onKeyDown={onKeyDown}
         onPointerDown={onPointerDown}
         className="fixed pointer-events-auto outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500 rounded-lg"
-        style={{ left: box.x, top: box.y, width: box.w, height: box.h, cursor: 'grab', touchAction: 'none' }}
+        style={{ left: box.x, top: box.y, width: box.w, height: box.h, cursor: 'grab', touchAction: 'pan-y' }}
       >
         <div
-          ref={innerRef}
           data-jiggling={jiggling ? '' : undefined}
           className={`relative rounded-lg border-2 border-slate-700 dark:border-slate-300 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 shadow-2xl ${jiggling ? 'motion-jiggle' : ''}`}
-          style={{ width: BUBBLE_W, transform: `scale(${scale})`, transformOrigin: 'top left' }}
+          style={{ width, transform: `scale(${scale})`, transformOrigin: 'top left' }}
         >
           {tail && <Tail side={tail} target={target} box={box} scale={scale} />}
-          <div className="p-4 space-y-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <PipMascot mood={pipMood} pointAngle={pointAngle} compact />
-              <div className="min-w-0 flex-1">
-                <p className="text-base font-semibold text-blue-700 dark:text-blue-300">
-                  Step {guide.index + 1} of {guide.steps.length}
+          <div ref={contentRef} data-guide-content="" className="overflow-y-auto overscroll-contain rounded-lg" style={{ maxHeight: box.h / scale - 4 }}>
+            <div ref={innerRef} className="p-4 space-y-3 [overflow-wrap:anywhere]">
+              <div className="flex items-center gap-3 min-w-0">
+                <span ref={pipRef} className="inline-flex shrink-0 empty:hidden">
+                  <PipMascot mood={pipMood} pointAngle={pointAngle} compact />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-base font-semibold text-blue-700 dark:text-blue-300">
+                    Step {guide.index + 1} of {guide.steps.length}
+                  </p>
+                  <p className="text-base text-slate-600 dark:text-slate-300 truncate">{f(guide.title)}</p>
+                </div>
+              </div>
+              {afterThis && (
+                <p className="text-base rounded-lg bg-blue-50 dark:bg-slate-800 text-slate-900 dark:text-slate-50 px-3 py-2" data-guide-then="">
+                  First this: it is needed for &ldquo;{f(afterThis.title)}&rdquo;. At the end, &ldquo;Done, carry on&rdquo; goes back to it.
                 </p>
-                <p className="text-base text-slate-600 dark:text-slate-300 truncate">{f(guide.title)}</p>
-              </div>
-            </div>
-            {afterThis && (
-              <p className="text-base rounded-lg bg-blue-50 dark:bg-slate-800 text-slate-900 dark:text-slate-50 px-3 py-2" data-guide-then="">
-                First this: it is needed for &ldquo;{f(afterThis.title)}&rdquo;. At the end, &ldquo;Done, carry on&rdquo; goes back to it.
-              </p>
-            )}
-            <div id="guide-step-text" className="space-y-2 text-base leading-relaxed" aria-live="polite">
-              {what ? (
-                <>
-                  <p className="font-semibold" data-guide-why="">{f(what.text)}</p>
-                  <p className="text-slate-600 dark:text-slate-300">{modHelp(f(step.do))}</p>
-                </>
-              ) : (
-                <>
-                  {hint && (
-                    <p className="rounded-lg bg-blue-50 dark:bg-slate-800 border border-blue-200 dark:border-blue-700 text-blue-900 dark:text-blue-100 px-3 py-2 font-medium" data-guide-hint="">
-                      {hint}
-                    </p>
-                  )}
-                  <p className="font-semibold">{modHelp(f(step.do))}</p>
-                  <p>{modHelp(f(step.why))}</p>
-                  <p className="text-slate-700 dark:text-slate-200">{modHelp(f(step.next))}</p>
-                </>
               )}
-            </div>
-            {what?.action && (
-              <SecondaryButton className="w-full" onClick={what.action.run}>{f(what.action.label)}</SecondaryButton>
-            )}
-            {quickDoneMsg && (
-              <p role="status" className="text-base rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-100 px-3 py-2">
-                {quickDoneMsg}
-              </p>
-            )}
-            {quickErrMsg && (
-              <p role="alert" className="text-base rounded-lg border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-950/60 text-red-900 dark:text-red-100 px-3 py-2">
-                {quickErrMsg}
-              </p>
-            )}
-            {stepQuickAction && !quickDoneMsg && !(everydayMode && changesSetup(stepQuickAction.kind)) && (
-              <SecondaryButton
-                size="compact"
-                className="w-full"
-                icon={<Wand2 className="w-4 h-4" />}
-                disabled={quickBusy}
-                onClick={() => void handleStepQuickAction(stepQuickAction)}
-                onMouseDown={e => e.preventDefault()}
-              >
-                {stepQuickAction.label ? f(stepQuickAction.label) : 'Do this step for me'}
-              </SecondaryButton>
-            )}
-            <div className="flex items-center gap-2 flex-wrap">
-              <SecondaryButton onClick={back} disabled={guide.index === 0} data-allow-repeat="" onMouseDown={e => e.preventDefault()}>Back</SecondaryButton>
-              <SecondaryButton onClick={again} data-allow-repeat="" onMouseDown={e => e.preventDefault()}>Show this step again</SecondaryButton>
-              <PrimaryButton onClick={handleNext} data-allow-repeat="" onMouseDown={e => e.preventDefault()}>{last ? (afterThis ? 'Done, carry on' : 'Done') : 'Next'}</PrimaryButton>
-              <SecondaryButton onClick={stop} onMouseDown={e => e.preventDefault()}>Stop</SecondaryButton>
-            </div>
-            <div className="flex items-center justify-between gap-2 flex-wrap border-t border-slate-200 dark:border-slate-700 pt-3">
-              <div className="flex items-center gap-2 text-base">
-                <Toggle checked={guide.auto} onChange={setAuto} labelId="guide-auto-label" showState={false} />
-                <span id="guide-auto-label">Keep going by itself</span>
+              <div id="guide-step-text" className="space-y-2 text-base leading-relaxed" aria-live="polite">
+                {what ? (
+                  <>
+                    <p className="font-semibold" data-guide-why="">{f(what.text)}</p>
+                    <p className="text-slate-600 dark:text-slate-300">{modHelp(f(step.do))}</p>
+                  </>
+                ) : (
+                  <>
+                    {hint && (
+                      <p className="rounded-lg bg-blue-50 dark:bg-slate-800 border border-blue-200 dark:border-blue-700 text-blue-900 dark:text-blue-100 px-3 py-2 font-medium" data-guide-hint="">
+                        {hint}
+                      </p>
+                    )}
+                    <p className="font-semibold">{modHelp(f(step.do))}</p>
+                    <p>{modHelp(f(step.why))}</p>
+                    <p className="text-slate-700 dark:text-slate-200">{modHelp(f(step.next))}</p>
+                  </>
+                )}
               </div>
-              {guide.auto && (
-                <SecondaryButton size="compact" onClick={() => setPaused(!guide.paused)} onMouseDown={e => e.preventDefault()}>
-                  {guide.paused ? 'Carry on' : 'Pause'}
-                </SecondaryButton>
+              {what?.action && (
+                <SecondaryButton className="w-full" onClick={what.action.run}>{f(what.action.label)}</SecondaryButton>
               )}
+              {quickDoneMsg && (
+                <p role="status" className="text-base rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-100 px-3 py-2">
+                  {quickDoneMsg}
+                </p>
+              )}
+              {quickErrMsg && (
+                <p role="alert" className="text-base rounded-lg border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-950/60 text-red-900 dark:text-red-100 px-3 py-2">
+                  {quickErrMsg}
+                </p>
+              )}
+              {stepQuickAction && !quickDoneMsg && !(everydayMode && changesSetup(stepQuickAction.kind)) && (
+                <div className="space-y-1">
+                  <SecondaryButton
+                    size="compact"
+                    className="w-full"
+                    icon={<Wand2 className="w-4 h-4" />}
+                    disabled={quickBusy}
+                    onClick={() => void handleStepQuickAction(stepQuickAction)}
+                    onMouseDown={e => e.preventDefault()}
+                  >
+                    {stepQuickAction.label ? f(stepQuickAction.label) : 'Do this step for me'}
+                  </SecondaryButton>
+                  <p className="text-base text-slate-700 dark:text-slate-200">{f(stepQuickAction.summary)}</p>
+                </div>
+              )}
+              <div className="flex items-center gap-2 flex-wrap">
+                <SecondaryButton onClick={back} disabled={guide.index === 0} data-allow-repeat="" onMouseDown={e => e.preventDefault()}>Back</SecondaryButton>
+                <SecondaryButton onClick={again} data-allow-repeat="" onMouseDown={e => e.preventDefault()}>Show this step again</SecondaryButton>
+                <PrimaryButton onClick={handleNext} data-allow-repeat="" onMouseDown={e => e.preventDefault()}>{last ? (afterThis ? 'Done, carry on' : 'Done') : 'Next'}</PrimaryButton>
+                <SecondaryButton onClick={stop} onMouseDown={e => e.preventDefault()}>Stop</SecondaryButton>
+              </div>
+              <div className="flex items-center justify-between gap-2 flex-wrap border-t border-slate-200 dark:border-slate-700 pt-3">
+                <div className="flex items-center gap-2 text-base">
+                  <Toggle checked={guide.auto} onChange={setAuto} labelId="guide-auto-label" showState={false} />
+                  <span id="guide-auto-label">Keep going by itself</span>
+                </div>
+                {guide.auto && (
+                  <SecondaryButton size="compact" onClick={() => setPaused(!guide.paused)} onMouseDown={e => e.preventDefault()}>
+                    {guide.paused ? 'Carry on' : 'Pause'}
+                  </SecondaryButton>
+                )}
+              </div>
+              <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Pointer speed">
+                <span className="text-base text-slate-700 dark:text-slate-200">Pointer:</span>
+                <SecondaryButton size="compact" disabled={speed === 'slower'} onClick={() => setSpeed(speed === 'faster' ? 'normal' : 'slower')} onMouseDown={e => e.preventDefault()}>Slower</SecondaryButton>
+                <SecondaryButton size="compact" disabled={speed === 'faster'} onClick={() => setSpeed(speed === 'slower' ? 'normal' : 'faster')} onMouseDown={e => e.preventDefault()}>Faster</SecondaryButton>
+              </div>
+              <p className="text-base text-slate-600 dark:text-slate-300">
+                Keys: → Next · ← Back · R again · Esc stop · Shift+arrows move · + or − size · F6 comes back here
+              </p>
             </div>
-            <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Pointer speed">
-              <span className="text-base text-slate-700 dark:text-slate-200">Pointer:</span>
-              <SecondaryButton size="compact" disabled={speed === 'slower'} onClick={() => setSpeed(speed === 'faster' ? 'normal' : 'slower')} onMouseDown={e => e.preventDefault()}>Slower</SecondaryButton>
-              <SecondaryButton size="compact" disabled={speed === 'faster'} onClick={() => setSpeed(speed === 'slower' ? 'normal' : 'faster')} onMouseDown={e => e.preventDefault()}>Faster</SecondaryButton>
-            </div>
-            <p className="text-base text-slate-600 dark:text-slate-300">
-              Keys: → Next · ← Back · R again · Esc stop · Shift+arrows move · + or − size · F6 comes back here
-            </p>
           </div>
           {(['tl', 'tr', 'bl', 'br'] as const).map(c => (
             <span key={c} data-corner={c} aria-hidden="true" onPointerDown={e => onCornerDown(e, c)}
@@ -912,7 +977,7 @@ function GuideRun({ guide }: { guide: GuideState }): React.ReactElement {
 
 /** Targets that only appear when the grid is in Table view (hidden on Board view) */
 function isTableOnlyTarget(target: GuideStepTarget, fill: (text: string) => string): boolean {
-  if ('css' in target) return target.css.includes('columnheader')
+  if ('css' in target) return target.css.includes('columnheader') || target.css.includes('gridcell')
   if ('tour' in target) return target.tour === 'grouping-btn' || target.tour === 'row-select' || target.tour === 'row-star' || target.tour === 'profile-icon'
   if ('label' in target) {
     const n = normLabel(fill(target.label))
@@ -927,7 +992,7 @@ type GuideStepTarget = import('../../../shared/help/types').GuideTarget
 function namedWords(t: NamedTarget): string {
   if ('report' in t) return `the report "${t.report}"`
   if (t.column !== undefined) return `the column "${t.column}" on ${t.list}`
-  if (t.stage !== undefined) return `the ${t.stage} lane of the board (open "Show" and pick Board)`
+  if (t.stage !== undefined) return `the ${t.stage} lane of the board (choose Board in the toolbar)`
   if (t.form !== undefined) return `the form "${t.form}" (click "Use a form" first)`
   if (t.firstRecord) return `a line in ${t.list}`
   return `${t.list} in the sidebar`
@@ -939,7 +1004,7 @@ function Tail({ side, target, box, scale }: { side: Side; target: Box | null; bo
   // Along the edge, as close to the target's middle as the bubble allows (in the unscaled bubble's units)
   const along = side === 'left' || side === 'right'
     ? Math.max(16, Math.min((target.y + target.h / 2 - box.y) / scale, box.h / scale - 32))
-    : Math.max(16, Math.min((target.x + target.w / 2 - box.x) / scale, BUBBLE_W - 32))
+    : Math.max(16, Math.min((target.x + target.w / 2 - box.x) / scale, box.w / scale - 32))
   const pos: React.CSSProperties =
     side === 'left' ? { left: -11, top: along - 10 }
       : side === 'right' ? { right: -11, top: along - 10 }

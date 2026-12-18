@@ -38,9 +38,11 @@ vi.mock('electron-store', () => ({
       if (typeof k === 'object') for (const [key, val] of Object.entries(k)) this.data.set(key, val)
       else this.data.set(k, v)
     }
+    get store() { return Object.fromEntries(this.data) }
     has(k: string) { return this.data.has(k) }
     delete(k: string) { this.data.delete(k) }
     clear() { this.data.clear() }
+    set store(v: Record<string, unknown>) { this.clear(); this.set(v) }
   },
 }))
 vi.mock('../src/main/database', () => ({

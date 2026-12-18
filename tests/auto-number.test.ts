@@ -46,7 +46,7 @@ import { parseImportFile, executeImport } from '../src/main/import'
 import { assignAutoNumbers, freshAutoNumberConfig } from '../src/main/auto-number'
 import { parseAutoNumberConfig, formatAutoNumber, autoNumberValue } from '../src/shared/autoNumber'
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 async function invoke(channel: string, ...args: unknown[]): Promise<{ ok: boolean; data?: unknown; error?: string }> {
   const handler = handlers.get(channel)
   if (!handler) throw new Error(`No handler for: ${channel}`)

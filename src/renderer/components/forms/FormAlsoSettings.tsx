@@ -144,7 +144,10 @@ function AlsoEntry({ index, title, draft, column, links, self, otherColumns, ens
           {/* What it will do, in the words the person filling in the form sees */}
           {target && how && (
             <p className="text-base text-slate-600 dark:text-slate-300" data-testid="form-also-sentence">
-              {alsoPhrase(how, target.name, recordWord, { self: !!self, when: condition })}{how === 'subtract' || how === 'add' ? ', once, when the amount is first entered.' : '.'}
+              {alsoPhrase(how, target.name, recordWord, { self: !!self, when: condition })}
+              {how === 'subtract' || how === 'add'
+                ? condition ? '. Changing that answer later can apply or reverse the amount.' : ', once, when the amount is first entered.'
+                : '.'}
               {draft.when && !draft.when.values.length ? ' Tick at least one answer, or choose Always.' : ''}
             </p>
           )}

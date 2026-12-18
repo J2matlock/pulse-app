@@ -82,7 +82,15 @@ export interface UpdateGroup {
   items: UpdateItem[]
 }
 
+/** A change to the name or terms that travel with the whole workspace. */
+export interface SetupReview {
+  currentName: string | null
+  currentTerms: string | null
+  token: string
+}
+
 export interface UpdatePlan {
+  review?: SetupReview
   templateId: string
   templateName: string
   /** The version this setup is at now; null when it isn't known */
@@ -100,6 +108,7 @@ export interface UpdatePlan {
 }
 
 export interface UpdateOptions {
+  reviewed?: string
   variant?: string
   /** Ids of "kept" items whose template version should be taken instead */
   take: string[]

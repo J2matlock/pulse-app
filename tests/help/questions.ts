@@ -305,7 +305,10 @@ export const QUESTIONS: Array<[question: string, topic: string]> = [
   ['show linked column from another list', 'col-link'],
   ['count finished checklist tasks column', 'col-done-checklist'],
   ['add helper text explaining a column', 'col-description'],
-  ['default text note description for a column', 'col-default-description'],
+  // Starting text and descriptions have their own settings. The older
+  // col-default-description topic now covers template identifiers only.
+  ['default text note description for a column', 'col-default'],
+  ['what are identifier columns in a template', 'col-default-description'],
   ['edit an existing cell value', 'rec-edit'],
   ['how do i save changes i typed', 'rec-edit'],
   ['open full page for a renter', 'rec-open'],
@@ -456,6 +459,9 @@ export const QUESTIONS: Array<[question: string, topic: string]> = [
   ['auto lock timeout when i step away', 'sec-autolock'],
   ['how is my sqlite file encrypted on disk', 'sec-encrypted'],
   ['run built in security self check', 'sec-checkup'],
+  ['a note about your lock', 'sec-checkup'],
+  ['what does password vault unavailable mean', 'sec-checkup'],
+  ['is the linux keyring unlocked', 'sec-checkup'],
   ['rename record and list words in settings', 'set-words'],
   ['hide forms or letters i do not use', 'set-features'],
   ['switch between light and dark look', 'set-theme'],

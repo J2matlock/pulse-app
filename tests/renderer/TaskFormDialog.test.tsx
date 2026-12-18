@@ -33,6 +33,34 @@ beforeEach(() => {
 })
 
 describe('TaskFormDialog', () => {
+  it('keeps the dialog open until a save succeeds', async () => {
+    const onSave = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const close = vi.fn()
+    render(<TaskFormDialog initial={task} onSave={onSave} onClose={close} />)
+    fireEvent.change(screen.getByLabelText(/Title/), { target: { value: 'My unsaved edit' } })
+    await act(async () => { fireEvent.click(screen.getByText('Save changes')) })
+    expect(close).not.toHaveBeenCalled()
+    expect(screen.getByDisplayValue('My unsaved edit')).toBeTruthy()
+    await act(async () => { fireEvent.click(screen.getByText('Save changes')) })
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it('holds the draft steady until a slow save answers, then allows changes on failure', async () => {
+    const save = Promise.withResolvers<boolean>()
+    const close = vi.fn()
+    render(<TaskFormDialog initial={task} onSave={() => save.promise} onClose={close} />)
+    const title = screen.getByLabelText(/Title/)
+    fireEvent.change(title, { target: { value: 'Edited title' } })
+    fireEvent.click(screen.getByText('Save changes'))
+    expect(title.matches(':disabled')).toBe(true)
+    expect(screen.queryByLabelText('Close')).toBeNull()
+    fireEvent.click(screen.getByText('Cancel'))
+    expect(close).not.toHaveBeenCalled()
+    await act(async () => save.resolve(false))
+    expect(title.matches(':disabled')).toBe(false)
+    expect(screen.getByDisplayValue('Edited title')).toBeTruthy()
+  })
+
   it('editing sends only the fields that changed, keeping the list, category and snooze', () => {
     const onSave = vi.fn()
     render(<TaskFormDialog initial={task} onSave={onSave} onClose={vi.fn()} />)

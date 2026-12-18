@@ -156,6 +156,21 @@ describe('SpreadsheetStart', () => {
     expect(mockInvoke).not.toHaveBeenCalledWith(IPC.GRID_DELETE, 7)
   })
 
+  it('cancel never purges a resumed sheet, even if it looks empty after Undo', async () => {
+    const { onCancel } = await start({ resume: { gridId: 9, listName: 'Fleet' } })
+    await act(async () => wizard.props!.onClose())
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.GRID_DELETE, 9)
+    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.GRID_PURGE, 9)
+    expect(onCancel).toHaveBeenCalled()
+  })
+
+  it('does not finish with a blank list name after editing a guess', async () => {
+    await start()
+    await chooseFile('/home/me/students.csv', ['Name'])
+    fireEvent.change(screen.getByLabelText('List name'), { target: { value: ' ' } })
+    expect(await wizard.props!.beforeDone!()).toContain('name')
+  })
+
   it('a resumed setup uses its list rather than making another', async () => {
     await start({ resume: { gridId: 9, listName: 'Caseload export' } })
     expect(mockInvoke).not.toHaveBeenCalledWith(IPC.GRID_CREATE, expect.anything())

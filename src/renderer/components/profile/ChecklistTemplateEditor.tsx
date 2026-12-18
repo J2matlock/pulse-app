@@ -100,7 +100,7 @@ function SortableItem({ item, index, onChange, onRemove, isOnly }: SortableItemP
         <GripVertical className="w-4 h-4" />
       </button>
 
-      <div className="flex-1 grid grid-cols-1 gap-2">
+      <div className="flex-1 min-w-0 grid grid-cols-1 gap-2">
         {/* Title */}
         <input
           type="text"
@@ -165,19 +165,25 @@ function parseItems(itemsJson: string): TemplateItem[] {
 
 const NAME_REQUIRED = 'Give the template a name.'
 
-export function ChecklistTemplateEditor({ open, template, onClose, onSaved }: Props): React.ReactElement | null {
+export function ChecklistTemplateEditor({ open, ...props }: Props): React.ReactElement | null {
+  // Start each editing session with the right fields in the first render.
+  // A later reset could replace an item just as someone starts typing in it.
+  return open ? <ChecklistTemplateForm key={props.template?.id ?? 'new'} {...props} /> : null
+}
+
+function ChecklistTemplateForm({ template, onClose, onSaved }: Omit<Props, 'open'>): React.ReactElement {
   const dialogTitleId = useId()
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
-  const [isRecurring, setIsRecurring] = useState(false)
-  const [recurrenceDays, setRecurrenceDays] = useState<number>(30)
-  const [items, setItems] = useState<TemplateItem[]>([{ id: nextId(), title: '', priority: 'normal' }])
+  const [name, setName] = useState(template?.name ?? '')
+  const [description, setDescription] = useState(template?.description ?? '')
+  const [isRecurring, setIsRecurring] = useState(template?.is_recurring === 1)
+  const [recurrenceDays, setRecurrenceDays] = useState(template?.recurrence_days ?? 30)
+  const [items, setItems] = useState(() => parseItems(template?.items ?? '[]'))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const trapRef = useRef<HTMLDivElement>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
-  const z = useFocusTrap(trapRef, open, { onEscape: () => onCloseRef.current(), ownEscape: true })
+  const z = useFocusTrap(trapRef, true, { onEscape: () => onCloseRef.current(), ownEscape: true })
   const nameRef = useRef<HTMLInputElement>(null)
 
   const sensors = useSensors(
@@ -190,36 +196,14 @@ export function ChecklistTemplateEditor({ open, template, onClose, onSaved }: Pr
     return i === -1 ? null : (items[i]?.title.trim() || `item ${i + 1}`)
   }), [items])
 
-  // Reset state when modal opens or template changes
+  // Let the focus trap remember the opener first. A delayed focus must not
+  // steal the first keystroke from someone already editing an item.
   useEffect(() => {
-    if (!open) return
-    if (template) {
-      setName(template.name)
-      setDescription(template.description ?? '')
-      setIsRecurring(template.is_recurring === 1)
-      setRecurrenceDays(template.recurrence_days ?? 30)
-      setItems(parseItems(template.items))
-    } else {
-      setName('')
-      setDescription('')
-      setIsRecurring(false)
-      setRecurrenceDays(30)
-      setItems([{ id: nextId(), title: '', priority: 'normal' }])
-    }
-    setError(null)
-    setSaving(false)
-  }, [open, template])
-
-  // Focus name on open
-  useEffect(() => {
-    if (open) {
-      requestAnimationFrame(() => nameRef.current?.focus())
-    }
-  }, [open])
+    if (!trapRef.current?.contains(document.activeElement)) nameRef.current?.focus()
+  }, [])
 
   // Escape closes
   useEffect(() => {
-    if (!open) return
     function handler(e: KeyboardEvent) {
       // A keyboard drag takes Escape to cancel the move (it marks it handled): the dialog stays.
       // Something open above this dialog takes it too.
@@ -227,7 +211,7 @@ export function ChecklistTemplateEditor({ open, template, onClose, onSaved }: Pr
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [open, onClose])
+  }, [onClose])
 
   function handleItemChange(id: string, field: keyof TemplateItem, value: string) {
     setItems(prev => prev.map(it => it.id === id ? { ...it, [field]: value } : it))
@@ -306,8 +290,6 @@ export function ChecklistTemplateEditor({ open, template, onClose, onSaved }: Pr
   const isSystem = template?.is_system === 1
 
   return (
-    <>
-    {open && (
     <motion.div
       ref={trapRef}
       variants={backdropVariants} initial="hidden" animate="visible"
@@ -317,7 +299,7 @@ export function ChecklistTemplateEditor({ open, template, onClose, onSaved }: Pr
       role="dialog" aria-modal="true" aria-labelledby={dialogTitleId}
       onClick={e => { if (e.target === e.currentTarget && !hasLayerAbove(trapRef.current)) onClose() }}
     >
-      <motion.div variants={modalPanelVariants} initial="hidden" animate="visible" className="bg-white dark:bg-slate-800 rounded-xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[90vh]">
+      <motion.div variants={modalPanelVariants} initial="hidden" animate="visible" className="bg-white dark:bg-slate-800 rounded-xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center gap-3 px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex-shrink-0">
           <h2 id={dialogTitleId} className="text-lg font-semibold text-slate-800 dark:text-slate-100 flex-1">
@@ -334,7 +316,7 @@ export function ChecklistTemplateEditor({ open, template, onClose, onSaved }: Pr
         </div>
 
         {/* Body */}
-        <div className="overflow-y-auto flex-1 px-6 py-5 space-y-5">
+        <div className="overflow-y-auto flex-1 px-6 py-5 [@media(max-height:420px)]:min-h-fit space-y-5">
           {isSystem && (
             <div className="text-sm text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-700 rounded-lg px-4 py-3">
               This is a built-in template and cannot be edited.
@@ -401,7 +383,7 @@ export function ChecklistTemplateEditor({ open, template, onClose, onSaved }: Pr
             </label>
 
             {isRecurring && (
-              <div className="mt-3 ml-8 flex items-center gap-3">
+              <div className="mt-3 ml-8 flex flex-wrap items-center gap-3">
                 <label htmlFor="checklist-tmpl-recur-days" className="text-base text-slate-600 dark:text-slate-400 whitespace-nowrap">
                   Each comes back
                 </label>
@@ -510,7 +492,5 @@ export function ChecklistTemplateEditor({ open, template, onClose, onSaved }: Pr
         </div>
       </motion.div>
     </motion.div>
-    )}
-    </>
   )
 }

@@ -22,8 +22,8 @@ import { HelpNoteEditor } from './HelpNoteEditor'
 import { PipMascot, type PipMood } from './PipMascot'
 import { TopicView } from './TopicView'
 import { useHereScreen } from './findTarget'
-import { topicsForScreen, useHelpResults } from './helpSearch'
-import { clampBox } from './guidePlacement'
+import { topicsForScreen, useHelpResults, searchSpeech } from './helpSearch'
+import { clampBox, EDGE } from './guidePlacement'
 
 const MIN_W = 340
 const MIN_H = 320
@@ -37,8 +37,8 @@ export function defaultRect(vw: number, vh: number): HelpRect {
 
 /** Keeps the window on screen and at least its smallest size */
 export function fitRect(r: HelpRect, vw: number, vh: number): HelpRect {
-  const w = Math.max(MIN_W, Math.min(r.w, vw - 32))
-  const h = Math.max(MIN_H, Math.min(r.h, vh - 32))
+  const w = Math.min(Math.max(MIN_W, r.w), vw - 2 * EDGE)
+  const h = Math.min(Math.max(MIN_H, r.h), vh - 2 * EDGE)
   const b = clampBox({ x: r.x, y: r.y, w, h }, vw, vh)
   return { x: b.x, y: b.y, w, h }
 }
@@ -66,22 +66,26 @@ export function HelpWindow(): React.ReactElement | null {
     () => searching ? helpOffer(query, f, hits.find(h => !h.readyMade)?.topic.feature, k => !isOn(features, k)) : null,
     [searching, query, f, features, hits],
   )
+  const topic = topicId ? findTopic(topicId) : undefined
+  const [thinking, setThinking] = React.useState(false)
   const pipMood = (
+    thinking ? 'thinking' :
     pipFlash ? pipFlash :
-    noteDraft || topicId ? 'eureka' :
+    noteDraft || topic ? 'eureka' :
     searching && hits.length === 0 ? 'puzzled' :
     searching ? 'listening' :
     !hasLists ? 'welcome' :
     'idle'
   ) as PipMood
   const pipSpeech =
-    pipFlash ? 'Nice! That step is done — click Show me where it went if you want a look.' :
+    thinking ? "I'm working on that step." :
+    pipFlash ? "You've reached the end of that step." :
     noteDraft ? 'Write down how your team handles this — I will keep it right with your setup.' :
-    topicId ? 'Ready when you are! Use "Show me" below to point straight to it, or pick "Do this step for me".' :
-    searching && hits.length === 0 ? 'Hmm, I did not spot that wording yet — try a shorter phrase or pick a starter button below.' :
-    searching ? `Found ${hits.length} close ${hits.length === 1 ? 'answer' : 'answers'}! Pick one to see the steps.` :
-    !hasLists ? "Hi, I'm Pip! Brand-new workspace? Ask below, or use the DIY checklist to start building." :
-    "Hi, I'm Pip! Ask how to do anything in your own words — nothing ever leaves this computer."
+    topic?.guide.length ? 'Choose “Show me” for a guided walk. You decide which steps to take.' :
+    topic ? "Here's what I found. Choose “Back to the answers” to ask another question." :
+    searching ? searchSpeech(hits) :
+    !hasLists ? "Hi, I'm Pip! Ask a question or open Build it yourself to start from scratch." :
+    "Hi, I'm Pip! I look for answers on this computer. Your questions stay here."
 
   useEffect(() => {
     const onResize = () => setVp({ w: window.innerWidth, h: window.innerHeight })
@@ -92,12 +96,10 @@ export function HelpWindow(): React.ReactElement | null {
 
   if (!open || guiding) return null
   const rect = fitRect(stored ?? defaultRect(vp.w, vp.h), vp.w, vp.h)
-  const topic = topicId ? findTopic(topicId) : undefined
-
   if (minimized) {
     return (
       <div role="region" aria-label="Help, minimised" data-help-window=""
-        className={`fixed left-4 bottom-4 ${LAYER.help} flex items-center gap-2 rounded-lg border-2 border-slate-700 dark:border-slate-300 bg-white dark:bg-slate-900 shadow-2xl pl-3`}
+        className={`fixed left-4 bottom-4 max-w-[calc(100vw-2rem)] ${LAYER.help} flex items-center gap-2 rounded-lg border-2 border-slate-700 dark:border-slate-300 bg-white dark:bg-slate-900 shadow-2xl pl-3`}
         style={{ bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
         <PipMascot mood={pipMood} tiny />
         <HelpCircle className="w-4 h-4 text-blue-700 dark:text-blue-300" aria-hidden="true" />
@@ -161,12 +163,12 @@ export function HelpWindow(): React.ReactElement | null {
         <IconButton label="Minimise help" icon={<Minus className="w-4 h-4" />} onClick={minimize} />
         <IconButton label="Close help" icon={<X className="w-4 h-4" />} onClick={close} />
       </div>
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        <PipMascot mood={pipMood} speech={pipSpeech} />
+      <div className="flex-1 overflow-y-auto p-4 pb-8 space-y-4 [overflow-wrap:anywhere]">
+        <PipMascot mood={pipMood} speech={pipSpeech} announceSpeech={!searching || !!topic || !!noteDraft || !!pipFlash} />
         {noteDraft ? (
           <HelpNoteEditor draft={noteDraft} />
         ) : topic ? (
-          <TopicView topicId={topic.id} section={section} onBack={backToResults} />
+          <TopicView key={topic.id} onThinking={setThinking} topicId={topic.id} section={section} onBack={backToResults} />
         ) : (
           <div className="space-y-4">
             {suggested && (

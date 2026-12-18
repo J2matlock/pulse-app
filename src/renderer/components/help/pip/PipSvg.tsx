@@ -23,9 +23,9 @@ function Defs({ uid }: { uid: string }): React.ReactElement {
   return (
     <defs>
       <radialGradient id={`${uid}-bg`} cx="50%" cy="45%" r="55%">
-        <stop offset="0%" stopColor="#172554" />
-        <stop offset="65%" stopColor="#0f172a" />
-        <stop offset="100%" stopColor="#070b14" />
+        <stop offset="0%" stopColor="#1e3471" />
+        <stop offset="65%" stopColor="#111e3a" />
+        <stop offset="100%" stopColor="#070b1b" />
       </radialGradient>
       <radialGradient id={`${uid}-aura`} cx="50%" cy="50%" r="50%">
         <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.28" />
@@ -46,6 +46,10 @@ function Defs({ uid }: { uid: string }): React.ReactElement {
       <clipPath id={`${uid}-clip`}>
         <circle cx="48" cy="48" r="46.5" />
       </clipPath>
+      <linearGradient id={`${uid}-glaze`} x1="0" x2="0" y1="0" y2="1">
+        <stop stopColor="#baf1ff" stopOpacity=".44" />
+        <stop offset="1" stopColor="#3b82f6" stopOpacity="0" />
+      </linearGradient>
       <filter id={`${uid}-glow`} x="-35%" y="-35%" width="170%" height="170%">
         <feGaussianBlur stdDeviation="1.5" result="blur" />
         <feMerge>
@@ -60,16 +64,21 @@ function Defs({ uid }: { uid: string }): React.ReactElement {
 function Backdrop({ uid }: { uid: string }): React.ReactElement {
   // High-contrast dark backdrop so cyan and amber read on light, dark and Bliss cards alike
   return (
-    <circle
-      cx="48"
-      cy="48"
-      r="42"
-      fill={`url(#${uid}-bg)`}
-      stroke="#38bdf8"
-      strokeOpacity="0.42"
-      strokeWidth="1.4"
-      data-pip-backdrop="true"
-    />
+    <g>
+      <circle
+        cx="48"
+        cy="48"
+        r="42"
+        fill={`url(#${uid}-bg)`}
+        stroke="#38bdf8"
+        strokeOpacity="0.42"
+        strokeWidth="1.4"
+        data-pip-backdrop="true"
+      />
+      <path d="M11 41 A38 38 0 0 1 85 41" stroke={`url(#${uid}-glaze)`} strokeWidth="1.5" strokeLinecap="round" />
+      <path d="M18 38h.1 M31 17h.1 M43 23h.1 M61 16h.1 M78 37h.1 M69 49h.1 M16 55h.1 M29 76h.1 M67 72h.1 M57 81h.1"
+        stroke="#c3edff" strokeWidth="1.5" strokeLinecap="round" opacity="0.48" />
+    </g>
   )
 }
 
@@ -106,6 +115,10 @@ function StillPip({ uid, size, pose, tiny }: PipSvgProps): React.ReactElement {
         {pose.nodes.map((n, idx) => (
           <circle key={idx} data-pip-node={idx} cx={n.x} cy={n.y} r={n.r} fill={n.color} fillOpacity={n.opacity} />
         ))}
+        {!tiny && pose.eyes.map(i => {
+          const eye = pose.nodes[i]
+          return eye && <circle key={i} cx={eye.x - eye.r * 0.24} cy={eye.y - eye.r * 0.33} r={eye.r * 0.42} fill="#f0f9ff" />
+        })}
       </g>
     </svg>
   )

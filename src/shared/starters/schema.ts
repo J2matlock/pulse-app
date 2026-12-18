@@ -28,7 +28,7 @@ import { portableStageSchema } from '../stages'
 import { MAX_PRESETS, portableBookkeeperColumns, portableBookkeeperSchema } from '../bookkeeper'
 import { starterFileTableProblem } from './letterTables'
 import { helpTipSchema } from './helpTips'
-import type { UpdateOffer } from './update'
+import type { SetupReview, UpdateOffer } from './update'
 
 export const STARTER_FORMAT = '2.0'
 /** Most help tips a file can carry (a full guide is about a dozen topics) */
@@ -172,7 +172,7 @@ const starterFormSchema = z.object({
       /** One place the answer also goes, or a list of them */
       also: z.union([fileFormAlsoSchema, z.array(fileFormAlsoSchema).min(1).max(MAX_ALSO)]).optional(),
       /** Starts from the column named `column` on the record linked through the link column named `link` */
-      start: z.object({ link: text(100), column: text(100) }).strict().optional(),
+      start: z.object({ link: text(100), column: text(100), fullAmount: z.literal(true).optional() }).strict().optional(),
       /** A dropdown or status question: always this answer (not shown), or only these answers offered */
       fixed: text(200).optional(),
       offer: z.array(text(200)).min(1).max(MAX_WHEN_VALUES).optional() }).strict(),
@@ -501,11 +501,12 @@ export function summarizeStarter(s: Starter): StarterSummary {
 // ── Preview / apply (main ↔ renderer) ──────────────────────────────────────────
 
 /** Main process: a template file on disk */
-export type StarterSource = { filePath: string }
+export type StarterSource = { filePath: string; fingerprint?: string }
 /** Renderer: a file opened through STARTER_OPEN_FILE (the window never sees paths) */
 export type StarterRef = { fileToken: string }
 
 export interface ApplyOptions {
+  reviewed?: string
   /** List keys to add (from the chosen variant) */
   lists: string[]
   applyWords: boolean
@@ -529,6 +530,7 @@ export interface ApplyResult {
 }
 
 export interface StarterPreview {
+  review?: SetupReview
   summary: StarterSummary
   variant: string | null
   lists: Array<{ key: string; name: string; finalName: string; kind: StarterList['kind']; columns: number; columnNames: string[]; rules: string[] }>

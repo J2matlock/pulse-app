@@ -30,6 +30,14 @@ export function placeBubble(
   /** Dragged on this very step: it stays where it was put, even over the target */
   draggedHere = false,
 ): { box: Box; tail: Side | null } {
+  size = { w: Math.min(size.w, vw - 2 * EDGE), h: Math.min(size.h, vh - 2 * EDGE) }
+  if (target && !draggedHere) {
+    // When neither side fits, use the taller space above/below with a
+    // scrollable interior. A full-height card would obscure the control.
+    const side = Math.max(target.x, vw - target.x - target.w) - EDGE - GAP
+    const vertical = Math.max(target.y, vh - target.y - target.h) - EDGE - GAP
+    if (side < size.w && vertical >= 96) size.h = Math.min(size.h, vertical)
+  }
   if (dragged) {
     const box = clampBox({ ...dragged, ...size }, vw, vh)
     if (draggedHere || !target || !overlaps(box, target, 8)) return { box, tail: null }

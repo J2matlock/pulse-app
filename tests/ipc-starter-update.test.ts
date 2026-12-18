@@ -49,7 +49,7 @@ vi.mock('../src/main/backup', async () => {
 })
 vi.mock('../src/main/logger', () => ({ logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } }))
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 async function invoke(channel: string, ...args: unknown[]): Promise<{ ok: boolean; data?: any; error?: string }> {
   const handler = handlers.get(channel)
   if (!handler) throw new Error(`No handler for ${channel}`)
@@ -111,6 +111,63 @@ describe('starter update over IPC', () => {
     expect((await invoke(IPC.STARTER_SOURCES)).data[0].version).toBe(1)
     expect((await invoke(IPC.STARTER_UPDATE_REDO, res.data.undoToken)).ok).toBe(true)
     expect(count('SELECT COUNT(*) AS n FROM grids')).toBe(grids + 1)
+  })
+
+  it('refuses to apply an update if a different database opened during the backup', async () => {
+    await setUpV1()
+    const original = testDb
+    testDb = createTestDb()
+    await setUpV1()
+    const replacement = testDb
+    testDb = original
+    try {
+      const src = await open(2)
+      backupMock.before.mockImplementationOnce(async () => {
+        testDb = replacement
+        return '/backups/before.pulse-backup'
+      })
+      expect(await invoke(IPC.STARTER_UPDATE_APPLY, src, { take: [] })).toMatchObject({ ok: false })
+      expect((await invoke(IPC.STARTER_SOURCES)).data[0].version).toBe(1)
+    } finally {
+      testDb = original
+      cleanupTestDb(replacement)
+    }
+  })
+
+  it('checks for changed workspace details before and after the safety copy', async () => {
+    await setUpV1()
+    const src = await open(2)
+    const name = testDb.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('template_made_for', ?)")
+    name.run('Another Workshop')
+    const original = (await invoke(IPC.STARTER_UPDATE_PLAN, src)).data.review
+    expect(original.currentName).toBe('Another Workshop')
+    const cols = count('SELECT COUNT(*) AS n FROM columns')
+    expect((await invoke(IPC.STARTER_UPDATE_APPLY, src, { take: [] })).error).toMatch(/Check who/)
+    expect(backupMock.before).not.toHaveBeenCalled()
+    backupMock.before.mockImplementationOnce(async () => {
+      name.run('New Workshop')
+      return '/backups/first.pulse-backup'
+    })
+    expect((await invoke(IPC.STARTER_UPDATE_APPLY, src, { take: [], reviewed: original.token })).error).toMatch(/Check who/)
+    expect((await invoke(IPC.STARTER_MADE_FOR)).data).toBe('New Workshop')
+    expect(count('SELECT COUNT(*) AS n FROM columns')).toBe(cols)
+    const latest = (await invoke(IPC.STARTER_UPDATE_PLAN, src)).data.review
+    expect(latest.token).not.toBe(original.token)
+    expect((await invoke(IPC.STARTER_UPDATE_APPLY, src, { take: [], reviewed: latest.token })).ok).toBe(true)
+    expect((await invoke(IPC.STARTER_MADE_FOR)).data).toBe('Hilltop Puppet Guild')
+  })
+
+  it('rejects a second update that finished while its own backup was in progress', async () => {
+    await setUpV1()
+    const src = await open(2)
+    backupMock.before.mockImplementationOnce(async () => {
+      testDb.db.prepare('UPDATE template_sources SET version = 3').run()
+      return '/backups/first.pulse-backup'
+    })
+    const before = count('SELECT COUNT(*) AS n FROM columns')
+    const response = await invoke(IPC.STARTER_UPDATE_APPLY, src, { take: [] })
+    expect(response.error).toMatch(/already at version 3/)
+    expect(count('SELECT COUNT(*) AS n FROM columns')).toBe(before)
   })
 
   it('changes nothing when the backup fails, and says why', async () => {

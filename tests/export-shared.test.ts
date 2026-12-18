@@ -43,6 +43,19 @@ describe('formatCellValue formula guard (AUDIT-008)', () => {
     expect(formatCellValue('-12', 'text', 'iso')).toBe('\'-12')
     expect(formatCellValue('=1+2', 'text', 'iso')).toBe('\'=1+2')
   })
+
+  it('guards ambiguous signs, separators and invalid exponents', () => {
+    for (const raw of ['--12', '+-5', '-1,2', '+4,', '-1e999']) {
+      expect(formatCellValue(raw, 'number', 'iso')).toBe("'" + raw)
+    }
+    expect(formatCellValue('-1.5e+2', 'number', 'iso')).toBe('-1.5e+2')
+  })
+
+  it('shows grouped currency without dropping the digits after a comma or erasing invalid text', () => {
+    expect(formatCellValue('1,234.56', 'currency', 'iso')).toBe('$1,234.56')
+    expect(formatCellValue('-12 pending', 'currency', 'iso')).toBe("'-12 pending")
+    expect(cellDisplayText('-12 pending', 'currency', 'iso')).toBe('-12 pending')
+  })
 })
 
 describe('cellDisplayText for PDFs (AUDIT-121)', () => {

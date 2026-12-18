@@ -3,7 +3,7 @@
  * and the window's contents go at once, never after a copy to the second place.
  */
 import { describe, it, expect } from 'vitest'
-import { makeLockers, SHORT_FLUSH_WAIT_MS, SLEEP_RESTORE_WAIT_MS, LOCK_RESTORE_WAIT_MS, type LockerDeps } from '../src/main/lockers'
+import { makeLockers, signInGuard, SHORT_FLUSH_WAIT_MS, SLEEP_RESTORE_WAIT_MS, LOCK_RESTORE_WAIT_MS, type LockerDeps } from '../src/main/lockers'
 
 function setUp(over: Partial<LockerDeps> = {}) {
   const calls: string[] = []
@@ -45,9 +45,12 @@ describe('lockNow (sleep, screen lock, user switch)', () => {
     expect(calls).not.toContain('backup')
   })
 
-  it('does nothing when already locked', async () => {
+  it('cancels a pending sign-in even before a key exists, without disturbing a later sign-in', async () => {
     const { calls, lockers } = setUp({ isUnlocked: () => false })
+    const pending = signInGuard()
     await lockers.lockNow('screen locked')
+    expect(pending).toThrow(/locked/)
+    expect(signInGuard()).not.toThrow()
     expect(calls).toEqual([])
   })
 })

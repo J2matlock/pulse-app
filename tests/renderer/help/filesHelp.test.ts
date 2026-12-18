@@ -22,11 +22,20 @@ describe('help about files', () => {
     expect(topicText('file-open')).toMatch(/buttons beside it/)
   })
 
-  it('says edits in an opened copy stay outside Pulse, and that files are in backups but never in a template file', () => {
-    expect(faq('files-safety')).toMatch(/aren't saved back into Pulse/)
-    // Opened copies go to the computer's temporary files folder, not the data folder
-    expect(faq('files-safety')).toMatch(/temporary files folder \(not with your Pulse data/)
-    expect(topicText('file-open')).toMatch(/temporary files folder/)
+  it('explains both locations for readable copies, the limits of cleanup and what the viewer can keep', () => {
+    for (const text of [faq('files-safety'), topicText('file-open')]) {
+      expect(text).toMatch(/unencrypted copy.*private folder.*temporary files folder/)
+      expect(text).toMatch(/private tmp-open folder inside your Pulse data folder/)
+      expect(text).toMatch(/sync service.*could upload/)
+      expect(text).toMatch(/tries to remove it after 10 minutes.*locks, quits or starts/)
+      expect(text).toMatch(/open file can block removal/)
+      expect(text).toMatch(/viewer may keep its own copy or a recent-files entry/)
+      expect(text).toMatch(/aren't saved back into Pulse/)
+      expect(text).not.toMatch(/always deleted|never uploads|not with your Pulse data/)
+    }
+  })
+
+  it('covers which files go with moves, backups and templates', () => {
     // A move takes the files; Copy and Duplicate leave them with the original
     expect(topicText('rec-move-list')).toMatch(/go with it on a move; a copy has none of them/)
     expect(topicText('rec-duplicate')).toMatch(/stay with the original/)

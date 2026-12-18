@@ -18,10 +18,10 @@ export function GlobalTaskDialog({ open, onClose }: Props): React.ReactElement |
   return (
     <TaskFormDialog
       onClose={onClose}
-      onSave={task => {
-        void useTaskStore.getState().createTask(task as NewTask).then(created => {
-          if (created) toast.success(`Task "${created.title}" created`)
-        })
+      onSave={async task => {
+        const created = await useTaskStore.getState().createTask(task as NewTask)
+        if (created) toast.success(`Task "${created.title}" created`)
+        return !!created
       }}
     />
   )

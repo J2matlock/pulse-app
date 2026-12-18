@@ -43,6 +43,57 @@ const form: Form = {
 beforeEach(() => { setWords(); invoke.mockClear(); invoke.mockImplementation(defaultInvoke); useUndoStore.getState().clear() })
 
 describe('filling in a form', () => {
+  it('focuses required and save errors without animated scrolling when motion is reduced', async () => {
+    const scroll = vi.fn()
+    const original = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scroll
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    document.documentElement.classList.add('reduce-motion')
+    try {
+      render(<FillFormDialog form={form} columns={columns} onClose={vi.fn()} />)
+      const submit = screen.getByRole('button', { name: /^Add / })
+      fireEvent.click(submit)
+      expect(document.activeElement).toBe(screen.getByRole('alert'))
+      expect(scroll).toHaveBeenCalledWith({ behavior: 'instant', block: 'start' })
+      fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Ada' } })
+      fireEvent.click(screen.getByLabelText(/Agrees/))
+      scroll.mockClear()
+      submit.focus()
+      invoke.mockImplementationOnce(async () => ({ ok: false, data: null, error: 'Could not save.' }))
+      await act(async () => { fireEvent.click(submit) })
+      expect(document.activeElement).toBe(screen.getByRole('alert'))
+      expect(scroll).toHaveBeenCalledWith({ behavior: 'instant', block: 'start' })
+      expect(screen.getByDisplayValue('Ada')).toBeTruthy()
+    } finally {
+      document.documentElement.classList.remove('reduce-motion')
+      Element.prototype.scrollIntoView = original
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('replays an update that cleared a carried value using its original reset', async () => {
+    const saved = { ...change, created: false, rowId: 12, carryResetToken: 'reset' }
+    invoke.mockImplementation(async channel => channel === 'forms:submit' || channel === 'forms:redo'
+      ? { ok: true, data: saved } : { ok: true, data: null })
+    const row = { row_id: 12, col_1: 'Sam', col_4: '1' }
+    render(<FillFormDialog form={form} columns={columns} row={row as never} onClose={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Alex' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })) })
+    await act(async () => { await useUndoStore.getState().undo() })
+    await act(async () => { await useUndoStore.getState().redo() })
+    expect(invoke).toHaveBeenCalledWith('forms:redo', saved)
+    expect(invoke.mock.calls.filter(c => c[0] === 'forms:submit')).toHaveLength(1)
+  })
+
+  it('accepts a required checkbox stored as 1 when updating an existing record', async () => {
+    const row = { row_id: 12, col_1: 'Sam', col_4: '1' }
+    render(<FillFormDialog form={form} columns={columns} row={row as never} onClose={vi.fn()} />)
+    expect((screen.getByLabelText(/Agrees/) as HTMLInputElement).checked).toBe(true)
+    fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Alex' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })) })
+    expect(invoke).toHaveBeenCalledWith('forms:submit', 7, 12, expect.objectContaining({ 4: '1' }), {}, null)
+  })
+
   it('checks required answers, submits only what was given, and undo removes the record', async () => {
     const onClose = vi.fn()
     render(<FillFormDialog form={form} columns={columns} onClose={onClose} />)
@@ -151,13 +202,13 @@ describe('a new linked record typed into a link field', () => {
   const unitType = { id: 5, from_grid_id: 3, to_grid_id: 4, label_forward: 'Unit', label_backward: 'Payments', cardinality: 'many_to_one', created_at: '', from_grid_name: 'Payments', to_grid_name: 'Units' }
   const linkCols = [{ id: 8, grid_id: 3, name: 'Unit', column_type: 'link', config: '{"link_type_id":5,"direction":"forward"}' }] as Column[]
   const linkForm: Form = { ...form, fields: [{ kind: 'column', columnId: 8 }] }
-  const linkChange = { rowId: 60, created: true, previous: {}, previousLinks: {}, noteId: null }
+  const linkChange = { linkedToken: 'session', rowId: 60, created: true, previous: {}, previousLinks: {}, noteId: null }
   const unitGrid = { columns: [{ id: 30, grid_id: 4, name: 'Unit', column_type: 'text', is_name_column: 1, config: '{}' }], hiddenColumns: [] }
   const withSubmit = (submit: unknown) => async (channel: string) => {
     if (channel === 'links:search') return { ok: true, data: [] }
     if (channel === 'row:create') return { ok: true, data: 77 }
     if (channel === 'grid:get') return { ok: true, data: unitGrid }
-    if (channel === 'forms:submit') return submit
+    if (channel === 'forms:submit' || channel === 'forms:redo') return submit
     return { ok: true, data: null }
   }
 
@@ -170,10 +221,23 @@ describe('a new linked record typed into a link field', () => {
     const box = screen.getByLabelText(/Unit/)
     fireEvent.focus(box)
     fireEvent.change(box, { target: { value: name } })
+    expect(screen.queryByRole('button', { name: /^New / })).toBeNull()
     await act(async () => { await new Promise(r => setTimeout(r, 200)) })
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(`New .*${name}`) }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: `Remove ${name}` }))
   }
   const calls = (channel: string) => invoke.mock.calls.filter(c => c[0] === channel)
+
+  it('keeps the search text after a lookup failure without offering to create a duplicate', async () => {
+    invoke.mockImplementation(async () => ({ ok: false, data: null, error: 'Search failed.' }))
+    render(<FillFormDialog form={linkForm} columns={linkCols} onClose={vi.fn()} />)
+    const search = screen.getByRole('searchbox', { name: 'Unit' })
+    act(() => search.focus())
+    fireEvent.change(search, { target: { value: 'Unit 12B' } })
+    expect(await screen.findByText(/Try typing the name again/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^New / })).toBeNull()
+    expect(screen.getByDisplayValue('Unit 12B')).toBe(document.activeElement)
+  })
 
   it('is not made when the form is cancelled', async () => {
     const onClose = vi.fn()
@@ -192,23 +256,24 @@ describe('a new linked record typed into a link field', () => {
     await typeNew('Unit 12B')
     expect(calls('row:create')).toEqual([])
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Add / })) })
-    expect(invoke).toHaveBeenCalledWith('row:create', 4)
-    expect(invoke).toHaveBeenCalledWith('cell:update', 77, 30, 'Unit 12B')
-    expect(invoke).toHaveBeenCalledWith('forms:submit', 7, null, { 8: [77] }, {}, null)
+    expect(calls('row:create')).toEqual([])
+    expect(invoke).toHaveBeenCalledWith('forms:submit', 7, null, { 8: [-1] }, {}, null, [{ tempId: -1, gridId: 4, name: 'Unit 12B' }])
     await act(async () => { await useUndoStore.getState().undo() })
-    const order = invoke.mock.calls.map(c => c[0])
-    expect(order.indexOf('row:delete')).toBeGreaterThan(order.indexOf('forms:undo'))
-    expect(invoke).toHaveBeenCalledWith('row:delete', 77)
+    expect(invoke).toHaveBeenCalledWith('forms:undo', linkChange)
+    expect(calls('row:delete')).toEqual([])
     await act(async () => { await useUndoStore.getState().redo() })
-    expect(invoke).toHaveBeenCalledWith('row:restore-deleted', 77)
+    expect(invoke).toHaveBeenCalledWith('forms:redo', linkChange)
+    expect(calls('row:restore-deleted')).toEqual([])
   })
 
-  it('goes to the Trash again when the form itself could not be saved', async () => {
+  it('keeps the answer on a rejected save without needing cleanup', async () => {
     invoke.mockImplementation(withSubmit({ ok: false, error: 'disk full' }))
     render(<FillFormDialog form={linkForm} columns={linkCols} onClose={vi.fn()} />)
     await typeNew('Unit 12B')
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Add / })) })
-    expect(invoke).toHaveBeenCalledWith('row:delete', 77)
+    expect(calls('row:create')).toEqual([])
+    expect(calls('row:delete')).toEqual([])
+    expect(screen.getByText('Unit 12B')).toBeTruthy()
     expect(screen.getByRole('alert')).toBeTruthy()
   })
 })

@@ -30,7 +30,7 @@ const RANGE_WORDS: Record<typeof BOOKKEEPER_RANGES[number], string> = {
 type RangeChoice = typeof BOOKKEEPER_RANGES[number] | 'custom' | 'all'
 
 const LABEL = 'block text-base font-medium text-slate-700 dark:text-slate-200 mb-1'
-const HELP = 'text-base text-slate-500 dark:text-slate-400 mt-1'
+const HELP = 'text-base text-slate-600 dark:text-slate-300 mt-1'
 
 function rangeChoiceOf(r: BookkeeperRange | null | undefined): RangeChoice {
   if (!r) return 'last_month'
@@ -66,7 +66,7 @@ export function BookkeeperExportDialog({ gridId, onClose }: Props): React.ReactE
       if (cancelled) return
       if (!r.ok) { setLoadError(r.error ?? "We couldn't read this list — try again"); return }
       setOptions(r.data)
-      // Last month's choices, ready to use again
+      // Presets are sorted by name.
       if (r.data.presets[0]) applyPreset(r.data.presets[0])
       else setMatch(r.data.guesses.plain)
     })
@@ -127,7 +127,7 @@ export function BookkeeperExportDialog({ gridId, onClose }: Props): React.ReactE
     const res = await safeInvoke(IPC.BOOKKEEPER_PRESET_SAVE, gridId, { name, destination, match, range, ...(includeSample ? { includeSample } : {}) })
     if (!res.ok) { toast.error(res.error ?? "We couldn't save those choices — try again"); return }
     setOptions(o => o ? { ...o, presets: res.data } : o)
-    toast.success(`Saved as “${name}”. Next time it's ready when you open this.`)
+    toast.success(`Saved as “${name}”. Find it under "Use choices you saved".`)
   }
 
   async function removePreset(name: string) {
@@ -302,7 +302,7 @@ export function BookkeeperExportDialog({ gridId, onClose }: Props): React.ReactE
               <input id="bk-preset-name" className="input w-auto" maxLength={80} placeholder="Monthly for the bookkeeper" value={presetName} onChange={e => setPresetName(e.target.value)} />
               <SecondaryButton onClick={() => void savePresetNow()}>Keep them</SecondaryButton>
             </div>
-            <p className={HELP}>{f("Next time you open this for the {list}, they're filled in, so it's two clicks.")}</p>
+            <p className={HELP}>Pulse fills in the first saved set of choices by name. Check the dates and whether samples are included before saving a file.</p>
           </div>
         </div>
       )}

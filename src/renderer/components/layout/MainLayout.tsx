@@ -199,7 +199,7 @@ export function MainLayout({ children }: Props): React.ReactElement {
   }
 
   return (
-    <div className="flex h-screen overflow-hidden bg-white dark:bg-slate-900">
+    <div data-workspace-shell="" className="flex h-screen overflow-hidden bg-white dark:bg-slate-900">
       {formsOn && <FormFillHost />}
       {/* Skip to main content — visible only on focus. A button, not an href="#…"
           link: under the hash router a link would change the page (audit A06-2). */}
@@ -218,7 +218,7 @@ export function MainLayout({ children }: Props): React.ReactElement {
       <Sidebar collapsed={sidebarCollapsed} onToggle={() => setSidebarCollapsed(v => !v)} />
 
       {/* Main content area */}
-      <div className="flex flex-col flex-1 overflow-hidden min-w-0">
+      <div className="@container/work flex flex-col flex-1 overflow-auto min-w-0">
         <TopBar />
         {showBanner && (
           <UpdateBanner
@@ -230,7 +230,9 @@ export function MainLayout({ children }: Props): React.ReactElement {
         )}
         <SampleDataBanner />
         <FeatureSuggestionWatcher />
-        <main id="main-content" ref={mainRef} tabIndex={-1} aria-label={pageName} className="flex-1 overflow-hidden focus:outline-none">
+        {/* At high zoom several notices can fill the window. Let them scroll
+            with the page before they consume the last usable part of a view. */}
+        <main id="main-content" ref={mainRef} tabIndex={-1} aria-label={pageName} className="flex-1 min-h-[min(65vh,20rem)] overflow-hidden focus:outline-none">
           {/* A page loading for the first time doesn't blank the sidebar and top bar (audit N-29) */}
           {/* A page that crashes keeps the sidebar and top bar, and moving to another page clears it */}
           <ErrorBoundary resetKey={pathname}>

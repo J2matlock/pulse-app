@@ -110,7 +110,8 @@ describe('CellDisplay', () => {
   it('writes money as US dollars, whatever the stored number looks like', () => {
     const cases: Array<[string, string]> = [
       ['-5', '-$5.00'], ['0', '$0.00'], ['-0', '-$0.00'], ['0.005', '$0.01'], ['2.675', '$2.68'], ['1234567.891', '$1,234,567.89'],
-      ['12abc', '$12.00'], ['1e21', '$1,000,000,000,000,000,000,000.00'], ['.5', '$0.50'],
+      ['12abc', '12abc'], ['1-2', '1-2'], ['TBD', 'TBD'],
+      ['1,234.5', '$1,234.50'], ['$1,234.50', '$1,234.50'], ['1 234.50', '$1,234.50'], ['1e21', '$1,000,000,000,000,000,000,000.00'], ['.5', '$0.50'],
     ]
     for (const [stored, shown] of cases) {
       const { container, unmount } = render(<CellDisplay column={makeColumn('currency')} value={stored} />)
@@ -119,9 +120,9 @@ describe('CellDisplay', () => {
     }
   })
 
-  it('writes dates as MM/DD/YYYY, rolling over impossible days and keeping what is not a date', () => {
+  it('writes calendar dates as MM/DD/YYYY and leaves unreadable dates visible', () => {
     const cases: Array<[string, string]> = [
-      ['2026-03-05', '03/05/2026'], ['2026-12-31T23:30:00', '12/31/2026'], ['0099-01-02', '01/02/99'], ['2026-02-30', '03/02/2026'], ['abc', 'abc'],
+      ['2026-03-05', '03/05/2026'], ['2026-12-31T23:30:00', '12/31/2026'], ['0099-01-02', '0099-01-02'], ['2026-02-30', '2026-02-30'], ['2026-10-06T23:00:00-11:00', '10/06/2026'], ['abc', 'abc'],
     ]
     for (const [stored, shown] of cases) expect(formatDate(stored), stored).toBe(shown)
     const { container } = render(<CellDisplay column={makeColumn('date')} value="2026-03-05" />)

@@ -93,6 +93,35 @@ describe('deadline cards on the record page', () => {
     const sat = { ...row, col_3: '2025-09-26' } as unknown as GridRow
     renderPanel(sat, columns, [workdays])
     expect(screen.getByText(/Next due Sep 25, 2026/)).toBeTruthy()
+    fireEvent.click(screen.getByTitle('Click to edit date'))
+    expect(screen.getByText('Next due Sep 25, 2026 (worked out from this date)')).toBeTruthy()
+  })
+
+  it('show a date counted as missing on the day it becomes overdue', () => {
+    served = []
+    const required = { ...yearly, rule_config: JSON.stringify({ kind: 'interval', missingWhenEmpty: true }) }
+    renderPanel({ ...row, col_3: null }, columns, [required])
+    expect(screen.getByText('Overdue')).toBeTruthy()
+    expect(screen.getByText(/Nothing entered yet/)).toBeTruthy()
+    expect(screen.queryByText('Due today')).toBeNull()
+  })
+
+  it('give the deadline of a linked summary without offering a direct edit', () => {
+    served = []
+    renderPanel(row, [col(3, 'Covered until', 'summary', '{"alert_rule_id":7}')], [yearly])
+    expect(screen.getByText(/Due Sep 25, 2026/)).toBeTruthy()
+    expect(screen.queryByTitle('Click to edit date')).toBeNull()
+  })
+
+  it('show a fully used allowance as overdue even before the end date', () => {
+    served = []
+    const quota = { ...yearly, kind: 'quota' as const, interval_months: null, rule_config: JSON.stringify({
+      kind: 'quota', activityTypes: [], countColumnId: 6, startColumnId: 4, endColumnId: 5, limit: 12,
+    }) }
+    renderPanel({ ...row, col_4: '2026-01-01', col_5: '2026-12-31', col_6: '12' }, [col(3, 'Visits', 'deadline', '{"alert_rule_id":7}')], [quota])
+    expect(screen.getByText('Overdue')).toBeTruthy()
+    expect(screen.getByText(/All 12 used/)).toBeTruthy()
+    expect(screen.queryByText('Due today')).toBeNull()
   })
 
   it('reload the counts when a note is written for this record, if a rule counts notes (R4)', () => {

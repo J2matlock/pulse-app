@@ -8,6 +8,7 @@ import { useGridStore } from '../../stores/gridStore'
 import { getClientName } from '../../utils/clientName'
 import { useVocab } from '../../hooks/useVocab'
 import { parseDbTimestamp } from '../../../shared/dates'
+import { CONTACT_TEXT_LIMIT, CONTACT_TEXT_TOO_LONG } from '../../../shared/contactLimits'
 import { IPC } from '../../../shared/ipc-channels'
 import { safeInvoke } from '../../utils/safeInvoke'
 
@@ -92,8 +93,13 @@ export function ContactLinkedClients({ providerId }: Props) {
 
   async function handleLink() {
     if (selected === null) return
+    const text = notes.trim()
+    if (text.length > CONTACT_TEXT_LIMIT) {
+      toast.error(CONTACT_TEXT_TOO_LONG)
+      return
+    }
     try {
-      await linkClient(providerId, selected.rowId, selected.gridId, notes.trim() || undefined)
+      await linkClient(providerId, selected.rowId, selected.gridId, text || undefined)
       setSelected(null)
       setNotes('')
       setSearch('')

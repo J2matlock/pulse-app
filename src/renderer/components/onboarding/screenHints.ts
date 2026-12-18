@@ -65,7 +65,7 @@ export const HINTS: Record<HintId, ScreenHintDef | null> = {
     route: /^\/settings$/,
     target: '[data-tour="settings-backup-tab"]',
     position: 'right',
-    text: 'Backups and your password are under Backup and Security. Changes save as you go.',
+    text: 'Open "Backup" to make or test a backup. Open "Security" to change your password or make a recovery key.',
   },
   help: {
     route: /^\/help$/,

@@ -19,6 +19,7 @@ import { NOTE_TOPIC_PREFIX, SETUP_PREFIX, TIP_TOPIC_PREFIX } from '../../../shar
 import { TIP_WHENS, TIP_WHEN_LABELS, type HelpTopic } from '../../../shared/help/types'
 import { IconButton, SecondaryButton } from '../ui/Button'
 import { goToPlace } from './TopicView'
+import { currentSession } from '../../utils/workspaceSession'
 import { deleteNote } from './helpNotes'
 
 const GROUPS: Array<{ prefix: string; title: string }> = [
@@ -68,8 +69,10 @@ export function SetupSection({ startOpen }: { startOpen: boolean }): React.React
   // The question box emptied again: This setup is what is shown first
   useEffect(() => { if (startOpen) setOpen(true) }, [startOpen])
 
-  function takeMeThere(topic: HelpTopic) {
-    if (!goToPlace(topic.go)) toast(`Add ${t('record', { article: true })} first; its page is where this is.`)
+  async function takeMeThere(topic: HelpTopic) {
+    const active = currentSession()
+    if (await goToPlace(topic.go) || !active()) return
+    toast(topic.go.list ? `There's no ${t('list')} called "${topic.go.list}" in this setup any more.` : `Add ${t('record', { article: true })} first; its page is where this is.`)
   }
   const noteOf = (topicId: string) => tips.find(x => x.own && `${NOTE_TOPIC_PREFIX}${x.id}` === topicId)
   // A template's own tip can be changed here too (an update then keeps yours and adds its new version beside it)
@@ -124,7 +127,7 @@ export function SetupSection({ startOpen }: { startOpen: boolean }): React.React
                       <li key={x.id} className="flex items-center gap-2 flex-wrap">
                         <button type="button" onClick={() => openTopic(x.id)} className={LINK}>{f(x.title)}</button>
                         {x.when && (
-                          <span className="text-sm font-medium px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                          <span className="text-base font-medium px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
                             {TIP_WHEN_LABELS[x.when]}
                           </span>
                         )}
@@ -153,7 +156,7 @@ export function SetupSection({ startOpen }: { startOpen: boolean }): React.React
             )
           })}
           <div className="border-t border-slate-200 dark:border-slate-700 pt-3 space-y-1">
-            <SecondaryButton size="compact" icon={<PenLine className="w-4 h-4" />} onClick={() => editNote()}>Write a help note for this setup…</SecondaryButton>
+            <SecondaryButton className="max-w-full" icon={<PenLine className="w-4 h-4" />} onClick={() => editNote()}>Write a help note for this setup…</SecondaryButton>
             <p className="text-base text-slate-600 dark:text-slate-300">Your own how-to for the people who use this setup, like ‘How we take a deposit’. It goes into the template file when you save your setup as one.</p>
           </div>
         </div>

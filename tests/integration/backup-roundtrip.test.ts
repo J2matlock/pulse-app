@@ -14,7 +14,7 @@ import { join } from 'path'
 import {
   createTestDb, cleanupTestDb, openEncryptedDb, seedGrid, type TestDb,
 } from '../helpers'
-import { PROD_TEST_KEY_HEX, createProdFormatDb, writeZip, readZip, countRows } from '../backupTestUtils'
+import { PROD_TEST_KEY_HEX, TEST_KEY_ENVELOPE, createProdFormatDb, writeZip, readZip, countRows } from '../backupTestUtils'
 
 const storeState = vi.hoisted(() => ({ stores: new Map<string, Record<string, unknown>>() }))
 
@@ -42,8 +42,8 @@ vi.mock('electron-store', () => {
 vi.mock('../../src/main/auth', () => ({
   getStoredDbPath: () => currentDbPath,
   getDbKey: () => Buffer.from(PROD_TEST_KEY_HEX, 'hex'),
-  getKeyEnvelope: () => null,
-  isValidKeyEnvelope: () => false,
+  getKeyEnvelope: () => TEST_KEY_ENVELOPE,
+  isValidKeyEnvelope: (v: { v?: number }) => v?.v === 1,
   unwrapKeyEnvelope: async () => { throw new Error('Incorrect password or recovery key') },
   adoptRestoredDbKey: async () => {},
 }))

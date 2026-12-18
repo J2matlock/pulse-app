@@ -54,6 +54,106 @@ const form = (grid: number, name: string): Form => listForms(grid).find(f => f.n
 const riderLinks = (bikeId: number) => (testDb.db.prepare('SELECT COUNT(*) AS n FROM record_links WHERE from_row_id = ?').get(bikeId) as { n: number }).n
 const answers = (grid: number, a: Record<string, string | number[]>) => Object.fromEntries(Object.entries(a).map(([k, v]) => [String(col(grid, k)), v]))
 
+describe('require the full amount when adding', () => {
+  function payment(ask = true) {
+    const linkColumnId = col(trips, 'Bike')
+    const columnId = col(bikes, 'Deposit')
+    const typeId = (testDb.db.prepare('SELECT id FROM link_types WHERE from_grid_id = ? AND to_grid_id = ?').get(trips, bikes) as { id: number }).id
+    const back = { typeId, direction: 'backward' as const, rowId: blue }
+    const amount = col(trips, 'Amount')
+    const { id } = saveForm({
+      grid_id: trips, name: 'Refund deposit',
+      fields: [
+        ...(ask ? [{ kind: 'column' as const, columnId: linkColumnId }] : []),
+        { kind: 'column', columnId: amount, start: { linkColumnId, columnId, fullAmount: true }, also: { linkColumnId, columnId, how: 'subtract' } },
+      ],
+      move: { linkColumnId, stage: 'Docked' },
+      clear: { linkColumnId, columnIds: [col(bikes, 'Checked out on')] },
+    })
+    setCell(blue, bikes, 'Deposit', '$1,115.50')
+    return { id, linkColumnId, amount, columnId, back }
+  }
+
+  it('checks the current amount exactly before adding, carrying, clearing or moving, and leaves edits alone', () => {
+    const { id, linkColumnId, amount, back } = payment()
+    const picked = { [linkColumnId]: [blue] }
+    expect(formStartValues(id, null, picked, null)).toEqual({ [amount]: '1115.5' })
+    const before = testDb.db.prepare('SELECT COUNT(*) AS n FROM rows').get()
+    expect(() => submitForm(id, null, picked)).toThrow(FormError)
+    for (const v of [null, '', '0', '-1', '1', '1115.49', '1115.51', '1115.5000001', '1,11,5.50', '1115.5\0', 'no']) {
+      expect(() => submitForm(id, null, { ...picked, [amount]: v })).toThrow(FormError)
+    }
+    for (const ids of [[], [blue, red], [blue, blue], [blue, 99999]]) {
+      expect(() => submitForm(id, null, { [linkColumnId]: ids, [amount]: '1115.5' })).toThrow(FormError)
+    }
+    expect(() => submitForm(id, null, { ...picked, [amount]: '1115.5' }, {}, { ...back, rowId: red })).toThrow(FormError)
+    setCell(blue, bikes, 'Deposit', '1115.51')
+    expect(() => submitForm(id, null, { ...picked, [amount]: '1115.5' })).toThrow(/full amount/)
+    expect(testDb.db.prepare('SELECT COUNT(*) AS n FROM rows').get()).toEqual(before)
+    const state = () => ['Deposit', 'Checked out on', 'Status'].map(n => cell(blue, bikes, n))
+    expect(state()).toEqual(['1115.51', '2026-11-20', 'Out'])
+    const change = submitForm(id, null, { ...picked, [amount]: '$1,115.51' })
+    expect(state()).toEqual(['0', null, 'Docked'])
+    undoFormSubmit(change)
+    expect(state()).toEqual(['1115.51', '2026-11-20', 'Out'])
+    expect(redoFormSubmit(change)).toBe(true)
+    expect(state()).toEqual(['0', null, 'Docked'])
+    submitForm(id, change.rowId, { [amount]: '1000' })
+    expect(cell(change.rowId, trips, 'Amount')).toBe('1000')
+  })
+
+  it('checks the actual link back when the link is not asked, even with an extra answer', () => {
+    const { id, amount, back, linkColumnId } = payment(false)
+    expect(formStartValues(id, null, {}, back)).toEqual({ [amount]: '1115.5' })
+    expect(() => submitForm(id, null, { [linkColumnId]: [blue], [amount]: '1115.5' }, {}, { ...back, rowId: red })).toThrow(FormError)
+    submitForm(id, null, { [amount]: '1115.5' }, {}, back)
+    expect(cell(blue, bikes, 'Deposit')).toBe('0')
+  })
+
+  it('cannot use a missing, invalid or nonpositive source', () => {
+    const { id, amount, linkColumnId } = payment()
+    for (const bad of [null, '', '0', '-1', '1,1', 'NaN', '0.001', '99999999999999999']) {
+      setCell(blue, bikes, 'Deposit', bad)
+      expect(formStartValues(id, null, { [linkColumnId]: [blue] }, null)).toEqual({})
+      expect(() => submitForm(id, null, { [linkColumnId]: [blue], [amount]: '1' })).toThrow(FormError)
+    }
+  })
+
+  it.each(['question', 'link', 'source'])('keeps the check when the %s is gone', which => {
+    const { id, linkColumnId, amount, columnId } = payment()
+    testDb.db.prepare('DELETE FROM columns WHERE id = ?').run(which === 'question' ? amount : which === 'link' ? linkColumnId : columnId)
+    expect(getForm(id)?.fullAmountProblem).toBeTruthy()
+    expect(() => submitForm(id, null, { [linkColumnId]: [blue], [amount]: '1115.50' })).toThrow(/full amount/)
+    expect(cell(blue, bikes, 'Checked out on')).toBe('2026-11-20')
+    const leftOut: string[] = []
+    expect(JSON.stringify(exportWorkspaceStarter(leftOut))).not.toContain('Refund deposit')
+    expect(leftOut.join(' ')).toContain('Refund deposit')
+  })
+
+  it('keeps the check in a shared setup and detects a change to the setting alone', async () => {
+    const { planStarterUpdate, applyStarterUpdate } = await import('../src/main/starter-update')
+    const d = file()
+    d.version = 1
+    const start = { link: 'Bike', column: 'Hourly rate', fullAmount: true }
+    d.lists[2].forms[0].fields[3].start = start
+    cleanupTestDb(testDb)
+    testDb = createTestDb()
+    const res = applyStarter({ filePath: write(d) }, opts)
+    expect(res.warnings).toEqual([])
+    const read = () => form(res.gridIds.trips!, 'Return a bike').fields[3]
+    expect(read()).toMatchObject({ start: { fullAmount: true } })
+    const out = parseStarter(exportWorkspaceStarter())
+    expect(out.ok && out.starter.lists?.find(l => l.name === 'Trips')?.forms?.[0]?.fields[3]).toMatchObject({ start })
+    d.version = 2
+    expect(planStarterUpdate(d).nothingToDo).toBe(true)
+    delete d.lists[2].forms[0].fields[3].start.fullAmount
+    expect(planStarterUpdate(d).groups.flatMap(g => g.items).filter(i => i.kind === 'form').map(i => i.action)).toEqual(['change'])
+    d.lists[2].forms[0].fields[3].start = { link: 'Bike', column: 'Odometer', fullAmount: true }
+    expect(applyStarterUpdate(d, { take: [] }).warnings.join(' ')).toMatch(/skipped the form/)
+    expect(read()).toMatchObject({ start: { fullAmount: true } })
+  })
+})
+
 describe('forms, second round, from a template file', () => {
   it('is read by names and kept by ids', () => {
     const ret = form(trips, 'Return a bike')
@@ -237,6 +337,8 @@ describe('forms, second round, from a template file', () => {
     expect(check(bad(d => { d.lists[2].forms[0].move.when.column = 'Amount' }))).toMatch(/"Amount" is not a dropdown, status or checkbox question on this form/)
     expect(check(bad(d => { d.lists[2].forms[0].fields[2].fixed = 'Refund' }))).toMatch(/"Refund" is not a choice of Kind/)
     expect(check(bad(d => { d.lists[2].forms[0].fields[3].start.column = 'Colour' }))).toMatch(/"Colour" is not a column of bikes/)
+    expect(check(bad(d => { d.lists[2].forms[0].fields[3].start.fullAmount = true }))).toMatch(/both columns must be currency/)
+    expect(parseStarter(bad(d => { d.lists[2].forms[0].fields[3].start.fullAmount = false }))).toMatchObject({ ok: false })
     expect(check(bad(d => { d.lists[0].forms[0].fields[2].also.column = 'Rate with tax' }))).toMatch(/"Rate with tax" is worked out by Pulse/)
   })
 })

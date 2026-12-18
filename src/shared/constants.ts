@@ -97,3 +97,6 @@ export const CASE_NOTE_DELETE_WINDOW_MINUTES = 15
 
 /** Export All writes a deadline column's stored date under "<column> (last done)"; Import maps it back (P-002) */
 export const LAST_DONE_SUFFIX = ' (last done)'
+
+/** Bound synchronous SQLite work so a lock can run between large transfer batches. */
+export const TRANSFER_BATCH_SIZE = 1000

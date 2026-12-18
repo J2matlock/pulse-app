@@ -80,8 +80,8 @@ export function GridStatusFooter(): React.ReactElement {
   return (
     <div className="relative flex-shrink-0">
     <div
-      className="flex items-center gap-3 px-4 text-sm text-slate-500 dark:text-slate-400 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 flex-shrink-0 overflow-hidden"
-      style={{ height: 36 }}
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 text-sm text-slate-500 dark:text-slate-400 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 flex-shrink-0 max-h-[40vh] overflow-auto"
+      style={{ minHeight: 36 }}
       data-testid="grid-status-footer"
     >
       {listName && <><span className="truncate font-medium text-slate-600 dark:text-slate-300">{listName}</span><span aria-hidden="true">·</span></>}

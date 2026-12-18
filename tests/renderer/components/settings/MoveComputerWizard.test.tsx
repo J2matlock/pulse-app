@@ -12,6 +12,19 @@ import { MoveComputerWizard } from '../../../../src/renderer/components/settings
 describe('MoveComputerWizard', () => {
   beforeEach(() => mockInvoke.mockReset())
 
+  it('shows the advice for a name that already exists after adding the backup ending', async () => {
+    const advice = 'A file with that name and the .pulse-backup ending already exists. Choose another name.'
+    mockInvoke.mockImplementation(async (channel: string) => {
+      if (channel === 'app:show-save-dialog') return { ok: true, data: { canceled: false, filePath: '/usb/move' } }
+      if (channel === 'backup:manual-create') return { ok: false, error: advice }
+      return { ok: true, data: true }
+    })
+    render(<MoveComputerWizard open onClose={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Save backup…' }))
+    expect((await screen.findByRole('alert')).textContent).toBe(advice)
+    expect(mockInvoke).not.toHaveBeenCalledWith('backup:verify', expect.anything())
+  })
+
   it('saves a backup, checks it, and explains the next steps', async () => {
     mockInvoke.mockImplementation((channel: string) => {
       if (channel === 'auth:has-recovery-key') return Promise.resolve({ ok: true, data: true })

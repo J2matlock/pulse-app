@@ -123,9 +123,9 @@ export function SecurityCheckup({ hasRecovery, recoveryUsed = false, onMakeRecov
 
   return (
     <div className="rounded-lg border-2 border-slate-200 dark:border-slate-700 p-4 space-y-3">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <ShieldCheck className="w-5 h-5 text-green-600 dark:text-green-400" aria-hidden="true" />
-        <p className="text-base font-semibold text-slate-800 dark:text-slate-100 flex-1">Security checkup: {passed} of {checks.length}</p>
+        <p className="text-base font-semibold text-slate-800 dark:text-slate-100 flex-1 min-w-36">Security checkup: {passed} of {checks.length}</p>
         <SecondaryButton size="compact" onClick={() => setShowSummary(true)}>Security summary to share</SecondaryButton>
       </div>
       <ul className="space-y-2">

@@ -257,6 +257,138 @@ describe('CellEditor', () => {
     expect((input as HTMLInputElement).value).toBe('42')
   })
 
+  describe('number and money entry', () => {
+    function open(kind: string, value: string | null, initialChar?: string, onDiscard = vi.fn()) {
+      const { container } = render(<CellEditor column={makeColumn(kind)} value={value} initialChar={initialChar} onSave={onSave} onCancel={onCancel} onDiscard={onDiscard} />)
+      return container.querySelector('input')!
+    }
+
+    function paste(input: HTMLInputElement, text: string) {
+      return fireEvent.paste(input, { clipboardData: { getData: (type: string) => type === 'text/plain' ? text : '' } })
+    }
+
+    it.each([
+      ['currency', '$1,200.50', '1200.50'],
+      ['currency', '-$1,200.00', '-1200.00'],
+      ['number', '12 000', '12000'],
+      ['number', '+3.50', '3.50'],
+      ['number', '9007199254740993', '9007199254740993'],
+    ])('shows %s %s as editable digits and keeps the exact original on blur', (kind, value, digits) => {
+      const input = open(kind, value)
+      expect(input.type).toBe('number')
+      expect(input.value).toBe(digits)
+      fireEvent.blur(input)
+      expect(onSave).toHaveBeenCalledWith(value, undefined)
+    })
+
+    it('does not offer to restore the display formatting on Escape', () => {
+      const onDiscard = vi.fn()
+      const input = open('currency', '$1,200.50', undefined, onDiscard)
+      fireEvent.keyDown(input, { key: 'Escape' })
+      expect(onDiscard).not.toHaveBeenCalled()
+      expect(onCancel).toHaveBeenCalledOnce()
+    })
+
+    it.each(['unknown', '12,50'])('leaves the old import %s intact until corrected', value => {
+      const input = open('number', value)
+      expect(input.value).toBe(value)
+      fireEvent.keyDown(input, { key: 'Tab', shiftKey: true })
+      expect(onSave).not.toHaveBeenCalled()
+      expect(onCancel).toHaveBeenCalledOnce()
+    })
+
+    it('accepts a correction to an old import', () => {
+      const input = open('currency', '12,50')
+      fireEvent.change(input, { target: { value: '12.50' } })
+      fireEvent.keyDown(input, { key: 'Tab', shiftKey: true })
+      expect(onSave).toHaveBeenCalledWith('12.50', 'prev-col')
+    })
+
+    it.each(['number', 'currency'])('%s keeps an unfinished number on Enter and Tab, then accepts a correction', kind => {
+      const input = open(kind, '42')
+      // Chromium reports an incomplete number as an empty value plus badInput.
+      let bad = true
+      Object.defineProperty(input, 'validity', { get: () => ({ badInput: bad }) })
+      fireEvent.input(input, { target: { value: '' } })
+      for (const key of ['Enter', 'Tab']) {
+        expect(fireEvent.keyDown(input, { key })).toBe(false)
+        expect(onSave).not.toHaveBeenCalled()
+        expect(onCancel).not.toHaveBeenCalled()
+        expect(input.getAttribute('aria-invalid')).toBe('true')
+        expect(document.getElementById(input.getAttribute('aria-describedby')!)?.textContent).toContain('complete number')
+      }
+      bad = false
+      fireEvent.input(input, { target: { value: '-1.25' } })
+      expect(input.hasAttribute('aria-invalid')).toBe(false)
+      fireEvent.keyDown(input, { key: 'Enter' })
+      fireEvent.blur(input)
+      expect(onSave).toHaveBeenCalledExactlyOnceWith('-1.25', 'next-row')
+    })
+
+    it('warns on blur even if the browser clears its badInput flag after the last keystroke', async () => {
+      const toast = (await import('react-hot-toast')).default
+      const spy = vi.spyOn(toast, 'error')
+      try {
+        const input = open('currency', '42')
+        let bad = true
+        Object.defineProperty(input, 'validity', { get: () => ({ badInput: bad }) })
+        fireEvent.input(input, { target: { value: '' } })
+        bad = false
+        fireEvent.blur(input)
+        expect(onSave).not.toHaveBeenCalled()
+        expect(onCancel).toHaveBeenCalledOnce()
+        expect(spy).toHaveBeenCalledWith(expect.stringContaining("wasn't saved"), expect.objectContaining({ ariaProps: { role: 'alert', 'aria-live': 'assertive' } }))
+      } finally { spy.mockRestore() }
+    })
+
+    it('deliberately deleting the last partial digit can still clear the cell', () => {
+      const input = open('currency', '$20.00')
+      let bad = true
+      Object.defineProperty(input, 'validity', { get: () => ({ badInput: bad }) })
+      fireEvent.input(input, { target: { value: '' } })
+      fireEvent.keyDown(input, { key: 'Tab' })
+      bad = false
+      fireEvent.input(input, { target: { value: '' } })
+      fireEvent.keyDown(input, { key: 'Tab' })
+      expect(onSave).toHaveBeenCalledExactlyOnceWith(null, 'next-col')
+    })
+
+    it.each(['12,50', '1,,23', '1e', '1e999', '4\t5', 'not a number'])('refuses a paste of %s without changing the number', raw => {
+      const input = open('currency', '$42.00')
+      expect(paste(input, raw)).toBe(false)
+      expect(input.value).toBe('42.00')
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      fireEvent.keyDown(input, { key: 'Enter' })
+      fireEvent.blur(input)
+      expect(onSave).not.toHaveBeenCalled()
+      expect(onCancel).toHaveBeenCalledOnce()
+    })
+
+    it.each([
+      ['currency', '$1,200.50', '1200.50'],
+      ['number', '12 345.60', '12345.60'],
+      ['currency', '-$1,000.05', '-1000.05'],
+    ])('accepts a corrected %s paste of %s', (kind, amount, digits) => {
+      const input = open(kind, '42')
+      paste(input, '1,,23')
+      expect(paste(input, amount)).toBe(false)
+      expect(input.value).toBe(digits)
+      expect(input.hasAttribute('aria-invalid')).toBe(false)
+      fireEvent.keyDown(input, { key: 'Tab', shiftKey: true })
+      expect(onSave).toHaveBeenCalledWith(digits, 'prev-col')
+    })
+
+    it.each([['-', '-12.50'], ['.', '.25']])('keeps a leading %s typed straight onto the cell', (first, digits) => {
+      const input = open('currency', '72', first)
+      expect(input.value).toBe(first)
+      fireEvent.keyDown(input, { key: 'Enter' })
+      expect(onSave).not.toHaveBeenCalled()
+      fireEvent.change(input, { target: { value: digits } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      expect(onSave).toHaveBeenCalledWith(digits, 'next-row')
+    })
+  })
+
   it('renders a select for dropdown columns', () => {
     const config = JSON.stringify({ options: ['Red', 'Blue', 'Green'] })
     render(<CellEditor column={makeColumn('dropdown', config)} value="Blue" onSave={onSave} onCancel={onCancel} />)

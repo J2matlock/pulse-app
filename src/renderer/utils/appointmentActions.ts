@@ -7,7 +7,7 @@ import toast from 'react-hot-toast'
 import { IPC } from '../../shared/ipc-channels'
 import type { Appointment, ApptInput, ApptPatch, ApptStatus, EditScope, SeriesRule } from '../../shared/appointments'
 import type { ApptSnapshot, IPCContract } from '../../shared/ipc-contract'
-import { safeInvoke } from './safeInvoke'
+import { safeInvoke, mustInvoke } from './safeInvoke'
 import { useUndoStore } from '../stores/undoStore'
 import { friendlyError } from './friendlyError'
 
@@ -17,15 +17,17 @@ function push(description: string, undo: () => Promise<void>, redo: () => Promis
   useUndoStore.getState().pushWithToast({ id: crypto.randomUUID(), description, timestamp: Date.now(), category: 'logged', icon: 'calendar', undo, redo })
 }
 
-const restore = (snapshot: ApptSnapshot) => safeInvoke(IPC.APPT_RESTORE, snapshot).then(() => undefined)
+function remember(description: string, snapshot: ApptSnapshot): void {
+  const swap = async () => {
+    snapshot = (await mustInvoke(IPC.APPT_RESTORE, snapshot)).data
+  }
+  push(description, swap, swap)
+}
 
 export async function createAppointment(input: ApptInput, rule?: SeriesRule | null): Promise<number[] | null> {
   const res = await safeInvoke(IPC.APPT_CREATE, input, rule ?? null)
   if (!res.ok) { toast.error(friendlyError(res.error)); return null }
-  let snap = res.data.snapshot
-  push(rule ? `Scheduled "${input.title}" (repeating)` : `Scheduled "${input.title}"`,
-    () => restore(snap),
-    async () => { const again = await safeInvoke(IPC.APPT_CREATE, input, rule ?? null); if (again.ok) snap = again.data.snapshot })
+  remember(rule ? `Scheduled "${input.title}" (repeating)` : `Scheduled "${input.title}"`, res.data.snapshot)
   return res.data.ids
 }
 
@@ -34,9 +36,7 @@ export async function updateAppointment(a: Appointment, patch: ApptPatch, scope:
   const args: IPCContract['appointments:update']['args'] = rule ? [a.id, patch, scope, rule] : [a.id, patch, scope]
   const res = await safeInvoke(IPC.APPT_UPDATE, ...args)
   if (!res.ok) { toast.error(friendlyError(res.error)); return false }
-  let snap = res.data.snapshot
-  push(`Changed "${a.title}"`, () => restore(snap),
-    async () => { const again = await safeInvoke(IPC.APPT_UPDATE, ...args); if (again.ok) snap = again.data.snapshot })
+  remember(`Changed "${a.title}"`, res.data.snapshot)
   return true
 }
 
@@ -44,18 +44,14 @@ export async function updateAppointment(a: Appointment, patch: ApptPatch, scope:
 export async function endSeries(a: Appointment, lastDate: string): Promise<boolean> {
   const res = await safeInvoke(IPC.APPT_END_SERIES, a.id, lastDate)
   if (!res.ok) { toast.error(friendlyError(res.error)); return false }
-  let snap = res.data.snapshot
-  push(`Ended the "${a.title}" series`, () => restore(snap),
-    async () => { const again = await safeInvoke(IPC.APPT_END_SERIES, a.id, lastDate); if (again.ok) snap = again.data.snapshot })
+  remember(`Ended the "${a.title}" series`, res.data.snapshot)
   return true
 }
 
 export async function deleteAppointment(a: Appointment, scope: EditScope = 'one'): Promise<boolean> {
   const res = await safeInvoke(IPC.APPT_DELETE, a.id, scope)
   if (!res.ok) { toast.error(friendlyError(res.error)); return false }
-  let snap = res.data.snapshot
-  push(`Deleted "${a.title}"`, () => restore(snap),
-    async () => { const again = await safeInvoke(IPC.APPT_DELETE, a.id, scope); if (again.ok) snap = again.data.snapshot })
+  remember(`Deleted "${a.title}"`, res.data.snapshot)
   return true
 }
 
@@ -69,7 +65,7 @@ export async function setAppointmentStatus(a: Appointment, status: ApptStatus, o
   if (change.revertedDates?.length) toast.success(`Also set ${change.revertedDates.map(d => d.column_name).join(', ')} back`, { id: 'note-dates' })
   push(`Marked "${a.title}" ${STATUS_WORDS[status]}`,
     // Going back voids the note this made, which puts back the dates it moved (main does that)
-    async () => { await safeInvoke(IPC.APPT_SET_STATUS, a.id, change.previous) },
-    async () => { const again = await safeInvoke(IPC.APPT_SET_STATUS, a.id, status, opts); if (again.ok) change = again.data })
+    async () => { await mustInvoke(IPC.APPT_SET_STATUS, a.id, change.previous) },
+    async () => { change = (await mustInvoke(IPC.APPT_SET_STATUS, a.id, status, opts)).data })
   return true
 }

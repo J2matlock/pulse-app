@@ -408,6 +408,8 @@ export class LetterTableLoader {
     const p = block.period
     if (!p) return null
     switch (p.when) {
+      case 'through_today': return { from: null, to: this.today }
+      case 'month_to_date': return { from: periodBounds('this_month', this.today).from, to: this.today }
       case 'this_month': case 'this_year': case 'last_days': return periodBounds(p.when, this.today, p.days, this.ourYear())
       case 'last_month': return lastMonth(this.today)
       // A blank start or end leaves that side open

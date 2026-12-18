@@ -5,9 +5,8 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type React from 'react'
-import { ACT_DURATIONS, FIDGET_ACTS, type PipAct } from './acts'
-import { composeFrame, MOOD_HANDOVER_MS, newTimeline, type PipTimeline } from './compose'
-import { restEdges, type MorphSource } from './engine'
+import { ACT_DURATIONS, drawsFor, type PipAct } from './repertoire'
+import { composeFrame, enterMood, MOOD_HANDOVER_MS, newTimeline, type Composed, type PipTimeline } from './compose'
 import { usePipEnv } from './env'
 import type { PoseKey } from './poses'
 import type { PipPose } from './types'
@@ -53,8 +52,9 @@ export function usePipEngine(o: PipEngineOpts): PipEngine {
   const [onScreen, setOnScreen] = useState(true)
   const slotsRef = useRef<PipSlots | null>(null)
   const tlRef = useRef<PipTimeline | null>(null)
-  const baseRef = useRef<MorphSource | null>(null)
+  const painted = useRef<Composed | null>(null)
   const appearedRef = useRef(false)
+  const lastPaint = useRef<number | null>(null)
   // Where the pointer really is; the timeline's pointer eases toward it so eyes glide, not jump
   const pointerRef = useRef({ x: 0, y: 0, active: false })
 
@@ -64,12 +64,16 @@ export function usePipEngine(o: PipEngineOpts): PipEngine {
     if (!tl || !slots) return
     const now = env.now()
     const want = pointerRef.current
-    const px = tl.pointer.x + (want.x - tl.pointer.x) * 0.2
-    const py = tl.pointer.y + (want.y - tl.pointer.y) * 0.2
+    const dt = Math.max(0, now - (lastPaint.current ?? (now - 16)))
+    lastPaint.current = now
+    // Same ease on a low-powered laptop and a high-refresh monitor.
+    const catchUp = 1 - Math.exp(-Math.min(96, dt) / 74)
+    const px = tl.pointer.x + (want.x - tl.pointer.x) * catchUp
+    const py = tl.pointer.y + (want.y - tl.pointer.y) * catchUp
     tl.pointer = { x: px, y: py, active: want.active || Math.abs(px) + Math.abs(py) > 0.01 }
     const c = composeFrame(tl, now)
     writeFrame(slots, c.frame)
-    baseRef.current = c.base
+    painted.current = c
     if (c.morphDone) tl.morph = null
     if (c.actDone) {
       tl.act = null
@@ -82,7 +86,10 @@ export function usePipEngine(o: PipEngineOpts): PipEngine {
   useLayoutEffect(() => {
     if (!o.animated) {
       tlRef.current = null
-      baseRef.current = null
+      painted.current = null
+      lastPaint.current = null
+      pointerRef.current = { x: 0, y: 0, active: false }
+      setActRun(null)
       return
     }
     const now = env.now()
@@ -96,14 +103,8 @@ export function usePipEngine(o: PipEngineOpts): PipEngine {
         setActRun({ kind: 'assemble', startMs: now })
       }
     } else if (tl.rest !== o.rest || tl.poseKey !== o.poseKey) {
-      const from = baseRef.current ?? { nodes: tl.rest.nodes, edges: restEdges(tl.rest) }
-      if (tl.poseKey !== o.poseKey) {
-        tl.prevMood = { poseKey: tl.poseKey, rest: tl.rest, startMs: tl.moodStartMs, switchMs: now }
-        tl.moodStartMs = now
-      }
-      tl.morph = { from, startMs: now }
-      tl.poseKey = o.poseKey
-      tl.rest = o.rest
+      enterMood(tl, o.poseKey, o.rest, now, painted.current)
+      if (!tl.act) setActRun(null)
     }
     tl.compact = o.compact
     tl.pointAngle = o.pointAngle
@@ -113,11 +114,12 @@ export function usePipEngine(o: PipEngineOpts): PipEngine {
   useLayoutEffect(() => {
     slotsRef.current = o.animated && svgEl ? collectSlots(svgEl) : null
     paint()
-  }, [svgEl, o.animated, paint])
+  }, [svgEl, o.animated, o.compact, paint])
 
   useEffect(() => {
     if (!o.animated || typeof document === 'undefined') return
     const onVis = (): void => setDocVisible(documentVisible())
+    onVis()
     document.addEventListener('visibilitychange', onVis)
     return () => document.removeEventListener('visibilitychange', onVis)
   }, [o.animated])
@@ -172,14 +174,18 @@ export function usePipEngine(o: PipEngineOpts): PipEngine {
 
   // Now and then, when nothing else is going on, a small fidget
   useEffect(() => {
-    if (!running || actRun) return
+    // A search can stay in the same mood across many keystrokes. Leave the
+    // normal listening loop alone until the question has been put aside.
+    if (!running || actRun || o.poseKey === 'guiding' || o.poseKey === 'thinking' ||
+        o.poseKey === 'listening' || o.poseKey === 'puzzled') return
     const wait = FIDGET_MIN_MS + env.random() * (FIDGET_MAX_MS - FIDGET_MIN_MS)
     const id = setTimeout(() => {
-      const kind = FIDGET_ACTS[Math.floor(env.random() * FIDGET_ACTS.length)] ?? 'glance'
-      play(kind)
+      const draws = drawsFor(env)
+      const idle = !o.compact && (o.poseKey === 'welcome' || o.poseKey === 'idle')
+      play(idle ? draws.freeTime() : o.rest.eyes.length ? draws.idle() : draws.quiet())
     }, wait)
     return () => clearTimeout(id)
-  }, [running, actRun, env, play])
+  }, [running, actRun, env, play, o.compact, o.poseKey, o.rest])
 
   const onPointerMove = useCallback(
     (e: React.PointerEvent<Element>) => {

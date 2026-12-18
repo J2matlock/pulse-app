@@ -1,7 +1,7 @@
 import React from 'react'
 import { Unlock } from 'lucide-react'
 import toast from 'react-hot-toast'
-import type { GuideTarget, HelpTopic } from '../../../shared/help/types'
+import type { GuideTarget, HelpTopic, QuickActionKind } from '../../../shared/help/types'
 import { setupHidden, useEverydayModeStore } from '../../stores/everydayModeStore'
 import { SecondaryButton } from '../ui/Button'
 import { normLabel } from './findTarget'
@@ -16,6 +16,33 @@ export function EverydayReadOnlyNote(): React.ReactElement {
       Changing these is hidden while Everyday mode is on.
     </p>
   )
+}
+
+/**
+ * Which quick actions change setup (lists, columns, rules, features, the library's editors).
+ * Everyday mode hides those; adding a record, opening its page, switching to a board that is
+ * already set up and starting a report are day-to-day work.
+ */
+const CHANGES_SETUP: Record<QuickActionKind, boolean> = {
+  'create-starter-list': true,
+  'add-dropdown-column': true,
+  'add-stage-column': true,
+  'switch-board-view': false,
+  'add-date-column': true,
+  'add-amount-column': true,
+  'add-starter-record': false,
+  'open-first-record': false,
+  'open-link-setup': true,
+  'open-deadline-rule': true,
+  'open-new-form': true,
+  'open-new-checklist': true,
+  'open-new-letter': true,
+  'open-new-report': false,
+  'enable-feature': true,
+}
+
+export function changesSetup(kind: QuickActionKind): boolean {
+  return CHANGES_SETUP[kind]
 }
 
 const SETUP_LOCKED_TOURS = new Set(['new-caseload', 'add-column'])
@@ -58,7 +85,7 @@ const SETUP_LOCKED_LABELS = new Set([
  * requirements, days off, Start over), the sidebar's list order and color rules
  */
 const SETUP_TOPIC_IDS = new Set([
-  'set-words', 'set-features', 'tpl-update', 'tpl-file-only', 'tpl-sample-data',
+  'set-words', 'set-features', 'tpl-update', 'tpl-file-only', 'tpl-sample-data', 'start-sample-data',
   'note-kinds', 'note-formats', 'note-measures', 'note-time', 'note-mileage', 'req-setup', 'dl-days-off', 'set-erase', 'list-reorder',
   'list-color-rules', 'list-copy-color-rules',
 ])
@@ -68,6 +95,7 @@ export function isEverydayLockedTarget(target: GuideTarget, fill: (text: string)
   if ('tour' in target) return SETUP_LOCKED_TOURS.has(target.tour)
   if ('css' in target) return target.css.includes('#new-col-name') || target.css.includes('#feature-')
   if ('label' in target) {
+    if (target.template) return target.template === 'checklist'
     const raw = normLabel(target.label)
     const filled = normLabel(fill(target.label))
     if (SETUP_LOCKED_LABELS.has(raw) || SETUP_LOCKED_LABELS.has(filled)) return true
@@ -85,8 +113,8 @@ export function isEverydayLockedTarget(target: GuideTarget, fill: (text: string)
 export function isSetupBuilderTopic(topic: HelpTopic, fill: (text: string) => string): boolean {
   if (topic.id === 'set-everyday-mode') return false
   if (SETUP_TOPIC_IDS.has(topic.id)) return true
-  if (topic.area === 'columns' || topic.area === 'links' || topic.go.screen === 'templates') return true
-  if (topic.quickAction) return true
+  if (topic.area === 'columns' || topic.go.screen === 'templates') return true
+  if (topic.quickAction && changesSetup(topic.quickAction.kind)) return true
   return topic.guide.some(s => isEverydayLockedTarget(s.target, fill))
 }
 

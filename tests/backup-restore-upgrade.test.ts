@@ -6,7 +6,7 @@
  * and database.ts are the real modules.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { existsSync, readdirSync, rmSync } from 'fs'
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'fs'
 import { join } from 'path'
 
 const state = await vi.hoisted(async () => {
@@ -43,6 +43,7 @@ vi.mock('electron-store', () => ({
     has(k: string) { return this.data.has(k) }
     delete(k: string) { this.data.delete(k) }
     clear() { this.data.clear() }
+    set store(v: Record<string, unknown>) { this.clear(); this.set(v) }
   },
 }))
 
@@ -53,7 +54,7 @@ vi.mock('../src/main/logger', () => ({
 import { setupPassword, getDbKey, lockApp } from '../src/main/auth'
 // database.ts first, as in the app: it registers itself with backup.ts while loading
 import { openDatabase, closeDatabase, getDb, latestSchemaVersion } from '../src/main/database'
-import { runManualBackup, restoreBackupOnNewInstall, setDatabaseBridge } from '../src/main/backup'
+import { runManualBackup, restoreBackupOnNewInstall, restoreOtherPulseBackup, setDatabaseBridge } from '../src/main/backup'
 import { seedGrid } from './helpers'
 import { createProdFormatDb, countRows } from './backupTestUtils'
 
@@ -61,6 +62,7 @@ const OLD_PWD = 'Old-Computer-Pass-1'
 const OLD_SCHEMA = 30
 
 beforeEach(() => {
+  mkdirSync(state.dir, { recursive: true, mode: 0o700 })
   lockApp()
   for (const m of state.stores.values()) m.clear()
 })
@@ -72,6 +74,38 @@ afterEach(() => {
 })
 
 describe('Restoring an older Pulse backup, then opening it', { timeout: 60_000 }, () => {
+  it('keeps an edit made after the safety snapshot and lets a later restore proceed', async () => {
+    const dbPath = join(state.dir, 'pulse.db')
+    await setupPassword(OLD_PWD, '', dbPath)
+    openDatabase({ allowCreate: true })
+    const db = getDb()
+    const { gridId } = seedGrid(db, { rowCount: 1, columnCount: 2 })
+    const { destPath: backupPath } = await runManualBackup(join(state.dir, 'usb', 'before'))
+    const opts = { backupPath, secret: OLD_PWD, newPassword: 'New-Computer-Pass-1', hint: '' }
+    const bridge = {
+      pragma: (sql: string) => db.pragma(sql),
+      exec: (sql: string) => db.exec(sql),
+      prepare(sql: string) {
+        const stmt = db.prepare(sql)
+        if (!sql.startsWith('VACUUM INTO')) return stmt
+        return {
+          get: () => stmt.get(),
+          run(path: string) {
+            stmt.run(path)
+            db.prepare('UPDATE grids SET name = ? WHERE id = ?').run('Latest edit', gridId)
+          },
+        }
+      },
+    }
+    setDatabaseBridge({ closeDatabase, getDb: () => bridge })
+    try {
+      await expect(restoreOtherPulseBackup(opts)).rejects.toThrow(/Your data changed/)
+      expect(db.prepare('SELECT name FROM grids WHERE id = ?').get(gridId)).toEqual({ name: 'Latest edit' })
+    } finally { setDatabaseBridge({ closeDatabase, getDb }) }
+    const { safetyPath } = await restoreOtherPulseBackup(opts)
+    expect(existsSync(safetyPath)).toBe(true)
+  })
+
   it('a v30 backup restores on a new computer and upgrades to the current schema with its data intact', async () => {
     // ── Old computer: Pulse at schema v30, with records, notes and a record in the Trash
     const dbPath = join(state.dir, 'pulse.db')

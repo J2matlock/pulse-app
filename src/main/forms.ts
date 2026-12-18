@@ -9,8 +9,9 @@
  * a question from a linked record's value, fix or limit a dropdown's answer,
  * move a record along its board and empty columns on a linked record. Each
  * of those that points at something gone is left off when the form is read,
- * never an error for stored data.
+ * except that a missing required amount blocks new entries.
  */
+import { parseNumberCell } from '../shared/numbers'
 import { getDb } from './database'
 import { setCellWithHistory, writeCellEdit, noteValueText, type CellEditColumn } from './cell-write'
 import { assignAutoNumbers } from './auto-number'
@@ -23,7 +24,11 @@ import { applyNoteDateUpdates, revertNoteDates, localDayOf } from './note-date-u
 import { rematerializeForRecord } from './appointments'
 import { recordColumnValues } from './worked-out'
 import { logNonFatal } from './ipc/ipc-utils'
-import { carryMemoNothingApplied, carryMemoText, collectCarried, putCarryMemo, rememberCarry, rememberCarriedDate, remembersCarry, withoutCarrySync } from './form-carry'
+import {
+  carryMemoNothingApplied, carryMemoText, checkCarried, collectCarried, currentCarryTargets,
+  putCarryMemo, readCarryMemo, rememberCarry, rememberCarriedDate, repeatClearUpdate, replayCarryReset,
+  carryResets, syncCarried, withoutCarrySync, type CarryEntry, type RepeatClear,
+} from './form-carry'
 import {
   formInputSchema, formAlsoSchema, formMoveSchema, formClearSchema, formStartSchema, alsoFits, alsoTargetable, alsoTargetColumn, alsoList,
   formNumberOk, inputMoves, inputClears, startFits, whenable, whenHolds, choosable, NOT_FILLABLE, formShowsOnly, FORM_MOVE_PREFIX, FORM_CLEAR_PREFIX, FORM_USED_PREFIX, MAX_MOVES,
@@ -33,7 +38,7 @@ import { stageConfigOf, stageColumnOf, columnOptionLabels } from '../shared/stag
 import { moveStage, undoStageMove } from './stages'
 import { holdsOne, linkColumnSpecs, type LinkRef } from '../shared/links'
 import { tagList, tagValueFromText } from '../shared/tagValue'
-import { liveGrid, notTrashedRow } from '../shared/liveRecords'
+import { liveGrid, liveRow, notTrashedRow } from '../shared/liveRecords'
 import { actsAs, workedOutText } from '../shared/workedOut'
 import { unhandledCase } from '../shared/assertNever'
 import { isRequiredColumn } from '../shared/requiredFields'
@@ -156,6 +161,9 @@ function resolveStart(cols: Map<number, Col>, f: ColumnField, start: FormStart):
   if (!link || otherGrid === null) return `"${c.name}" is set to start from a linked ${word('record')}, but the link it uses isn't on this ${word('list')}.`
   const source = getDb().prepare('SELECT id, name, column_type, config, is_name_column FROM columns WHERE id = ? AND grid_id = ?').get(start.columnId, otherGrid) as Col | undefined
   if (!source) return `"${c.name}" is set to start from a column that isn't on the other end of "${link.name}".`
+  if (start.fullAmount && (c.column_type !== 'currency' || source.column_type !== 'currency')) {
+    return `To require the full amount, "${c.name}" and "${source.name}" must both be Money ($) columns.`
+  }
   if (!startFits(actsAs(source), c.column_type)) return `"${c.name}" can't start from "${source.name}", because they hold different kinds of answers.`
   return { link, otherGrid, source }
 }
@@ -198,7 +206,7 @@ function storedField(gridId: number, cols: Map<number, Col>, fields: FormField[]
   })
   // One "also" kept on its own, as before there could be several
   const keptAlsos = also !== undefined && !Array.isArray(also) && alsos.length === 1 ? alsos[0] : alsos.length ? alsos : undefined
-  const startOk = start && formStartSchema.safeParse(start).success && typeof resolveStart(cols, f, start) !== 'string'
+  const startOk = start && formStartSchema.safeParse(start).success && (start.fullAmount || typeof resolveStart(cols, f, start) !== 'string')
   const choices = resolveChoices(c, f, true)
   return { ...rest, ...(keptAlsos ? { also: keptAlsos } : {}), ...(startOk ? { start } : {}), ...(typeof choices === 'string' ? {} : choices) }
 }
@@ -209,11 +217,20 @@ function toForm(r: FormRow): Form {
   if (!Array.isArray(fields)) fields = []
   const cols = columnsOf(r.grid_id)
   const present = fields.filter(f => !!f && typeof f === 'object' && (f.kind !== 'column' || cols.has(f.columnId)))
-  // An "also", start or choice that points at something gone (or never valid) is left off, never an error for stored data
+  // An optional starting value can disappear. Losing a required amount (even
+  // the entire question) must never leave a move or clearing unguarded.
+  const broken = fields.some(f => f?.kind === 'column' && f.start?.fullAmount !== undefined &&
+    (!formStartSchema.safeParse(f.start).success || typeof resolveStart(cols, f, f.start) === 'string'))
   const kept = present.map((f): FormField => (f.kind === 'column' ? storedField(r.grid_id, cols, present, f) : f))
   const moves = storedMoves(r.id, r.grid_id, cols, kept)
   const clears = storedClears(r.id, r.grid_id, cols, kept)
-  return { ...r, fields: kept, ...(kept.length < fields.length ? { dropped: fields.length - kept.length } : {}), ...(moves.length ? { moves } : {}), ...(clears.length ? { clears } : {}) }
+  return {
+    ...r, fields: kept,
+    ...(kept.length < fields.length ? { dropped: fields.length - kept.length } : {}),
+    ...(moves.length ? { moves } : {}),
+    ...(clears.length ? { clears } : {}),
+    ...(broken ? { fullAmountProblem: "Pulse can't check the full amount. Restore the missing column or edit the form to choose the amount again." } : {}),
+  }
 }
 
 // ── Moves ────────────────────────────────────────────────────────────────────
@@ -500,7 +517,7 @@ function cleanValue(c: Col, raw: unknown): string | null {
   if (v === '') return null
   if (v.length > 100_000) throw new FormError(`"${c.name}" is too long.`)
   if ((c.column_type === 'date' || c.column_type === 'deadline') && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new FormError(`"${c.name}" needs a date.`)
-  if ((c.column_type === 'number' || c.column_type === 'currency') && !formNumberOk(v)) throw new FormError(`"${c.name}" needs a number.`)
+  if ((c.column_type === 'number' || c.column_type === 'currency') && !formNumberOk(v)) throw new FormError(`"${c.name}" needs a number. Use a period for decimals, like 12.50.`)
   if (c.column_type === 'checkbox') return v === 'true' || v === '1' ? 'true' : 'false'
   // A Tags cell holds a JSON array; the form's box takes "urgent, spanish"
   if (c.column_type === 'tag') return tagValueFromText(tagList(v).join(','))
@@ -531,17 +548,23 @@ function linkReplacing(ref: LinkRef): ReplacedLink[] {
 }
 
 /** Set a record's links through a link column; returns the links on other records the new ones replaced */
-function setLinks(rowId: number, c: Col, ids: number[]): ReplacedLink[] {
+function setLinks(rowId: number, c: Col, ids: number[], undo = false): ReplacedLink[] {
   const spec = linkColumnSpecs([c])[0]
   if (!spec) return []
   const current = linkedIds(rowId, c)
   const ends = (other: number): [number, number] => (spec.direction === 'forward' ? [rowId, other] : [other, rowId])
-  for (const id of current) if (!ids.includes(id)) removeLink(spec.typeId, ...ends(id))
+  // The form never shows records in the Trash. Saving another answer must not
+  // detach them. A new one-only choice can still replace a hidden link.
+  const otherGrid = !undo && current.length ? otherGridOf(c) : null
+  const shown = otherGrid === null ? current : liveOn(current, otherGrid)
+  for (const id of shown) if (!ids.includes(id)) removeLink(spec.typeId, ...ends(id), { quiet: true })
   const replaced: ReplacedLink[] = []
   for (const id of ids) {
     if (current.includes(id)) continue
     const [fromRowId, toRowId] = ends(id)
-    replaced.push(...linkReplacing({ typeId: spec.typeId, fromRowId, toRowId }))
+    const ref = { typeId: spec.typeId, fromRowId, toRowId }
+    if (undo) restoreLink(ref)
+    else replaced.push(...linkReplacing(ref))
   }
   return replaced
 }
@@ -620,9 +643,7 @@ function checkBackLink(back: FormBackLink, formGridId: number): void {
 
 /** An amount as a number, from what was typed ("$1,200.50"); NaN when it isn't one */
 function parseAmount(v: string | null): number {
-  if (v === null) return NaN
-  const t = v.replace(/[$,\s]/g, '')
-  return /^-?(\d+\.?\d*|\.\d+)$/.test(t) ? Number(t) : NaN
+  return parseNumberCell(v) ?? NaN
 }
 
 /** A stored number: plain digits, no float noise (0.1 + 0.2) */
@@ -682,33 +703,58 @@ const editColumn = (c: Col): CellEditColumn => ({ name: c.name, column_type: c.c
 function carryAnswers(form: Form, cols: Map<number, Col>, answers: Map<number, string | null>, answerBefore: Map<number, string | null>, created: boolean, change: FormChange): void {
   const db = getDb()
   const cell = db.prepare('SELECT value FROM cells WHERE row_id = ? AND column_id = ?')
+  // An amount already tracked follows its original rules, even if the form
+  // was redesigned between clearing that answer and filling it back in.
+  const tracked = new Set(readCarryMemo(change.rowId)?.entries.map(e => e.from))
   for (const f of form.fields) {
     if (f.kind !== 'column') continue
-    for (const a of alsoList(f)) {
+    const updates = alsoList(f)
+    for (const a of updates) {
       const found = resolveAlso(form.grid_id, cols, form.fields, f, a, true)
       if (typeof found === 'string') continue
       const answer = answers.get(f.columnId) ?? null
       if (answer === null) continue
-      if (!whenMet(found.when, answers)) continue
-      // The condition has just become true on this save: the answer goes on now, though it was entered before
-      const turnedTrue = !!found.when && answerBefore.has(found.when.column.id)
-        && !whenHolds(found.when, found.when.column.column_type, answerBefore.get(found.when.column.id) ?? null)
-      if (!created && !answerBefore.has(f.columnId) && !turnedTrue) continue
-      const arithmetic = found.how === 'subtract' || found.how === 'add'
-      // An amount taken off or added on counts once: when it's first entered, not on every later edit
-      if (arithmetic && !created && answerBefore.get(f.columnId) !== null) continue
-      // Already remembered for this record (form-carry.ts): kept in step from there, never applied twice
-      const spec = { form: form.id, from: f.columnId, how: found.how as 'add' | 'subtract', ...(found.link ? { link: found.link.id } : {}), to: found.target.id }
-      if (arithmetic && remembersCarry(change.rowId, spec)) continue
+      let spec: Omit<CarryEntry, 'applied'> | undefined
+      if (found.how === 'subtract' || found.how === 'add') {
+        // Never infer the history of an existing amount without a memo.
+        if (tracked.has(f.columnId) || (!created && answerBefore.get(f.columnId) !== null)) continue
+        // Two ways to qualify for the same adjustment still count only once.
+        // Save its conditions even if none match yet, and bind its targets
+        // now so a later explicit clear retires pending amounts too.
+        const same = updates.filter(u => u.how === a.how && u.columnId === a.columnId && u.linkColumnId === a.linkColumnId)
+        if (same[0] !== a) continue
+        const when = same.every(u => u.when) ? same.map(u => u.when!) : undefined
+        spec = { form: form.id, from: f.columnId, how: found.how, ...(found.link ? { link: found.link.id } : {}), to: found.target.id, when }
+      } else {
+        if (!whenMet(found.when, answers)) continue
+        // Copies and dates can pass on when a condition first matches on a later save.
+        const turnedTrue = !!found.when && answerBefore.has(found.when.column.id)
+          && !whenHolds(found.when, found.when.column.column_type, answerBefore.get(found.when.column.id) ?? null)
+        if (!created && !answerBefore.has(f.columnId) && !turnedTrue) continue
+      }
       const from = cols.get(f.columnId)!
       const otherGrid = found.link ? otherGridOf(found.link) : form.grid_id
       if (otherGrid === null) continue
-      const targets = (found.link ? liveOn(linkedIds(change.rowId, found.link), otherGrid) : [change.rowId]).map(id => ({ id, grid_id: otherGrid }))
+      const linked = found.link ? linkedIds(change.rowId, found.link) : [change.rowId]
+      // An optional link left blank: keep the question for its eventual first
+      // link. A link hidden in the Trash is not a new, unassigned amount.
+      if (!linked.length && spec && Number.isFinite(parseAmount(answer))) rememberCarry(change.rowId, spec, null, 0)
+      const ids = found.link ? liveOn(linked, otherGrid) : linked
+      const active = found.how === 'copy' ? ids : currentCarryTargets(change.rowId, found.target.id, ids)
+      if (spec?.when && !spec.when.some(w => whenHolds(w, cols.get(w.columnId)!.column_type, answers.get(w.columnId)))) {
+        if (active.length) rememberCarry(change.rowId, spec, null, 0)
+        continue
+      }
+      const targets = active.map(id => ({ id, grid_id: otherGrid }))
       for (const t of targets) {
         const current = (cell.get(t.id, found.target.id) as { value: string | null } | undefined)?.value ?? null
         const next = carriedValue(found.how, from, found.target, answer, current)
         // What was really added on or taken off (after stopping at zero), remembered so it stays true later
-        if (arithmetic) rememberCarry(change.rowId, spec, t.id, next === undefined || next === current ? 0 : parseAmount(next) - (current === null || current.trim() === '' ? 0 : parseAmount(current)))
+        if (spec) {
+          const balance = current === null || current.trim() === '' ? 0 : parseAmount(current)
+          const applied = next === undefined || next === current ? 0 : parseAmount(next) - balance
+          rememberCarry(change.rowId, spec, t.id, applied, parseAmount(answer) > 0 ? balance : undefined)
+        }
         if (next === undefined || next === current) continue
         const { previous, sysLogId } = writeCellEdit(t.id, found.target.id, t.grid_id, next, editColumn(found.target))
         change.carried.push({ rowId: t.id, columnId: found.target.id, previous, next, noteId: sysLogId })
@@ -726,13 +772,18 @@ function carryAnswers(form: Form, cols: Map<number, Col>, answers: Map<number, s
  * as removing them by hand would; only on the saves it is for and while its
  * condition is met. Cells go in change.carried (next: null), links in change.unlinked.
  */
-function applyClear(form: Form, cols: Map<number, Col>, answers: Map<number, string | null>, change: FormChange, fires: (on: FormOn) => boolean): void {
+function applyClear(form: Form, cols: Map<number, Col>, answers: Map<number, string | null>, change: FormChange, fires: (on: FormOn) => boolean,
+  resets: ReturnType<typeof carryResets>): void {
   const cell = getDb().prepare('SELECT value FROM cells WHERE row_id = ? AND column_id = ?')
   const unlinked: NonNullable<FormChange['unlinked']> = []
   for (const clear of form.clears ?? []) {
     const t = resolveClear(form.grid_id, cols, form.fields, clear, true)
     if (typeof t === 'string' || !fires(t.on) || !whenMet(t.when, answers)) continue
-    for (const id of liveOn(t.link ? linkedIds(change.rowId, t.link) : [change.rowId], t.otherGrid)) emptyOn(id, t, cell, change, unlinked)
+    const columns = t.columns.filter(c => alsoFits('add', 'number', c.column_type) || alsoFits('later', 'date', c.column_type))
+    const ids = liveOn(t.link ? linkedIds(change.rowId, t.link) : [change.rowId], t.otherGrid)
+    // Mark already empty cells too, before removing any links that could move amounts.
+    resets.mark(ids, columns.map(c => c.id))
+    for (const id of ids) emptyOn(id, t, cell, change, unlinked)
   }
   if (unlinked.length) change.unlinked = unlinked
 }
@@ -943,7 +994,7 @@ export type FormValues = Record<string, string | null | number[]>
  * same step, before any answer is passed on, so an "also" reaches that record
  * too. Then the form's emptying, its answers passed on, and its moves.
  */
-export function submitForm(formId: number, rowId: number | null, values: FormValues, noteAnswers: Record<string, string> = {}, back: FormBackLink | null = null): FormChange {
+export function submitForm(formId: number, rowId: number | null, values: FormValues, noteAnswers: Record<string, string> = {}, back: FormBackLink | null = null, repeat?: RepeatClear): FormChange {
   const db = getDb()
   const form = getForm(formId)
   if (!form) throw new FormError('That form no longer exists.')
@@ -1000,10 +1051,23 @@ export function submitForm(formId: number, rowId: number | null, values: FormVal
   const fires = (on: FormOn): boolean => rowId === null || on === 'every' || (on === 'first' && !wasUsed)
 
   const change = db.transaction((): FormChange => {
-    const change: FormChange = { rowId: 0, created: rowId === null, previous: {}, previousLinks: {}, noteId: null, carried: [], replacedLinks: [] }
+    if (rowId === null) {
+      if (form.fullAmountProblem) throw new FormError(form.fullAmountProblem)
+      for (const f of form.fields) {
+        if (f.kind !== 'column' || !f.start?.fullAmount) continue
+        const t = resolveStart(cols, f, f.start)
+        if (typeof t === 'string') throw new FormError(t)
+        const expected = fullStartValue(t, cols, linkValues, backLink)
+        if (!expected) throw new FormError(`Choose one active "${t.link.name}" with an amount greater than zero in "${t.source.name}".`)
+        if (positiveMoney(values[f.columnId]) !== expected) {
+          throw new FormError(`"${f.label || cols.get(f.columnId)!.name}" must match the full amount in "${t.source.name}". Open the form again to see the current amount.`)
+        }
+      }
+    }
+    const change: FormChange = { rowId: rowId ?? 0, created: rowId === null, previous: {}, previousLinks: {}, noteId: null, carried: [], replacedLinks: [] }
     // Amounts this record carried elsewhere follow its edits and new links (form-carry.ts), in this same Undo step
     const memoBefore = rowId !== null ? carryMemoText(rowId) : null
-    return collectCarried(change.carried, () => {
+    return collectCarried(change, () => {
     const replaced = change.replacedLinks!
     // What each answer was before this submit (an answer left alone isn't listed)
     const answerBefore = new Map<number, string | null>()
@@ -1019,9 +1083,12 @@ export function submitForm(formId: number, rowId: number | null, values: FormVal
       assignAutoNumbers(form.grid_id, [id])
       if (hasDisplayFormat(form.grid_id)) refreshDisplayNames(form.grid_id, [id])
     } else {
+      const existing = id
       let names = false
       for (const [colId, v] of cellValues) {
-        const before = setCellWithHistory(id, colId, v)
+        // Wait for the other answers and links. Applying an approval halfway
+        // through a save can charge the old link or use the old amount.
+        const before = withoutCarrySync(() => setCellWithHistory(existing, colId, v))
         if (before === v) continue
         change.previous[colId] = before
         answerBefore.set(colId, before)
@@ -1038,8 +1105,11 @@ export function submitForm(formId: number, rowId: number | null, values: FormVal
     }
     if (backLink) replaced.push(...linkReplacing(backLinkRef(backLink, id)))
     change.rowId = id
+    if (answerBefore.size) syncCarried([id], { kind: 'edit', columns: new Set(answerBefore.keys()) })
     // Emptied first, so an answer passed on to one of those columns is what stays
-    applyClear(form, cols, answers, change, fires)
+    const update = rowId === null ? undefined : (again: RepeatClear) => submitForm(formId, rowId, values, noteAnswers, back, again)
+    const resets = carryResets(change, update, repeat)
+    applyClear(form, cols, answers, change, fires, resets)
     carryAnswers(form, cols, answers, answerBefore, rowId === null, change)
     applyMoves(form, cols, answers, change, fires)
     // A first-time move or emptying: noted, so the next save on this record doesn't do it again
@@ -1054,12 +1124,21 @@ export function submitForm(formId: number, rowId: number | null, values: FormVal
     }
     const memoAfter = carryMemoText(id)
     if (memoAfter !== memoBefore) change.carryMemo = { before: memoBefore, after: memoAfter }
+    checkCarried(change.carried, true)
+    resets.finish()
     return change
     })
   })()
   afterCarried(change.carried)
   afterMoved(change)
   return change
+}
+
+const staleClear = () => new FormError('Some values this form updated or emptied have changed. Check the form before trying again.')
+
+/** Updates that emptied a carried cell reuse its original marker for subsequent Redo steps. */
+export function redoClearUpdate(change: FormChange): FormChange {
+  return repeatClearUpdate(change, staleClear())
 }
 
 /**
@@ -1071,7 +1150,8 @@ export function submitForm(formId: number, rowId: number | null, values: FormVal
 export function undoFormSubmit(change: FormChange): void {
   const db = getDb()
   // What it carried is put back as it was, below, not kept in step on the way
-  withoutCarrySync(() => db.transaction(() => {
+  replayCarryReset(change, 'undo', staleClear(), () => withoutCarrySync(() => db.transaction(() => {
+    if (!checkCarried(carriedOf(change))) throw new FormError('A form has emptied a column since then. Undo that change first.')
     if (change.noteId !== null) {
       db.prepare("UPDATE case_log SET voided_at = datetime('now'), voided_reason = 'The form was undone' WHERE id = ? AND row_id = ? AND voided_at IS NULL").run(change.noteId, change.rowId)
       revertNoteDates(change.noteId)
@@ -1096,11 +1176,11 @@ export function undoFormSubmit(change: FormChange): void {
     }
     const cols = columnsOf(row.grid_id)
     for (const [colId, v] of Object.entries(change.previous)) if (cols.has(Number(colId))) setCellWithHistory(change.rowId, Number(colId), v)
-    for (const [colId, ids] of Object.entries(change.previousLinks)) { const c = cols.get(Number(colId)); if (c) setLinks(change.rowId, c, ids) }
+    for (const [colId, ids] of Object.entries(change.previousLinks)) { const c = cols.get(Number(colId)); if (c) setLinks(change.rowId, c, ids, true) }
     putReplaced(change, 'back')
     refreshDisplayNames(row.grid_id, [change.rowId])
     if (change.carryMemo) putCarryMemo(change.rowId, change.carryMemo.before)
-  })())
+  })()))
   afterCarried(carriedOf(change))
   afterMoved(change)
 }
@@ -1114,9 +1194,12 @@ export function undoFormSubmit(change: FormChange): void {
 export function redoFormSubmit(change: FormChange): boolean {
   if (!change.created) return false
   const db = getDb()
-  const redone = withoutCarrySync(() => db.transaction((): boolean => {
-    const row = db.prepare('SELECT deleted_at FROM rows WHERE id = ?').get(change.rowId) as { deleted_at: string | null } | undefined
-    if (!row || row.deleted_at === null) return false
+  // A purged source needs a fresh submit. Never replay its resets on their own.
+  const row = db.prepare('SELECT deleted_at FROM rows WHERE id = ?').get(change.rowId) as { deleted_at: string | null } | undefined
+  if (!row) return false
+  if (row.deleted_at === null) throw new FormError('This has already been restored.')
+  const redone = replayCarryReset(change, 'redo', staleClear(), () => withoutCarrySync(() => db.transaction((): boolean => {
+    if (!checkCarried(carriedOf(change))) throw new FormError('A form has emptied a column since then. Undo that change first.')
     db.prepare("UPDATE rows SET is_active = 1, deleted_at = NULL, updated_at = datetime('now') WHERE id = ?").run(change.rowId)
     db.prepare("INSERT INTO case_log (row_id, content, log_type, created_at, updated_at) VALUES (?, 'Restored from the Trash (the form was redone)', 'system', datetime('now'), datetime('now'))").run(change.rowId)
     if (change.noteId !== null) {
@@ -1135,9 +1218,39 @@ export function redoFormSubmit(change: FormChange): boolean {
     // What it carried is applied again, as putCarried just did
     if (change.carryMemo) putCarryMemo(change.rowId, change.carryMemo.after)
     return true
-  })())
+  })()))
   if (redone) { afterCarried(carriedOf(change)); afterMoved(change) }
   return redone
+}
+
+/** Compare exact amounts, never rounding a fraction of a cent or removing misplaced separators. */
+function positiveMoney(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const text = raw.trim().replace(/^\$/, '')
+  const [whole = '', fraction, extra] = text.split('.', 3)
+  if (extra !== undefined || (fraction !== undefined && !/^\d{1,2}$/.test(fraction))) return null
+  if (whole && !/^\d+$/.test(whole) && !/^\d{1,3}(,\d\d\d)+$/.test(whole)) return null
+  const digits = whole.replaceAll(',', '').replace(/^0+/, '') || '0'
+  const exact = `${digits}.${(fraction ?? '').padEnd(2, '0')}`
+  const amount = Number(exact)
+  return amount > 0 && Number.isSafeInteger(Math.round(amount * 100)) && amount.toFixed(2) === exact ? String(amount) : null
+}
+
+/** Read the one record this link will actually reach. A second question for
+ * the same link or a conflicting link back could otherwise redirect the save. */
+function fullStartValue(t: StartTarget, cols: Map<number, Col>, links: Map<number, number[]>, back: FormBackLink | null): string | null {
+  const spec = linkColumnSpecs([t.link])[0]!
+  const picked = links.get(t.link.id)
+  const origin = back && back.typeId === spec.typeId && back.direction !== spec.direction ? back.rowId : undefined
+  const rowId = picked ? picked[0] : origin
+  if (!rowId || (picked && picked.length !== 1) || (origin && origin !== rowId)) return null
+  for (const other of linkColumnSpecs([...cols.values()])) {
+    if (other.typeId === spec.typeId && other.direction === spec.direction && other.columnId !== t.link.id && links.has(other.columnId)) return null
+  }
+  const cell = getDb().prepare(`SELECT c.value FROM cells c JOIN rows r ON r.id = c.row_id JOIN grids g ON g.id = r.grid_id
+    WHERE r.id = ? AND r.grid_id = ? AND c.column_id = ? AND ${liveRow('r')} AND ${liveGrid('g')}`)
+    .get(rowId, t.otherGrid, t.source.id) as { value: string | null } | undefined
+  return positiveMoney(cell?.value)
 }
 
 /** A question's starting value as the question takes it, from the linked record's value; null when it doesn't fit */
@@ -1170,6 +1283,11 @@ export function formStartValues(formId: number, rowId: number | null, picked: Re
     if (f.kind !== 'column' || !f.start) continue
     const t = resolveStart(cols, f, f.start)
     if (typeof t === 'string') continue
+    if (rowId === null && f.start.fullAmount) {
+      const value = fullStartValue(t, cols, new Map(Object.entries(picked).map(([k, ids]) => [Number(k), ids])), back)
+      if (value) out[f.columnId] = value
+      continue
+    }
     const spec = linkColumnSpecs([t.link])[0]
     const pickedIds = picked[String(t.link.id)]
     const ids = Array.isArray(pickedIds) ? pickedIds.filter(n => Number.isInteger(n) && n > 0)

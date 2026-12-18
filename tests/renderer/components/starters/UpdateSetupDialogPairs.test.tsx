@@ -57,13 +57,16 @@ describe('the pairing in "Update this setup"', () => {
     expect(within(section).getByTestId('update-pair-guess').textContent).toContain('Pulse thinks it may be “Rent Due Date”: the same kind of column, the deadline rule "Rent due" is on it, it is in the same place.')
     expect(screen.getByText('Will be added')).toBeTruthy()
 
+    fireEvent.click(screen.getByRole('checkbox', { name: /I checked the matches/ }))
     fireEvent.click(within(section).getByRole('button', { name: 'Yes, it\'s “Rent Due Date”' }))
     await settle()
     expect(invoke.mock.calls.filter(c => c[0] === 'starter:update-plan').at(-1)![3]).toEqual({ [PAIR]: 12 })
     expect(select.value).toBe('12')
+    expect((screen.getByRole('button', { name: 'Update' }) as HTMLButtonElement).disabled).toBe(true)
     expect(within(section).queryByTestId('update-pair-guess')).toBeNull()
     expect(within(section).getByTestId('update-pair-done').textContent).toContain('Rules, forms, letters and reports from the template that use “Paid through” will use “Rent Due Date”.')
     expect(screen.getByText(/Column “Paid through” \(yours: “Rent Due Date”\)/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('switch'))
 
     // Changing the mind: back to new, then the other one by hand
     fireEvent.change(select, { target: { value: '' } })
@@ -71,7 +74,9 @@ describe('the pairing in "Update this setup"', () => {
     expect(invoke.mock.calls.filter(c => c[0] === 'starter:update-plan').at(-1)![3]).toEqual({})
     fireEvent.change(select, { target: { value: '12' } })
     await settle()
+    expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('false')
 
+    fireEvent.click(screen.getByRole('checkbox', { name: /I checked the matches/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Update' }))
     await settle()
     const apply = invoke.mock.calls.find(c => c[0] === 'starter:update-apply')!

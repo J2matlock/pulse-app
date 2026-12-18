@@ -89,8 +89,9 @@ vi.mock('../../../src/renderer/stores/taskStore', () => {
   return { useTaskStore: store }
 })
 
-vi.mock('../../../src/renderer/stores/gridStore', () => ({
-  useGridStore: (selector: Function) => selector({
+vi.mock('../../../src/renderer/stores/gridStore', () => {
+  const state = {
+    _loadVersion: 0,
     grids: [], rows: [], columns: [], activeGridId: null,
     isLoading: false, loadGridList: vi.fn(), loadGrid: vi.fn(),
     searchQuery: '', setSearchQuery: vi.fn(),
@@ -98,8 +99,9 @@ vi.mock('../../../src/renderer/stores/gridStore', () => ({
     acuityLevels: [], acuityEnabled: false,
     hiddenColumns: [], sortedRowIds: [],
     updateRow: vi.fn(), updateCell: vi.fn(),
-  }),
-}))
+  }
+  return { useGridStore: Object.assign((selector: (value: typeof state) => unknown) => selector(state), { getState: () => state }) }
+})
 
 vi.mock('../../../src/renderer/stores/undoStore', () => {
   const storeData = {

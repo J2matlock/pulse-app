@@ -3,7 +3,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import React from 'react'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 const mockInvoke = vi.fn()
@@ -51,6 +51,43 @@ const renderDialog = (mode: 'add' | 'setup' = 'add', s: typeof summary = summary
   render(<MemoryRouter><ApplyStarterDialog mode={mode} initial={{ source, summary: s }} onClose={onClose} /></MemoryRouter>)
 
 describe('ApplyStarterDialog', () => {
+  it('binds the visible preview and the consent to the exact opened file', async () => {
+    const second = { fileToken: '22222222-2222-4222-8222-222222222222' }
+    const next = { ...oneLayout, madeFor: 'Second place' }
+    const base = mockInvoke.getMockImplementation()!
+    mockInvoke.mockImplementation((channel: string, ...args: unknown[]) => channel === IPC.STARTER_PREVIEW
+      ? Promise.resolve({ ok: true, data: { ...preview, review: { token: 'a'.repeat(64), currentName: 'Original', currentTerms: null } } })
+      : base(channel, ...args))
+    const { rerender } = renderDialog('add', oneLayout)
+    fireEvent.click(await screen.findByRole('checkbox', { name: /I checked the name/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /Use this template's words/ }))
+    rerender(<MemoryRouter><ApplyStarterDialog mode="add" initial={{ source: second, summary: next }} onClose={vi.fn()} /></MemoryRouter>)
+    const check = await screen.findByRole('checkbox', { name: /I checked the name/ }) as HTMLInputElement
+    expect(check.checked).toBe(false)
+    expect((screen.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText(/words and features apply across your workspace/)).toBeTruthy()
+    fireEvent.click(check)
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await screen.findByText('Added 1 list.')
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.STARTER_APPLY, second, expect.objectContaining({ reviewed: 'a'.repeat(64), applyWords: false }))
+  })
+
+  it('ignores a late failed preview after the user returns and picks another layout', async () => {
+    let finish!: (r: unknown) => void
+    mockInvoke.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const onClose = vi.fn()
+    renderDialog('add', summary, onClose)
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('radio', { name: /Online/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await screen.findByText('Online students 2')
+    await act(async () => { finish({ ok: false, error: 'Old preview failed' }) })
+    expect(onClose).not.toHaveBeenCalled()
+    expect(toastMock.error).not.toHaveBeenCalled()
+    expect(screen.getByText('Online students 2')).toBeTruthy()
+  })
+
   it('asks the file\'s question, then reviews the chosen layout and adds it', async () => {
     renderDialog()
     expect(screen.getByRole('heading', { name: 'Study group' })).toBeTruthy()

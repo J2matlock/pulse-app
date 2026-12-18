@@ -25,9 +25,13 @@ export interface SideEffect {
   caseLogId: number
 }
 
-async function applySideEffects(effects: SideEffect[] | undefined, direction: 'undo' | 'redo'): Promise<void> {
+// A lock clears all history. Late replies must not restore it or replay a note in a new workspace.
+let historyVersion = 0
+
+async function applySideEffects(effects: SideEffect[] | undefined, session: number, direction: 'undo' | 'redo'): Promise<void> {
   if (!effects || effects.length === 0) return
   for (const fx of effects) {
+    if (session !== historyVersion) return
     try {
       if (fx.type === 'void_case_log') {
         if (direction === 'undo') {
@@ -131,7 +135,9 @@ function plainReason(err: unknown): string {
 // Failures that may clear up by themselves (busy, unplugged drive, read-only, "try again"): never a reason to drop a step (R3-01)
 const PASSING_REASONS: ReadonlySet<string> = new Set(Object.values(PASSING_ERRORS))
 function isPassingFailure(err: unknown): boolean {
-  return err instanceof ReadOnlyError || (err instanceof Error && PASSING_REASONS.has(err.message.trim()))
+  // A progress message for a part-finished batch keeps the original failure as its cause.
+  const passing = (e: unknown) => e instanceof ReadOnlyError || (e instanceof Error && PASSING_REASONS.has(e.message.trim()))
+  return passing(err) || (err instanceof Error && passing(err.cause))
 }
 
 function failureText(kind: 'Undo' | 'Redo', err: unknown): string {
@@ -159,13 +165,28 @@ export function rethrowIfUndoing(err: unknown): void {
  * that fails is counted and reported once at the end.
  */
 export function batchUndoItem(description: string, items: UndoItem[], extra?: Partial<Pick<UndoItem, 'icon' | 'contextLabel' | 'contextId'>>): UndoItem {
-  const sideEffects = items.flatMap(i => i.sideEffects ?? [])
+  // Retry only failed actions. A second application may create a duplicate
+  // stage transition or overwrite the values captured by the first one.
+  const undone = new Set<UndoItem>()
   const runAll = async (steps: UndoItem[], dir: 'undo' | 'redo') => {
+    const session = historyVersion
     let failed = 0
+    let cause: unknown
     for (const step of steps) {
-      try { await step[dir]() } catch (err) { failed++; rlog.warn('UndoStore', `Batch ${dir} step failed`, err) }
+      if (session !== historyVersion) return
+      if (undone.has(step) === (dir === 'undo')) continue
+      try {
+        await step[dir]()
+        if (dir === 'undo') undone.add(step)
+        else undone.delete(step)
+        await applySideEffects(step.sideEffects, session, dir)
+      } catch (err) {
+        failed++
+        if (isPassingFailure(err)) cause = err
+        rlog.warn('UndoStore', `Batch ${dir} step failed`, err)
+      }
     }
-    if (failed) throw new Error(`${failed} of ${steps.length} couldn't be ${dir === 'undo' ? 'changed back' : 'changed again'}.`)
+    if (failed) throw new Error(`${failed} of ${steps.length} couldn't be ${dir === 'undo' ? 'changed back' : 'changed again'}.`, { cause })
   }
   return {
     id: crypto.randomUUID(),
@@ -175,7 +196,6 @@ export function batchUndoItem(description: string, items: UndoItem[], extra?: Pa
     icon: extra?.icon ?? 'pencil',
     contextLabel: extra?.contextLabel,
     contextId: extra?.contextId,
-    sideEffects: sideEffects.length ? sideEffects : undefined,
     undo: () => runAll([...items].reverse(), 'undo'),
     redo: () => runAll(items, 'redo'),
   }
@@ -199,6 +219,12 @@ export const useUndoStore = create<UndoState>((set, get) => {
   // Module-scope closure (not Zustand state) — JS is single-threaded so no concurrent mutation risk.
   // Kept outside store to avoid serialization and simplify the debounce pattern.
   let toastTimeout: ReturnType<typeof setTimeout> | null = null
+
+  function finishUndo(session: number) {
+    if (session !== historyVersion) return
+    _undoMutex = false
+    set({ isUndoing: false })
+  }
 
   function startToastTimer() {
     if (toastTimeout) clearTimeout(toastTimeout)
@@ -272,6 +298,7 @@ export const useUndoStore = create<UndoState>((set, get) => {
     async undo() {
       const { undoStack } = get()
       if (undoStack.length === 0 || _undoMutex) return
+      const session = historyVersion
       _undoMutex = true
       const item = undoStack[undoStack.length - 1]!
       // Steps already there, so a failure can tell them from ones added while this ran (Q-085)
@@ -286,9 +313,10 @@ export const useUndoStore = create<UndoState>((set, get) => {
       try {
         // The change first: its note is voided only once the change is really undone (AUDIT-023)
         await item.undo()
-        await applySideEffects(item.sideEffects, 'undo')
-        _lastFailedUndo = null
+        await applySideEffects(item.sideEffects, session, 'undo')
+        if (session === historyVersion) _lastFailedUndo = null
       } catch (err) {
+        if (session !== historyVersion) return
         rlog.error('UndoStore', 'Undo failed', err)
         // Read-only or a passing hiccup may clear up, so only a plain reason given twice counts as "can't work"
         const reason = isPassingFailure(err) ? '' : plainReason(err)
@@ -305,14 +333,14 @@ export const useUndoStore = create<UndoState>((set, get) => {
           showToast(failureText('Undo', err), top === item ? item.id : undefined)
         }
       } finally {
-        _undoMutex = false
-        set({ isUndoing: false })
+        finishUndo(session)
       }
     },
 
     async redo() {
       const { redoStack } = get()
       if (redoStack.length === 0 || _undoMutex) return
+      const session = historyVersion
       _undoMutex = true
       const item = redoStack[redoStack.length - 1]!
       const idsBefore = new Set(get().undoStack.map(i => i.id))
@@ -323,8 +351,9 @@ export const useUndoStore = create<UndoState>((set, get) => {
       }))
       try {
         await item.redo()
-        await applySideEffects(item.sideEffects, 'redo')
+        await applySideEffects(item.sideEffects, session, 'redo')
       } catch (err) {
+        if (session !== historyVersion) return
         rlog.error('UndoStore', 'Redo failed', err)
         // The step goes back to be redone, unless a new step was made meanwhile (which ends redo);
         // either way steps added while it ran stay (Q-085)
@@ -335,8 +364,7 @@ export const useUndoStore = create<UndoState>((set, get) => {
         })
         showToast(failureText('Redo', err))
       } finally {
-        _undoMutex = false
-        set({ isUndoing: false })
+        finishUndo(session)
       }
     },
 
@@ -346,6 +374,7 @@ export const useUndoStore = create<UndoState>((set, get) => {
       const targetIdx = undoStack.findIndex(i => i.id === itemId)
       if (targetIdx === -1) return
 
+      const session = historyVersion
       _undoMutex = true
       try {
         // Undo everything from the top of the stack down to and including itemId: exactly the steps
@@ -353,6 +382,7 @@ export const useUndoStore = create<UndoState>((set, get) => {
         // their place; if one lands on top, stop rather than undo past it (Q-085)
         const ids = undoStack.slice(targetIdx).map(i => i.id).reverse()
         for (const id of ids) {
+          if (session !== historyVersion) return
           const { undoStack: currentStack } = get()
           const item = currentStack[currentStack.length - 1]
           if (!item || item.id !== id) break
@@ -365,8 +395,9 @@ export const useUndoStore = create<UndoState>((set, get) => {
           }))
           try {
             await item.undo()
-            await applySideEffects(item.sideEffects, 'undo')
+            await applySideEffects(item.sideEffects, session, 'undo')
           } catch (err) {
+            if (session !== historyVersion) return
             // Earlier steps really were undone; this one wasn't, so it goes back on the undo stack
             rlog.error('UndoStore', 'undoTo partial failure:', err)
             set(s => ({ undoStack: reinsert(s.undoStack, item, idsBefore), redoStack: s.redoStack.filter(i => i.id !== item.id) }))
@@ -376,8 +407,7 @@ export const useUndoStore = create<UndoState>((set, get) => {
           }
         }
       } finally {
-        _undoMutex = false
-        set({ isUndoing: false })
+        finishUndo(session)
       }
     },
 
@@ -387,12 +417,14 @@ export const useUndoStore = create<UndoState>((set, get) => {
       const targetIdx = redoStack.findIndex(i => i.id === itemId)
       if (targetIdx === -1) return
 
+      const session = historyVersion
       _undoMutex = true
       try {
         // The redo stack's top is the next step to redo: redo from there down to itemId, oldest
         // change first, exactly the steps there now. A new step made meanwhile ends redo, so stop
         const ids = redoStack.slice(targetIdx).map(i => i.id).reverse()
         for (const id of ids) {
+          if (session !== historyVersion) return
           const { redoStack: currentStack } = get()
           const item = currentStack[currentStack.length - 1]
           if (!item || item.id !== id) break
@@ -404,8 +436,9 @@ export const useUndoStore = create<UndoState>((set, get) => {
           }))
           try {
             await item.redo()
-            await applySideEffects(item.sideEffects, 'redo')
+            await applySideEffects(item.sideEffects, session, 'redo')
           } catch (err) {
+            if (session !== historyVersion) return
             // Earlier steps really were redone; this one goes back to be redone, as redo() does
             rlog.error('UndoStore', 'redoTo partial failure:', err)
             set(s => {
@@ -418,8 +451,7 @@ export const useUndoStore = create<UndoState>((set, get) => {
           }
         }
       } finally {
-        _undoMutex = false
-        set({ isUndoing: false })
+        finishUndo(session)
       }
     },
 
@@ -441,9 +473,11 @@ export const useUndoStore = create<UndoState>((set, get) => {
     },
 
     clear() {
+      historyVersion++
       clearToast()
       _lastFailedUndo = null
-      set({ undoStack: [], redoStack: [] })
+      _undoMutex = false
+      set({ undoStack: [], redoStack: [], isUndoing: false })
     },
 
     discardTop(itemId: string) {

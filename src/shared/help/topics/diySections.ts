@@ -31,16 +31,16 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
   },
   'list-saved-views': {
     why: ['Instead of re-picking the same filters and sorts every morning (such as Past Due Renters or Active Crew), save the view once and switch with one click.'],
-    fits: ['Saved views only change what you see on screen; linked reports and Dashboard alerts always check all active records.'],
+    fits: ['Saved views change what you see in the {list}. Reports use their own filters.'],
     examples: [
       {
-        goal: 'Create a one-click Overdue Active Customers view',
+        goal: 'Find the earliest dates for active members',
         steps: [
           '1. Filter Status equals Active.',
           '2. Sort Paid Through ascending.',
-          '3. Save the current view as Overdue Active.',
+          '3. Save the current view as Active by date.',
         ],
-        example: ['Clicking Overdue Active shows the oldest unpaid customer right at the top.'],
+        example: ['Open Active by date to see the earliest Paid through date first.'],
       },
     ],
   },
@@ -79,7 +79,7 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
     why: ['When sharing a finished setup file with another computer or staff member, export your carefully tuned columns and views together.'],
   },
   'list-priority-on': {
-    why: ['Mark urgent repairs or high-risk renewals with Priority flags so they float above routine tasks in lists and the Dashboard.'],
+    why: ['Mark urgent repairs or high-risk renewals with a priority so you can find them in the {list}.'],
   },
   'list-priority-levels': {
     why: ['Match priority labels to how your team talks — for example High / Normal / Low or Urgent / Routine.'],
@@ -144,13 +144,13 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
     not: ['Auto-numbers stay fixed once generated so deleting an older {record} never renumbers everyone else\'s receipts.'],
   },
   'col-age': {
-    why: ['Automatically know a person\'s age from Date of Birth or how many years an asset has been in service without manually editing it every birthday.'],
+    why: ['See the age from a date of birth without editing it every birthday.'],
   },
   'col-days-until': {
     why: ['Show a live countdown (such as 14 days left or -5 days overdue) right beside an expiration date for faster sorting and scanning.'],
   },
   'col-deadline-type': {
-    why: ['Pick the exact reminder rhythm for a date column — countdown before expiry, overdue since last service, or recurring monthly/annual schedule.'],
+    why: ['Let Pulse calculate a deadline from another date, such as an inspection 30 days after delivery. Use a Date column for a date you type yourself.'],
   },
   'col-name-column': {
     why: ['Identify which column acts as the main display name on profile tabs, breadcrumbs, search results, and linked-record badges.'],
@@ -244,7 +244,7 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
   },
   'dl-only-when': {
     why: ['Silence noise! Tell a rent or inspection rule to run ONLY when Status equals Active (or Occupied), so vacant units and closed accounts never trigger false alerts.'],
-    mistakes: ['Adding a rent deadline rule without an Only-when filter is the #1 reason vacant units show up on past-due dashboards.'],
+    mistakes: ['If a reminder still appears, check the column the rule depends on. A blank answer can leave the deadline active.'],
   },
   'dl-days-off': {
     why: ['Push due dates cleanly off weekends or holidays when an office or agency rule counts business days.'],
@@ -274,17 +274,17 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
     why: ['Print or archive clean snapshots of a single record, report, or filled form with no spreadsheet clutter.'],
   },
   'export-everything': {
-    why: ['Export all of your lists cleanly to CSV/JSON files anytime — zero vendor lock-in. Your records remain completely yours forever.'],
+    why: ['Save the {list:many} as CSV files to open in another program. Keep them in a private folder. For a full encrypted copy that Pulse can restore, make a backup.'],
   },
   'file-add': {
-    why: ['Store signed leases, driver license scans, insurance certificates, and photos directly inside Pulse\'s encrypted attachment store rather than loose Desktop folders.'],
-    not: ['Attached files stay encrypted inside your local Pulse data folder and are included in encrypted backups; Pulse itself never uploads them; if your second backup place is a folder a cloud service syncs, that service uploads the encrypted backup.'],
+    why: ['Keep copies of signed agreements, insurance certificates and photos in the encrypted database. Protect the originals separately.'],
+    not: ['A sync service can upload an encrypted backup. A file you open or save separately can leave an unencrypted copy.'],
   },
   'file-open': {
     why: ['Open attached PDFs or photos right from a record\'s profile with your default viewer.'],
   },
   'file-room': {
-    why: ['Keep attachment folders tidy and check disk space used by scanned PDFs and photos.'],
+    why: ['Check how much room your files take before adding more. Files in the Trash still take up room.'],
   },
   'task-add': {
     why: ['Jot quick one-off follow-ups (Call Unit 14 about check, Order dock cleats) with a due date and checkbox without inventing a whole new list.'],
@@ -308,18 +308,18 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
     why: ['Clear finished tasks from today\'s queue while keeping a dated trail of when each chore was completed.'],
   },
   'import-layout': {
-    why: ['Reuse a clean column/report layout from an earlier setup without carrying over old customers.'],
+    why: ['Reuse the columns and deadline rules from one {list} without sharing its {record:many}.'],
   },
 
   // ── Reports, Dashboard & Calendar (16) ───────────────────────────────────────
   'report-filter': {
-    why: ['Slice any list by Status, Date Range, Tag, or Balance > $0 to get instant operational answers instead of sorting manually in Excel.'],
+    why: ['Check only unpaid items by filtering for a balance greater than zero.'],
   },
   'report-dates': {
-    why: ['Compare This Month, Last Month, Quarter-to-Date, or Your Fiscal Year cleanly across payments, move-ins, or completed jobs.'],
+    why: ['Check payments this month or last month. For a longer period choose this quarter, year to date or your own start and end dates.'],
   },
   'report-group': {
-    why: ['Summarize counts and dollar totals by Unit Size, Lead Source, Service Type, or Status in two clicks.'],
+    why: ['Compare the number of jobs at each {stage} or the total paid in each month.'],
   },
   'report-ranges': {
     why: ['Bucket past-due balances into 1–14 days, 15–30 days, and 31+ days late automatically.'],
@@ -331,22 +331,22 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
     why: ['Save any filtered report table as a clean CSV or printable PDF for board meetings, partners, or your CPA.'],
   },
   'report-totals': {
-    why: ['Sum collected payments, calculate averages, and count active units automatically at the bottom of any report.'],
+    why: ['Check the time or mileage you entered on {activity:many} before handing in your totals. For sums and averages of money columns, open the report builder instead.'],
   },
   'report-monthly': {
-    why: ['Spot seasonal peaks and slow months across payments or bookings using side-by-side monthly rollups.'],
+    why: ['See one month of {activity:many} and deadlines for each {record}. To compare payments across months, group a report by the payment date.'],
   },
   'dash-overdue': {
     why: ['Review every overdue inspection, late payment, and expiring document across all lists sorted by urgency.'],
   },
   'dash-customize': {
-    why: ['Reorder or hide Dashboard sections so your morning cockpit shows only the lists and pinned reports that matter most.'],
+    why: ['Move the cards you check each morning to the top. Hide those you rarely use.'],
   },
   'dash-select-many': {
-    why: ['Check off multiple due renewals or open batch notices straight from your morning Dashboard queue.'],
+    why: ['Finish several deadlines together when you did the work on the same day.'],
   },
   'dash-print-due': {
-    why: ['Print a clean clipboard sheet of everything due this week to carry around the yard, barn, marina, or property.'],
+    why: ['Take a printed copy of overdue work and upcoming dates with you.'],
   },
   'cal-open': {
     why: ['See leases ending, scheduled service visits, check-ins, and renewal dates laid out on a familiar monthly calendar.'],
@@ -364,33 +364,33 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
   // ── Backup, Security, Settings, Templates, Trash, Keys (16) ──────────────────
   'backup-now': {
     why: ['Create an immediate full encrypted snapshot before bulk imports, mass edits, or Windows updates.'],
-    fits: ['Every backup uses your workspace password so storing a copy on a USB drive or external disk keeps your data private.'],
+    fits: ['Keep the password and recovery key you used when you made the backup somewhere safe, separate from the backup.'],
   },
   'backup-second-place': {
-    why: ['If your office laptop breaks or gets stolen, a backup saved only on the same hard drive is lost with it. Keeping a second backup copy on a USB thumb drive saves your business.'],
-    mistakes: ['Never treat a Windows Recycle Bin or single local folder as a backup — test restoring from your USB copy once a quarter.'],
+    why: ['If your computer is lost or damaged, a copy on a separate drive can help you recover your work.'],
+    mistakes: ['Never treat a Windows Recycle Bin or single local folder as a backup — use "Test my backup" to check that your copy opens without replacing your work.'],
   },
   'backup-scheduled': {
-    why: ['Let Pulse create automatic local encrypted backups on a schedule so busy weeks never leave you exposed.'],
+    why: ['Set a regular time for encrypted backups. Check that the destination is available and the latest backup succeeded.'],
   },
   'backup-test': {
-    why: ['Verify cleanly inside Pulse that your backup archive is intact, readable, and unlocks with your current password — without disturbing live records.'],
+    why: ['Check that the newest copy opens with the password or recovery key it was made with. Testing leaves your work in place.'],
   },
   'backup-restore': {
     why: ['Recover safely after an accidental mass edit, hardware failure, or moving to a replacement office PC.'],
   },
   'sec-recovery': {
-    why: ['Your 28-character recovery key is the ONLY safety net if you forget your workspace password. Write it down on paper and lock it in a safe or filing cabinet.'],
+    why: ['Keep the recovery key somewhere safe and away from the computer. Pulse shows a new key only once.'],
     not: ['BARINGASOFT LLC never stores your password or recovery key and cannot reset or unlock your database for you.'],
   },
   'sec-autolock': {
-    why: ['Automatically lock Pulse after a few idle minutes (and immediately on computer sleep) so counter staff or passersby cannot browse records while you step away.'],
+    why: ['Lock Pulse yourself before stepping away. The inactivity timer helps if you forget.'],
   },
   'sec-encrypted': {
-    why: ['Your SQLite database and attached documents are encrypted with AES-256 (SQLCipher) on disk — even copying the raw file yields unreadable noise without your password.'],
+    why: ['Pulse encrypts the database and attached documents on disk. An app you open a file in can keep its own copy. Clipboard history can also keep copies after Pulse locks.'],
   },
   'sec-checkup': {
-    why: ['Run a quick built-in security self-check to confirm strong password protection, recovery-key status, auto-lock timeout, and recent backup freshness.'],
+    why: ['Run the built-in security self-check to review your recovery key, auto-lock time, scheduled backups and data folder. The password vault status below it shows what the computer can do now. It does not tell you how earlier sign-in details were saved.'],
   },
   'set-words': {
     why: ['Customize what Pulse calls a record, list, activity, or contact across menus and Help — for example Unit, Renter, Slip, Camper, or Horse.'],
@@ -403,14 +403,14 @@ export const DIY_SECTIONS: Record<string, TopicSections> = {
     fits: [
       WINDOWS_BUILD_SIGNED
         ? 'Windows 10/11 downloads (PULSE.exe) are Authenticode-signed by BARINGASOFT LLC, and SHA256SUMS.txt checksums are posted on every release.'
-        : 'Pulse is not signed with a paid Microsoft certificate, so on Windows 10/11 SmartScreen may show "Windows protected your PC" the first time you open a newly downloaded PULSE.exe — click More info, then Run anyway (SHA256SUMS.txt checksums are posted on every release).',
+        : 'This Windows build is unsigned. If SmartScreen warns you, stop and verify the download source and checksum against SHA256SUMS.txt. Ask your IT team if unsure.',
     ],
   },
   'tpl-share-setup': {
-    why: ['Package your lists, columns, deadline rules, forms, letters, and reports as a portable .pulse file, without any of your own records, notes or sample data.'],
+    why: ['Check your help notes, letters, column names and example text for private details before sharing the file. Someone who opens the file can read those words.'],
   },
   'tpl-file-only': {
-    why: ['Understand advanced pre-wired automation features (like multi-step board rules, sample-data removal metadata, and embedded license terms) included in ready-made .pulse systems.'],
+    why: ['Check which details, such as sample data and the name of the template author, can come with a file.'],
   },
   'trash-vs-archive': {
     why: ['Use Archive when a renter moves out or a boat leaves for the winter (you may need their tax/history records later). Use Trash only for mistakes or duplicates.'],
@@ -436,7 +436,6 @@ export const DIY_WORDS: Record<string, string[]> = {
   'col-summary': ['count linked', 'sum linked', 'add up payments', 'money owed'],
   'col-calculated': ['subtract column', 'formula math', 'discount price math'],
   'col-done-checklist': ['finished checklist count'],
-  'col-default-description': ['default note text column'],
   'link-setup': ['tie two lists', 'work order customer link'],
   'link-record': ['assign boat to owner', 'attach car to owner', 'connect record'],
   'stage-setup': ['kanban board', 'work orders board', 'cards on board'],
@@ -475,4 +474,3 @@ export const DIY_WORDS: Record<string, string[]> = {
   'tpl-update': ['apply update .pulse', 'installed setup update'],
   'tpl-made-for': ['madefor', 'who setup made for'],
 }
-

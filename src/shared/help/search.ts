@@ -7,6 +7,7 @@
 import { GENERIC_VOCAB, fillVocab, type Vocab, type VocabKey } from '../vocab'
 import { rankTopics, wordRules, type HelpIndex, type PhraseRule, type RankDoc, type RankHit, type RankOptions } from './rank'
 import { CATALOG_PREFIX } from './catalog'
+import { NOTE_TOPIC_PREFIX, SETUP_PREFIX, TIP_TOPIC_PREFIX } from './setup'
 import { SECTION_KINDS, sectionText, type HelpTopic, type SectionKind, type TopicSections } from './types'
 
 /** Topic text in the general words */
@@ -17,6 +18,8 @@ export function topicDocs(topics: readonly HelpTopic[]): RankDoc[] {
     id: t.id,
     title: general(t.title),
     asks: t.asks.map(general),
+    entryAction: t.id.startsWith(TIP_TOPIC_PREFIX) || t.id.startsWith(NOTE_TOPIC_PREFIX) ? 'tip'
+      : t.id.startsWith(`${SETUP_PREFIX}form:`) ? 'form' : undefined,
     words: (t.words ?? []).map(general),
     intro: general(t.intro),
     ...(t.sections ? { sections: sectionDocs(t.sections) } : {}),

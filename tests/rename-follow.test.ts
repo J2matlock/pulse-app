@@ -52,7 +52,7 @@ import { loadDeadlines } from '../src/main/deadlines'
 import { saveLinkType, addLink } from '../src/main/links'
 import { setRenameNoticeSink, forgetRenames } from '../src/main/rename-follow'
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 async function invoke<T = unknown>(channel: string, ...args: unknown[]): Promise<{ ok: boolean; data?: T; error?: string }> {
   const handler = handlers.get(channel)
   if (!handler) throw new Error(`No handler for: ${channel}`)

@@ -47,12 +47,13 @@ describe('Add contact info', () => {
     expect(screen.queryByRole('button', { name: /Add contact info/ })).toBeNull()
   })
 
-  it('offers a real column after saving, and moves the value into it', async () => {
+  it.each([true, false])('removes the original only if the column value was saved (%s)', async saved => {
     asKind('person')
     const addColumn = vi.fn(async (name: string, type: string) => {
       useGridStore.setState({ columns: [col(1, 'Name', { is_name_column: 1 }), col(9, name, { column_type: type })] })
+      return 9
     })
-    const updateCell = vi.fn(async () => {})
+    const updateCell = vi.fn(async () => saved)
     useGridStore.setState({ addColumn, updateCell } as never)
     await renderHeader()
     fireEvent.click(screen.getByRole('button', { name: /Add contact info/ }))
@@ -68,7 +69,12 @@ describe('Add contact info', () => {
     expect(screen.getByText(/Want a .Guardian cell. column for every client/)).toBeTruthy()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add the column' })) })
     expect(addColumn).toHaveBeenCalledWith('Guardian cell', 'phone')
-    expect(updateCell).toHaveBeenCalledWith(7, 9, '555-0199')
+    expect(updateCell).toHaveBeenCalledWith(7, 9, '555-0199', { collect: expect.any(Array) })
+    if (!saved) {
+      expect(saves()).toHaveLength(1)
+      expect(screen.getByText('555-0199')).toBeTruthy()
+      return
+    }
     // Not shown twice: the extra entry goes once the column holds it
     expect(saves().at(-1)).toEqual(['row:set-manual-contacts', 7, []])
     expect(screen.queryByText(/Want a/)).toBeNull()

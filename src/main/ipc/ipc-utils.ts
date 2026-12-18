@@ -21,8 +21,8 @@ export function fail(error: string) { return { ok: false as const, error } }
  * are always allowed; keeping every write behind one gate means a read-only
  * mode (say, viewing a backup) needs only a checker, not a pass over every handler.
  *
- * Deliberately not gated: AUTH_* (credentials, lock/unlock — the way into and
- * out of any mode), APP_FACTORY_RESET (erasing everything must always work),
+ * Deliberately not gated: sign-in and lock/unlock (the way into and out
+ * of any mode, except for AUTH_RESTORE_FROM_BACKUP which replaces the data), APP_FACTORY_RESET (erasing everything must always work),
  * backups that only write a file elsewhere (BACKUP_MANUAL_CREATE,
  * BACKUP_SCHEDULED_RUN_NOW), and prefs/OS settings outside the database
  * (BACKGROUND_SET, FILE_ASSOC_REGISTER).
@@ -50,29 +50,35 @@ export function secureHandle(
   listener: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => Promise<any> | any  // eslint-disable-line @typescript-eslint/no-explicit-any
 ): void {
   ipcMain.handle(channel, (event, ...args) => {
-    if (!event.senderFrame || event.senderFrame.parent) {
+    const frame = event.senderFrame
+    if (!frame || frame.detached || frame.parent !== null) {
       return fail('Unauthorized IPC sender')
     }
-    // The top frame must be our own bundle (or the dev server). will-navigate
-    // already blocks leaving the app; this is the second lock on that door.
-    // An empty URL (a frame that hasn't loaded a page) isn't Pulse either (Q-058, D-022)
-    const url = event.senderFrame.url
-    if (typeof url === 'string' && !isTrustedSenderUrl(url)) {
-      logger.warn('ipc', 'Rejected IPC from untrusted origin', { channel, origin: safeOrigin(url) })
+    if (!isTrustedSenderUrl(frame.url)) {
+      logger.warn('ipc', 'Rejected IPC from untrusted origin', { channel })
       return fail('Unauthorized IPC sender')
     }
     return listener(event, ...args)
   })
 }
 
-function safeOrigin(url: string): string {
-  try { return new URL(url).origin } catch { return 'invalid' }
+function devRendererOrigin(url: string): string | null {
+  if (/[\p{Cc}\s]/u.test(url)) return null
+  if (!/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/(?:index\.html)?)?(?:[?#]|$)/.test(url)) return null
+  try {
+    return new URL(url).origin
+  } catch { return null }
 }
 
-export function isTrustedSenderUrl(url: string): boolean {
-  if (url.startsWith('app://bundle/')) return true
-  const devUrl = !app.isPackaged ? process.env['ELECTRON_RENDERER_URL'] : undefined
-  return !!devUrl && safeOrigin(url) === safeOrigin(devUrl)
+export function isTrustedSenderUrl(url: unknown): boolean {
+  if (typeof url !== 'string' || /[\p{Cc}\s]/u.test(url)) return false
+  // The custom scheme has an opaque URL.origin in Node. Match the actual
+  // document, including hash routes, without trusting other opaque origins.
+  if (/^app:\/\/bundle\/index\.html(?:[?#]|$)/.test(url)) return true
+  const devUrl = app.isPackaged === false && process.env['ELECTRON_RENDERER_URL']
+  if (!devUrl) return false
+  const origin = devRendererOrigin(devUrl)
+  return origin !== null && devRendererOrigin(url) === origin
 }
 
 // ── Error humanization ────────────────────────────────────────────────────────
@@ -204,6 +210,18 @@ export function humanizeError(err: unknown): string {
   return technical ? GENERIC : raw
 }
 
+// These operations replace or unlock the same database and credential file.
+// Reject concurrent requests instead of replaying one against a different
+// workspace. A lock always remains available, including during a restore.
+const exclusiveSignInChannels = new Set<string>([
+  IPC.AUTH_SETUP_PASSWORD, IPC.AUTH_VERIFY_PASSWORD, IPC.AUTH_VERIFY_RECOVERY_KEY,
+  IPC.AUTH_GENERATE_RECOVERY_KEY, IPC.AUTH_REVOKE_RECOVERY_KEY, IPC.AUTH_CHANGE_PASSWORD,
+  IPC.AUTH_RESET_PASSWORD_AFTER_RECOVERY, IPC.AUTH_RESTORE_FROM_BACKUP,
+  IPC.BACKUP_RESTORE_AUTO, IPC.BACKUP_RESTORE_FILE, IPC.BACKUP_RESTORE_OTHER,
+  IPC.APP_FACTORY_RESET,
+])
+let signInBusy = false
+
 /**
  * Higher-order function that wraps an IPC handler with standardized error handling.
  * Catches any thrown errors and returns a fail() result with a humanized message,
@@ -215,12 +233,17 @@ export function wrapHandler<T extends unknown[], R>(
   channel?: string
 ): (...args: T) => Promise<ReturnType<typeof ok<R>> | ReturnType<typeof fail>> {
   return async (...args: T) => {
+    const exclusive = channel !== undefined && exclusiveSignInChannels.has(channel)
+    if (exclusive && signInBusy) return fail('Pulse is still working on your sign-in or data. Wait for it to finish, then try again.')
+    if (exclusive) signInBusy = true
     try {
       return await fn(...args);
     } catch (err) {
       const rawMessage = err instanceof Error ? err.message : String(err);
       logger.error(component, 'IPC handler failed', { error: rawMessage, channel });
       return fail(humanizeError(err));
+    } finally {
+      if (exclusive) signInBusy = false
     }
   };
 }
@@ -262,9 +285,9 @@ export function logNonFatal(component: string, context: string, err: unknown): v
   })
 }
 
-/** Validate a numeric ID is a positive integer. Use at the top of IPC handlers. */
+/** IDs must round-trip through JS without rounding to a different SQLite row. */
 export function validId(id: unknown): id is number {
-  return Number.isInteger(id) && (id as number) > 0
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0
 }
 
 // Safe identifier regex: only lowercase letters, digits, underscores
@@ -285,18 +308,49 @@ function refusePath(reason: string): never {
  * share mounted somewhere unusual. System folders and credential files are
  * still refused. In memory only and capped, so it never grows without bound.
  */
-const userChosenPaths: string[] = []
+const userChosenPaths: { chosen: string; resolved: string }[] = []
 const MAX_USER_CHOSEN = 100
 
 export function rememberUserChosenPaths(paths: readonly (string | undefined | null)[]): void {
   for (const p of paths) {
     if (typeof p !== 'string' || p === '' || p.includes('\0') || !pathApi().isAbsolute(p)) continue
     const resolved = resolveForCheck(p)
-    const existing = userChosenPaths.indexOf(resolved)
+    const existing = userChosenPaths.findIndex(entry => entry.resolved === resolved)
     if (existing !== -1) userChosenPaths.splice(existing, 1)
-    userChosenPaths.push(resolved)
+    userChosenPaths.push({ chosen: p, resolved })
     if (userChosenPaths.length > MAX_USER_CHOSEN) userChosenPaths.shift()
   }
+}
+
+// File pickers can remain open when Pulse locks or restores. Ignore their
+// answers after a close, including paths that would otherwise be remembered.
+// A first-run restore can choose its file before any database is open.
+let fileSession = 0
+
+export function fileSessionGuard(): () => boolean {
+  const session = fileSession
+  return () => fileSession === session
+}
+
+export function clearUserChosenPaths(pendingFile?: string | null): void {
+  fileSession++
+  // A deferred double-click can be on a network share. Keep its existing
+  // permission for Apply after unlock, without granting a dropped path one.
+  const pending = userChosenPaths.find(entry => entry.chosen === pendingFile)
+  userChosenPaths.length = 0
+  if (pending) userChosenPaths.push(pending)
+}
+
+export async function openFileDialog(options: Electron.OpenDialogOptions): Promise<Electron.OpenDialogReturnValue> {
+  const stillCurrent = fileSessionGuard()
+  const result = await dialog.showOpenDialog(options)
+  return stillCurrent() ? result : { canceled: true, filePaths: [] }
+}
+
+export async function saveFileDialog(options: Electron.SaveDialogOptions): Promise<Electron.SaveDialogReturnValue> {
+  const stillCurrent = fileSessionGuard()
+  const result = await dialog.showSaveDialog(options)
+  return stillCurrent() ? result : { canceled: true, filePath: '' }
 }
 
 /**
@@ -306,7 +360,7 @@ export function rememberUserChosenPaths(paths: readonly (string | undefined | nu
  * Null when cancelled.
  */
 export async function pickSavePath(options: Electron.SaveDialogOptions): Promise<string | null> {
-  const { canceled, filePath } = await dialog.showSaveDialog(options)
+  const { canceled, filePath } = await saveFileDialog(options)
   if (canceled || !filePath) return null
   rememberUserChosenPaths([path.dirname(filePath)])
   return filePath
@@ -314,14 +368,11 @@ export async function pickSavePath(options: Electron.SaveDialogOptions): Promise
 
 /** An open dialog shown by main itself, remembered like APP_SHOW_FILE_DIALOG (F-033). Empty when cancelled. */
 export async function pickOpenPaths(options: Electron.OpenDialogOptions): Promise<string[]> {
-  const { canceled, filePaths } = await dialog.showOpenDialog(options)
+  const { canceled, filePaths } = await openFileDialog(options)
   if (canceled || filePaths.length === 0) return []
   rememberUserChosenPaths(filePaths)
   return filePaths
 }
-
-/** Test seam: forget every remembered dialog choice. */
-export function clearUserChosenPaths(): void { userChosenPaths.length = 0 }
 
 function pathApi(): typeof path.posix {
   return process.platform === 'win32' ? path.win32 : path.posix
@@ -391,6 +442,20 @@ const HOME_SECRET_DIRS = [
 ]
 // Pulse's own wrapped-key store (and its backup copy); overwriting it would lock the person out
 const CREDENTIAL_FILE_RE = /^pulse-secure.*\.json$/i
+const DATA_FILE_RE = /^pulse(?:\.db(?:-wal|-shm|-journal|\.tmp)?|-(?:prefs|cloud-backup|backup-config|backup-status|migration-status)\.json)$/i
+const BACKUP_FILE_RE = /(?:\.pulse-backup|^pulse-(?:auto|snapshot|pre-.+|orphaned|moved-for-restore)-.+\.db)$/i
+
+/** Plaintext copies must never replace a database, sign-in file or backup.
+ * A backup can still be selected for reading or replaced by a fresh backup. */
+export function assertExportTarget(p: string): void {
+  const P = pathApi()
+  for (const file of [p, resolveForCheck(p)]) {
+    const name = P.basename(file).replace(/[. ]+$/, '')
+    if (DATA_FILE_RE.test(name) || CREDENTIAL_FILE_RE.test(name) || BACKUP_FILE_RE.test(name)) {
+      refusePath('Pulse data or backup file')
+    }
+  }
+}
 const WIN_RESERVED_SEGMENT_RE = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\.|$)/i
 
 const POSIX_SYSTEM_DIRS = [
@@ -448,6 +513,10 @@ export function assertSafePath(p: string): void {
 
   let dataDir: string | null = null
   try { dataDir = getPortableDataDir() } catch { /* app paths unavailable */ }
+  // Check before the directory allow list and dialog exceptions. Backup and
+  // restore also use this gate and must never target the open SQLite files.
+  if (dataDir && DATA_FILE_RE.test(P.basename(resolved).replace(/[. ]+$/, ''))
+    && withRealPath(dataDir).some(dir => isWithin(resolved, dir, true))) refusePath('Pulse data file')
   const ownDirs = [dataDir, ...(['userData', 'temp', 'home', 'documents', 'desktop', 'downloads'] as const).map(safeAppPath)]
     .filter((d): d is string => typeof d === 'string' && d !== '')
     .flatMap(withRealPath)
@@ -464,7 +533,7 @@ export function assertSafePath(p: string): void {
     refusePath('system folder')
   }
 
-  if (userChosenPaths.some(d => isWithin(resolved, d))) return
+  if (userChosenPaths.some(d => isWithin(resolved, d.resolved))) return
 
   if (win) return
   if (POSIX_REMOVABLE_ROOTS.some(d => isWithin(resolved, d) && resolved !== d)) return

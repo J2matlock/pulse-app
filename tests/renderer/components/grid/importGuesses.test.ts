@@ -5,7 +5,7 @@ import type { Column } from '../../../../src/shared/types'
 
 function preview(over: Partial<ImportPreview> = {}): ImportPreview {
   return {
-    sheets: ['Sheet1'], activeSheet: 0,
+    previewId: 'a'.repeat(64), sheets: ['Sheet1'], activeSheet: 0,
     headers: ['First Name', 'Last Name', 'DOB', 'Phone', 'Last visit', 'Annual review', 'Notes'],
     rows: [['Maria', 'Garcia', '1980-01-02', '(555) 123-4567', '2026-09-01', '2026-03-04', 'Prefers mornings']],
     detectedColumns: [

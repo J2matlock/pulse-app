@@ -210,7 +210,16 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
   const [config, setConfig] = useState<ReportConfig>(restored?.c ?? initial?.config ?? EMPTY_CONFIG)
   const [name, setName] = useState(restored?.n ?? initial?.name ?? '')
   const [fields, setFields] = useState<ReportField[]>([])
-  const [result, setResult] = useState<ReportResult | null>(null)
+  // Print uses the displayed rows. Never put an earlier report under a new
+  // heading while the latest preview is pending or after it failed.
+  const [preview, setPreview] = useState<{ gridId: number; config: ReportConfig; rows: ReportResult; sortingTo?: ReportConfig } | null>(null)
+  const result = preview && preview.gridId === gridId && preview.config === config ? preview.rows : null
+  // A sort keeps the same columns. Keep the header buttons and their scroller
+  // mounted, but hide the old order and leave Print disabled until it arrives.
+  const displayed = result ?? (preview?.sortingTo === config && preview.gridId === gridId ? preview.rows : null)
+  const sorting = !!displayed && !result
+  const [fieldRetry, setFieldRetry] = useState(0)
+  const [fieldsFailed, setFieldsFailed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pinned, setPinned] = useState(false)
   // Which number the bars show, when a report has more than one
@@ -261,8 +270,13 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
     if (gridId === null) return
     const key = `${gridId}:${config.source}:${listsKey}`
     let alive = true
+    setFields([])
+    setFieldsFailed(false)
+    setError(null)
+    setPreview(null)
     void safeInvoke(IPC.REPORT_FIELDS, gridId, config.source, ...(listsKey ? [listsKey.split(',').map(Number)] : [])).then(r => {
-      if (!alive || !r.ok) return
+      if (!alive) return
+      if (!r.ok) { setFieldsFailed(true); return }
       const have = new Set(r.data.map(x => x.id))
       const kind = new Map(r.data.map(x => [x.id, x.kind]))
       setFields(r.data)
@@ -282,7 +296,7 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
       fieldsKey.current = key
     })
     return () => { alive = false }
-  }, [gridId, config.source, listsKey])
+  }, [gridId, config.source, listsKey, fieldRetry])
 
   // Which links can lend their columns (one linked record per line), and why the others can't
   const [linkNotes, setLinkNotes] = useState<ReportLinkNote[]>([])
@@ -300,7 +314,7 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
     const timer = setTimeout(() => {
       void safeInvoke(IPC.REPORT_RUN, gridId, config).then(r => {
         if (!alive) return
-        if (r.ok) { setResult(r.data); setError(null) } else { setError(friendlyError(r.error, "We couldn't show this report — try again")) }
+        if (r.ok) { setPreview({ gridId, config, rows: r.data }); setError(null) } else { setPreview(null); setError(friendlyError(r.error, "We couldn't show this report — try again")) }
       })
     }, 300)
     return () => { alive = false; clearTimeout(timer) }
@@ -311,10 +325,11 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
   const numberFields = (x: ReportField) => x.kind === 'number' || x.kind === 'currency'
   // A ready-made report's one-line description fits only its own settings: any change
   // drops it, and the description is worked out from the settings instead (persona study R7)
-  const patch = (p: Partial<ReportConfig>) => setConfig(c => {
+  function updated(c: ReportConfig, p: Partial<ReportConfig>): ReportConfig {
     const { about: _about, ...rest } = c
     return { ...rest, ...p }
-  })
+  }
+  const patch = (p: Partial<ReportConfig>) => setConfig(c => updated(c, p))
   // "Add a filter" / "Add a value" put focus in the new row's first control
   const stepsRef = useRef<HTMLDivElement>(null)
   const [focusLabel, setFocusLabel] = useState<string | null>(null)
@@ -405,10 +420,17 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
     if (await deleteWithUndo('report', initial.id, `"${initial.name}"`)) onDeleted(initial.id)
   }
   function onSort(field: string) {
-    patch({ sort: config.sort?.field === field && config.sort.dir === 'asc' ? { field, dir: 'desc' } : { field, dir: 'asc' } })
+    const dir = config.sort?.field === field && config.sort.dir === 'asc' ? 'desc' : 'asc'
+    const next = updated(config, { sort: { field, dir } })
+    setPreview(previous => previous && { ...previous, sortingTo: next })
+    setConfig(next)
   }
 
   const grouped = config.groupBy.length > 0
+  const listedNumbers = grouped ? [] : (config.columns ?? []).flatMap(id => {
+    const field = byId.get(id)
+    return field && numberFields(field) ? [field] : []
+  })
 
   return (
     <div className="h-full min-h-0 flex flex-col lg:flex-row overflow-auto lg:overflow-hidden">
@@ -575,7 +597,7 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
           )}
         </Step>
 
-        <Step n={3} title="Split into lines by… (optional)" hint={grouped ? undefined : 'Without this you get one total. Split it to get one line per stage, per month, per type…'}>
+        <Step n={3} title="Split into lines by… (optional)" hint={grouped || config.columns?.length ? undefined : 'Leave this blank for one total. Add a grouping for a line per stage, month or type, or pick columns to list each match.'}>
           {config.groupBy.map((g, i) => {
             const isDate = byId.get(g.field)?.kind === 'date'
             const isNumber = byId.get(g.field)?.kind === 'number' || byId.get(g.field)?.kind === 'currency'
@@ -618,6 +640,28 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
           )}
         </Step>
 
+        {listedNumbers.length > 0 && (
+          <Step n={4} title="Column totals (optional)" hint="Add up all matches in the preview, printout and PDF. The spreadsheet (CSV) keeps the individual lines without adding a total.">
+            {listedNumbers.map(field => {
+              const selected = (v: ReportConfig['values'][number]) => v.fn === 'sum' && v.field === field.id
+              const checked = config.values.some(selected)
+              const disabled = !checked && config.values.length >= REPORT_LIMITS.values
+              return (
+                <label key={field.id} className={`flex items-center gap-2 text-base text-slate-700 dark:text-slate-200 ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`} style={{ minHeight: 44 }}>
+                  <input type="checkbox" className="w-5 h-5 shrink-0" checked={checked} disabled={disabled} onChange={e => patch({
+                    values: e.target.checked ? [...config.values, { fn: 'sum', field: field.id }] : config.values.filter(v => !selected(v)),
+                  })} />
+                  Total {field.label}
+                </label>
+              )
+            })}
+            {config.values.length >= REPORT_LIMITS.values && (
+              <p className="text-base text-slate-700 dark:text-slate-200">
+                This report uses all {REPORT_LIMITS.values} calculations. Uncheck a total to add another. To see and change all calculations, remove the listed columns.
+              </p>
+            )}
+          </Step>
+        )}
         {(grouped || !(config.columns?.length)) && (
           <Step n={4} title="Show these numbers" hint="How many is a count. Add a total or average of a money or number column.">
             {config.values.map((v, i) => {
@@ -667,13 +711,14 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
               icon={<Printer className="w-4 h-4" aria-hidden="true" />}
               onClick={() => {
                 if (!result) return
-                printReportResult(
+                const opened = printReportResult(
                   name.trim() || suggested || 'Report',
                   config.about || null,
                   // What Save as PDF names: the list, the filters and the period
                   describeReport(config, fields, reportListNames([gridId, ...otherLists].map(id => grids.find(g => g.id === id)?.name ?? '')), words(config.source), yearStart),
                   result,
                 )
+                if (!opened) toast.error("We couldn't open the print window. Try again or save the report as a PDF.")
               }}
             >
               Print…
@@ -691,6 +736,7 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
         </div>
         <h3 id="report-preview" className="text-base font-semibold text-slate-800 dark:text-slate-100">
           Preview{result ? ` · ${result.matched.toLocaleString('en-US')} matched` : ''}
+          {sorting && <span role="status"> · Sorting…</span>}
         </h3>
         {config.about && <p className="text-base text-slate-700 dark:text-slate-200">{config.about}</p>}
         {fields.length > 0 && (
@@ -699,23 +745,25 @@ export function ReportBuilder({ initial, onSaved, onDeleted, onDirtyChange }: {
               reportListNames([gridId, ...otherLists].map(id => grids.find(g => g.id === id)?.name ?? '')), result?.matched ?? null, yearStart)}
           </p>
         )}
-        {error ? <p role="alert" className="text-base text-red-700 dark:text-red-300">{error}</p>
-          : result ? (
-            <div className="space-y-4">
-              {chartableReport(config, result) && (
-                <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 space-y-2">
-                  {chartValues(result).length > 1 && (
+        {fieldsFailed ? <div role="alert" className="text-base text-red-700 dark:text-red-300">
+          We couldn't load the columns for this report. <SecondaryButton onClick={() => setFieldRetry(n => n + 1)}>Try again</SecondaryButton>
+        </div> : error ? <p role="alert" className="text-base text-red-700 dark:text-red-300">{error}</p>
+          : displayed ? (
+            <div className="space-y-4" aria-busy={sorting || undefined}>
+              {chartableReport(config, displayed) && (
+                <div className={`rounded-lg border border-slate-200 dark:border-slate-700 p-3 space-y-2${sorting ? ' invisible' : ''}`}>
+                  {chartValues(displayed).length > 1 && (
                     <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
                       Bars show
-                      <select className="input w-auto" value={chartValues(result).some(c => c.key === chartValue) ? chartValue : chartValues(result)[0]!.key} onChange={e => setChartValue(e.target.value)}>
-                        {chartValues(result).map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
+                      <select className="input w-auto" value={chartValues(displayed).some(c => c.key === chartValue) ? chartValue : chartValues(displayed)[0]!.key} onChange={e => setChartValue(e.target.value)}>
+                        {chartValues(displayed).map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
                       </select>
                     </label>
                   )}
-                  <ReportChart result={result} valueKey={chartValue} />
+                  <ReportChart result={displayed} valueKey={chartValue} />
                 </div>
               )}
-              <ReportTable result={result} sort={config.sort} onSort={onSort} caption={name || suggested || 'Report preview'} />
+              <ReportTable result={displayed} sorting={sorting} sort={config.sort} onSort={onSort} caption={name || suggested || 'Report preview'} />
             </div>
           )
           : <p className="text-base text-slate-500 dark:text-slate-400">Working…</p>}

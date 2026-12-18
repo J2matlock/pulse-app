@@ -54,7 +54,7 @@ export const tipSectionsSchema = z.object({
 
 /** Everything a tip can carry beyond its title and body (what the `guide` column holds) */
 export const tipPartsSchema = z.object({
-  /** The list it is about, by name: where "Take me there" goes */
+  /** The list it is about, by name. A guide that starts with a report opens Reports first. */
   list: text(100).optional(),
   asks: z.array(text(200)).max(12).optional(),
   intro: text(1000).optional(),

@@ -1,10 +1,52 @@
 import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'fs'
-import { join } from 'path'
+import { execFileSync } from 'child_process'
+import { createHash } from 'crypto'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join, matchesGlob } from 'path'
 import { createRequire } from 'module'
+import { RELEASES } from '../src/renderer/components/shared/WhatsNewModal'
+import { fillVocab, GENERIC_VOCAB } from '../src/shared/vocab'
 
 const ROOT = join(__dirname, '..')
 const read = (f: string) => readFileSync(join(ROOT, f), 'utf8')
+
+function scratch() {
+  return mkdtempSync(join(tmpdir(), 'pulse-packaging-'))
+}
+
+describe('update feed', () => {
+  it('assembles both packages and the feed through the release builder', () => {
+    const { scripts } = JSON.parse(read('package.json'))
+    expect(scripts['verify:release']).toBe('node scripts/verify-release.js')
+    expect(scripts['package:all']).toBe('node scripts/release-build.js')
+    for (const platform of ['linux', 'win']) {
+      expect(read(`scripts/build-${platform}.js`)).toContain(`finishPlatform(stagingDist, DIST, pkg.version, '${platform}')`)
+    }
+  })
+
+  it('includes all current release notes in neutral words with the correct download filenames', () => {
+    const dir = scratch()
+    try {
+      const file = join(dir, 'latest.json')
+      execFileSync(process.execPath, [join(ROOT, 'scripts/write-latest-json.js'), '--out', file], {
+        cwd: dir, stdio: ['ignore', 'ignore', 'inherit'],
+      })
+      const manifest = JSON.parse(readFileSync(file, 'utf8'))
+      const { version } = JSON.parse(read('package.json'))
+      const notes = RELEASES.find(r => r.version === version)?.items
+      expect(notes?.length).toBeGreaterThan(0)
+      expect(manifest.version).toBe(version)
+      expect(manifest.releaseNotes).toEqual(notes?.map(item => '- ' + fillVocab(item, GENERIC_VOCAB)).join('\n'))
+      expect(manifest.releaseNotes).not.toMatch(/\{[^{}]+\}/)
+      const base = 'https://github.com/J2matlock/pulse-releases/releases/download/v' + version
+      expect(manifest.downloadUrl).toBe(base + '/PULSE.exe')
+      expect(manifest.downloads).toEqual({ win: base + '/PULSE.exe', linux: base + '/BaringaSoftPulse-' + version + '.AppImage' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('macOS entitlements', () => {
   // AUDIT-191: keep the hardened runtime as tight as Electron allows
@@ -22,8 +64,9 @@ describe('app.asar contents', () => {
     expect(files).toContain('!**/node_modules/**/*.map')
     expect(files).toContain('!**/node_modules/better-sqlite3-multiple-ciphers/{deps,src}${/*}')
     // The compiled module itself must still ship (and be unpacked from the asar)
-    expect(files.some(f => f.includes('build') && f.startsWith('!'))).toBe(false)
+    expect(files.some(f => f.includes('/build') && f.startsWith('!'))).toBe(false)
     expect(JSON.parse(read('package.json')).build.asarUnpack).toContain('**/*.node')
+    expect(JSON.parse(read('package.json')).build.asar.smartUnpack).toBe(false)
   })
 })
 
@@ -32,6 +75,18 @@ describe('native database module', () => {
   // platform; each build keeps its own and leaves the rest out
   const build = JSON.parse(read('package.json')).build
   const dropped = (platform: 'linux' | 'win' | 'mac') => (build[platform].files as string[]).join(' ')
+  it('keeps only the requested architecture for each platform', () => {
+    for (const arch of ['x64', 'arm64']) {
+      const excludes = (build.files as string[]).filter(f => f.startsWith('!')).map(f => f.slice(1).replace('${arch}', arch))
+      for (const target of ['linux', 'win32', 'darwin']) {
+        for (const candidate of ['x64', 'arm64']) {
+          const name = `node_modules/better-sqlite3-multiple-ciphers/prebuilds/${target}-${candidate}.node`
+          expect(excludes.some(pattern => matchesGlob(name, pattern)), name).toBe(candidate !== arch)
+        }
+      }
+    }
+  })
+
   it("ships only the platform's own prebuilt binaries", () => {
     expect(dropped('linux')).toMatch(/!\*\*\/node_modules\/better-sqlite3-multiple-ciphers\/prebuilds\/\{win32,darwin,linuxmusl\}-\*\.node/)
     expect(dropped('win')).toMatch(/prebuilds\/\{linux,linuxmusl,darwin\}-\*\.node/)
@@ -46,9 +101,94 @@ describe('Linux package', () => {
     expect(pkg.build.deb).toBeUndefined()
   })
 
+  it('matches the desktop file to the running window and declares the template MIME type once', () => {
+    expect(pkg.desktopName).toBe(pkg.build.linux.executableName + '.desktop')
+    expect(pkg.build.linux.syncDesktopName).toBe(true)
+    expect(pkg.build.fileAssociations).toContainEqual(expect.objectContaining({ ext: 'pulse', mimeType: 'application/x-pulse-template' }))
+    expect(pkg.build.linux.mimeTypes ?? []).not.toContain('application/x-pulse-template')
+  })
+
   it('does not turn the sandbox off', () => {
+    // Empty arguments override the AppImage target's unsafe default. Its
+    // generated AppRun can also disable sandboxing when user namespaces fail.
+    expect(pkg.build.linux.executableArgs).toEqual([])
+    expect(pkg.build.linux.extraFiles).toContainEqual({ from: 'build/AppRun', to: 'AppRun' })
+    for (const file of ['build/AppRun', 'src/main/index.ts']) {
+      expect(read(file)).not.toMatch(/(?:no-sandbox|disable-gpu-sandbox|disable-setuid-sandbox)/)
+    }
+    expect(read('src/main/index.ts')).not.toContain('ozone-platform-hint')
+    expect(read('scripts/build-linux.js')).toContain('--appimage-extract')
     expect(JSON.stringify(pkg.build)).not.toContain('no-sandbox')
     expect(read('README.md')).not.toContain('--no-sandbox')
+  })
+})
+
+describe('final packaged files', () => {
+  const { assertPackagedResources } = createRequire(import.meta.url)('../scripts/afterPack.js') as {
+    assertPackagedResources: (resources: string, platform: string, arch: string) => void
+  }
+
+  it('requests x64 explicitly for both downloads regardless of the build host', () => {
+    expect(read('scripts/build-linux.js')).toContain('--linux --x64 --project')
+    expect(read('scripts/build-win.js')).toContain('--win --x64 --dir')
+  })
+
+  it('preserves old downloads on a failed Windows build and replaces only the launcher on success', () => {
+    const { finishPlatform } = createRequire(import.meta.url)('../scripts/release-build.js') as {
+      finishPlatform: (stage: string, dist: string, version: string, platform: 'win') => void
+    }
+    const dir = scratch()
+    try {
+      const stage = mkdtempSync(join(dir, 'stage-'))
+      const staged = join(stage, 'PULSE.exe')
+      const previous = join(dir, 'PULSE.exe')
+      const other = join(dir, 'other.exe')
+      const sums = join(dir, 'SHA256SUMS.txt')
+      const finish = () => finishPlatform(stage, dir, '4.0.0', 'win')
+      writeFileSync(other, 'keep')
+      writeFileSync(previous, 'old')
+      writeFileSync(sums, 'original sums')
+      expect(finish).toThrow()
+      writeFileSync(staged, '')
+      expect(finish).toThrow(/empty/)
+      expect(readFileSync(previous, 'utf8')).toBe('old')
+      expect(readFileSync(sums, 'utf8')).toBe('original sums')
+      writeFileSync(staged, 'new')
+      const expected = createHash('sha256').update('new').digest('hex')
+      finish()
+      expect(readFileSync(previous, 'utf8')).toBe('new')
+      expect(readFileSync(other, 'utf8')).toBe('keep')
+      expect(readFileSync(sums, 'utf8')).toBe(expected + '  PULSE.exe\n')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.each(['win32', 'linux'])('requires the native addon, app, fonts and offline documents for %s', platform => {
+    const dir = scratch()
+    try {
+      const extra = JSON.parse(read('package.json')).build.extraResources
+      for (const item of extra) cpSync(join(ROOT, item.from), join(dir, item.to), { recursive: true })
+      writeFileSync(join(dir, 'app.asar'), 'fixture')
+      const native = join(dir, 'app.asar.unpacked/node_modules/better-sqlite3-multiple-ciphers/prebuilds')
+      mkdirSync(native, { recursive: true })
+      writeFileSync(join(native, platform + '-arm64.node'), 'other architecture')
+      const check = () => assertPackagedResources(dir, platform, 'x64')
+      expect(check).toThrow(platform + '-x64.node')
+      writeFileSync(join(native, platform + '-x64.node'), 'fixture')
+      expect(check).toThrow('Unexpected unpacked application file')
+      rmSync(join(native, platform + '-arm64.node'))
+      const loose = join(native, 'index.js')
+      writeFileSync(loose, 'fixture')
+      expect(check).toThrow('Unexpected unpacked application file')
+      rmSync(loose)
+      expect(check).not.toThrow()
+      writeFileSync(join(dir, 'TERMS.txt'), '')
+      rmSync(join(dir, 'fonts'), { recursive: true })
+      expect(check).toThrow(/TERMS\.txt.*LiberationSans/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
@@ -64,16 +204,49 @@ describe('Electron fuses', () => {
 })
 
 describe('Windows launcher', () => {
-  // AUDIT-091: a version change used to force-kill Pulse, losing edits still being typed
-  it('asks Pulse to close before forcing it', () => {
+  it('checks the existing data folder even when the launcher folder is writable', () => {
     const iss = read('scripts/pulse-launcher.iss')
-    const code = iss.slice(iss.indexOf('[Code]'))
-    const graceful = code.indexOf("Exec(ExpandConstant('{sys}\\taskkill.exe'), '/IM \"Pulse by BaringaSoft.exe\"'")
-    const forced = code.indexOf("'/F /IM \"Pulse by BaringaSoft.exe\" /T'")
-    expect(graceful).toBeGreaterThan(-1)
-    expect(forced).toBeGreaterThan(graceful)
-    expect(code).toMatch(/while IsPulseRunning and \(Waited < \d+\) do/)
-    expect(code).toContain('CloseRunningInstance;')
+    expect(iss).toMatch(/if DirExists\(PulseDataDir\) then\s+Result := IsDirWritable\(PulseDataDir\) and/)
+    expect(iss).toMatch(/if FileExists\(TestFile\) then\s+Exit;/)
+    expect(iss).toContain('keep its PulseData folder beside it')
+  })
+
+  it('leaves running copies alone and asks the user to quit before replacing a busy executable', () => {
+    const iss = read('scripts/pulse-launcher.iss')
+    expect(iss).toContain('CloseApplications=no')
+    expect(iss).not.toMatch(/taskkill|CloseApplications=force/i)
+    expect(iss).toContain('TFileStream.Create(GetInnerExePath, fmOpenReadWrite or fmShareExclusive)')
+    expect(iss).toMatch(/if Extracted then[\s\S]*?LaunchApp;[\s\S]*?else\s+begin\s+Result := CanReplaceApp;/)
+    expect(iss).toContain('choose Quit')
+  })
+
+  it('repairs missing app files and retries a failed launch on the next open', () => {
+    const iss = read('scripts/pulse-launcher.iss')
+    expect(iss).toContain('if FileExists(GetVersionFilePath) and HasAppFiles then')
+    for (const file of ['app.asar', 'TERMS.txt', 'PRIVACY.txt', 'win32-x64.node']) expect(iss).toContain(file)
+    expect(iss).toMatch(/if not Exec\(ExePath,[^\n]+ then\s+begin\s+DeleteFile\(GetVersionFilePath\)/)
+  })
+
+  it('replaces an earlier build with the same version when its contents changed', () => {
+    const { windowsPayloadHash } = createRequire(import.meta.url)('../scripts/win-version.js') as { windowsPayloadHash: (dir: string) => string }
+    const dir = scratch()
+    try {
+      mkdirSync(join(dir, 'resources'))
+      const file = join(dir, 'resources', 'app.asar')
+      writeFileSync(file, 'first')
+      const first = windowsPayloadHash(dir)
+      expect(windowsPayloadHash(dir)).toBe(first)
+      writeFileSync(file, 'other')
+      expect(windowsPayloadHash(dir)).not.toBe(first)
+      writeFileSync(join(dir, 'resources', '.jekyll-metadata'), 'unused')
+      expect(() => windowsPayloadHash(dir)).toThrow('Hidden file in Windows payload')
+      expect(read('scripts/build-win.js')).toContain('/DPayloadHash=${windowsPayloadHash(winUnpacked)}')
+      const iss = read('scripts/pulse-launcher.iss')
+      expect(iss).toContain("Trim(StoredVersion) = '{#AppVersion}-{#PayloadHash}'")
+      expect(iss).toContain("SaveStringToFile(GetVersionFilePath, '{#AppVersion}-{#PayloadHash}'")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it("clears the old version's app files before extracting", () => {

@@ -11,6 +11,7 @@ import { dropUnportableWorkedOut } from '../shared/workedOutPortable'
 import { resolveWorkedOutColumns, sweepWorkedOutCycles } from './worked-out-portable'
 import { startingWidth } from '../shared/columnTypes'
 import { readFileSync, statSync } from 'fs'
+import { createHash } from 'crypto'
 import { getDb, invalidateGridStmtCache } from './database'
 import { invalidateColumnCache } from './column-cache'
 import { logger } from './logger'
@@ -25,6 +26,7 @@ import {
   type Starter, type StarterList, type SampleDataSpec,
   type StarterSource, type ApplyOptions, type ApplyResult, type StarterPreview,
 } from '../shared/starters/schema'
+import type { SetupReview } from '../shared/starters/update'
 import { getSampleGridId, markSampleRows } from './sample-data'
 import { addSampleHistory } from './sample-history'
 import { addStarterReports, unchangedReadyMade } from './starter-reports'
@@ -47,7 +49,7 @@ import { applyPortableStage } from './stage-portable'
 import { applyPortableForms, portableForms } from './form-portable'
 import type { PortableStage } from '../shared/stages'
 import { liveGrid } from '../shared/liveRecords'
-import { highestIds, recordTemplateItems, singleTemplateSource, updateOffer } from './template-items'
+import { highestIds, recordTemplateItems, SHARED_SETUP_ID, singleTemplateSource, updateOffer } from './template-items'
 
 export type { StarterSource, ApplyOptions, ApplyResult, StarterPreview } from '../shared/starters/schema'
 
@@ -74,13 +76,43 @@ export function workspaceTerms(): string | null {
 }
 
 
+/** A template can change the name and terms on future exports of this whole
+ * workspace. A newer file with the same ID need not be the same person's copy. */
+export function setupReview(s: Starter, updating: boolean): SetupReview | undefined {
+  const currentName = workspaceMadeFor()
+  const currentTerms = workspaceTerms()
+  const changedTerms = currentTerms && s.terms && currentTerms !== s.terms
+  const changedName = currentName && (updating || s.madeFor || s.terms) && currentName !== s.madeFor
+  if (!changedTerms && !changedName) return undefined
+  const token = createHash('sha256').update(JSON.stringify([
+    updating, currentName, currentTerms, starterFingerprint(s),
+  ])).digest('hex')
+  return { currentName, currentTerms, token }
+}
+
+export function checkSetupReview(s: Starter, updating: boolean, reviewed?: string): void {
+  if (setupReview(s, updating)?.token !== reviewed) {
+    throw new StarterError('Check who this setup is for and its license terms before continuing. Reopen the file if they have changed.')
+  }
+}
+
 // ── Loading ───────────────────────────────────────────────────────────────────
+
+/** Bind the window's file token to the contents the person actually reviewed.
+ * Compare the parsed setup, so harmless changes to formatting don't invalidate it. */
+export function starterFingerprint(starter: Starter): string {
+  return createHash('sha256').update(JSON.stringify(starter)).digest('hex')
+}
 
 export function loadStarter(src: StarterSource): Starter {
   // File paths come only from the main-process open dialog; ipc-starters refuses them from the window
   let size: number
-  // eslint-disable-next-line security/detect-non-literal-fs-filename
-  try { size = statSync(src.filePath).size } catch { throw new StarterError("We couldn't open that file.") }
+  try {
+    // eslint-disable-next-line security/detect-non-literal-fs-filename
+    const file = statSync(src.filePath)
+    if (!file.isFile()) throw new Error('Expected a file')
+    size = file.size
+  } catch { throw new StarterError("We couldn't open that file.") }
   if (size > MAX_STARTER_BYTES) throw new StarterError(`That file is too large to be a Pulse template file (they are at most ${MAX_STARTER_BYTES / 1024 / 1024} MB).`)
   let data: unknown
   // eslint-disable-next-line security/detect-non-literal-fs-filename
@@ -93,6 +125,9 @@ export function loadStarter(src: StarterSource): Starter {
   }
   const res = parseStarter(data)
   if (!res.ok) throw new StarterError(res.error)
+  if (src.fingerprint && starterFingerprint(res.starter) !== src.fingerprint) {
+    throw new StarterError('That template file changed after you opened it. Open it again to check the new version.')
+  }
   return res.starter
 }
 
@@ -248,6 +283,7 @@ export function exportWorkspaceStarter(leftOut: string[] = []): Starter {
         ...(r.period && r.period !== 'month' ? { period: r.period } : {}),
       }))
     const kind = g.record_kind === 'thing' || g.record_kind === 'job' ? g.record_kind : 'person'
+    const forms = portableForms(db, g.id, leftOut)
     let vocab: unknown
     try { vocab = g.vocab ? JSON.parse(g.vocab) : undefined } catch { vocab = undefined }
     return {
@@ -260,7 +296,7 @@ export function exportWorkspaceStarter(leftOut: string[] = []): Starter {
       ...(g.display_format ? { displayFormat: g.display_format } : {}),
       ...(linksOf(g.id).length ? { links: linksOf(g.id) } : {}),
       ...(stage ? { stage } : {}),
-      ...(portableForms(db, g.id).length ? { forms: portableForms(db, g.id) } : {}),
+      ...(forms.length ? { forms } : {}),
       // "Export for your bookkeeper…" matches, by column names
       ...(portablePresets(db, g.id).length ? { bookkeeperExports: portablePresets(db, g.id) } : {}),
     }
@@ -312,7 +348,7 @@ export function exportWorkspaceStarter(leftOut: string[] = []): Starter {
   leftOut.push(...setupLeftOut(db, grids.map(g => g.id)), ...reportsLeft)
 
   const data = {
-    pulse_template: STARTER_FORMAT, type: 'workspace', id: source?.id ?? 'my-setup', icon: 'users',
+    pulse_template: STARTER_FORMAT, type: 'workspace', id: source?.id ?? SHARED_SETUP_ID, icon: 'users',
     name: 'Shared setup',
     ...(source?.version ? { version: source.version } : {}),
     description: `Lists, columns and deadline rules shared on ${localDateString()}. No ${word('record', { many: true })} or ${word('activity', { many: true })} are included.`,
@@ -410,6 +446,7 @@ export function previewStarter(src: StarterSource, variant?: string): StarterPre
   const needed = new Set(featuresContentsNeed(s, lists))
   return {
     summary: summarizeStarter(s),
+    review: setupReview(s, false),
     variant: s.variants ? (s.variants.find(v => v.key === variant) ?? s.variants[0]!).key : null,
     lists: lists.map(l => {
       const finalName = freeGridName(db, l.name, taken)
@@ -624,6 +661,7 @@ export function applyStarter(src: StarterSource, opts: ApplyOptions): ApplyResul
   const s = loadStarter(src)
   const chosen = starterLists(s, opts.variant).filter(l => opts.lists.includes(l.key))
   if (chosen.length === 0) throw new StarterError(`Pick at least one ${word('list')} to add.`)
+  checkSetupReview(s, false, opts.reviewed)
   const db = getDb()
   const result: ApplyResult = {
     gridIds: Object.create(null) as Record<string, number>,
@@ -724,7 +762,8 @@ export function applyStarter(src: StarterSource, opts: ApplyOptions): ApplyResul
     addTemplateTips(db, s)
 
     // Which of these came from the file, and what they looked like, so a newer version can update them (6c)
-    recordTemplateItems(db, s, opts.variant ?? null, chosen.map(l => l.key), result.gridIds, { ...result.renamed, ...lettersRenamed }, before)
+    const layout = s.variants?.find(v => v.key === opts.variant) ?? s.variants?.[0]
+    recordTemplateItems(db, s, layout?.key ?? null, chosen.map(l => l.key), result.gridIds, { ...result.renamed, ...lettersRenamed }, before)
   })()
   // A new column can take the id of one deleted for good: value edits read columns afresh
   invalidateColumnCache()

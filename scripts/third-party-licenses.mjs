@@ -6,7 +6,7 @@
 //   npm run licenses
 //
 // Run after dependencies change (see the pre-release skill), with node_modules
-// installed from package-lock.json. Copy the three files to the website's docs/.
+// installed from package-lock.json. The site build copies these three files into docs/.
 import { execFileSync } from 'child_process'
 import { readFileSync, writeFileSync, readdirSync, existsSync } from 'fs'
 import { join, dirname } from 'path'
@@ -19,23 +19,6 @@ const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 
 const readJson = f => JSON.parse(readFileSync(f, 'utf-8'))
 
-const MIT_TERMS = `Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.`
 const app = readJson(join(root, 'package.json'))
 
 // ── Packages that ship ───────────────────────────────────────────────
@@ -61,26 +44,48 @@ function licenseOf(dir) {
     : Array.isArray(lic) ? lic.map(l => l.type ?? l).join(' OR ')
     : lic?.type ?? 'UNKNOWN'
   const repo = typeof p.repository === 'string' ? p.repository : p.repository?.url ?? p.homepage ?? ''
-  const file = readdirSync(dir).find(f => /^(licen[cs]e|copying)(\.|-|$)/i.test(f))
-  const text = file ? readFileSync(join(dir, file), 'utf-8').trim() : null
-  const author = typeof p.author === 'string' ? p.author : p.author?.name
-  return { id, repo: repo.replace(/^git\+/, '').replace(/\.git$/, ''), text: text ?? mitFallback(id, author) }
+  const key = `${p.name}@${p.version}`
+  const files = readdirSync(dir).filter(f => /^(licen[cs]e|copying)(\.|-|$)/i.test(f)).sort()
+  const texts = files.map(file => readFileSync(join(dir, file), 'utf8').trim())
+  if (!texts.length && key === 'isarray@1.0.0') {
+    const section = readFileSync(join(dir, 'README.md'), 'utf8').split('## License')[1]
+    texts.push(section?.trim().replaceAll('&lt;', '<').replaceAll('&gt;', '>'))
+  }
+  if (!texts.length) {
+    for (const file of upstream.get(key) ?? []) {
+      texts.push(readFileSync(join(root, 'scripts', 'notices', file), 'utf8').trim())
+    }
+  }
+  if (!texts.length || texts.some(text => !text)) throw new Error(`Missing license text for ${key}`)
+  // The package's root license only covers the MIT part of MIT AND Zlib.
+  if (p.name === 'pako' && id.includes('Zlib')) {
+    const source = readFileSync(join(dir, 'lib', 'zlib', 'deflate.js'), 'utf8')
+    const header = source.match(/^\/\/ \(C\) [^\n]*(?:\n\/\/[^\n]*)*/m)?.[0]
+    if (!header?.includes('This notice may not be removed or altered')) {
+      throw new Error(`Review the Zlib notice in ${key}`)
+    }
+    texts.push(header.replace(/^\/\/ ?/gm, ''))
+  }
+  const text = texts.join('\n\n').replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, '')
+  return { id, repo: repo.replace(/^git\+/, '').replace(/\.git$/, ''), text }
 }
 
-// Some MIT packages ship no license file. The MIT terms still require the
-// notice, so reproduce the standard text with the author from package.json.
-function mitFallback(id, author) {
-  if (!/^MIT(\/X11)?$/.test(id)) return null
-  return [
-    '(No license file in the package. Standard MIT License text, with the author from its package.json.)',
-    '',
-    'MIT License',
-    '',
-    `Copyright (c) ${author ?? 'the package authors'}`,
-    '',
-    MIT_TERMS,
-  ].join('\n')
-}
+// These npm archives omit upstream license files. Keep exact copies here
+// so a new version needs review and generation never fetches notices.
+const upstream = new Map([
+  // https://github.com/radix-ui/primitives/blob/fcef0668a5c827e5a4baac405474d75680f9a4eb/LICENSE
+  ...[
+    'react-compose-refs@1.1.2', 'react-context@1.1.2', 'react-id@1.1.1',
+    'react-use-callback-ref@1.1.1', 'react-use-escape-keydown@1.1.1', 'react-use-layout-effect@1.1.1',
+  ].map(key => ['@radix-ui/' + key, ['radix-ui-MIT.txt']]),
+  // 2.3.8 declares MIT. Upstream first published its text after that release.
+  // https://github.com/theKashey/react-remove-scroll-bar/blob/7301c160fda44cb8cf2b9fdfde61efad35736196/LICENSE
+  ['react-remove-scroll-bar@2.3.8', ['react-remove-scroll-bar-MIT.txt']],
+  // https://github.com/lddubeau/saxes/blob/v5.0.1/LICENSE
+  ['saxes@5.0.1', ['saxes-5.0.1.txt']],
+  // https://github.com/sindresorhus/type-fest/tree/v2.19.0 (license-mit and license-cc0)
+  ['type-fest@2.19.0', ['type-fest-2.19.0-MIT.txt', 'type-fest-2.19.0-CC0.txt']],
+])
 
 // Notices for C code compiled into better_sqlite3.node (SQLite, SQLite3
 // Multiple Ciphers and its components). npm metadata can't see these.
@@ -124,7 +129,7 @@ writeFileSync(join(root, 'THIRD_PARTY_LICENSES.txt'), [
     `License: ${p.id}`,
     ...(p.repo ? [`Repository: ${p.repo}`] : []),
     '',
-    p.text ?? `(No license file in the package. Its package.json declares: ${p.id})`,
+    p.text,
     '',
   ]),
   '='.repeat(60),
@@ -143,6 +148,23 @@ writeFileSync(join(root, 'THIRD_PARTY_LICENSES.txt'), [
 execFileSync(npx, ['--yes', CYCLONEDX, '--omit', 'dev', '--spec-version', '1.6', '--flatten-components', '--output-reproducible',
   '--output-format', 'JSON', '--output-file', 'sbom.json'], { cwd: root, stdio: 'inherit' })
 const sbom = readJson(join(root, 'sbom.json'))
+// npm ls can omit integrity and optional flags on an existing install. Use the locked archive
+// at this exact path, including nested copies of the same package.
+const lock = readJson(join(root, 'package-lock.json')).packages
+for (const component of sbom.components) {
+  const location = component.properties?.find(p => p.name === 'cdx:npm:package:path')?.value?.replaceAll('\\', '/')
+  const entry = lock[location]
+  const archive = component.externalReferences?.find(r => r.type === 'distribution')
+  if (!entry || entry.dev || !archive || archive.url !== entry.resolved || component.version !== entry.version
+    || !entry.integrity?.startsWith('sha512-')) throw new Error(`No matching locked archive for ${location}`)
+  const content = Buffer.from(entry.integrity.slice('sha512-'.length), 'base64').toString('hex')
+  if (content.length !== 128 || archive.hashes?.some(h => h.alg === 'SHA-512' && h.content !== content)) {
+    throw new Error(`Unexpected archive integrity for ${location}`)
+  }
+  if (entry.optional) component.scope = 'optional'
+  archive.hashes = [{ alg: 'SHA-512', content }]
+  archive.comment = 'npm archive URL and SHA-512 from package-lock.json'
+}
 if (!sbom.components.some(c => c.name === 'electron')) {
   sbom.components.push({
     type: 'framework',
@@ -154,6 +176,11 @@ if (!sbom.components.some(c => c.name === 'electron')) {
     description: 'Application runtime (Chromium and Node.js), bundled into every build',
   })
 }
+// Electron is included by the packager. Its npm installer is a development
+// tool, so its tarball digest does not describe the bundled browser runtime.
+const runtime = sbom.components.find(c => c.name === 'electron')
+const appDeps = sbom.dependencies.find(d => d.ref === sbom.metadata.component['bom-ref'])
+if (!appDeps.dependsOn.includes(runtime['bom-ref'])) appDeps.dependsOn.push(runtime['bom-ref'])
 sbom.metadata.timestamp = new Date().toISOString()
 writeFileSync(join(root, 'sbom.json'), JSON.stringify(sbom, null, 2) + '\n')
 
@@ -167,6 +194,4 @@ if (notInSbom.length || notInList.length) {
   process.exitCode = 1
 }
 
-const missing = list.filter(p => !p.text).map(p => `${p.name}@${p.version}`)
 console.log(`${list.length} packages; ${Object.keys(counts).length} licenses; SBOM ${sbom.components.length} components`)
-if (missing.length) console.log(`No license file (declared license used): ${missing.join(', ')}`)

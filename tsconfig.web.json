@@ -20,6 +20,7 @@
     }
   },
   "include": [
+    "scripts/pip-browser.ts",
     "src/renderer/**/*.ts",
     "src/renderer/**/*.tsx",
     "src/shared/**/*.ts",

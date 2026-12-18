@@ -2,7 +2,6 @@ import { IPC } from '../../../shared/ipc-channels'
 import { safeInvoke, storeInvoke, mustInvoke } from '../../utils/safeInvoke'
 import { useUndoStore } from '../../stores/undoStore'
 import { useGridStore } from '../../stores/gridStore'
-import type { SideEffect } from '../../stores/undoStore'
 import { localDateString, shortDate, ymdLocalDate } from '../../../shared/dates'
 import { addInterval, type RuleInterval } from '../../../shared/ruleInterval'
 import type { RuleKind } from '../../../shared/deadlineEngine'
@@ -110,11 +109,13 @@ function formatDate(d: string | Date): string {
 async function addChecklist(rowId: number, templateId: number | null | undefined): Promise<number[]> {
   if (!templateId) return []
   const res = await safeInvoke(IPC.CHECKLIST_APPLY_TEMPLATE, rowId, templateId)
-  return res.ok ? res.data.createdIds : []
+  if (res.ok) return res.data.createdIds
+  toast.error("The deadline is done, but we couldn't add the checklist.")
+  return []
 }
 
 async function removeChecklistItems(ids: number[]): Promise<void> {
-  for (const id of ids) await safeInvoke(IPC.CHECKLIST_DELETE_ITEM, id)
+  for (const id of ids) await mustInvoke(IPC.CHECKLIST_DELETE_ITEM, id)
 }
 
 /**
@@ -162,8 +163,6 @@ export async function completeDeadlines(
   if (done.length === 0) return []
   workOutAgain()
 
-  // Plain Done notes are voided in its own undo, since redo writes a fresh one
-  const sideEffects: SideEffect[] = done.filter(d => d.sysLogId != null && !d.snap).map(d => ({ type: 'void_case_log', caseLogId: d.sysLogId! }))
   const first = done[0]!
   const nextDue = first.oneOff?.kind === 'renewed' ? `; now due ${formatDate(first.oneOff.newDate)}`
     : first.oneOff?.kind === 'finished' ? ' (finished)'
@@ -179,7 +178,6 @@ export async function completeDeadlines(
     icon: 'check-square',
     contextLabel: done.length === 1 ? first.clientName : undefined,
     contextId: done.length === 1 ? first.rowId : undefined,
-    sideEffects: sideEffects.length > 0 ? sideEffects : undefined,
     undo: async () => {
       for (const d of done) {
         if (d.isStep) {
@@ -192,6 +190,8 @@ export async function completeDeadlines(
           await mustInvoke(IPC.CASE_LOG_VOID, d.snap.sysLogId, 'Undone action')
           patchCell(d.rowId, d.columnId, d.snap.previous)
         }
+        // Replaying Done writes a fresh note, so only its newest note belongs to this Undo.
+        if (!d.snap && d.sysLogId != null) await mustInvoke(IPC.CASE_LOG_VOID, d.sysLogId, 'Undone action')
         await removeChecklistItems(d.checklistIds)
       }
       workOutAgain()
@@ -200,12 +200,14 @@ export async function completeDeadlines(
     redo: async () => {
       for (const d of done) {
         if (d.isStep) {
-          await mustInvoke(IPC.DEADLINE_STEP_DONE, d.rowId, d.columnId, d.step!, d.doneOn ?? null)
+          const res = await mustInvoke(IPC.DEADLINE_STEP_DONE, d.rowId, d.columnId, d.step!, d.doneOn ?? null)
+          d.sysLogId = res.data.sysLogId
         } else if (d.previous) {
           // A meter item is only done with a reading (see above)
           if (d.reading !== undefined) {
             const res = await mustInvoke(IPC.DEADLINE_METER_DONE, d.rowId, d.columnId, d.reading, d.doneOn ?? null)
-            if (res.ok) d.previous = res.data.previous
+            d.previous = res.data.previous
+            d.sysLogId = res.data.sysLogId
           }
         } else if (d.snap) {
           const choice = isOneOffDeadline(d) ? d.oneOff : { kind: 'repeat' as const }

@@ -14,7 +14,11 @@ describe('updateText', () => {
       expect(win.steps.join(' ')).toMatch(/Authenticode-signed by BARINGASOFT LLC/)
     } else {
       expect(win.steps.join(' ')).toMatch(/Windows protected your PC/)
+      expect(win.steps.join(' ')).toMatch(/stop and ask for help/i)
     }
+    const verify = win.steps.findIndex(step => /verify the source and checksum/i.test(step))
+    expect(verify).toBeGreaterThanOrEqual(0)
+    expect(verify).toBeLessThan(win.steps.findIndex(step => /replace just the old/i.test(step)))
     expect(win.dataNote).toMatch(/PulseData/)
     for (const p of ['darwin', 'linux', 'other', null] as const) {
       const t = updateText(p)

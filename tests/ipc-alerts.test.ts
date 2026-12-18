@@ -70,7 +70,7 @@ vi.mock('../src/main/index', () => ({
   stopScheduledBackup: () => {},
 }))
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 
 async function invoke(channel: string, ...args: unknown[]): Promise<any> {
   const handler = handlers.get(channel)

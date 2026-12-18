@@ -15,7 +15,7 @@
  *   (in a .ts file: createElement(ToastIcon, { kind: 'warning' })).
  */
 import React, { useEffect, useRef, useState } from 'react'
-import { Toaster } from 'react-hot-toast'
+import toast, { Toaster } from 'react-hot-toast'
 import { AlertTriangle, CheckCircle2, KeyRound } from 'lucide-react'
 import { UndoToast } from './UndoToast'
 import { ErrorBoundary } from './ErrorBoundary'
@@ -75,20 +75,25 @@ function useUndoHeight(withUndo: boolean): [React.RefObject<HTMLDivElement | nul
   return [ref, measured && measured > 0 ? measured : UNDO_FALLBACK_HEIGHT]
 }
 
-export function ToastHost({ withUndo = false }: { withUndo?: boolean }): React.ReactElement {
+export function ToastHost({ withUndo = false, locked = false }: { withUndo?: boolean; locked?: boolean }): React.ReactElement {
+  // Work messages can include names and actions. Even a late completion
+  // from the closing session must never appear over the password prompt.
+  useEffect(() => { if (locked) toast.remove(undefined, 'default') }, [locked])
   const [undoRef, undoHeight] = useUndoHeight(withUndo)
   const edge = Math.max(TOAST_EDGE, useToastLift())
   const bottom = edge + (undoHeight > 0 ? undoHeight + TOAST_GAP : 0)
   return (
     <>
       {withUndo && (
-        <div ref={undoRef} data-testid="undo-toast-slot" className={`fixed ${LAYER.toast}`} style={{ bottom: edge, right: TOAST_EDGE }}>
+        <div ref={undoRef} data-testid="undo-toast-slot" data-undo-dock={undoHeight > 0 && edge === TOAST_EDGE ? '' : undefined}
+          className={`fixed ${LAYER.toast}`} style={{ bottom: edge, right: TOAST_EDGE }}>
           <ErrorBoundary fallback={null}>
             <UndoToast />
           </ErrorBoundary>
         </div>
       )}
       <Toaster
+        toasterId={locked ? 'locked' : undefined}
         position="bottom-right"
         gutter={TOAST_GAP}
         containerStyle={{ bottom, right: TOAST_EDGE }}

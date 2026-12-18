@@ -55,7 +55,7 @@ vi.mock('../src/main/logger', () => ({
   logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
 }))
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 
 async function invoke(channel: string, ...args: unknown[]): Promise<any> {
   const handler = handlers.get(channel)
@@ -105,6 +105,24 @@ describe('STARTER_OPEN_FILE / STARTER_PREVIEW', () => {
     expect(p.data.variant).toBe('online')
     expect(p.data.lists[0].finalName).toBe('Online students')
     expect(p.data.words.find((w: { key: string }) => w.key === 'record')).toEqual({ key: 'record', current: 'records', proposed: 'students' })
+  })
+
+  it('refuses a valid replacement at the same path between review and apply', async () => {
+    const src = await openFixture()
+    expect((await invoke(IPC.STARTER_PREVIEW, src, 'in-person')).ok).toBe(true)
+    const path = join(home, 'studyGroup.pulse')
+    const data = JSON.parse(readFileSync(path, 'utf8'))
+    writeFileSync(path, JSON.stringify({ ...data, madeFor: 'Another school' }))
+    for (const reply of [
+      await invoke(IPC.STARTER_PREVIEW, src, 'in-person'),
+      await invoke(IPC.STARTER_APPLY, src, opts),
+      await invoke(IPC.STARTER_UPDATE_PLAN, src, 'in-person', {}),
+      await invoke(IPC.STARTER_UPDATE_APPLY, src, { take: [] }),
+    ]) expect(reply).toMatchObject({ ok: false, error: expect.stringContaining('changed after you opened it') })
+    expect((await invoke(IPC.STARTER_MADE_FOR)).data).toBeNull()
+    const reopened = await invoke(IPC.STARTER_OPEN_FILE)
+    expect(reopened.data.summary.madeFor).toBe('Another school')
+    expect((await invoke(IPC.STARTER_APPLY, reopened.data.source, opts)).ok).toBe(true)
   })
 
   it('takes only tokens from the window: no paths, no names of built-in examples', async () => {

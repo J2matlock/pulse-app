@@ -7,6 +7,7 @@
  * vCard parse/emit is in contacts-vcard.ts.
  */
 
+import { CONTACT_TEXT_LIMIT, CONTACT_TEXT_TOO_LONG } from '../shared/contactLimits'
 import { getDb, cachedStmt } from './database'
 import { logger } from './logger'
 import type {
@@ -80,7 +81,6 @@ const PROVIDER_COLUMNS = [
 ] as const
 
 const VALID_AVAILABILITY = new Set<string>(['accepting', 'waitlist', 'full', 'unknown'])
-const MAX_STRING_LENGTH = 10_000
 
 /** Validate and sanitize a provider field value. Returns the sanitized value or undefined to skip. */
 function validateProviderField(col: string, value: unknown): unknown {
@@ -95,9 +95,7 @@ function validateProviderField(col: string, value: unknown): unknown {
   if (col === 'availability_status') {
     return typeof value === 'string' && VALID_AVAILABILITY.has(value) ? value : 'unknown'
   }
-  if (typeof value === 'string') {
-    return value.length > MAX_STRING_LENGTH ? value.slice(0, MAX_STRING_LENGTH) : value
-  }
+  if (typeof value === 'string' && value.length > CONTACT_TEXT_LIMIT) throw new Error(CONTACT_TEXT_TOO_LONG)
   return value
 }
 

@@ -4,21 +4,25 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import { createTestDb, cleanupTestDb, type TestDb } from './helpers'
 import { IPC } from '../src/shared/ipc-channels'
+import { clearPendingImport, getPendingImport, handleFileOpen } from '../src/main/file-association'
+import { join } from 'path'
+import { writeFileSync } from 'fs'
 
 // ── Handler capture ──────────────────────────────────────────────────────────
 const handlers = new Map<string, (...args: unknown[]) => unknown>()
 let testDb: TestDb
 
-// Track file-association mock state so we can vary behavior per test
-let mockPendingImport: string | null = null
-let mockIsRegistered = false
-let mockPlatform = 'linux'
-const originalPlatform = process.platform
+function stageFile(name = 'test.pulse'): string {
+  const file = join(testDb.tmpDir, name)
+  writeFileSync(file, '{}')
+  expect(handleFileOpen(file)).toBe(true)
+  return file
+}
 
 vi.mock('electron', () => ({
   app: {
     isPackaged: false,
-    getPath: () => { const { tmpdir } = require('os'); const { join } = require('path'); return join(tmpdir(), 'pulse-test-fassoc') },
+    getPath: (name: string) => { const { tmpdir } = require('os'); const { join } = require('path'); return name === 'temp' ? tmpdir() : join(tmpdir(), 'pulse-test-fassoc') },
     getName: () => 'Pulse Test',
     getVersion: () => '0.0.0-test',
     commandLine: { appendSwitch: () => {} },
@@ -58,24 +62,17 @@ vi.mock('../src/main/database', async () => {
 
 vi.mock('../src/main/index', () => ({ startScheduledBackup: () => {}, stopScheduledBackup: () => {} }))
 
-let clearPendingCalled = false
-let lastOpenOpts: { fromOs?: boolean } | undefined
-let registerCalled = false
-let unregisterCalled = false
-
-vi.mock('../src/main/file-association', () => ({
-  getPendingImport: () => mockPendingImport,
-  clearPendingImport: () => { clearPendingCalled = true; mockPendingImport = null },
-  handleFileOpen: (p: string, _base?: string, opts?: { fromOs?: boolean }) => {
-    lastOpenOpts = opts
-    if (!p.toLowerCase().endsWith('.pulse')) return false
-    mockPendingImport = p
-    return true
-  },
-  registerPulseFileType: () => { registerCalled = true },
-  unregisterPulseFileType: () => { unregisterCalled = true },
-  isPulseFileTypeRegistered: () => mockIsRegistered,
-}))
+// Exercise real request identities and path handling, without touching the registry.
+vi.mock('../src/main/file-association', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/main/file-association')>()
+  return {
+    ...actual,
+    handleFileOpen: vi.fn(actual.handleFileOpen),
+    registerPulseFileType: vi.fn(),
+    unregisterPulseFileType: vi.fn(),
+    isPulseFileTypeRegistered: () => false,
+  }
+})
 
 let mockKind: 'setup' | 'workspace' | 'unknown' = 'setup'
 vi.mock('../src/main/templates', () => ({
@@ -86,7 +83,7 @@ vi.mock('../src/main/templates', () => ({
   }),
 }))
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 
 async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
   const handler = handlers.get(channel)
@@ -96,18 +93,14 @@ async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 beforeAll(async () => {
-  testDb = createTestDb()
   const { registerFileAssocHandlers } = await import('../src/main/ipc/ipc-file-assoc')
   registerFileAssocHandlers()
 })
 
 beforeEach(() => {
   testDb = createTestDb()
-  mockPendingImport = null
-  mockIsRegistered = false
-  clearPendingCalled = false
-  registerCalled = false
-  unregisterCalled = false
+  clearPendingImport()
+  mockKind = 'setup'
 })
 
 afterEach(() => { cleanupTestDb(testDb) })
@@ -122,43 +115,95 @@ describe('FILE_ASSOC_GET_PENDING', () => {
   })
 
   it('hands a workspace template to the example dialog by token', async () => {
-    const { mkdtempSync, writeFileSync } = require('fs') as typeof import('fs')
-    const { join } = require('path') as typeof import('path')
-    const { tmpdir } = require('os') as typeof import('os')
-    const file = join(mkdtempSync(join(tmpdir(), 'fassoc-')), 'shared.pulse')
+    const file = join(testDb.tmpDir, 'shared.pulse')
     writeFileSync(file, JSON.stringify({ pulse_template: '2.0', type: 'workspace', id: 'my-setup', name: 'Shared setup', description: 'From a coworker', icon: 'users',
       lists: [{ key: 'fleet', name: 'Fleet', kind: 'thing', columns: [{ name: 'Truck', column_type: 'text', position: 0 }] }] }))
     mockKind = 'workspace'
-    mockPendingImport = file
+    expect(handleFileOpen(file)).toBe(true)
     const result = await invoke(IPC.FILE_ASSOC_GET_PENDING) as { ok: true; data: { workspace: { source: { fileToken: string }; summary: { listNames: string[] } } } }
     mockKind = 'setup'
     expect(result.ok).toBe(true)
     expect(result.data.workspace.summary.listNames).toEqual(['Fleet'])
     expect(result.data.workspace.source.fileToken).toMatch(/^[0-9a-f-]{36}$/)
+    expect(result.data).toMatchObject({ filePath: '', requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) })
+    expect(JSON.stringify(result.data)).not.toContain('shared.pulse')
+  })
+
+  it('keeps a file pending if the previous session closes while it is being read', async () => {
+    const old = testDb
+    const file = stageFile('waiting.pulse')
+    const pending = invoke(IPC.FILE_ASSOC_GET_PENDING)
+    testDb = createTestDb()
+    try {
+      expect(await pending).toEqual({ ok: true, data: null })
+      expect(getPendingImport()).toBe(file)
+      expect(await invoke(IPC.FILE_ASSOC_GET_PENDING)).toMatchObject({ ok: true, data: { filePath: file } })
+    } finally {
+      cleanupTestDb(old)
+    }
   })
 
   it('returns file info when pending import exists', async () => {
-    mockPendingImport = '/tmp/test.pulse'
+    const file = stageFile()
     const result = await invoke(IPC.FILE_ASSOC_GET_PENDING) as { ok: true; data: { filePath: string; preview: unknown } }
     expect(result.ok).toBe(true)
-    expect(result.data.filePath).toBe('/tmp/test.pulse')
+    expect(result.data.filePath).toBe(file)
     expect(result.data.preview).toHaveProperty('columns')
     expect(result.data.preview).toHaveProperty('rows')
   })
 })
 
 describe('FILE_ASSOC_CLEAR_PENDING', () => {
-  it('returns ok and clears pending', async () => {
-    mockPendingImport = '/tmp/something.pulse'
-    const result = await invoke(IPC.FILE_ASSOC_CLEAR_PENDING) as { ok: true; data: boolean }
-    expect(result.ok).toBe(true)
-    expect(result.data).toBe(true)
-    expect(clearPendingCalled).toBe(true)
+  async function getId(): Promise<string> {
+    const result = await invoke(IPC.FILE_ASSOC_GET_PENDING) as { data: { requestId: string } }
+    return result.data.requestId
+  }
+
+  it.each(['other.pulse', 'test.pulse'])('ignores an old clear after reopening %s', async name => {
+    stageFile()
+    const old = await getId()
+    const next = stageFile(name)
+    expect(await invoke(IPC.FILE_ASSOC_CLEAR_PENDING, old)).toEqual({ ok: true, data: false })
+    expect(getPendingImport()).toBe(next)
+    const current = await getId()
+    expect(current).not.toBe(old)
+    expect(await invoke(IPC.FILE_ASSOC_CLEAR_PENDING, current)).toEqual({ ok: true, data: true })
+    expect(getPendingImport()).toBeNull()
+    expect(await invoke(IPC.FILE_ASSOC_CLEAR_PENDING, current)).toEqual({ ok: true, data: false })
   })
 
-  it('succeeds even with no pending import', async () => {
-    const result = await invoke(IPC.FILE_ASSOC_CLEAR_PENDING) as { ok: boolean }
-    expect(result.ok).toBe(true)
+  it('discards an in-flight lookup after a second open of the very same path', async () => {
+    const file = stageFile()
+    const pending = invoke(IPC.FILE_ASSOC_GET_PENDING)
+    expect(handleFileOpen(file)).toBe(true)
+    expect(await pending).toEqual({ ok: true, data: null })
+    expect(await getId()).toBeTruthy()
+  })
+
+  it('preserves the file on unlock but rejects a stale clear from the old session', async () => {
+    const file = stageFile()
+    const old = await getId()
+    testDb.db.close()
+    expect(await invoke(IPC.FILE_ASSOC_CLEAR_PENDING, old)).toEqual({ ok: true, data: false })
+    const previous = testDb
+    testDb = createTestDb()
+    try {
+      const current = await getId()
+      expect(current).not.toBe(old)
+      expect(await invoke(IPC.FILE_ASSOC_CLEAR_PENDING, old)).toEqual({ ok: true, data: false })
+      expect(getPendingImport()).toBe(file)
+      expect(await invoke(IPC.FILE_ASSOC_CLEAR_PENDING, current)).toEqual({ ok: true, data: true })
+    } finally {
+      cleanupTestDb(previous)
+    }
+  })
+
+  it('requires an opaque request id, even when a path is known', async () => {
+    const file = stageFile()
+    for (const value of [undefined, null, 0, '', file]) {
+      expect(await invoke(IPC.FILE_ASSOC_CLEAR_PENDING, value)).toMatchObject({ ok: false })
+      expect(getPendingImport()).toBe(file)
+    }
   })
 })
 
@@ -196,11 +241,13 @@ describe('FILE_ASSOC_OPEN_DROPPED', () => {
     expect(bad.ok).toBe(false)
     expect(bad.error).toContain('.pulse')
 
-    const good = await invoke(IPC.FILE_ASSOC_OPEN_DROPPED, '/tmp/self-storage.pulse') as { ok: true; data: { staged: true; dbOpen: boolean } }
+    const file = join(testDb.tmpDir, 'self-storage.pulse')
+    writeFileSync(file, '{}')
+    const good = await invoke(IPC.FILE_ASSOC_OPEN_DROPPED, file) as { ok: true; data: { staged: true; dbOpen: boolean } }
     expect(good).toEqual({ ok: true, data: { staged: true, dbOpen: true } })
-    expect(mockPendingImport).toBe('/tmp/self-storage.pulse')
+    expect(getPendingImport()).toBe(file)
     // A path from the window is never treated as the person's own choice
-    expect(lastOpenOpts).toEqual({ fromOs: false })
+    expect(handleFileOpen).toHaveBeenLastCalledWith(file, undefined, { fromOs: false })
   })
 })
 

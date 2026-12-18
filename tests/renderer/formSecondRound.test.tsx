@@ -29,6 +29,7 @@ const bikeColumns = [
   { id: 23, grid_id: 4, name: 'Rider', column_type: 'link', config: '{"link_type_id":9,"direction":"forward"}', position: 3 },
   { id: 24, grid_id: 4, name: 'Checked out on', column_type: 'date', config: '{}', position: 4 },
   { id: 25, grid_id: 4, name: 'Trips', column_type: 'link', config: '{"link_type_id":5,"direction":"backward"}', position: 5 },
+  { id: 26, grid_id: 4, name: 'Deposit', column_type: 'currency', config: '{}', position: 6 },
 ]
 let forms: unknown[] = []
 const invoke = vi.fn(async (channel: string, ...args: unknown[]) => {
@@ -36,7 +37,16 @@ const invoke = vi.fn(async (channel: string, ...args: unknown[]) => {
   if (channel === 'forms:list') return { ok: true, data: forms }
   if (channel === 'forms:save') return { ok: true, data: { id: 10 } }
   if (channel === 'links:types-get-all') return { ok: true, data: [bikeLink, riderLink] }
-  if (channel === 'forms:start-values') return { ok: true, data: { 1: '11' } }
+  if (channel === 'links:search') {
+    const query = args[2]
+    if (query === 'Blue') await new Promise(resolve => setTimeout(resolve, 300))
+    const data = [
+      { row_id: 40, display_name: 'Blue 1', is_active: 1 },
+      { row_id: 41, display_name: 'Red 2', is_active: 1 },
+    ]
+    return { ok: true, data: data.filter(r => r.display_name.startsWith(String(query))) }
+  }
+  if (channel === 'forms:start-values') return { ok: true, data: (args[2] as Record<string, number[]>)[8]?.length === 0 ? {} : { 1: '11' } }
   return { ok: true, data: [] }
 })
 Object.defineProperty(window, 'api', { value: { invoke, on: () => () => {} }, writable: true, configurable: true })
@@ -105,7 +115,7 @@ describe('the form builder, second round', () => {
     pickIn(self, 'Column on this trip to update', '9')
     pickIn(self, 'Only when', '3')
     fireEvent.click(within(self).getByLabelText('Good'))
-    expect(within(self).getByTestId('form-also-sentence').textContent).toBe('Also adds this on to Paid on this trip, only when Condition is Good, once, when the amount is first entered.')
+    expect(within(self).getByTestId('form-also-sentence').textContent).toBe('Also adds this on to Paid on this trip, only when Condition is Good. Changing that answer later can apply or reverse the amount.')
     await save()
     expect(saved().fields[0]).toEqual({ kind: 'column', columnId: 1, also: { columnId: 9, how: 'add', when: { columnId: 3, values: ['Good'] } } })
   })
@@ -126,11 +136,27 @@ describe('the form builder, second round', () => {
     const start = details(/^Start this from a linked bike/)
     pickIn(start, /Link to start/, '8')
     await settle()
-    expect([...(within(start).getByLabelText(/Start from this column on Bikes/) as HTMLSelectElement).options].map(o => o.text)).toEqual(['Choose a column…', 'Odometer', 'Rate with tax'])
+    expect([...(within(start).getByLabelText(/Start from this column on Bikes/) as HTMLSelectElement).options].map(o => o.text)).toEqual(['Choose a column…', 'Odometer', 'Rate with tax', 'Deposit'])
     pickIn(start, /Start from this column on Bikes/, '22')
     expect(within(start).getByTestId('form-start-sentence').textContent).toMatch(/^Starts from Rate with tax on the linked bike; it can be changed\./)
     await save()
     expect(saved().fields[0]).toEqual({ kind: 'column', columnId: 1, start: { linkColumnId: 8, columnId: 22 } })
+  })
+
+  it('offers the full amount only for two money columns and saves it by choice', async () => {
+    await edit({ fields: [{ kind: 'column', columnId: 1 }] })
+    const start = details(/^Start this from a linked bike/)
+    pickIn(start, /Link to start/, '8')
+    await settle()
+    pickIn(start, /Start from this column on Bikes/, '21')
+    expect(within(start).queryByLabelText(/Require the full amount/)).toBeNull()
+    pickIn(start, /Start from this column on Bikes/, '26')
+    const requireFull = within(start).getByLabelText(/Require the full amount/) as HTMLInputElement
+    expect(requireFull.checked).toBe(false)
+    fireEvent.click(requireFull)
+    expect(within(start).getByTestId('form-start-sentence').textContent).toContain('full amount from Deposit on one linked bike')
+    await save()
+    expect(saved().fields[0]).toEqual({ kind: 'column', columnId: 1, start: { linkColumnId: 8, columnId: 26, fullAmount: true } })
   })
 
   it('fixes a dropdown answer', async () => {
@@ -159,7 +185,7 @@ describe('the form builder, second round', () => {
     pickIn(clear, 'Empty columns through the link', '8')
     await settle()
     const offered = within(clear).getAllByRole('checkbox').map(b => (b.closest('label') as HTMLElement).textContent)
-    expect(offered).toEqual(['Odometer', 'Rider', 'Checked out on'])
+    expect(offered).toEqual(['Odometer', 'Rider', 'Checked out on', 'Deposit'])
     fireEvent.click(within(clear).getByLabelText('Rider'))
     fireEvent.click(within(clear).getByLabelText('Checked out on'))
     expect(within(clear).getByTestId('form-clear-sentence').textContent).toMatch(/^Also empties Rider and Checked out on on the linked bike, as if each were cleared by hand/)
@@ -194,6 +220,166 @@ describe('the fill dialog, second round', () => {
     clears: [{ linkColumnId: 8, columnIds: [23], on: 'first' }],
   } as Form
   const preset = { links: { 8: [{ rowId: 40, name: 'Blue 1' }] } }
+  const fullForm: Form = { ...base, fields: [
+    { kind: 'column', columnId: 1, start: { linkColumnId: 8, columnId: 26, fullAmount: true } },
+    { kind: 'column', columnId: 8 },
+  ] }
+
+  it('offers only the current full-payment search and keeps focus at the selected link', async () => {
+    vi.useFakeTimers()
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    try {
+      render(<FillFormDialog form={fullForm} columns={columns as unknown as Column[]} onClose={vi.fn()} />)
+      const search = screen.getByRole('searchbox', { name: /Bike/ })
+      act(() => search.focus())
+      await advance(10)
+      expect(screen.getByRole('button', { name: 'Blue 1' })).toBeTruthy()
+      fireEvent.change(search, { target: { value: 'Blue' } })
+      expect(screen.queryByRole('button', { name: 'Red 2' })).toBeNull()
+      await advance(160) // Blue is in flight.
+      fireEvent.change(search, { target: { value: 'Red' } })
+      expect(screen.queryByRole('button', { name: 'Blue 1' })).toBeNull()
+      expect(screen.queryByText('Nothing matches that name.')).toBeNull()
+      await advance(160)
+      const match = screen.getByRole('button', { name: 'Red 2' })
+      await advance(300) // The late Blue response cannot replace Red.
+      expect(screen.queryByRole('button', { name: 'Blue 1' })).toBeNull()
+      expect(screen.queryByRole('button', { name: /^New / })).toBeNull()
+      act(() => match.focus())
+      fireEvent.click(match)
+      const chip = screen.getByRole('button', { name: 'Remove Red 2' })
+      expect(document.activeElement).toBe(chip)
+      await advance(10)
+      expect(screen.getByTestId('form-full-amount').textContent).toBe('Amount · Red 2 $11.00')
+      expect(document.activeElement).toBe(chip)
+      fireEvent.click(chip)
+      expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: /Bike/ }))
+      expect(screen.queryByTestId('form-full-amount')).toBeNull()
+      await advance(10)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('uses the full amount when adding and clears it immediately if the link is removed', async () => {
+    render(<FillFormDialog form={fullForm} columns={columns as unknown as Column[]} preset={preset} onClose={vi.fn()} />)
+    await settle(); await settle()
+    const box = screen.getByRole('textbox', { name: /Amount/ }) as HTMLInputElement
+    expect(box.value).toBe('$11.00')
+    expect(box.readOnly).toBe(true)
+    const review = screen.getByTestId('form-full-amount')
+    expect(review.textContent).toBe('Amount · Blue 1 $11.00')
+    expect(screen.getByRole('button', { name: 'Add trip', description: /Amount · Blue 1 \$11\.00/ })).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: /Amount/, description: /checks this amount again.*full amount from Deposit/ })).toBe(box)
+    expect(screen.getByText(/full amount from Deposit on one linked bike/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Blue 1' }))
+    expect(box.value).toBe('')
+    expect(screen.queryByTestId('form-full-amount')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Add trip' }).hasAttribute('aria-describedby')).toBe(false)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Add trip' }))
+    await settle()
+    expect(screen.getByRole('alert').textContent).toContain('greater than zero')
+    expect(invoke.mock.calls.some(c => c[0] === 'forms:submit')).toBe(false)
+  })
+
+  it('accepts the read-only amount even when the question is explicitly required', async () => {
+    const required = { ...fullForm, fields: fullForm.fields.map(f => ({ ...f, required: true })) }
+    render(<FillFormDialog form={required} columns={columns as unknown as Column[]} preset={preset} onClose={vi.fn()} />)
+    await settle(); await settle()
+    const box = screen.getByRole('textbox', { name: /Amount/ }) as HTMLInputElement
+    expect(box.value).toBe('$11.00')
+    expect(box.readOnly).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Add trip' }))
+    await settle()
+    expect(screen.queryByText(/Please fill in/)).toBeNull()
+    expect(invoke.mock.calls.find(c => c[0] === 'forms:submit')?.[3]).toEqual({ 1: '11', 8: [40] })
+  })
+
+  it('reviews the named amount for a link back to the starting page even without a link question', async () => {
+    const fromBike: Form = { ...base, fields: [
+      { kind: 'column', columnId: 1, label: 'Pay in full', start: { linkColumnId: 8, columnId: 26, fullAmount: true } },
+    ] }
+    const back = { typeId: 5, rowId: 40, direction: 'backward' as const, name: 'Blue 1' }
+    render(<FillFormDialog form={fromBike} columns={columns as unknown as Column[]} preset={{ links: {}, back }} onClose={vi.fn()} />)
+    expect(screen.queryByTestId('form-full-amount')).toBeNull()
+    await settle()
+    expect(screen.getByTestId('form-full-amount').textContent).toBe('Pay in full · Blue 1 $11.00')
+    expect(screen.queryByText('How later edits and the Trash work')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Add trip' }))
+    await settle()
+    expect(invoke.mock.calls.find(c => c[0] === 'forms:submit')?.slice(3)).toEqual([{ 1: '11' }, {}, { typeId: 5, rowId: 40, direction: 'backward' }])
+  })
+
+  it('keeps the date rule by the answer and explains the limits on restoring a date only on request', async () => {
+    const dated: Form = { ...base, fields: [
+      { kind: 'column', columnId: 6, also: { linkColumnId: 8, columnId: 24, how: 'later' } },
+      { kind: 'column', columnId: 8, help: 'Pick a bike.' },
+      { kind: 'note', label: 'Details', help: 'Describe the ride.' },
+    ] }
+    const date = { id: 6, name: 'Day', column_type: 'date', grid_id: 3, config: '{}', description: 'Day of the ride.' }
+    render(<FillFormDialog form={dated} columns={[...columns, date] as unknown as Column[]} onClose={vi.fn()} />)
+    await settle(); await settle()
+    const more = screen.getByText('How later edits and the Trash work').closest('details')!
+    expect(more.open).toBe(false)
+    expect(more.textContent).toContain('unless it has changed since. Restoring it can move the date forward again.')
+    const effect = screen.getByText(/Also moves Checked out on .*the bike when this date is later/)
+    expect(effect.closest('details')).toBeNull()
+    const ids = screen.getByLabelText('Day').getAttribute('aria-describedby')!.split(' ')
+    expect(ids.map(id => document.getElementById(id)?.textContent)).toEqual(['Day of the ride.', effect.textContent])
+    expect(screen.getByRole('searchbox', { name: 'Bike', description: 'Pick a bike.' })).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: 'Details', description: 'Describe the ride.' })).toBeTruthy()
+  })
+
+  it('sends the amount it displayed on add, and keeps the stored answer editable on an update', async () => {
+    const { unmount } = render(<FillFormDialog form={fullForm} columns={columns as unknown as Column[]} preset={preset} onClose={vi.fn()} />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Add trip' }))
+    await settle()
+    expect(invoke.mock.calls.find(c => c[0] === 'forms:submit')![3]).toEqual({ 1: '11', 8: [40] })
+    unmount()
+    render(<FillFormDialog form={fullForm} columns={columns as unknown as Column[]} row={{ row_id: 1, col_1: '5' } as unknown as GridRow} onClose={vi.fn()} />)
+    await settle()
+    const box = screen.getByLabelText('Amount') as HTMLInputElement
+    expect(box.readOnly).toBe(false)
+    expect(box.value).toBe('5')
+    expect(screen.queryByTestId('form-full-amount')).toBeNull()
+  })
+
+  it('keeps the amount limit, conditions, move and cleared columns visible with later edits collapsed', async () => {
+    const linked: Form = {
+      ...form,
+      fields: [
+        { kind: 'column', columnId: 1, help: 'Use the receipt.', also: [
+          { linkColumnId: 8, columnId: 22, how: 'subtract', when: { columnId: 3, values: ['Good'] } },
+          { linkColumnId: 8, columnId: 22, how: 'copy' },
+        ] },
+        { kind: 'column', columnId: 3 },
+        { kind: 'column', columnId: 8 },
+      ],
+    }
+    const onClose = vi.fn()
+    render(<FillFormDialog form={linked} columns={columns as unknown as Column[]} preset={preset} onClose={onClose} />)
+    await settle(); await settle()
+    const messages = screen.getByTestId('form-move-text')
+    expect(messages.closest('details')).toBeNull()
+    expect(messages.textContent).toContain('Also moves this trip to Closed, only when Condition is Good.')
+    expect(messages.textContent).toContain('Also empties Rider on the linked bike.')
+    expect(messages.textContent).toContain('The balance stops at zero.')
+    expect(messages.textContent).toContain('can apply or reverse a new amount.')
+    for (const paragraph of messages.querySelectorAll('p')) expect(paragraph.textContent).toMatch(/[^.][.]$/)
+    const amount = screen.getByRole('textbox', { name: 'Amount', description: /Use the receipt.*only when Condition is Good.*Also copies/ })
+    fireEvent.change(amount, { target: { value: '23' } })
+    const summary = screen.getByText('How later edits and the Trash work')
+    const more = summary.closest('details')!
+    expect(more.open).toBe(false)
+    expect(more.textContent).toContain('Pulse adjusts the totals')
+    expect(more.textContent).toContain('Saving a changed answer through this form can replace the copy.')
+    fireEvent.click(summary)
+    expect(more.open).toBe(true)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(invoke.mock.calls.some(c => c[0] === 'forms:submit')).toBe(false)
+    expect(screen.getByDisplayValue('23')).toBe(amount)
+    expect(screen.getByRole('button', { name: 'Add trip', description: /empties Rider.*stops at zero/ })).toBeTruthy()
+  })
 
   it('hides a fixed answer, offers only some, starts from the linked record and says what saving does', async () => {
     render(<FillFormDialog form={form} columns={columns as unknown as Column[]} preset={preset} onClose={vi.fn()} />)

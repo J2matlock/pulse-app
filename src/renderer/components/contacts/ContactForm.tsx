@@ -8,6 +8,7 @@ import { ConfirmDialog } from '../shared/ConfirmDialog'
 import { useShallow } from 'zustand/react/shallow'
 import { useContactsStore } from '../../stores/contactsStore'
 import type { Provider, AvailabilityStatus, ProviderCategory, ProviderCustomField } from '../../../shared/types'
+import { CONTACT_TEXT_LIMIT, CONTACT_TEXT_TOO_LONG } from '../../../shared/contactLimits'
 import { IPC } from '../../../shared/ipc-channels'
 import { safeInvoke, ReadOnlyError } from '../../utils/safeInvoke'
 import { useVocab } from '../../hooks/useVocab'
@@ -169,6 +170,10 @@ export function ContactForm({ provider, onClose, onSaved }: ContactFormProps) {
         referral_process: form.referral_process.trim() || null,
         notes: form.notes.trim() || null,
       }
+      if (Object.values(data).some(v => typeof v === 'string' && v.length > CONTACT_TEXT_LIMIT)) {
+        toast.error(CONTACT_TEXT_TOO_LONG)
+        return
+      }
       let savedId: number | undefined
       if (isEditing && provider) {
         await updateProvider(provider.id, data)
@@ -247,9 +252,9 @@ export function ContactForm({ provider, onClose, onSaved }: ContactFormProps) {
   }, [tagInput, form.tags, setField])
 
   return (
-    <div ref={trapRef} className="flex h-full flex-col bg-white dark:bg-slate-900" role="dialog" aria-modal="true" aria-labelledby={dialogTitleId}>
+    <div ref={trapRef} className="flex h-full flex-col overflow-y-auto wrap-anywhere bg-white dark:bg-slate-900" role="dialog" aria-modal="true" aria-labelledby={dialogTitleId}>
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 px-4 py-3">
+      <div className="flex flex-wrap gap-2 shrink-0 items-center justify-between border-b border-slate-200 dark:border-slate-700 px-4 py-3">
         <h2 id={dialogTitleId} className="text-lg font-semibold text-slate-900 dark:text-white" style={{ fontSize: 18 }}>
           {isEditing ? 'Edit' : 'Add'} {t('contact', { cap: true })}
         </h2>
@@ -275,7 +280,7 @@ export function ContactForm({ provider, onClose, onSaved }: ContactFormProps) {
       </div>
 
       {/* Form body */}
-      <div className="flex-1 overflow-y-auto px-4 py-4">
+      <div className="flex-1 min-h-[140px] overflow-y-auto [@media(max-height:450px)]:flex-none [@media(max-height:450px)]:overflow-visible px-4 py-4">
         {/* Basic Info */}
         <h3 className={sectionHeaderClasses}>Name and organization</h3>
         <div className="space-y-4">

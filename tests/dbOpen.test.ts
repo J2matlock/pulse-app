@@ -6,7 +6,7 @@ import { dbOpenFailedCode, parseDbOpenFailure, startupFailureText } from '../src
 
 describe('open-failure codes', () => {
   it('round-trip every kind', () => {
-    for (const kind of ['newer', 'migration', 'unreadable'] as const) {
+    for (const kind of ['missing', 'key-switch', 'credential-write', 'busy', 'full', 'read-only', 'storage', 'newer', 'safety-copy', 'migration', 'unreadable'] as const) {
       expect(parseDbOpenFailure(dbOpenFailedCode(kind))).toBe(kind)
     }
   })

@@ -7,7 +7,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import React from 'react'
-import { render, screen, fireEvent, act } from '@testing-library/react'
+import { render, renderHook, screen, fireEvent, act, cleanup } from '@testing-library/react'
 
 vi.mock('lucide-react', async () => (await import('../lucideMock')).lucideMock)
 
@@ -15,6 +15,7 @@ import { PipMascot, DIZZY_CLICKS, type PipMood } from '../../../src/renderer/com
 import { ACT_DURATIONS, BOOP_ACTS, BOOP_QUIPS, FIDGET_ACTS } from '../../../src/renderer/components/help/pip/acts'
 import { PipEnvContext, type PipEnv } from '../../../src/renderer/components/help/pip/env'
 import { FIDGET_MAX_MS, FIDGET_MIN_MS } from '../../../src/renderer/components/help/pip/usePipEngine'
+import { useRepeatClickGuard } from '../../../src/renderer/hooks/useRepeatClickGuard'
 
 const ALL_DISTINCT_MOODS: readonly PipMood[] = [
   'idle',
@@ -137,6 +138,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  // Disconnect Pip's motion observer before restoring the document and clock.
+  cleanup()
   setVisibility('visible')
   vi.useRealTimers()
   vi.restoreAllMocks()
@@ -215,6 +218,27 @@ describe('PipMascot constellation', () => {
     expect(tipLeft?.getAttribute('cy')).toBe('48')
   })
 
+  it('turns the entire arrow as a moving target changes its bearing every frame', () => {
+    const env = manualEnv()
+    const arrow = (angle: number) => (
+      <PipEnvContext.Provider value={env}>
+        <PipMascot compact mood="guiding" pointAngle={angle} />
+      </PipEnvContext.Provider>
+    )
+    const { container, rerender } = render(arrow(0))
+    env.advance(1500)
+    for (let i = 1; i <= 30; i++) {
+      rerender(arrow(i * 3))
+      env.advance(16)
+    }
+    const tip = container.querySelector('[data-pip-node="0"]')!
+    const base = container.querySelector('[data-pip-node="5"]')!
+    expect(Number(tip.getAttribute('cy'))).toBeGreaterThan(74)
+    expect(Number(base.getAttribute('cy'))).toBeLessThan(22)
+    expect(Math.abs(Number(tip.getAttribute('cx')) - 48)).toBeLessThan(2)
+    expect(Math.abs(Number(base.getAttribute('cx')) - 48)).toBeLessThan(2)
+  })
+
   it('does not schedule requestAnimationFrame or any timer when .reduce-motion is set or prefers-reduced-motion matches', () => {
     const rafSpy = vi.spyOn(window, 'requestAnimationFrame')
 
@@ -228,7 +252,7 @@ describe('PipMascot constellation', () => {
     // The click still answers in words, but nothing plays
     expect(screen.getByTestId('pip-mascot').getAttribute('data-pip-mood')).toBe('eureka')
     expect(screen.getByTestId('pip-mascot').getAttribute('data-pip-act')).toBeNull()
-    expect(shownSpeech()).toBe(BOOP_QUIPS[BOOP_ACTS[0]])
+    expect(Object.values(BOOP_QUIPS)).toContain(shownSpeech())
     unmount()
 
     // Case 2: prefers-reduced-motion: reduce media query
@@ -300,7 +324,10 @@ describe('PipMascot constellation', () => {
 
     fireEvent.click(compactBtn)
     expect(compactBtn.getAttribute('data-pip-mood')).toBe('guiding')
-    expect(compactBtn.getAttribute('data-pip-act')).toBe(BOOP_ACTS[0])
+    expect(compactBtn.getAttribute('data-pip-act')).toBe('ringPulse')
+    env.advance(1700)
+    env.advance(FIDGET_MAX_MS + 1)
+    expect(compactBtn.getAttribute('data-pip-act')).toBeNull()
   })
 })
 
@@ -349,9 +376,11 @@ describe('PipMascot in motion', () => {
     expect(seen.size).toBe(BOOP_ACTS.length)
 
     fireEvent.click(boop)
-    expect(mascot.getAttribute('data-pip-act')).toBe(BOOP_ACTS[0])
+    // All the first tickets were drawn. Heart has more tickets. Supernova
+    // is rare, so it won't be offered until the whole bag has been through.
+    expect(mascot.getAttribute('data-pip-act')).toBe('heart')
     env.advance(3300)
-    expect(shownSpeech()).toBe(BOOP_QUIPS[BOOP_ACTS[0]])
+    expect(shownSpeech()).toBe(BOOP_QUIPS.heart)
     env.advance(150)
     expect(screen.getByText('Custom idle prompt')).toBeTruthy()
     expect(mascot.getAttribute('data-pip-act')).toBeNull()
@@ -414,24 +443,71 @@ describe('PipMascot in motion', () => {
     expect(layout()).toBe(before)
   })
 
-  it(`${DIZZY_CLICKS} quick clicks make Pip dizzy, with its own quip`, () => {
+  it(`${DIZZY_CLICKS} quick pointer clicks make Pip dizzy even with the app's repeat guard`, () => {
     const env = manualEnv()
+    renderHook(useRepeatClickGuard)
     renderWithEnv(env, <PipMascot mood="idle" />)
     env.advance(1000)
     const mascot = screen.getByTestId('pip-mascot')
     const boop = screen.getByRole('button', { name: 'Say hello to Pip, your Pulse guide' })
     for (let i = 0; i < DIZZY_CLICKS - 1; i += 1) {
-      fireEvent.click(boop)
+      fireEvent.click(boop, { detail: i + 1 })
       expect(mascot.getAttribute('data-pip-act')).not.toBe('dizzy')
       env.advance(400)
     }
-    fireEvent.click(boop)
+    fireEvent.click(boop, { detail: DIZZY_CLICKS })
     expect(mascot.getAttribute('data-pip-act')).toBe('dizzy')
     expect(shownSpeech()).toBe(BOOP_QUIPS.dizzy)
     // The count starts again after getting dizzy
     env.advance(300)
     fireEvent.click(boop)
     expect(mascot.getAttribute('data-pip-act')).not.toBe('dizzy')
+  })
+
+  it('shows the new answer immediately without jumping back to idle from a heart', () => {
+    const env = manualEnv(0.01)
+    const show = (mood: PipMood) => (
+      <PipEnvContext.Provider value={env}>
+        <PipMascot mood={mood} speech="Your answer" />
+      </PipEnvContext.Provider>
+    )
+    const view = render(show('idle'))
+    env.advance(1000)
+    fireEvent.click(screen.getByRole('button', { name: /Say hello/ }))
+    env.advance(800)
+    expect(shownSpeech()).toBe(BOOP_QUIPS.heart)
+    const svg = screen.getByTestId('pip-mascot').querySelector('svg')!
+    const heart = svg.outerHTML
+    view.rerender(show('listening'))
+    expect(shownSpeech()).toBe('Your answer')
+    expect(svg.outerHTML).toBe(heart)
+    env.advance(150)
+    expect(svg.outerHTML).not.toBe(heart)
+  })
+
+  it('keeps searches free of automatic fidgets and saves the larger surprises for idle time', () => {
+    const env = manualEnv(0)
+    const show = (mood: PipMood) => (
+      <PipEnvContext.Provider value={env}>
+        <PipMascot mood={mood} />
+      </PipEnvContext.Provider>
+    )
+    const view = render(show('listening'))
+    const mascot = screen.getByTestId('pip-mascot')
+    env.advance(1000)
+    for (const mood of ['listening', 'puzzled'] as const) {
+      view.rerender(show(mood))
+      env.advance(FIDGET_MAX_MS)
+      expect(mascot.getAttribute('data-pip-act')).toBeNull()
+    }
+    view.rerender(show('eureka'))
+    for (let i = 0; i < 8; i++) {
+      env.advance(FIDGET_MAX_MS)
+      expect(['glance', 'wink', 'nod', 'ringPulse']).toContain(mascot.getAttribute('data-pip-act'))
+      env.advance(1600)
+    }
+    fireEvent.click(screen.getByRole('button', { name: /Say hello/ }))
+    expect(mascot.getAttribute('data-pip-act')).toBe('supernova')
   })
 
   it('fidgets on its own 9 to 16 s after it last did anything, chosen by the injected randomness', () => {
@@ -484,6 +560,78 @@ describe('PipMascot in motion', () => {
     fireEvent.click(screen.getByRole('button', { name: /Show companion/i }))
     expect(screen.getByTestId('pip-mascot').getAttribute('data-pip-act')).toBe('assemble')
     expect(env.frames.size).toBe(1)
+  })
+
+  it('the next greeting survives reopening help, and a new answer takes priority', () => {
+    const env = manualEnv(0)
+    const first = renderWithEnv(env, <PipMascot mood="welcome" />)
+    const sayHello = () => fireEvent.click(screen.getByRole('button', { name: /Say hello/ }))
+    sayHello()
+    expect(shownSpeech()).toBe(BOOP_QUIPS.supernova)
+    first.unmount()
+    const second = renderWithEnv(env, <PipMascot mood="idle" />)
+    sayHello()
+    expect(shownSpeech()).toBe(BOOP_QUIPS.heart)
+    second.rerender(
+      <PipEnvContext.Provider value={env}>
+        <PipMascot mood="listening" speech="Your new answer" />
+      </PipEnvContext.Provider>,
+    )
+    expect(shownSpeech()).toBe('Your new answer')
+    expect(screen.getByTestId('pip-mascot').getAttribute('data-pip-act')).toBeNull()
+  })
+
+  it('all open instances hide at once, and hiding while playing leaves no pending activity', () => {
+    const env = manualEnv()
+    renderWithEnv(env, <><PipMascot /><PipMascot compact /><PipMascot tiny /></>)
+    env.advance(1000)
+    expect(env.frames.size).toBe(2)
+    fireEvent.click(screen.getByRole('button', { name: /Say hello/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Hide companion/ }))
+    expect(screen.queryAllByTestId(/^pip-mascot/)).toHaveLength(0)
+    expect(env.frames.size).toBe(0)
+    expect(pendingTimers()).toBe(0)
+    fireEvent.click(screen.getByRole('button', { name: /Show companion/ }))
+    expect(screen.queryAllByTestId(/^pip-mascot/)).toHaveLength(3)
+    expect(env.frames.size).toBe(2)
+    expect(screen.getByTestId('pip-mascot').getAttribute('data-pip-act')).toBeNull()
+  })
+
+  it('a live app motion change stops an in-flight animation and never resumes it', async () => {
+    const env = manualEnv()
+    renderWithEnv(env, <PipMascot compact />)
+    env.advance(1200)
+    const el = screen.getByTestId('pip-mascot-compact')
+    fireEvent.click(el)
+    expect(el.getAttribute('data-pip-act')).toBe('supernova')
+    await act(async () => { document.documentElement.classList.add('reduce-motion') })
+    expect(env.frames.size).toBe(0)
+    expect(pendingTimers()).toBe(0)
+    expect(el.getAttribute('data-pip-act')).toBeNull()
+    expect(el.querySelector('[data-pip-body]')).toBeNull()
+    await act(async () => { document.documentElement.classList.remove('reduce-motion') })
+    expect(env.frames.size).toBe(1)
+    expect(el.getAttribute('data-pip-act')).toBeNull()
+    expect(el.querySelector('[data-pip-body]')).toBeTruthy()
+  })
+
+  it('follows the system motion preference immediately even if help stays open', () => {
+    const env = manualEnv()
+    const query = Object.assign(new EventTarget(), { matches: false })
+    vi.spyOn(window, 'matchMedia').mockReturnValue(query as MediaQueryList)
+    const view = renderWithEnv(env, <PipMascot />)
+    expect(env.frames.size).toBe(1)
+    const change = (matches: boolean) => act(() => {
+      query.matches = matches
+      query.dispatchEvent(new Event('change'))
+    })
+    change(true)
+    expect(env.frames.size).toBe(0)
+    expect(pendingTimers()).toBe(0)
+    change(false)
+    expect(env.frames.size).toBe(1)
+    view.unmount()
+    expect(env.frames.size).toBe(0)
   })
 
   it('cleans up every frame and timer when it goes away', () => {

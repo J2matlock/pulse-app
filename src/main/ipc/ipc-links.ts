@@ -7,8 +7,13 @@ import { IPC } from '../../shared/ipc-channels'
 import { CARDINALITIES, type LinkChange, type LinkTypeInput } from '../../shared/links'
 import { ok, fail, validId, notifyCaseLogChanged } from './ipc-utils'
 import { handlersFor, idArg, textArg } from './ipc-define'
-import { LinkError, listLinkTypes, saveLinkType, deleteLinkType, countLinks, getLinksForRow, addLink, removeLink, searchLinkTargets, linkValuesForGrid, createLinkedRecord, getLinkType, setupLink, linksThatWontFit, linkCountsForGrid } from '../links'
-import { invalidateGridStmtCache } from '../database'
+import { gridForRead, gridUnavailable } from './grid-read'
+import { LinkError, listLinkTypes, saveLinkType, deleteLinkType, countLinks, getLinksForRow, addLink, removeLink, searchLinkTargets, linkValuesForGrid, createLinkedRecord, getLinkType, setupLink, linksThatWontFit, linkCountsForGrid, putBackLinks } from '../links'
+import { replayStore } from './replay'
+import { carryChanged } from '../carry-hooks'
+import { withoutCarrySync } from '../form-carry'
+import { restoreRecord, trashRecord } from '../record-trash'
+import { getDb, invalidateGridStmtCache } from '../database'
 import { followRenames, type Renamed } from '../rename-follow'
 
 function action<T>(fn: () => T) {
@@ -22,6 +27,42 @@ function announce(change: LinkChange): void {
   if (change.rowIds.length === 0) return
   BrowserWindow.getAllWindows().forEach(w => { if (!w.isDestroyed()) w.webContents.send(IPC.RECORD_LINKS_CHANGED, change.rowIds) })
   if (change.sysLogIds.length) for (const id of change.rowIds) notifyCaseLogChanged(id)
+}
+
+const replays = replayStore<{ change: LinkChange; createdId?: number }>()
+
+function keepChange(change: LinkChange, createdId?: number): void {
+  if (!change.added && !change.removed.length) return
+  change.undoToken = replays.keep({ change, createdId })
+  announce(change)
+}
+
+/** Remove only the links from this step and refuse to displace newer ones.
+ * A prior link can belong to a record now in the Trash. putBackLinks restores
+ * that relationship without bringing the record itself out of the Trash. */
+function replayLink(token: string, direction: 'undo' | 'redo'): LinkChange {
+  const redo = direction === 'redo'
+  const stale = 'These links have changed. Check them before trying again.'
+  const result = replays.run(token, direction, ({ change, createdId }) => {
+    const added = change.added ? [change.added] : []
+    if (createdId && redo && !restoreRecord(createdId)) throw new LinkError(stale)
+    withoutCarrySync(() => {
+      for (const r of redo ? change.removed : added) {
+        if (!removeLink(r.typeId, r.fromRowId, r.toRowId, { quiet: true }).removed.length) throw new LinkError(stale)
+      }
+      const put = redo ? added : change.removed
+      if (putBackLinks(put) !== put.length) throw new LinkError(stale)
+    })
+    carryChanged(change.rowIds, { kind: 'link' })
+    if (createdId && !redo && !trashRecord(createdId)) throw new LinkError(stale)
+    const notes = getDb().prepare(redo
+      ? "UPDATE case_log SET voided_at = NULL, voided_reason = NULL WHERE id = ? AND voided_reason = 'Undone action'"
+      : "UPDATE case_log SET voided_at = datetime('now'), voided_reason = 'Undone action' WHERE id = ? AND voided_at IS NULL")
+    for (const id of change.sysLogIds) notes.run(id)
+    return change
+  })
+  if (!result) throw new LinkError("That link change can't be replayed any more.")
+  return result
 }
 
 function validInput(v: unknown): LinkTypeInput | null {
@@ -85,12 +126,19 @@ export function registerLinkHandlers(): void {
 
   define(IPC.RECORD_LINKS_GET, [idArg()], (rowId) => ok(getLinksForRow(rowId)))
 
-  // Undo and redo pass { silent: true }: the change notes of the original step are voided and
-  // unvoided instead, so no "cleared"/"set to" note is written on top of them
+  define(IPC.RECORD_LINK_REPLAY, [
+    textArg('Invalid request', { min: 36, max: 36 }), z.enum(['undo', 'redo'], 'Invalid request'),
+  ], (token, direction) => {
+    const res = action(() => replayLink(token, direction))
+    if (!res.ok) return res
+    announce(res.data)
+    return ok(true)
+  }, { write: true })
+
   for (const [channel, fn] of [[IPC.RECORD_LINK_ADD, addLink], [IPC.RECORD_LINK_REMOVE, removeLink]] as const) {
     define(channel, [idArg(), idArg(), idArg(), silentArg], (typeId, fromRowId, toRowId, opts) => {
       const res = action(() => fn(typeId, fromRowId, toRowId, { quiet: opts?.silent === true }))
-      if (res.ok) announce(res.data)
+      if (res.ok) keepChange(res.data)
       return res
     }, { write: true })
   }
@@ -102,7 +150,7 @@ export function registerLinkHandlers(): void {
     const type = getLinkType(typeId)
     if (!type) return fail('That link no longer exists.')
     const res = action(() => createLinkedRecord(typeId, direction, rowId, name, { quiet: opts?.silent === true }))
-    if (res.ok) announce(res.data.change)
+    if (res.ok) keepChange(res.data.change, res.data.rowId)
     return res
   }, { write: true })
 
@@ -110,7 +158,7 @@ export function registerLinkHandlers(): void {
 
   define(IPC.LINK_COUNTS_FOR_GRID, [idArg()], (gridId) => ok(linkCountsForGrid(gridId)))
 
-  define(IPC.GRID_LINK_VALUES, [idArg()], (gridId) => ok(linkValuesForGrid(gridId)))
+  define(IPC.GRID_LINK_VALUES, [idArg()], (gridId) => gridForRead(gridId) ? ok(linkValuesForGrid(gridId)) : gridUnavailable())
 
   define(IPC.RECORD_LINK_SEARCH, [
     idArg(), z.enum(['forward', 'backward'], 'Invalid direction'), textArg('Invalid search', { max: 200 }),

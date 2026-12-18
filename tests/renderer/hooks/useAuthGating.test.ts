@@ -93,6 +93,19 @@ describe('useAuthGating', () => {
     expect(result.current.authState).toBe('checking')
   })
 
+  it.each([{ ok: false, error: 'Closed' }, { ok: true, data: null }, undefined])('never starts password setup on an inconclusive check (%j)', async response => {
+    mockInvoke.mockResolvedValueOnce(response)
+    const { result } = renderHook(() => useAuthGating())
+    await act(async () => {})
+    expect(result.current.authState).toBe('setup-error')
+    expect(mockSetPasswordSetup).not.toHaveBeenCalled()
+    mockSettingsState.isPasswordSetup = true
+    mockInvoke.mockResolvedValueOnce({ ok: true, data: true })
+    await act(async () => { result.current.retryCheck() })
+    expect(result.current.authState).toBe('locked')
+    expect(mockSetPasswordSetup).toHaveBeenCalledWith(true)
+  })
+
   it('returns needs-setup when password is not set up', async () => {
     mockInvoke.mockResolvedValue({ ok: true, data: false })
     const { result } = renderHook(() => useAuthGating())

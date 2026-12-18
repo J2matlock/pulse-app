@@ -174,7 +174,9 @@ export async function seedWorkspace(n: number): Promise<Seeded> {
     mkdirSync(csvDir, { recursive: true })
     const csvPath = join(csvDir, `perf-${n}.csv`)
     writeFileSync(csvPath, lines.join('\n') + '\n', 'utf-8')
+    const { previewId } = await ipc<{ previewId: string }>(page, 'import:file-preview', csvPath, 0, 0)
     await ipc(page, 'import:file', {
+      previewId,
       gridId: plan.gridId, filePath: csvPath, headerRowIndex: 0, duplicateStrategy: 'none', cleanData: false,
       columnMappings: plan.cols.map((c, i) => ({ sourceIndex: i, action: c.id })),
     })
@@ -328,15 +330,20 @@ export interface Timing {
   error?: string
 }
 
+// Pip's loop writes these SVG attributes even while Help is completely idle.
+// Keep counting the mascot's arrival, speech and every other change on the page.
+const PIP_FRAME = '[data-pip-backdrop], [data-pip-aura], [data-pip-body], [data-pip-node], [data-pip-edge], [data-pip-ring], [data-pip-spark]'
+
 /** Wait until the DOM has been still for `quietMs` (bounded), ignoring live regions and toasts */
 export async function waitQuiet(page: Page, quietMs = 500, timeoutMs = 10000): Promise<void> {
-  await page.evaluate(({ quietMs, timeoutMs }) => new Promise<void>(resolve => {
-    const ignored = (n: Node | null): boolean => {
-      const el = n instanceof Element ? n : n?.parentElement ?? null
+  await page.evaluate(({ quietMs, timeoutMs, pipFrame }) => new Promise<void>(resolve => {
+    const ignored = ({ target, type }: MutationRecord): boolean => {
+      if (type === 'attributes' && target instanceof SVGElement && target.matches(pipFrame)) return true
+      const el = target instanceof Element ? target : target.parentElement
       return !!el?.closest('[aria-live], [role="status"], [role="timer"], [role="tooltip"]')
     }
     let last = performance.now()
-    const mo = new MutationObserver(list => { if (list.some(m => !ignored(m.target))) last = performance.now() })
+    const mo = new MutationObserver(list => { if (list.some(m => !ignored(m))) last = performance.now() })
     mo.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true })
     const start = performance.now()
     const tick = () => {
@@ -345,7 +352,7 @@ export async function waitQuiet(page: Page, quietMs = 500, timeoutMs = 10000): P
       setTimeout(tick, 50)
     }
     tick()
-  }), { quietMs, timeoutMs })
+  }), { quietMs, timeoutMs, pipFrame: PIP_FRAME })
 }
 
 /**
@@ -354,15 +361,16 @@ export async function waitQuiet(page: Page, quietMs = 500, timeoutMs = 10000): P
  * and when the page stopped changing. All times are ms from the action.
  */
 export async function measure(page: Page, action: Action, opts: MeasureOptions): Promise<Timing> {
-  return page.evaluate(({ action, ready, readyAny, quietMs, timeoutMs, anim, watchFallback }) => new Promise<Timing>(resolve => {
+  return page.evaluate(({ action, ready, readyAny, quietMs, timeoutMs, anim, watchFallback, pipFrame }) => new Promise<Timing>(resolve => {
     const visible = (el: Element) => (el as HTMLElement).getClientRects().length > 0
     const label = (el: Element) => `${el.textContent ?? ''} ${el.getAttribute('aria-label') ?? ''}`.toLowerCase()
     const find = (selector: string, text?: string): HTMLElement | null => {
       const all = [...document.querySelectorAll<HTMLElement>(selector)].filter(visible)
       return (text ? all.find(el => label(el).includes(text.toLowerCase())) : all[0]) ?? null
     }
-    const ignored = (n: Node | null): boolean => {
-      const el = n instanceof Element ? n : n?.parentElement ?? null
+    const ignored = ({ target, type }: MutationRecord): boolean => {
+      if (type === 'attributes' && target instanceof SVGElement && target.matches(pipFrame)) return true
+      const el = target instanceof Element ? target : target.parentElement
       return !!el?.closest('[aria-live], [role="status"], [role="timer"], [role="tooltip"]')
     }
     const isFallback = (el: Element) => el.textContent?.trim() === 'Loading…' && el.children.length === 0 && !el.closest('main')
@@ -421,7 +429,7 @@ export async function measure(page: Page, action: Action, opts: MeasureOptions):
     }
     const mo = new MutationObserver(list => {
       const now = performance.now()
-      const counted = list.filter(m => !ignored(m.target))
+      const counted = list.filter(m => !ignored(m))
       if (counted.length) { lastChange = now; out.lastChangeOn = describe(counted[counted.length - 1]!) }
       if (watchFallback) {
         for (const m of list) {
@@ -485,7 +493,7 @@ export async function measure(page: Page, action: Action, opts: MeasureOptions):
     setTimeout(tick, 25)
   }), {
     action, ready: opts.ready, readyAny: !!opts.readyAny, quietMs: opts.quietMs ?? 300, timeoutMs: opts.timeoutMs ?? 10000,
-    anim: !!opts.anim, watchFallback: !!opts.watchFallback,
+    anim: !!opts.anim, watchFallback: !!opts.watchFallback, pipFrame: PIP_FRAME,
   })
 }
 

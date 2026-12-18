@@ -5,6 +5,7 @@ import {
   DemoActivityTimeline, DemoContactLink, DemoCaseLog,
   DemoRecoveryKey, DemoTaskPriorities, DemoContactCategories, DemoKeyboardNav,
 } from '../../components/shared/HelpDemos'
+import { AUTO_BACKUP, EMPTY_AMOUNT_OR_DATE, OPENED_FILE, OPTIONAL_AMOUNT_LINK, VAULT_SETUP, VAULT_UNLOCK } from '../../../shared/help/behavior'
 import type { FAQItem } from './types'
 
 export const FAQ_ITEMS: FAQItem[] = [
@@ -12,7 +13,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'gs-add-first-client',
     question: 'How do I add my first {record}?',
-    answer: 'Click the "Add {Record}" button in the toolbar above your {list}. A new blank line appears \u2014 just click any cell and start typing to fill in the details. You can also import existing {record:many} from an Excel or CSV file.',
+    answer: 'Click the "Add {Record}" button in the toolbar above your {list}. Check any starting values on the new line and fill in the details. You can also import existing {record:many} from an Excel or CSV file.',
     category: 'getting-started',
     tourStepIds: ['add-client'],
   },
@@ -36,13 +37,13 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'gs-data-storage',
     question: 'What happens to my data? Is it stored online?',
-    answer: 'Your data is kept on your computer, in an encrypted file that opens only with your password or recovery key. Pulse doesn\'t send it over the internet. Backups are saved on this computer, and also in a second place if you choose one (a USB drive, or a folder your cloud service syncs); they\'re encrypted too, and that service\'s own app does the uploading.',
+    answer: 'Pulse keeps your {record:many}, {activity:many} and attached files in an encrypted database on this computer. It also makes encrypted backups. Keep the live data folder out of synced folders. You can choose a synced folder for extra backups, and your sync app can upload them. The optional update check contacts GitHub without sending workspace contents. You can turn it off in Settings > About.',
     category: 'getting-started',
   },
   {
     id: 'gs-change-password',
     question: 'How do I change my password?',
-    answer: 'Go to Settings (the gear in the sidebar) and open the Security tab. Click "Change…" next to Password, enter your current password, then the new one twice.',
+    answer: 'Go to Settings > Security. Click "Change…" next to Password, enter your current password and type the new one twice. Changing the password normally keeps your recovery key. Giving the data a new key also removes the old recovery key. Make a new recovery key if needed and save a fresh backup.',
     keywords: ['new password', 'passphrase'],
     category: 'getting-started',
     tourStepIds: ['settings', 'settings-security-tab', 'settings-change-password'],
@@ -59,7 +60,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'gs-dark-mode',
     question: 'How do I switch between light, dark, or Bliss themes?',
-    answer: 'Go to Settings (the gear in the sidebar) and open Appearance. Choose Light, Dark, System (match your computer), or Bliss. Dark mode uses darker colors that are easier on the eyes in low light, and Bliss gives Pulse a sleek sky-and-emerald look. Your choice is saved automatically.',
+    answer: 'Go to Settings > Appearance. Under "Theme", choose Light, Dark or Bliss, or choose System to follow your computer. Your choice is saved automatically.',
     category: 'getting-started',
     tourStepIds: ['settings'],
   },
@@ -67,7 +68,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'gs-workspace-words',
     question: 'Can I change the words Pulse uses?',
-    answer: 'Yes. Go to Settings > Words & features and look under Words. Type what you call the things you track (for example "customer" and "customers"), your lists, your {activity:many} and the rest, then click "Save words". Your words show everywhere at once: the sidebar, buttons, the dashboard, and the PDFs you save. "Use general words" fills in plain defaults you can start from.',
+    answer: 'Yes. Go to Settings > Words & features and look under Words. Type what you call the things you track (for example "customer" and "customers"), your lists, your {activity:many} and the rest, then click "Save words". These words appear on buttons, in the sidebar, on the dashboard and in exported PDFs. Each {list} can also have its own words. "Use general words" fills in plain defaults you can start from.',
     category: 'getting-started',
     keywords: ['rename', 'vocabulary', 'terminology', 'what things are called'],
   },
@@ -81,14 +82,14 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'gs-workspace-template-file',
     question: 'Someone gave me a template file. How do I use it?',
-    answer: 'A template file is a setup someone made for you; its name ends in .pulse. Go to Settings > Words & features and click "Open a template file\u2026" under "Add {list:many} from a template file" (it\'s also one of the ways to start on the first screen, and on Windows you can optionally turn on double-clicking .pulse files in Settings > Data). Pulse shows what is in it: choose which of its {list:many} you want, and review before adding. You get the columns, deadline rules and checklists; it can also turn on the features it uses and, if you tick it, use its words. Nothing else you already have is changed, and a rule, checklist or letter that only shares a name with yours is added beside it. If it comes with sample data to try it out, you can remove that later in Settings > Data. A template file can say who it was made for: Pulse shows that when you open the file, and afterwards in Settings > About. Pulse doesn\'t come with templates of its own.',
+    answer: 'Open a .pulse file only if you trust its source. Choose "Open a template file…" during setup or in Settings > Words & features. On Windows, go to Settings > Data > More settings and click "Register .pulse files" to open them by double-clicking. Review the preview, choose the {list:many} you want and check whether to use its words and turn on its features across your workspace. Check any "Made for" name and license terms. They apply to the whole workspace and travel with template files you save. If Pulse locked while you chose the file, look for the preview after unlocking. If none appears, open the file again. To remove samples later, go to Settings > Data and check how many will stay before you confirm. Removing sample data clears your Undo history. If the file says who it was made for, you can see that in Settings > About. Pulse comes without templates of its own.',
     category: 'getting-started',
     keywords: ['.pulse', 'template file', 'setup file', 'ready-made', 'example'],
   },
   {
     id: 'gs-workspace-share',
     question: 'Can I share my setup with a coworker?',
-    answer: 'Yes. Go to Settings > Words & features, open "More settings" at the bottom and click "Save my setup as a template file\u2026" under "Share my whole setup". The template file holds your {list:many}, columns, choices, deadline rules, checklists, forms, letters, saved reports (up to 20; the ready-made ones Pulse makes again are left out unless you changed or pinned them), help notes and words \u2014 never your {record:many}, {activity:many}, the files kept on them or anything about you. Anything typed into the setup itself goes with it, though, such as a name in a letter, a help note or a dropdown choice, so check those first. Your coworker opens Pulse first and clicks "Open a template file\u2026" on the first screen or in Settings > Words & features.',
+    answer: 'Yes. Go to Settings > Words & features, open "More settings" at the bottom and click "Save my setup as a template file\u2026" under "Share my whole setup". The template file holds your {list:many}, columns, choices, deadline rules, checklists, forms, letters, saved reports (up to 20; the ready-made ones Pulse makes again are left out unless you changed or pinned them), help notes and words \u2014 never your {record:many}, {activity:many}, or the files kept on them. Anyone with the file can read your setup. Check any "Made for" name, license terms and private details in letters, help notes and dropdown choices before sharing it. Your coworker opens Pulse first and clicks "Open a template file\u2026" on the first screen or in Settings > Words & features.',
     category: 'getting-started',
     keywords: ['coworker', 'colleague', 'team', 'copy my setup'],
   },
@@ -104,7 +105,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'grid-edit-cell',
     question: 'How do I edit a cell in {a list}?',
-    answer: 'Just click on any cell and start typing. For date cells, a date picker will appear. For dropdowns, you\'ll see a list of options. Everything saves automatically \u2014 no need to press a save button. Press Escape to cancel an edit.',
+    answer: 'Click a cell you can edit and start typing. Press Enter to finish or Escape to cancel while editing. Date and dropdown cells let you pick a value. Pulse fills in calculated values and summaries for you.',
     category: 'caseload-grid',
     tourStepIds: ['grid'],
     demo: <DemoCellEdit />,
@@ -133,7 +134,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'grid-auto-number',
     question: 'Can each one get a number automatically, like J-0001?',
-    answer: 'Yes. Click "Add column", choose "Auto number," and optionally type what it starts with (like J-) and how many digits. Each new {record} gets the next number, including copies. You can number the ones already in the {list} at the same time. Numbers can\'t be typed over and are never reused.',
+    answer: 'Yes. Click "Add column", choose "Auto number," and optionally type what it starts with (like J-) and how many digits. Each new {record} gets the next number, including copies. You can number the ones already in the {list} at the same time. Numbers can\'t be typed over. Removing sample data can free numbers used only by those samples.',
     category: 'caseload-grid',
   },
   {
@@ -145,7 +146,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'grid-filter',
     question: 'How do I filter to see only certain {record:many}?',
-    answer: 'Click the "Filter" button in the toolbar. Add filter rules like "Status equals Active" or "Program contains Evening". You can combine several filters, and save a set you use often so it\'s one click next time.',
+    answer: 'If you see "Views & filters", open it. Choose "Filter" and add rules like "Status equals Active" or "Program contains Evening". You can combine several filters, and save a set you use often so it\'s one click next time.',
     keywords: ['only show', 'narrow down', 'hide others'],
     category: 'caseload-grid',
     tourStepIds: ['filter-controls'],
@@ -153,7 +154,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'grid-group',
     question: 'How do I group {record:many} by a column value?',
-    answer: 'Click the "Group" button in the toolbar and select the column you want to group by. Your {record:many} will be organized into collapsible sections \u2014 great for {list} reviews. Click the group header to collapse or expand each section.',
+    answer: 'In Table view, open "Views & filters" if you see it. Choose "Group" and select a column. Your {record:many} will be organized into collapsible sections \u2014 great for {list} reviews. Click the group header to collapse or expand each section.',
     category: 'caseload-grid',
     tourStepIds: ['grouping-btn'],
     demo: <DemoGrouping />,
@@ -161,7 +162,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'grid-date-colors',
     question: 'How do I set up a deadline on a date column?',
-    answer: 'Click the ⋯ on a date column\'s header (or right-click it) and choose "Deadline rule", then pick a rule. Rules decide when the cells change color — for example, yellow 14 days before the date, orange 7 days before, red 3 days before. Change or remove the rule from the same menu, and manage rules you reuse in Settings > Deadlines & reminders. Dates with a rule show on your dashboard so you never miss one.',
+    answer: 'Click the ⋯ on a date column\'s header (or right-click it) and choose "Deadline rule", then pick a rule. Rules decide when the cells change color — for example, yellow 14 days before the date, orange 7 days before, red 3 days before. Change or remove the rule from the same menu, and manage rules you reuse in Settings > Deadlines & reminders. Check the dashboard for upcoming and overdue deadlines.',
     category: 'caseload-grid',
     tourStepIds: ['deadline-colors'],
     demo: <DemoDeadlineColors />,
@@ -189,7 +190,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'grid-trash-purge',
     question: 'How do I permanently delete {a record} from the trash?',
-    answer: 'In the Trash, click "Delete forever" next to {a record} and confirm to remove it and everything about it for good. To empty the whole Trash at once, click "Empty the Trash" at the top and type EMPTY to confirm; that removes everything in it, deleted columns included. This can\'t be undone.',
+    answer: 'In the Trash, click "Delete forever" next to {a record} and confirm. To remove everything in the Trash, including deleted columns, click "Empty the Trash" and type EMPTY to confirm. You cannot undo this. Older backups and copies you saved elsewhere can still contain that information.',
     keywords: ['purge', 'erase', 'remove for good'],
     category: 'caseload-grid',
   },
@@ -205,7 +206,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'grid-duplicate',
     question: 'How do I duplicate {a record}?',
-    answer: 'Click the ⋯ at the left of the {record}\'s line in the {list} (or right-click the {record}) and choose "Duplicate {record}". A copy with the same details appears in the {list} (with "(copy)" after a typed name), ready for you to change what differs; its {activity:many} aren\'t copied, and Undo on the message takes it away again. This is handy when adding {a record} much like an existing one.',
+    answer: 'Click the ⋯ at the left of the {record}\'s line in the {list} (or right-click the {record}) and choose "Duplicate {record}". A copy with the same details appears in the {list} (with "(copy)" after a typed name), ready for you to change what differs; its {activity:many} and files aren\'t copied, and Undo on the message takes it away again. This is handy when adding {a record} much like an existing one.',
     keywords: ['copy', 'clone'],
     category: 'caseload-grid',
   },
@@ -218,7 +219,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'grid-saved-views',
     question: 'Can I save a filter or sort I use often?',
-    answer: 'Yes. Set up the {list} the way you want it (sort, filters, grouping, whether archived ones show), then click "Saved views" in the toolbar and save it with a name, like "Due this week". Pick it from the same place to get that arrangement back in one click.',
+    answer: 'Yes. Set up the {list} the way you want it (sort, filters, grouping, whether archived ones show), then open "Views & filters" if you see it. Choose "Saved views" and give this view a name, like "Due this week". Pick it from the same place to get that arrangement back in one click.',
     category: 'caseload-grid',
     keywords: ['saved view', 'remember filter', 'favorite', 'preset'],
   },
@@ -232,7 +233,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'grid-cell-history',
     question: 'Can I see what a cell\'s previous value was?',
-    answer: 'Yes! Right-click the cell and choose "View history". It shows the last 50 changes to the cell: what the value was, when it changed, and what it became. Handy for checking when a status was last updated. Settings > Data > More settings says how long history is kept.',
+    answer: 'Right-click the cell and choose "View history of this cell". It shows up to 50 recent changes, including the old and new values and when they changed. Check Settings > Data > More settings to see how long history is kept.',
     category: 'caseload-grid',
     keywords: ['old value', 'who changed', 'when did it change', 'audit'],
   },
@@ -311,7 +312,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'profile-unsent-note',
     question: 'What happens to {a activity} I haven\'t saved?',
-    answer: 'It\'s kept. While you type, Pulse keeps what\'s in the box for that {record} inside your encrypted Pulse data, so it\'s still there after Pulse locks, after you close the window, and even after the computer shuts down suddenly (at most the last second of typing is lost). When you unlock, Pulse says which {record:many} have one waiting, and the {record}\'s page shows Unsent {activity} next to the name. Saving the {activity} removes the kept copy. Because it\'s part of your encrypted data, it\'s also in your backups, and restoring a backup brings back the unsent {activity:many} it had.',
+    answer: 'Pulse saves a draft inside your encrypted data as you type. You can resume a saved draft after locking or closing Pulse. If saving fails or the computer shuts down suddenly, recent typing can be lost. If you see a warning, keep the page open and try saving again. On the {record}\'s page, look for Unsent {activity}. Saving the {activity} removes its draft. Restoring a backup brings back the drafts saved in that backup.',
     category: 'client-profiles',
     keywords: ['draft', 'unsaved', 'lost note', 'closed window', 'crash', 'battery'],
   },
@@ -421,7 +422,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'tasks-snooze',
     question: 'How do I snooze a task for later?',
-    answer: 'Click the ⋯ next to the task and choose "Snooze…". Choose "Tomorrow", "In 3 days" or "In a week", or pick a date. The task is hidden until then, and comes back as due.',
+    answer: 'Click the ⋯ next to the task and choose "Snooze…". Choose "Tomorrow", "In 3 days" or "In a week", or pick a date. The task moves to the Snoozed section until then. Its due date stays the same, so it may already be overdue when it returns.',
     keywords: ['postpone', 'later', 'hide task', 'defer'],
     category: 'tasks',
   },
@@ -483,7 +484,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'ie-import-excel',
     question: 'How do I import from Excel or CSV?',
-    answer: 'In {a list}, click "More" → "Import from CSV or Excel…" in the toolbar and pick your Excel (.xlsx) or CSV file. Pulse reads it and shows one summary: how many {record:many}, the columns, and which dates come due again (click "Change these" to change them). Click "Import" to bring the data in; if something\'s wrong, "Undo this import" (before you click Done) moves the {record:many} and columns it made to the Trash and puts back what it changed. To say where each column goes yourself, click "Match the columns myself instead" before choosing the file.',
+    answer: 'In {a list}, click "More" → "Import from CSV or Excel…" in the toolbar and pick your Excel (.xlsx) or CSV file. Pulse reads it and shows one summary: how many {record:many}, the columns, and which dates come due again (click "Change these" to change them). If the file changed after the preview, choose it again and review the new summary. Click "Import" to bring the data in. Then, if something\'s wrong, "Undo this import" (before you click Done) moves the {record:many} and columns it made to the Trash and puts back what it changed. To say where each column goes yourself, click "Match the columns myself instead" before choosing the file.',
     category: 'import-export',
     tourStepIds: ['import-btn'],
     demo: <DemoImportFlow />,
@@ -492,7 +493,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'ie-export-pdf',
     question: 'How do I print my {list} or save it as a PDF?',
-    answer: 'Click "More" in the toolbar and choose "Save as PDF…". Pick which columns to include and where to save the file. The PDF is a clean table, ready to print or send to a supervisor.',
+    answer: 'Click "More" in the toolbar and choose "Save as PDF…". Pick which columns to include and where to save the file. Review the PDF before sharing it. Pulse leaves it unencrypted, so keep it somewhere private.',
     category: 'import-export',
     tourStepIds: ['export-btn'],
     keywords: ['print list', 'export pdf', 'printout'],
@@ -507,7 +508,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'ie-pulse-file',
     question: 'How do I share my {list}\'s columns and checklists with a coworker?',
-    answer: 'Save the {list}\'s layout as a file: on the Templates page, click "Save this {list}\'s layout\u2026". The layout file (it ends in .pulse) holds the columns, deadline rules and checklists — never any {record:many}. Your coworker opens it with "Open a layout file\u2026" on their Templates page. To share your whole setup instead (every {list}, your words and rules), use Settings > Words & features > More settings > Share my whole setup.',
+    answer: 'Save the {list}\'s layout as a file: on the Templates page, click "Save this {list}\'s layout\u2026". The layout file (it ends in .pulse) holds the columns, deadline rules and checklists — never any {record:many}. Check the setup for private text before sharing it. Your coworker opens it with "Open a layout file\u2026" on their Templates page. To share your whole setup instead (every {list}, your words and rules), use Settings > Words & features > More settings > Share my whole setup.',
     category: 'import-export',
     keywords: ['.pulse', 'layout file', 'template file', 'share columns', 'coworker'],
   },
@@ -534,7 +535,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'st-letter-template',
     question: 'How do I create a letter template?',
-    answer: 'Click "Letters" in the sidebar, then "New letter". Type the letter in the box. Where a detail should go, click "Insert a detail" and pick it \u2014 the {record}\'s name, today\'s date, your name, or any column \u2014 and Pulse puts a placeholder like {{name}} there. The preview beside the box shows how it reads. Those placeholders are filled in for each {record} when you make a letter.',
+    answer: 'Click "Letters" in the sidebar, then "New letter". Type the letter in the box. Where a detail should go, click "Insert a detail" and pick it \u2014 the {record}\'s name, today\'s date, your name, or any column \u2014 and Pulse puts a placeholder like {{name}} there. Use the preview to check how it reads. Those placeholders are filled in for each {record} when you make a letter.',
     category: 'snippets-templates',
     feature: 'letters',
     keywords: ['new letter', 'form letter', 'mail merge', 'template'],
@@ -550,17 +551,17 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'st-generate',
     question: 'How do I use a template to make a letter?',
-    answer: 'Open {a record}\'s page and click "Make a letter\u2026" at the top. Pick a template. Pulse fills in the details from that {record} and shows a preview. You can change the text before printing or saving it as a PDF. The choices are grouped: letters for this {record}, letters made for something linked to it, and letters written for another {list}. When a letter is written for {a list} this {record} is linked to, Pulse fills it in from the linked {record} and adds an entry to the {activityLog} of both. To make the same letter for many {record:many} at once, select them in the {list} and click "Letters and labels\u2026".',
+    answer: 'Open {a record}\'s page and click "Make a letter\u2026" at the top. Pick a template. Pulse fills in the details from that {record} and shows a preview. If parts need review, click "Select next part" to fix each one. Read through the whole draft before printing or saving it as a PDF. The choices are grouped: letters for this {record}, letters made for something linked to it, and letters written for another {list}. When a letter is written for {a list} this {record} is linked to, Pulse fills it in from the linked {record} and adds an entry to the {activityLog} of both. To make the same letter for many {record:many} at once, select them in the {list} and click "Letters and labels\u2026".',
     category: 'snippets-templates',
     feature: 'letters',
     keywords: ['generate letter', 'print letter', 'many letters'],
   },
 
-  // Security & Backups (5)
+  // Security & Backups (6)
   {
     id: 'sec-backups',
     question: 'How do backups work?',
-    answer: 'Pulse backs up your data on its own when you close it. You can also save one any time with "Back up now\u2026" in Settings > Backup, and turn on "Scheduled backups" there to copy to another drive or a network folder on a schedule. Backups are encrypted like your data, so they open only with your password or recovery key. To keep a copy off this computer, choose a second place there, like a USB drive or a folder your cloud service syncs.',
+    answer: `${AUTO_BACKUP} Check the latest backup date in Settings > Backup. Use "Back up now…" before a big change or set up "Scheduled backups" for another drive or network folder. Keep another copy off this computer. To restore a backup on a new computer, use the password or recovery key you had when you made it.`,
     category: 'security-backups',
     tourStepIds: ['settings', 'settings-backup-tab'],
     keywords: ['copy of my data', 'save a backup', 'scheduled', 'usb', 'network folder'],
@@ -568,7 +569,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'sec-restore',
     question: 'How do I restore from a backup?',
-    answer: 'Go to Settings > Backup. Under "Auto-backups" (and "Scheduled backups" if they\'re on) each backup has a date and a "Restore" button; for a backup saved somewhere else, click "Restore from file\u2026" and pick it. Type RESTORE to confirm. Pulse saves a copy of today\'s data first (it says where when the restore is done), then puts the backup in its place. Locking or closing Pulse waits until a restore has finished. If you used your recovery key to open the backup, Settings > Security suggests making a new one.',
+    answer: 'In Settings > Backup, click "Restore" beside an auto-backup. For a scheduled backup or another saved file, click "Restore from file…" and pick it. Check the backup and type RESTORE when asked. If Pulse asks you to unlock the backup instead, enter the password or recovery key it was made with, choose a new password and click "Restore backup". Pulse saves a safety copy before replacing your current data. Keep Pulse open and your computer awake until you see the result. A lock or quit can interrupt a long restore. Write down where the safety copy is saved and restart Pulse. If you used your recovery key to open the backup, Settings > Security suggests making a new one.',
     category: 'security-backups',
     tourStepIds: ['settings', 'settings-backup-tab'],
     keywords: ['go back', 'recover', 'undo everything', 'yesterday'],
@@ -576,7 +577,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'sec-recovery-key',
     question: 'What is the recovery key and why is it important?',
-    answer: 'Your recovery key is a code that unlocks your data if you forget your password \u2014 the only thing that can. Pulse offers to make one when you first set up a password; if you skipped it, go to Settings > Security and click "Make a recovery key". Print it or keep it somewhere safe, away from the computer. The Security checkup at the top of that tab says whether you have one.',
+    answer: 'A recovery key lets you unlock Pulse if you forget your password. You can make one during setup or later in Settings > Security. Click "Make a recovery key" and confirm your password. Write it down or print it and keep it safely away from the computer. Pulse shows the new key only once. If you lose it and still know your password, use "Regenerate" or "Make a new recovery key" and save a fresh backup. Older backups still use the password or key they were made with.',
     category: 'security-backups',
     demo: <DemoRecoveryKey />,
     keywords: ['forgot password', 'locked out', 'reset password', 'recovery'],
@@ -584,16 +585,23 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'sec-change-password',
     question: 'How do I change my password?',
-    answer: 'Go to Settings > Security and click "Change\u2026" next to Password. Enter your current password and the new one twice. Your data stays as it is, and your recovery key keeps working. The advanced choice to also re-encrypt your data is for when someone may know your old password; after that, old backups open only with the old password, and you make a new recovery key.',
+    answer: 'Go to Settings > Security and click "Change\u2026" next to Password. Enter your current password and the new one twice. Your recovery key normally keeps working. The advanced choice to also re-encrypt your data is for when someone may know your old password. It removes your old recovery key. Make a new one and save a fresh backup. Older .pulse-backup files still open with the password or recovery key they were made with.',
     category: 'security-backups',
     tourStepIds: ['settings', 'settings-security-tab', 'settings-change-password'],
     demo: <DemoPasswordChange />,
     keywords: ['new password', 'passphrase'],
   },
   {
+    id: 'sec-vault',
+    question: 'What if the password vault is unavailable?',
+    answer: `Your computer can add extra protection to sign-in details. Check availability in Settings > Security. ${VAULT_SETUP} ${VAULT_UNLOCK}`,
+    category: 'security-backups',
+    keywords: ['password vault', 'keyring', 'keychain'],
+  },
+  {
     id: 'sec-encrypted',
     question: 'Is my data encrypted?',
-    answer: 'Yes. What you keep in Pulse, including attached files, is stored in a file encrypted with strong 256-bit encryption. The key is protected by your password. Without your password or recovery key, nobody can read it, even with a copy of the file. Files you export or save a copy of (a PDF, a CSV, a saved attachment) are ordinary files and aren\'t encrypted. If this computer used attached documents in Pulse version 1, those old files may still be on it, not encrypted: Settings > Security says so and can remove them.',
+    answer: 'Yes. Pulse encrypts the database, including attached files, and its backups. Anyone using an unlocked workspace can see the data. Lock Pulse with Ctrl+L before stepping away. The password hint is visible on the lock screen, so leave private details out. Protect exports, saved copies and temporary copies opened in another program separately. If this computer used Pulse version 1, Settings > Security can help remove any old unencrypted documents it finds.',
     category: 'security-backups',
   },
 
@@ -601,7 +609,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'tips-shortcuts',
     question: 'What keyboard shortcuts are available?',
-    answer: 'Press ? (question mark) at any time to see the full list. Some favorites: Ctrl+K to search everything, Ctrl+F to search the {list}, Ctrl+Z to undo, Ctrl+\\ to show or hide the sidebar, Ctrl+Shift+T for a new task, and Ctrl+Shift+P for {ContactDirectory}.',
+    answer: 'Outside focus mode, press ? (question mark) when you are not typing in a box to see the full list. Some favorites: Ctrl+K to search everything, Ctrl+F to search the {list}, Ctrl+Z to undo, Ctrl+\\ to show or hide the sidebar, Ctrl+Shift+T for a new task, and Ctrl+Shift+P for {ContactDirectory}.',
     category: 'tips-shortcuts',
     demo: <DemoKeyboardNav />,
     keywords: ['keys', 'hotkeys', 'keyboard'],
@@ -609,14 +617,14 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'tips-palette',
     question: 'Is there one place to search everything?',
-    answer: 'Yes. Press Ctrl+K anywhere (or, away from {a list}, click the search box at the top) to search every {list} at once. On {a list}, the box at the top searches only that {list}. Start typing a name to find {a record}, a page name like "dashboard" or "tasks" to go there, or an action like "new {record}" to do it. It finds only what your {list:many} show; when more match than it lists, the last line opens the {list} with every match, and when the only match is archived or in the Trash, it says so. It\'s the fastest way around Pulse.',
+    answer: 'Yes. Press Ctrl+K outside focus mode (or, away from {a list}, click the search box at the top) to search every {list} at once. On {a list}, the box at the top searches only that {list}. Start typing a name to find {a record}, a page name like "dashboard" or "tasks" to go there, or an action like "new {record}" to do it. It finds only what your {list:many} show; when more match than it lists, the last line opens the {list} with every match, and when the only match is archived or in the Trash, it says so. It\'s the fastest way around Pulse.',
     category: 'tips-shortcuts',
     keywords: ['command palette', 'quick search', 'jump to', 'find anything'],
   },
   {
     id: 'tips-undo',
     question: 'How do I undo a mistake?',
-    answer: 'Click the Undo arrow at the top of the window (or press Ctrl+Z) to undo your last change. You can undo several times to go back further. Click the small arrow next to Undo to see the list of everything you did and jump back to any point; clicking a step you undid there redoes everything up to it. Press Ctrl+Y to redo.',
+    answer: 'Click the Undo arrow at the top of the window or press Ctrl+Z to undo the most recent change Pulse can reverse. The arrow beside Undo lists up to 100 steps. Click a step to go back to it or click an undone step to redo through it. Press Ctrl+Y to redo one step. Locking or closing Pulse, removing sample data or restoring a backup clears this list.',
     category: 'tips-shortcuts',
     tourStepIds: ['undo-redo'],
     demo: <DemoUndoRedo />,
@@ -643,7 +651,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'dl-kinds',
     question: 'What kinds of deadlines can Pulse work out?',
-    answer: 'Click the ⋯ on a date column\'s header, choose "Deadline rule" and pick a rule, or make a new one. Under "How is this deadline worked out?" pick one of six: after the date in this column (every 30 days, 6 months, a year); from another date (45 days after the referral date, 60 days before a lease ends); on fixed dates (every March 31, or quarterly on the 15th); by usage (every 5,000 miles or 6 months, whichever comes first); a limited number of visits (12 sessions until an authorization ends); or a series of steps (a 30-day review, a 90-day review, then every year). The preview at the bottom shows what the rule says for one of your {record:many} before you save. "Only when…" (under "More settings") makes a deadline apply only while, say, Status is Active.',
+    answer: 'Click the ⋯ on a date column\'s header and choose "Deadline rule". Pick a rule or make a new one. Under "How is this deadline worked out?" you can count from this date or another date, use fixed dates, track usage, limit visits, set a series of steps or choose "Due while this is empty". Available choices depend on the column. Check the preview before saving. Under "More settings", use "Only when…" to apply the rule in certain situations, such as when Status is Active.',
     category: 'dashboard-deadlines',
   },
   {
@@ -692,7 +700,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'docs-batch',
     question: 'How do I print letters or address labels for many at once?',
-    answer: 'Select {record:many} in the {list} and click "Letters and labels…", or choose "Letters and labels…" in the More menu. Make one PDF with a document for each, either everyone you selected, everyone with a deadline due in a date range, or everyone in the {list}. Documents can be full pages or 4×6 postcards, two per sheet. Address labels print on Avery 5160 or 5163 sheets. In a document template, "Insert a detail" adds any column, a deadline\'s due date, or a column of a linked {record}.',
+    answer: 'Select {record:many} in the {list} and click "Letters and labels…", or choose "Letters and labels…" in the More menu. Make one PDF with a document for each, either everyone you selected, everyone with a deadline due in a date range, or everyone in the {list}. Documents can be full pages or 4×6 postcards, two per sheet. If any need review, cancel to fix them or choose "Save PDF as written" only if you want the marked text kept. Address labels print on Avery 5160 or 5163 sheets. In a document template, "Insert a detail" adds any column, a deadline\'s due date, or a column of a linked {record}.',
     category: 'snippets-templates',
     feature: 'letters',
   },
@@ -705,7 +713,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'profile-number-chart',
     question: 'Can I see a number change over time, like scores?',
-    answer: 'Yes. On {a record}\'s page, a number or currency column that has changed shows a small line next to its value. Click it for a chart of every value and date, starting from the first one entered.',
+    answer: 'On {a record}\'s page, look for a small line next to a number or money value. Click it for a chart of values still in the history. Older changes may have been removed under Settings > Data.',
     category: 'client-profiles',
   },
 
@@ -713,7 +721,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'cal-overview',
     question: 'What does the calendar show?',
-    answer: 'Click "Calendar" in the sidebar. It shows deadlines, follow-ups and tasks, and {appointment:many} when they\'re turned on, by month, week, day or as a list (Agenda). Use the chips at the top to show or hide each kind. Click a deadline to open its {record}. Keys: arrows move between days, Enter opens a day, T jumps to today, and M, W, D and A switch views.',
+    answer: 'Open "Calendar" for deadlines, follow-ups, tasks, events and {appointment:many}. In a smaller window, choose the current view to change it and open "Filters & export" to show or hide kinds of items. Open a deadline for details and a link to its {record}. In Month, use the arrow keys to move between days and Enter to open a day. T jumps to today. M, W, D and A switch to Month, Week, Day and Agenda.',
     category: 'dashboard-deadlines',
   },
   {
@@ -740,7 +748,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'forms-linked',
     question: 'Can a form also update a linked {record}, or start from {a record}\'s page?',
-    answer: 'Yes, once the {list} has a link to another {list}. In the form builder, open a question\'s "Also update a linked {record}" and pick the link, the column at the other end, and whether to copy the answer there, keep the later date, take an amount off or add an amount on. Saving the form then changes that linked {record} too, and Undo puts both back. To start a form for something new from {a record}\'s page, open its Linked section, click "New", and choose a form under "Or use a form". The new {record} is added already linked, with any other links it can fill in ahead of time.',
+    answer: 'Yes, once the {list} has a link to another {list}. In the form builder, open a question\'s "Also update a linked {record}" and pick the link, the column at the other end, and whether to copy the answer there, keep the later date, take an amount off or add an amount on. When you save with a link, the form updates the linked {record} too. Undo puts both back. ' + OPTIONAL_AMOUNT_LINK + ' To start a form for something new from {a record}\'s page, open its Linked section, click "New", and choose a form under "Or use a form". The new {record} is added already linked, with any other links it can fill in ahead of time.',
     category: 'caseload-grid',
     feature: 'forms',
   },
@@ -749,14 +757,14 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'files-add',
     question: 'How do I keep documents and photos with {a record}?',
-    answer: 'On {a record}\'s page, open the Files section and click "Add files…", or drag files from your computer onto it. To attach a file to {a activity}, click the paperclip under it. You can add PDFs, pictures (PNG, JPEG, GIF, WebP, HEIC), Word, Excel and PowerPoint files, OpenDocument text and spreadsheets, plain text, CSV and RTF files, up to 15 MB each and 50 at a time; programs, scripts, zip files and web pages are refused, whatever their name says. A file that is already on the {record} asks before it is added again. Click a file to open it; the buttons beside it save a copy somewhere else, rename it or give it a description, or remove it (Undo on the message brings it back). To see how many files each {record} has in the {list}, add a column of the type "Files (how many)".',
+    answer: 'On {a record}\'s page, open the Files section and click "Add files…", or drag files from your computer onto it. To attach a file to {a activity}, click the paperclip under it. You can add PDFs, pictures (PNG, JPEG, GIF, WebP, HEIC), Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files, OpenDocument text and spreadsheets, plain text, CSV and RTF files, up to 15 MB each and 50 at a time. Pulse checks the file type, but a document can still be unsafe. Open only files from a source you trust. A file that is already on the {record} asks before it is added again. Click a file to open it; the buttons beside it save a copy somewhere else, rename it or give it a description, or remove it (Undo on the message brings it back). To see how many files each {record} has in the {list}, add a column of the type "Files (how many)".',
     category: 'client-profiles',
     feature: 'attachments',
   },
   {
     id: 'files-safety',
     question: 'Are attached files safe? What about files I open?',
-    answer: 'Files are stored inside your encrypted Pulse data, so they\'re protected by your password and included in your backups. When you open one, Pulse puts a temporary copy in your computer\'s temporary files folder (not with your Pulse data, so a synced folder never uploads it), readable only by your account, so another program can show it. That copy is deleted after a few minutes, and always when Pulse locks or closes (if the other program still has it open, it goes the next time Pulse locks or starts), though the program that shows the file may keep its own copy or a recent-files entry. Changes you make in that program aren\'t saved back into Pulse: save them as a new file and add it. A copy you save with "Save a copy" is not encrypted, so keep it somewhere safe. A template file made with "Save my setup as a template file…" never holds files. The handoff packet lists {a record}\'s files and can include pictures as pages.',
+    answer: 'Files inside Pulse are encrypted and included in your backups. ' + OPENED_FILE + ' Changes you make in the viewer aren\'t saved back into Pulse. Save them as a new file and add it. "Save a copy" makes an unencrypted file that you need to protect. A template file made with "Save my setup as a template file…" never holds files attached to {record:many}. The handoff packet lists files and can include pictures as pages.',
     category: 'security-backups',
     feature: 'attachments',
   },
@@ -770,26 +778,26 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'reports-build',
     question: 'How do I use reports?',
-    answer: 'A report answers a question about your work, like how many {record:many} are at each stage, how busy each month was, or what is overdue. Click "Reports" in the sidebar: your reports are shown as cards, each saying what it answers with a glance at the answer. A template file someone gave you may come with a few ready-made reports. Click a card to see the whole answer, change it, export it as a PDF or CSV, or pin it to the dashboard. To ask your own question, click "New report" and either pick one of the common reports at the top or go through the four steps: which list and what to count, only some of them (optional), split into lines by stage, month or a column (optional), and which numbers to show. A sentence above the preview says in plain words what the report is counting, and split reports are drawn as bars too. Save it to keep it; it suggests a name if you don\'t type one.',
+    answer: 'Click "Reports" in the sidebar. Open a card to check what it counts, change the filters, print or save it, or pin it to the dashboard. To make one, click "New report". Start from a common report or choose the {list} and what to count. Add filters to narrow it down. Group by month or {stage} for a summary, or choose "Add a column" to see each match. For a number or money column, select it under "Column totals" to see the sum below the lines. Print and PDF include those sums. A spreadsheet of individual lines leaves them out so you can add the column yourself. Wide printouts repeat line numbers across parts. Wait for a preview with at least one line before printing. Click "Save" to keep a new report. Turn off Everyday mode to save edits to an existing report.',
     category: 'import-export',
   },
   {
     id: 'reports-pin',
     question: 'Can a report show on my dashboard?',
-    answer: 'Yes. Click "Show on dashboard" on any report (a new one is saved first). The dashboard shows its first 10 lines as a card, with Open to see the whole report and Unpin to take it off. Deleting a report also takes it off the dashboard; Undo on the message puts the report back.',
+    answer: 'Yes. Turn off Everyday mode if the dashboard controls are hidden. Check your changes before clicking "Show on dashboard". Pulse saves the report first, including any edits. The dashboard shows its first 10 lines as a card, with Open to see the whole report and Unpin to take it off. Deleting a report also takes it off the dashboard; Undo on the message puts the report back.',
     category: 'dashboard-deadlines',
   },
   {
     id: 'background-mode',
     question: 'Can Pulse remind me about things when its window is closed?',
-    answer: 'Yes. In Settings → Deadlines & reminders, turn on "Keep Pulse running in the background". Closing the window then backs up and locks Pulse, and it keeps running next to the clock, where you can open it, lock it or quit. While it\'s locked, reminders show only counts and times, never names. You can also turn on "Open Pulse when I sign in" (Windows and Mac) so it starts in the tray. Until you unlock it once after the computer starts, Pulse can\'t see your data: at your daily reminder time it only says to unlock, and counts and appointment reminders begin after that.',
+    answer: 'Yes. In Settings → Deadlines & reminders, turn on "Keep Pulse running in the background". Closing the window then tries to back up your work and locks Pulse, and it keeps running next to the clock, where you can open it, lock it or quit. While it\'s locked, reminders show only counts and times, never names. You can also turn on "Open Pulse when I sign in" (Windows and Mac) so it starts in the tray. Until you unlock it once after the computer starts, Pulse can\'t see your data: at your daily reminder time it only says to unlock, and counts and appointment reminders begin after that.',
     category: 'tips-shortcuts',
   },
   // ── Updating a setup from a newer template file (6c) ──
   {
     id: 'gs-template-update',
     question: 'I got a newer version of my template file. Will it change my data?',
-    answer: 'No. Open the file with "Open a template file…" in Settings > Words & features. If your setup came from an earlier version of it, Pulse offers "Update this setup…". Before anything changes it lists, {list} by {list}, what will be added or updated, what it leaves alone because you changed it yourself, and anything it couldn\'t match. An update only adds or adjusts the setup: new {list:many}, columns, choices, deadline rules, forms, letters, reports and checklists. It never deletes or renames anything and never touches your {record:many}, {activity:many}, files, links or dates. A letter, checklist, report or form you reworded stays yours, and the new version is added beside it with "(updated)" after its name. For a deadline rule or column you changed, switch on "Use the template\'s version instead" if you want the new one. Pulse makes a backup first and says where it is, and "Undo the update" puts your setup back exactly as it was. Settings > About shows which version your setup is at and when it was last updated. If your setup is older than this feature, Pulse matches your {list:many} and columns by their names and shows the matches first.',
+    answer: 'Open the file with "Open a template file…" in Settings > Words & features. Check the version, the "Made for" name and the license terms. The name and terms apply to the whole workspace. If your setup came from an earlier version of it, Pulse offers "Update this setup…". Before anything changes it lists, {list} by {list}, what will be added or updated, what it leaves alone because you changed it yourself, and anything it couldn\'t match. An update only adds or adjusts the setup: new {list:many}, columns, choices, deadline rules, forms, letters, reports and checklists. Your {record:many}, {activity:many}, files, links and entered dates stay in place. Review the new rules because they can change calculated deadlines. A letter, checklist, report or form you reworded stays yours, and the new version is added beside it with "(updated)" after its name. For a deadline rule or column you changed, switch on "Use the template\'s version instead" if you want the new one. Pulse makes a backup first and says where it is, and you can choose "Undo the update" right away, before adding anything else. Settings > About shows which version your setup is at and when it was last updated. If Pulse matched only by name, confirm only if you know the file belongs with your setup. Changing a match resets the choices below it. Review them again before updating.',
     category: 'getting-started',
     keywords: ['update template', 'new version', 'template file', '.pulse', 'upgrade setup'],
   },
@@ -797,7 +805,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'backup-second-place',
     question: 'How do I keep a copy of my {record:many} somewhere other than this computer?',
-    answer: 'Choose "A second place for backups" in Settings > Backup (it\'s also offered when you finish setting up): a folder on a USB drive, or a folder that Mega, Dropbox, Google Drive or OneDrive already keeps in sync on this computer. Click "Choose a folder…". Pulse copies a backup there straight away, then once a day while it\'s open and every time you click "Back up now…", checks each copy opens, and keeps the newest 10 of its own copies (it never deletes anything else in the folder, even a file named like one of its copies). Pulse itself never goes on the internet: it only saves files into the folder, and your sync service does the rest. Each copy is encrypted, so nobody can read it without your Pulse password or recovery key. A copy can only be as safe as your password, since someone who has the file can keep guessing: use a long one, and keep the recovery key on paper somewhere other than next to the computer. The dashboard says when the last copy outside this computer was made, and reminds you, with one button, when there isn\'t one, the drive isn\'t plugged in, or the last copy is older than your reminder days; "Remind me in 3 days" puts it off. "Test my backup" asks for your password or recovery key and opens the newest copy the way a new computer would, then counts what is in it without changing anything, and "Print the backup plan" saves one page to keep on paper with what to do on a new computer.',
+    answer: 'In Settings > Backup, find "A second place for backups" and click "Choose a folder…" or "Change folder…". Pick a folder on a USB drive or one your sync app already watches, such as Google Drive, OneDrive or Dropbox. Keep your live Pulse data folder separate. Pulse tries to save an encrypted copy right away and daily while open and unlocked. It checks the copy and keeps its newest 10 copies. A sync app handles uploading. Check that it has finished before relying on the online copy. The dashboard shows when Pulse last wrote a copy. Use "Test my backup" to check the newest copy in the folder with the password or recovery key used when it was made. "Print the backup plan" gives you instructions for a new computer.',
     category: 'security-backups',
     keywords: ['usb', 'dropbox', 'google drive', 'onedrive', 'mega', 'cloud', 'offsite', 'second copy', 'test backup', 'backup plan'],
   },
@@ -806,7 +814,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'forms-add-on',
     question: 'Can a form add an amount to a number on a linked {record}?',
-    answer: 'Yes. In the form builder, open the amount question\'s "Also update a linked {record}", pick the link and a number or money column at the other end, and choose "Add this amount on". When the form is saved with an amount above 0, that amount is added to the linked {record}\'s number (a blank one counts as 0). It is added once, when the amount is first entered; changing the entry later through the form doesn\'t add it again. Undo takes it back off.',
+    answer: 'Yes. In the form builder, open the amount question\'s "Also update a linked {record}", choose a link and a number or money column, then choose "Add this amount on". A positive amount increases the linked value. A blank value starts at zero. Saving the same amount again does not add it twice. If you correct the amount, the balance changes by the difference. ' + OPTIONAL_AMOUNT_LINK,
     category: 'caseload-grid',
     feature: 'forms',
   },
@@ -846,7 +854,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'column-summary',
     question: 'Can a column count or add up the {record:many} linked to each one?',
-    answer: 'Yes, once the {list} has a link to another {list}. Click "Add a column", choose the type "Summary of linked {record:many}", then pick the link and what to show: how many there are, the total of a number or money column, or the earliest or latest date. Turn on "Count only some of them" to count only those whose dropdown, status or checkbox is (or isn\'t) one you pick, and "Only those in a period" to count only dates this month, this year, or the last or next so many days. Pulse works it out again every time you look, so it\'s always up to date; archived {record:many} and those in the Trash don\'t count. Nobody types into it. Point at a cell to see how it\'s worked out, or choose "How it\'s worked out…" in the column\'s menu to change it. A summary that shows a date can have a deadline rule, so a covered-through date turns red when the earliest expiry passes, and a limited number rule can count from a summary instead of {activity:many}. Summaries show in reports, letters, exports and forms, and travel in template files.',
+    answer: 'Yes, once the {list} has a link to another {list}. Click "Add column", choose the type "Summary of linked {record:many}", then pick the link and what to show: how many there are, the total of a number or money column, or the earliest or latest date. Turn on "Count only some of them" to count only those whose dropdown, status or checkbox is (or isn\'t) one you pick, and "Only those in a period" to count only dates this month, this year, or the last or next so many days. The Trash is excluded. For archived {record:many}, check "Also count archived {record:many}". New totals start with it on. Nobody types into it. Point at a cell to see how it\'s worked out, or choose "How it\'s worked out…" in the column\'s menu to change it. A summary that shows a date can have a deadline rule, so a covered-through date turns red when the earliest expiry passes, and a limited number rule can count from a summary instead of {activity:many}. Summaries show in reports, letters, exports and forms, and travel in template files.',
     category: 'caseload-grid',
     feature: 'links',
   },
@@ -855,7 +863,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'column-calculated',
     question: 'Can a column work a number out from other columns?',
-    answer: 'Yes. Click "Add a column" and choose "Calculated". In "Work out", type the calculation using the names of number, money, date and summary columns, numbers, + − × ÷ and brackets, for example (This reading − Last reading) × Rate; "Put in a column" adds a name for you. Taking one date away from another gives the days between them. Pulse checks it as you type and says what\'s wrong in plain words. Choose "Show it as" a number (with how many decimal places) or money. The value is worked out again whenever something it uses changes, and stays blank while one of them is blank or it would divide by zero. If a column it uses is deleted, its header shows a warning; choose "How it\'s worked out…" to fix it. A calculation can\'t use itself, even through other calculations.',
+    answer: 'Yes. Click "Add column" and choose "Calculated". In "Work out", type the calculation using the names of number, money, date and summary columns, numbers, + − × ÷ and brackets, for example (This reading − Last reading) × Rate; "Put in a column" adds a name for you. Taking one date away from another gives the days between them. Pulse checks it as you type and says what\'s wrong in plain words. Choose "Show it as" a number (with how many decimal places) or money. The value is worked out again whenever something it uses changes, and stays blank if it would divide by zero or a required date is missing. Blank numbers leave it blank unless you choose "Treat a blank as 0". If a column it uses is deleted, its header shows a warning; choose "How it\'s worked out…" to fix it. A calculation can\'t use itself, even through other calculations.',
     category: 'caseload-grid',
   },
 
@@ -889,7 +897,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'forms-also-this-record',
     question: 'Can a form add an amount to another column of the same {record}?',
-    answer: 'Yes. In the form builder, open the amount question\'s "Also update this {record}", choose the column under "Column on this {record} to update" and "Add this amount on" or "Take this amount off" under "What to do there" (copying and keeping the later date work too). The column must not be a question on the same form. As with a linked {record}, an amount is added or taken off once, when it is first entered, and Undo puts it back.',
+    answer: 'Yes. In the form builder, open the amount question\'s "Also update this {record}", choose the column under "Column on this {record} to update" and "Add this amount on" or "Take this amount off" under "What to do there" (copying and keeping the later date work too). The column must not be a question on the same form. Saving the same amount twice counts it once. Correcting it adjusts the total by the difference. Taking money off stops at zero. Undo puts the previous value back.',
     category: 'caseload-grid',
     feature: 'forms',
   },
@@ -907,7 +915,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'forms-also-only-when',
     question: 'Can a form pass an answer on only when another answer says so?',
-    answer: 'Yes. When a question\'s "Also update a linked {record}" or "Also update this {record}" is set, choose a question under "Only when" and tick the answers that allow it, for example move the test date on only when the result is Passed. If the answer changes to one of those later, saving the form passes the answer on then.',
+    answer: 'Yes. When a question\'s "Also update a linked {record}" or "Also update this {record}" is set, choose a question under "Only when" and tick the answers that allow it, for example move the test date on only when the result is Passed. For a copy or a later date, saving the form when the condition first matches can pass the answer on then. A new amount counts only while the answer matches. Changing that answer on the form or in the {list} can apply or reverse the amount. Editing the form design leaves earlier amounts alone.',
     category: 'caseload-grid',
     feature: 'forms',
   },
@@ -934,7 +942,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'forms-empty-linked',
     question: 'Can a form empty columns on the linked {record}?',
-    answer: 'Yes. In the form builder, open "Also empty columns on a linked {record}", choose the link and tick the columns to empty; a link column there can be ticked too, which takes its links away. Summary and calculated columns and the stage can\'t be emptied this way. Each column is emptied as if it were cleared by hand, so its change history and {activity:many} are kept and its deadline updates. Choose under "When to do it" when it happens. Undo puts every value and link back.',
+    answer: 'Yes. In the form builder, open "Also empty columns on a linked {record}", choose the link and tick the columns to empty; a link column there can be ticked too, which takes its links away. Summary and calculated columns and the stage can\'t be emptied this way. Choose when to clear them under "When to do it". The change history stays available. ' + EMPTY_AMOUNT_OR_DATE,
     category: 'caseload-grid',
     feature: 'forms',
   },
@@ -956,7 +964,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'column-summary-more',
     question: 'Can a summary column use two conditions, count between two of each {record}\'s own dates, show the latest reading, or count its {activity:many}?',
-    answer: 'Yes, in "How it\'s worked out…" for a "Summary of linked {record:many}" column. After "Count only some of them", turn on "And also where" to add a second choice: only the linked {record:many} that match both count (policies of this coverage that are not Replaced). Under "Only those in a period", choose "Between two dates of this one" and pick "From this one\'s" and "To this one\'s" date columns: only linked {record:many} dated between them count, and a blank date leaves that end open. Under Show, "A value from the most recent one" shows a column of the linked {record} with the latest date you choose in "The most recent by" (the last meter reading, say). And under "Linked through", choose this {record}\'s own {activity:many} to count the {activity:many} of the kinds you tick, in a period if you like (lessons used between bought-on and use-by). Archived {record:many}, those in the Trash and voided {activity:many} never count.',
+    answer: 'Yes, in "How it\'s worked out…" for a "Summary of linked {record:many}" column. After "Count only some of them", turn on "And also where" to add a second choice: only the linked {record:many} that match both count (policies of this coverage that are not Replaced). Under "Only those in a period", choose "Between two dates of this one" and pick "From this one\'s" and "To this one\'s" date columns: only linked {record:many} dated between them count, and a blank date leaves that end open. Under Show, "A value from the most recent one" shows a column of the linked {record} with the latest date you choose in "The most recent by" (the last meter reading, say). And under "Linked through", choose this {record}\'s own {activity:many} to count the {activity:many} of the kinds you tick, in a period if you like (lessons used between bought-on and use-by). The Trash and voided {activity:many} are excluded. For linked {record:many}, check whether "Also count archived {record:many}" is on.',
     category: 'caseload-grid',
   },
   // Calculated columns: treat a blank as 0, and Today (second round)
@@ -998,7 +1006,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'export-bookkeeper',
     question: 'Can I give my bookkeeper the payments and charges in a file their software imports?',
-    answer: 'Yes, from {a list} with a date column and an amount. Open "More" above the {list} and choose "Export for your bookkeeper…". Under "Where it\'s going" choose QuickBooks Online (bank transactions with 3 or 4 columns, or invoices) or "Any accountant: plain CSV". Choose "Which dates" (this month, last month, this year as your year runs, or dates you choose), then "Match the columns": Pulse guesses which column is the date, the money, who it was from or to, what it was for, a reference and a category, and you can change any of them. Tick "These amounts are money paid out" for {a list} of bills. The first lines show exactly as they will be written, with what was left out and why, and Pulse says in plain words when the {list} can\'t give what a format needs. Archived {record:many}, those in the Trash and sample {record:many} are left out. Type a name under "Keep these choices as" and next month they are filled in when you open it: "Save the file…" and you are done. It is a file for your bookkeeper to import and check, not a tax return or a set of books, and nothing is sent anywhere. Template files can carry these choices too.',
+    answer: 'Yes, from {a list} with a date column and an amount. Open "More" above the {list} and choose "Export for your bookkeeper…". Under "Where it\'s going" choose QuickBooks Online (bank transactions with 3 or 4 columns, or invoices) or "Any accountant: plain CSV". Choose "Which dates" (this month, last month, this year as your year runs, or dates you choose), then "Match the columns": Pulse guesses which column is the date, the money, who it was from or to, what it was for, a reference and a category, and you can change any of them. Tick "These amounts are money paid out" for {a list} of bills. The first lines show exactly as they will be written, with what was left out and why, and Pulse says in plain words when the {list} can\'t give what a format needs. Archived {record:many} and those in the Trash are left out. Clear "Include sample {record:many}" before sharing real figures. Saved choices can turn it back on. To reuse your settings, enter a name under "Keep these choices as" and click "Keep them". Check the dates and preview before clicking "Save the file…". Pulse saves an unencrypted file for your bookkeeper to import and check. Keep it private. Pulse does not file a tax return or send the file to your bookkeeper. Template files can carry these choices too.',
     category: 'import-export',
   },
   // Renames that follow: letters, reports, rules and forms keep working after a rename
@@ -1061,14 +1069,14 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'form-clear-when',
     question: 'Can a form empty a column only for some answers, or on the {record} it is filled in on?',
-    answer: 'Yes. In the form builder, "Also empty columns on this {record}" empties the columns you tick on the {record} the form is filled in on (the ones the form doesn\'t ask), and "Also empty columns on a linked {record}" does the same on the {record} at the other end of a link. Under "Only when", choose a dropdown, status or checkbox question on the form and tick the answers that should empty them: a failed exam can empty the certification date, and a payment in full can empty the sale date while a part payment leaves it. "When to do it" works as for a move. Each column is emptied as if cleared by hand (its history of changes is kept), and the whole save is one Undo step.',
+    answer: 'Yes. In the form builder, "Also empty columns on this {record}" empties the columns you tick on the {record} the form is filled in on (the ones the form doesn\'t ask), and "Also empty columns on a linked {record}" does the same on the {record} at the other end of a link. Under "Only when", choose a dropdown, status or checkbox question on the form and tick the answers that should empty them: a failed exam can empty the certification date, and a payment in full can empty the sale date while a part payment leaves it. "When to do it" works as for a move. The whole save is one Undo step. ' + EMPTY_AMOUNT_OR_DATE,
     category: 'caseload-grid',
   },
   // A summary's second date limit
   {
     id: 'summary-and-within',
     question: 'My summary counts policies ending today or later. Can it leave out ones that haven\'t started yet?',
-    answer: 'Yes. Open the summary column\'s "How it\'s worked out…". Keep "Only those in a period" on the end date, then turn on "And also a second date", choose the start date after "And its" and ‘today or earlier’ after "is". Only linked {record:many} whose second date is also in its limit count: today or earlier, today or later, this month, this year, or the last or next so many days. One with that date blank isn\'t counted, and archived {record:many} and those in the Trash never are. The sentence under the settings says it in words, and the count shows on the {list}, in reports, letters and exports like any summary.',
+    answer: 'Yes. Open the summary column\'s "How it\'s worked out…". Keep "Only those in a period" on the end date, then turn on "And also a second date", choose the start date after "And its" and ‘today or earlier’ after "is". Only linked {record:many} whose second date is also in its limit count: today or earlier, today or later, this month, this year, or the last or next so many days. One with that date blank isn\'t counted, and the Trash is excluded. Check "Also count archived {record:many}" to include archived ones. The sentence under the settings says it in words, and the count shows on the {list}, in reports, letters and exports like any summary.',
     category: 'caseload-grid',
   },
   // A letter table's column one link away
@@ -1089,7 +1097,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'form-also-in-step',
     question: 'I moved a duplicate payment to the Trash. Does the balance it took money off go back up?',
-    answer: 'Yes, for amounts a form added on or took off ("Add this amount on" or "Take this amount off"). Pulse remembers how much each {record} added or took, and where. Move it to the Trash and the amount is put back; restore it and it is applied again; change its amount in the {list}, on its page or by filling the form in again and the balance moves by the difference; link it to another {record} and the amount moves with it. Each correction is written in the {activity:many} of the {record} whose number changed, like ‘Balance owed went back up by $105.00: payment R-1042 was moved to the Trash’, and Undo takes it back. Copied answers are not changed back. Amounts saved before this version are left alone, and archiving doesn\'t put an amount back.',
+    answer: 'Yes, for amounts a form added on or took off. Pulse tracks the actual change. For example, taking $60 off a $50 balance stops at zero. Moving that payment to the Trash puts $50 back. Restoring it applies the payment again. Archiving leaves it applied. Correcting an amount adjusts the balance by the difference. Removing a link reverses the adjustment, and linking to another {record} moves it there. Look in the {activity:many} on the {record} whose balance changed. One-time copies stay as they are. Older entries saved before Pulse tracked adjustments stay as they are too. ' + EMPTY_AMOUNT_OR_DATE,
     category: 'caseload-grid',
   },
   // A fixed date never marked done stays overdue
@@ -1124,7 +1132,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'form-later-date-trash',
     question: 'A payment moved the paid-through date on. If I move that payment to the Trash, does the date go back?',
-    answer: 'Yes, for dates a form moved on with "Keep the later date". Pulse remembers what the date was before. Move the {record} that moved it to the Trash and the date goes back to that, as long as it still holds the date this {record} set; if it has changed since (by hand, or by a later payment), it is left as it is and {a activity} on that {record} says why. Restore it from the Trash and the date goes forward again, unless it is already that date or later. Each change is written in the {activity:many} of the {record} whose date changed. Archiving changes nothing, and editing the date on the {record} afterwards doesn\'t move it.',
+    answer: 'Yes, if the form used "Keep the later date" and the date still matches the one it set. Moving the entry to the Trash then puts the previous date back. If the date changed, Pulse leaves it alone and explains why in the {activity:many}. Restoring the entry can advance the date again if it would be later. Archiving leaves the date alone. ' + EMPTY_AMOUNT_OR_DATE,
     category: 'caseload-grid',
   },
   // Letters: one statement from two linked lists

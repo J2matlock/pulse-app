@@ -7,7 +7,7 @@
  */
 
 export type CarryReason =
-  | { kind: 'edit'; columnId: number }
+  | { kind: 'edit'; columnId: number; previous?: string | null }
   | { kind: 'link' }
   | { kind: 'trash' }
   | { kind: 'restore' }

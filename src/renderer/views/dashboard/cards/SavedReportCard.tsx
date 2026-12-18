@@ -47,7 +47,10 @@ export function SavedReportCard({ id, onUnpin }: { id: number; onUnpin: (id: num
             {(data.report.config.about || data.explanation) && <p className="text-sm text-slate-600 dark:text-slate-300">{data.report.config.about ?? data.explanation}</p>}
             {/* Grouped reports read best as bars; the full table is one click away */}
             {chartableReport(data.report.config, data.result)
-              ? <ReportChart result={data.result} maxBars={10} />
+              ? <>
+                {data.result.truncated && <p className="text-base text-amber-800 dark:text-amber-300">{data.result.truncated}</p>}
+                <ReportChart result={data.result} maxBars={10} />
+              </>
               : <ReportTable result={data.result} maxRows={10} caption={data.report.name} />}
           </>
         )

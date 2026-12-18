@@ -12,6 +12,18 @@ describe('window state', () => {
     expect(saved).toEqual({ x: 100, y: 80, width: 1200, height: 760, maximized: true })
   })
 
+  it('uses the first-launch size when a saved dimension is missing or unusable', () => {
+    for (const saved of [undefined, null, ...[0, -1, 3.5, Infinity, NaN].map(width => ({ width, height: 700, maximized: true }))]) {
+      expect(restorableWindowState(saved, [laptop])).toEqual({ width: 1280, height: 800, maximized: false })
+    }
+  })
+
+  it('fits a window from a removed large screen onto the laptop', () => {
+    const saved = { x: 1600, y: 120, width: 2200, height: 1150, maximized: true }
+    expect(restorableWindowState(saved, [laptop])).toEqual({ width: laptop.width, height: laptop.height, maximized: true })
+    expect(restorableWindowState(saved, [laptop, external])).toEqual(saved)
+  })
+
   it('keeps a position that is on a connected screen', () => {
     const saved = { x: 1600, y: 100, width: 1280, height: 800, maximized: false }
     expect(restorableWindowState(saved, [laptop, external])).toEqual(saved)

@@ -6,6 +6,7 @@ import { columnTypeLabel } from '../../../shared/columnTypes'
 // ── Local types ───────────────────────────────────────────────────────────────
 
 export interface ImportPreview {
+  previewId: string
   sheets: string[]
   activeSheet: number
   headers: string[]
@@ -41,6 +42,7 @@ export interface ColumnMapping {
 }
 
 export interface ImportOptions {
+  previewId: string
   gridId: number
   filePath: string
   sheetName?: string

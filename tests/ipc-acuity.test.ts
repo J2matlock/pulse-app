@@ -71,7 +71,7 @@ vi.mock('../src/main/index', () => ({
 }))
 
 // ── Setup ────────────────────────────────────────────────────────────────────
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 
 async function invoke(channel: string, ...args: unknown[]): Promise<any> {
   const handler = handlers.get(channel)
@@ -388,6 +388,12 @@ describe('ACUITY_BULK_SET_LEVEL', () => {
 })
 
 describe('ACUITY_TOGGLE', () => {
+  it('requires a boolean even for values that look like false', async () => {
+    const { gridId } = seedGrid(testDb.db)
+    expect(await invoke(IPC.ACUITY_TOGGLE, gridId, 'false')).toMatchObject({ ok: false })
+    expect(testDb.db.prepare('SELECT acuity_enabled FROM grids WHERE id = ?').get(gridId)).toEqual({ acuity_enabled: 0 })
+  })
+
   it('enables acuity on a grid', async () => {
     const { gridId } = seedGrid(testDb.db)
     const r = await invoke(IPC.ACUITY_TOGGLE, gridId, true) as any

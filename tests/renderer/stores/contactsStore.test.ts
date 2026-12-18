@@ -15,6 +15,7 @@ vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { error: vi.
 // Mock crypto.randomUUID
 vi.stubGlobal('crypto', { randomUUID: () => 'test-uuid-' + Math.random().toString(36).slice(2) })
 
+import { useUndoStore } from '../../../src/renderer/stores/undoStore'
 import { useContactsStore } from '../../../src/renderer/stores/contactsStore'
 import type { Provider, ProviderInteraction } from '../../../src/shared/types'
 import { setWords } from '../vocabFixture'
@@ -63,6 +64,7 @@ describe('contactsStore', () => {
   beforeEach(() => {
     setWords()
     mockInvoke.mockReset()
+    useUndoStore.getState().clear()
     // Reset store state
     useContactsStore.setState({
       providers: [],
@@ -216,6 +218,47 @@ describe('contactsStore', () => {
 
     // Should have rolled back to 0
     expect(useContactsStore.getState().providers[0].is_starred).toBe(0)
+  })
+
+  it('restores the exact history entry and replays edits after switching contacts', async () => {
+    const original = makeInteraction(5, 1)
+    const other = makeInteraction(6, 1, { content: original.content })
+    const store = useContactsStore.getState()
+    useContactsStore.setState({ selectedProviderId: 1 })
+    mockInvoke.mockImplementation(async (channel: string) => {
+      if (channel === 'contacts:add-interaction') return { ok: true, data: original }
+      if (channel === 'contacts:get-interactions') return { ok: true, data: [other, original] }
+      if (channel === 'contacts:delete-interaction') return { ok: true, data: { token: 'kept' } }
+      return { ok: true, data: true }
+    })
+    await store.addInteraction(1, 'call', original.content)
+    await store.updateInteraction(5, { content: 'Updated' })
+    await store.deleteInteraction(5)
+    useContactsStore.setState({ selectedProviderId: 2, interactions: [makeInteraction(9, 2)] })
+    const { undo, redo } = useUndoStore.getState()
+    mockInvoke.mockClear()
+    await undo()
+    await undo()
+    await undo()
+    await redo()
+    await redo()
+    await redo()
+    expect(mockInvoke.mock.calls).toEqual([
+      ['contacts:restore', 'kept'], ['contacts:update-interaction', 5, { content: original.content, contact_type: 'call' }],
+      ['contacts:delete-interaction', 5], ['contacts:restore', 'kept'],
+      ['contacts:update-interaction', 5, { content: 'Updated' }], ['contacts:delete-interaction', 5],
+    ])
+    expect(useContactsStore.getState().interactions[0].provider_id).toBe(2)
+  })
+
+  it('ignores a delayed selection and detail reads for the old contact', async () => {
+    const { selectProvider, loadInteractions, loadClientLinks } = useContactsStore.getState()
+    mockInvoke.mockResolvedValueOnce({ ok: true, data: makeProvider(1) })
+      .mockResolvedValueOnce({ ok: true, data: [makeInteraction(1, 1)] })
+      .mockResolvedValueOnce({ ok: true, data: [{ provider_id: 1 }] })
+      .mockResolvedValueOnce({ ok: false, error: 'Offline' })
+    await Promise.all([selectProvider(1), loadInteractions(1), loadClientLinks({ providerId: 1 }), selectProvider(2)])
+    expect(useContactsStore.getState()).toMatchObject({ selectedProviderId: 2, selectedProvider: null, interactions: [], clientLinks: [] })
   })
 
   it('loadInteractions populates interaction log', async () => {

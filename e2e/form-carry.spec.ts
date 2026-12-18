@@ -70,7 +70,7 @@ test('take a payment, trash it: the balance comes back, with a note saying why',
   await page.getByRole('button', { name: 'Use a form' }).click()
   await page.getByRole('menuitem', { name: 'Take a payment' }).click()
   const dialog = page.getByRole('dialog', { name: 'Take a payment' })
-  await expect(dialog.getByTestId('form-move-text')).toContainText('Amounts added on or taken off are kept in step')
+  await expect(dialog.getByTestId('form-move-text')).toContainText('Pulse adjusts the totals if you change the amount here, change the link or move this record to the Trash.')
   await page.screenshot({ path: join(SHOTS, 'fill.png') })
   await dialog.getByRole('button', { name: 'Cancel' }).click()
 

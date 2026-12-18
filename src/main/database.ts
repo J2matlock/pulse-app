@@ -9,7 +9,7 @@ import BetterSqlite3 from 'better-sqlite3-multiple-ciphers'
 import type { Database as BetterSqlite3DB } from 'better-sqlite3-multiple-ciphers'
 import { logger } from './logger'
 import { join } from 'path'
-import { mkdirSync, chmodSync, existsSync, unlinkSync } from 'fs'
+import { accessSync, chmodSync, constants, statSync } from 'fs'
 import Store from 'electron-store'
 import { ensurePrivateDir, privateStoreOptions, tightenStore } from './private-files'
 import { getDbKey, setStoredDbPath, isPasswordSetup } from './auth'
@@ -17,7 +17,8 @@ import { clearContactsStmtCache } from './contacts'
 import { logNonFatal } from './ipc/ipc-utils'
 import { detectCloudSyncService, detectUnsafeWindowsFolder } from '../shared/cloudSync'
 import type { DbOpenFailureKind } from '../shared/dbOpen'
-import { runPreMigrationBackup, setDatabaseBridge } from './backup'
+import { storageOpenFailure } from './open-storage'
+import { finishMigrationBackup, runPreMigrationBackup, setDatabaseBridge } from './backup'
 import { applyCipherSettings } from './cipher-settings'
 import { MIGRATIONS, applyMigration } from './migration-list'
 import { rowsPurgedHooks, purgeRecordLeftovers, pruneAfterPurge, scheduleReclaimFreePages } from './purge-hooks'
@@ -59,13 +60,15 @@ export function rekeyDatabase(newHexKey: string, database: BetterSqlite3DB = get
  * Whether `hexKey` opens the database file, on a connection of its own that is
  * closed again. Opening with the right key also rolls back a hot journal left
  * by a rekey that was cut short; a wrong key leaves the file as it was.
+ * A storage failure throws so callers can't mistake it for a rejected key.
  */
 export function databaseOpensWithKey(hexKey: string, dbPath: string = resolveDatabasePath()): boolean {
-  if (!existsSync(dbPath)) return false
   try {
     withOwnerOnlyUmask(() => openWithKey(dbPath, hexKey)).close()
     return true
   } catch (err) {
+    const failure = asOpenError(err, 'unreadable')
+    if (failure.kind !== 'unreadable' && failure.kind !== 'missing') throw failure
     logNonFatal('database', 'probe database key', err)
     return false
   }
@@ -163,10 +166,10 @@ export function checkCloudSyncPath(dbPath: string): string | null {
  * Open the database with SQLCipher encryption.
  * Must be called after the user has unlocked (liveDbKey is set).
  */
-function openEncryptedDatabase(dbPath: string): BetterSqlite3DB {
+function openEncryptedDatabase(dbPath: string, allowCreate: boolean): BetterSqlite3DB {
   const keyBuf = getDbKey()  // throws if locked
   const rawDbKey = keyBuf.toString('hex')
-  return withOwnerOnlyUmask(() => openWithKey(dbPath, rawDbKey))
+  return withOwnerOnlyUmask(() => openWithKey(dbPath, rawDbKey, allowCreate))
 }
 
 /**
@@ -187,51 +190,44 @@ function withOwnerOnlyUmask<T>(fn: () => T): T {
 }
 
 /** The body of openEncryptedDatabase, run while the owner-only umask is in force. */
-function openWithKey(dbPath: string, rawDbKey: string): BetterSqlite3DB {
-  const isNewFile = !existsSync(dbPath)
-  const database = new BetterSqlite3(dbPath) as BetterSqlite3DB
+function openWithKey(dbPath: string, rawDbKey: string, allowCreate = false): BetterSqlite3DB {
+  // A portable folder copied without the database must never start rotating
+  // empty backups over real ones. Only an unfinished first setup can create it.
+  const isNewFile = !statSync(dbPath, { throwIfNoEntry: false })?.size
+  if (isNewFile && !allowCreate) throw new DatabaseOpenError('missing', 'The data file is missing or empty.')
+  // SQLite can silently open a read-only file and even start a transaction
+  // in its writable WAL. Check the main file before trying any key.
+  if (!isNewFile) accessSync(dbPath, constants.R_OK | constants.W_OK)
+  const database = new BetterSqlite3(dbPath, { fileMustExist: !allowCreate }) as BetterSqlite3DB
   // Restrict DB file to owner read/write only on Unix — the file contains encrypted
   // sensitive data and should not be readable by other users on a shared system.
   if (isNewFile && process.platform !== 'win32') {
     try { chmodSync(dbPath, 0o600) } catch (err) { logNonFatal('database', 'chmod new DB file', err) }
   }
 
+  try {
+    configureDatabase(database, rawDbKey)
+    return database
+  } catch (err) {
+    // No user data has been written. Never unlink a file or its journal on
+    // a failed probe, even when the main file looked empty before opening.
+    try { database.close() } catch (closeErr) { logNonFatal('database', 'close after open failure', closeErr) }
+    throw err
+  }
+}
+
+function configureDatabase(database: BetterSqlite3DB, rawDbKey: string): void {
   // SQLCipher 4 settings, before the key: set after it they don't apply (cipher-settings.ts)
   applyCipherSettings(database)
-  // INTENTIONAL: key is interpolated into pragma because better-sqlite3 pragma()
-  // doesn't support parameterized values. setEncryptionKey validates hex format
-  // (/^[0-9a-f]{64}$/) before interpolation as defense-in-depth.
   try {
     setEncryptionKey(database, rawDbKey)
-  } catch (err) {
-    database.close()
-    throw err instanceof Error && err.message === 'Invalid database key format'
-      ? err
-      : new Error('Failed to set database encryption key')
+  } catch (cause) {
+    // Keep the key-bearing statement out of the log, but retain the error code.
+    throw new DatabaseOpenError('unreadable', 'Failed to set database encryption key', { cause })
   }
 
-  // Verify the key is correct (will throw if wrong key / corrupt DB)
-  try {
-    database.pragma('schema_version')
-  } catch (err) {
-    logNonFatal('database', 'schema_version check failed (wrong key or corrupt DB)', err)
-    database.close()
-    if (isNewFile) {
-      // Clean up the unencrypted DB file and WAL/SHM companions so no
-      // partially-initialized, potentially unencrypted data persists on disk.
-      try { unlinkSync(dbPath) } catch (err) { logNonFatal('database', 'cleanup failed DB file', err) }
-      try { unlinkSync(dbPath + '-wal') } catch (err) { logNonFatal('database', 'cleanup WAL file', err) }
-      try { unlinkSync(dbPath + '-shm') } catch (err) { logNonFatal('database', 'cleanup SHM file', err) }
-    }
-    const walPath = dbPath + '-wal'
-    const shmPath = dbPath + '-shm'
-    if (existsSync(walPath) || existsSync(shmPath)) {
-      logger.error('database', 'DB open failed with WAL files present', { walExists: existsSync(walPath), shmExists: existsSync(shmPath) })
-      throw new Error('Database may be corrupted. WAL recovery files exist. Try restoring from a backup, or contact support.')
-    }
-    throw new Error('Incorrect password or database is corrupt')
-  }
-
+  // Preserve SQLite's reason. A busy file can fail here with the right key.
+  database.pragma('schema_version')
   database.pragma('foreign_keys = ON')
   // Deleted content is overwritten with zeros, freed pages included (A22-12).
   // The bundled driver already defaults to ON; stated here so a driver update
@@ -246,8 +242,8 @@ function openWithKey(dbPath: string, rawDbKey: string): BetterSqlite3DB {
   database.pragma('synchronous = NORMAL')
   database.pragma('cache_size = -32000')  // 32MB page cache for large caseloads
   database.pragma('busy_timeout = 5000')   // retry for 5s before SQLITE_BUSY
-
-  return database
+  // An existing WAL can also be readable while another writer has the lock.
+  database.exec('BEGIN IMMEDIATE; ROLLBACK')
 }
 
 /**
@@ -329,7 +325,11 @@ export class DatabaseOpenError extends Error {
   constructor(kind: DbOpenFailureKind, message: string, options?: { cause?: unknown }) {
     super(message, options)
     this.name = 'DatabaseOpenError'
-    this.kind = kind
+    // A storage error during the first read or an upgrade is a reason to
+    // retry. Never let a more general wrapper grant permission to restore.
+    this.kind = kind === 'unreadable' || kind === 'migration'
+      ? storageOpenFailure(options?.cause ?? message) ?? kind
+      : kind
   }
 }
 
@@ -343,26 +343,25 @@ function asOpenError(err: unknown, kind: DbOpenFailureKind): DatabaseOpenError {
  * Opens the database and runs pending migrations.
  * Throws DatabaseOpenError when the file can't be read or upgraded.
  */
-export function openDatabase(): void {
+export function openDatabase({ allowCreate = false }: { allowCreate?: boolean } = {}): void {
   // A second unlock (or a reopen) must never leak the connection that is still open (AUDIT-020)
   if (db && db.open) closeDatabase()
   if (cleanupTimer) { clearTimeout(cleanupTimer); cleanupTimer = null }
-  const dbPath = resolveDatabasePath()
-  mkdirSync(join(dbPath, '..'), { recursive: true })
-  // Keep the stored path in sync so backup.ts always has the current location,
-  // even if the portable folder has been moved since initial setup.
-  setStoredDbPath(dbPath)
-
+  let dbPath: string
   try {
-    db = openEncryptedDatabase(dbPath)
+    dbPath = resolveDatabasePath()
+    db = openEncryptedDatabase(dbPath, allowCreate)
   } catch (err) {
     throw asOpenError(err, 'unreadable')
   }
   try {
     runMigrations()
+    // Backups follow a moved portable folder. Wait until the database has
+    // opened and upgraded before writing to the sign-in file.
+    try { setStoredDbPath(dbPath) } catch (err) { throw asOpenError(err, 'credential-write') }
   } catch (err) {
-    logger.error('database', 'Migration failed — closing database', { error: err instanceof Error ? err.message : String(err) })
-    try { db.close() } catch (err) { logNonFatal('database', 'close DB after migration failure', err) }
+    logger.error('database', 'Open failed — closing database', err)
+    try { db.close() } catch (err) { logNonFatal('database', 'close DB after open failure', err) }
     db = null
     throw asOpenError(err, 'migration')
   }
@@ -470,7 +469,11 @@ function runMigrations(): void {
   if (currentVersion > 0 && currentVersion < latestVersion) {
     // Snapshot the DB before touching it — user can restore if a migration goes wrong.
     // Skip on fresh install (version 0) since there's no existing data to protect.
-    runPreMigrationBackup(currentVersion, latestVersion, resolveDatabasePath(), database)
+    try {
+      runPreMigrationBackup(currentVersion, latestVersion, resolveDatabasePath(), database)
+    } catch (cause) {
+      throw new DatabaseOpenError('safety-copy', 'Could not make a safety copy before the data update.', { cause })
+    }
   }
 
   for (const migration of migrations) {
@@ -499,13 +502,15 @@ function runMigrations(): void {
         // corrupt data.
         throw new DatabaseOpenError('migration',
           `Migration to version ${migration.version} failed: ${errMsg}. ` +
-          `Restore from the pre-migration backup in the backups directory.`
+          `Restore from the pre-migration backup in the backups directory.`,
+          { cause: err }
         )
       }
     }
   }
 
-  // All migrations succeeded — clear any previous failure flag
+  // Only a successful open can release the original pre-upgrade safety copy.
+  finishMigrationBackup(resolveDatabasePath())
   clearMigrationFailure()
 
   // Clear prepared statement cache after migrations — schema may have changed

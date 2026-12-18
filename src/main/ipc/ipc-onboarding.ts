@@ -10,7 +10,7 @@ import { handlersFor, idArg, schemaArg } from './ipc-define'
 import { getDb } from '../database'
 import { word } from '../vocab'
 import { VALID_COLUMN_TYPES } from '../../shared/types'
-import { getSampleGridId, countSampleRows, planSampleRemoval, removeSampleData, answerSampleRow } from '../sample-data'
+import { getSampleGridId, countSampleRows, reviewSampleRemoval, removeSampleData, SampleReviewChanged, answerSampleRow } from '../sample-data'
 import { z } from 'zod'
 import { textLength } from '../../shared/textLength'
 import { applyDateRules, StarterError } from '../starters'
@@ -252,17 +252,15 @@ export function registerOnboardingHandlers(): void {
     return ok(true as const)
   }, { write: true })
 
-  define(IPC.SAMPLE_DATA_PREVIEW, [], () => {
-    const plan = planSampleRemoval()
-    return ok({ remove: plan.remove.length, keep: plan.keep.length, ownInSampleList: plan.ownInSampleList })
-  })
+  define(IPC.SAMPLE_DATA_PREVIEW, [], () => ok(reviewSampleRemoval()))
 
-  define(IPC.SAMPLE_DATA_REMOVE, [], () => {
+  define(IPC.SAMPLE_DATA_REMOVE, [schemaArg(z.uuid(), 'Check the sample data again before removing it.')], token => {
     try {
-      return ok(removeSampleData())
+      return ok(removeSampleData(token))
     } catch (err) {
+      if (err instanceof SampleReviewChanged) return fail('The sample data changed. Check what will be removed and try again.')
       logger.error('ipc-onboarding', 'Removing sample data failed', { error: err instanceof Error ? err.message : String(err) })
-      return fail("We couldn't remove the sample data. Nothing was changed; please try again.")
+      return fail("We couldn't remove the sample data. Nothing changed. Please try again.")
     }
   }, { write: true })
 }

@@ -80,6 +80,34 @@ describe('calendar rules', () => {
 })
 
 describe('days off (D-18)', () => {
+  it('uses the new working date for urgency through the weekend and a Monday holiday', () => {
+    const rule = engineRuleFrom({ id: 1, interval_days: 7, business_days: 2 })
+    const on = (today: string) => evaluate(rule, { today, columnDate: '2026-01-03', holidays: new Set(['2026-01-12']) })
+    expect(on('2026-01-10')).toMatchObject({ due: '2026-01-13', state: 'soon', daysUntil: 3 })
+    expect(on('2026-01-11')).toMatchObject({ state: 'soon', daysUntil: 2 })
+    expect(on('2026-01-13')).toMatchObject({ state: 'due', daysUntil: 0 })
+    expect(on('2026-01-14')).toMatchObject({ state: 'overdue', daysUntil: -1 })
+  })
+
+  it('starts the lead time on the adjusted date and honors Done on that date across New Year', () => {
+    const rule = { ...calendar({ months: [1], day: 1, lead: 0 }), businessDays: true }
+    const ctx = { columnDate: null, recordAdded: '2027-06-01' }
+    expect(evaluate(rule, { ...ctx, today: '2027-12-30' })).toMatchObject({ due: null, upcoming: '2027-12-31' })
+    expect(evaluate(rule, { ...ctx, today: '2027-12-31' })).toMatchObject({ due: '2027-12-31', state: 'due' })
+    expect(evaluate(rule, { ...ctx, today: '2028-01-01' })).toMatchObject({ due: '2027-12-31', state: 'overdue' })
+    expect(evaluate(rule, { ...ctx, today: '2028-01-01', columnDate: '2027-12-31' })).toMatchObject({ due: null, upcoming: '2029-01-01' })
+    const forward = { ...rule, rollForward: true }
+    expect(evaluate(forward, { ...ctx, today: '2028-01-02' })).toMatchObject({ due: null, upcoming: '2028-01-03' })
+    expect(evaluate(forward, { ...ctx, today: '2028-01-03' })).toMatchObject({ due: '2028-01-03', state: 'due' })
+  })
+
+  it('does not schedule the first anniversary on the hire date or in a year before it', () => {
+    const rule = calendar({ fromColumnMonth: 9 })
+    for (const today of ['2026-02-27', '2028-02-29']) {
+      expect(evaluate(rule, { today, columnDate: null, values: { 9: '2028-02-29' } }).due).toBe('2029-02-28')
+    }
+  })
+
   it('can move a due date on a day off to the next working day', () => {
     const rule = (bd: number) => engineRuleFrom({ id: 1, interval_days: 7, business_days: bd })
     // Jan 3, 2026 + 7 = Sat Jan 10

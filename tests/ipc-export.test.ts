@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import { setDbWords, createTestDb, cleanupTestDb, seedGrid, type TestDb } from './helpers'
 import { IPC } from '../src/shared/ipc-channels'
-import { mkdtempSync, writeFileSync, mkdirSync, readdirSync, readFileSync } from 'fs'
+import { mkdtempSync, writeFileSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 
@@ -59,7 +59,7 @@ vi.mock('../src/main/database', async () => {
   const actual = await vi.importActual<typeof import('../src/main/database')>('../src/main/database')
   return {
     ...actual,
-    getDb: () => testDb.db,
+    getDb: () => { if (backupMock.closed) throw new Error('Database is not open'); return testDb.db },
     openDatabase: () => { backupMock.opened++; if (backupMock.openError) { const e = backupMock.openError; backupMock.openError = null; throw e } },
     closeDatabase: () => {},
     resolveDatabasePath: () => '/tmp/test.db',
@@ -99,13 +99,13 @@ vi.mock('../src/main/backup', () => ({
   describeBackupError: () => 'The backup couldn\'t be saved.',
   runPreMigrationBackup: () => {},
 }))
-const backupMock = vi.hoisted(() => ({ lastSet: null as unknown, restoreOther: null as null | ((opts: unknown) => Promise<unknown>), restoreError: null as Error | null, openError: null as Error | null, opened: 0, locked: false, lockDuringRestore: false }))
+const backupMock = vi.hoisted(() => ({ lastSet: null as unknown, restoreOther: null as null | ((opts: unknown) => Promise<unknown>), restoreError: null as Error | null, openError: null as Error | null, opened: 0, closed: false, locked: false, lockDuringRestore: false }))
 
 vi.mock('../src/main/export', () => ({
   exportCsv: vi.fn(async () => '/tmp/export.csv'),
   exportPdfGrid: async () => '/tmp/export.pdf',
   exportPdfProfile: async () => '/tmp/profile.pdf',
-  exportSupervisorReport: async () => '/tmp/report.pdf',
+  exportSupervisorReport: vi.fn(async () => '/tmp/report.pdf'),
   exportLetterPdf: async () => '/tmp/letter.pdf',
   exportContactPdf: async () => '/tmp/contact.pdf',
   exportDirectoryPdf: async () => '/tmp/directory.pdf',
@@ -123,7 +123,7 @@ vi.mock('../src/main/templates', () => ({
   deleteSetupTemplate: () => {},
   exportGridAsPulse: () => ({ name: 'Test', columns: [], rows: [] }),
   writePulseFile: () => {},
-  parsePulseFile: async () => ({ pulse: { name: 'Imported' }, preview: { columns: 3, rows: 10 } }),
+  parsePulseFile: vi.fn(async () => ({ pulse: { name: 'Imported' }, preview: { columns: 3, rows: 10 } })),
   applyPulseToNewGrid: () => 42,
   applyPulseToExistingGrid: () => {},
   validatePulseJson: (json: string) => JSON.parse(json),
@@ -146,7 +146,7 @@ vi.mock('../src/main/file-association', () => ({
   isPulseFileTypeRegistered: () => false,
 }))
 
-const fakeEvent = { senderFrame: { parent: null }, sender: { send: vi.fn() } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' }, sender: { send: vi.fn() } }
 
 async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
   const handler = handlers.get(channel)
@@ -163,11 +163,14 @@ beforeAll(async () => {
 
 beforeEach(() => {
   testDb = createTestDb()
-  safeTmpDir = mkdtempSync(join(tmpdir(), 'pulse-test-export-safe-'))
+  const base = join(tmpdir(), 'pulse-test-export', 'documents')
+  mkdirSync(base, { recursive: true })
+  safeTmpDir = mkdtempSync(join(base, 'pulse-test-export-safe-'))
 })
 
 afterEach(() => {
   cleanupTestDb(testDb)
+  rmSync(safeTmpDir, { recursive: true, force: true })
 })
 
 // ── Backup handlers ──────────────────────────────────────────────────────────
@@ -214,6 +217,12 @@ describe('BACKUP_SCHEDULED_GET_CONFIG', () => {
 })
 
 describe('BACKUP_SCHEDULED_SET_CONFIG', () => {
+  it('rejects non-finite intervals before saving the schedule', async () => {
+    const before = backupMock.lastSet
+    expect(await invoke(IPC.BACKUP_SCHEDULED_SET_CONFIG, { enabled: true, intervalHours: NaN })).toMatchObject({ ok: false })
+    expect(backupMock.lastSet).toBe(before)
+  })
+
   it('rejects null config', async () => {
     const result = await invoke(IPC.BACKUP_SCHEDULED_SET_CONFIG, null) as { ok: false }
     expect(result.ok).toBe(false)
@@ -283,6 +292,17 @@ describe('BACKUP_GET_STATUS', () => {
 })
 
 describe('BACKUP_VALIDATE_DESTINATION', () => {
+  it('tests a writable directory without overwriting another file', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1700000000000)
+    try {
+      const name = `.pulse-write-test-${Date.now()}.tmp`
+      writeFileSync(join(safeTmpDir, name), 'untouched')
+      expect(await invoke(IPC.BACKUP_VALIDATE_DESTINATION, safeTmpDir)).toEqual({ ok: true, data: { valid: true } })
+      expect(readdirSync(safeTmpDir)).toEqual([name])
+      expect(readFileSync(join(safeTmpDir, name), 'utf8')).toBe('untouched')
+    } finally { clock.mockRestore() }
+  })
+
   it('returns invalid for empty string', async () => {
     const result = await invoke(IPC.BACKUP_VALIDATE_DESTINATION, '') as { ok: true; data: { valid: boolean; error: string } }
     expect(result.ok).toBe(true)
@@ -342,11 +362,13 @@ describe('BACKUP_RESTORE_OTHER', () => {
     expect(backupMock.restoreOther).not.toHaveBeenCalled()
   })
 
-  it('explains a wrong password in plain words', async () => {
+  it('explains a wrong password without reopening the active database', async () => {
+    backupMock.opened = 0
     backupMock.restoreOther = vi.fn(async () => { throw new Error('Incorrect password or recovery key') })
     const result = await invoke(IPC.BACKUP_RESTORE_OTHER, path, 'wrong', 'A-Strong-New-Pass-42', '') as { ok: false; error: string }
     expect(result.ok).toBe(false)
     expect(result.error).toMatch(/doesn't match this backup/)
+    expect(backupMock.opened).toBe(0)
   })
 
   it('says which of the three open failures it was when the restored data then fails to open, keeps no key and locks (S4, F-031)', async () => {
@@ -425,9 +447,20 @@ describe('Pulse locks while a restore is under way', () => {
 
 describe('a restore that fails before anything is replaced (polish R5)', () => {
   const path = join(tmpdir(), 'pulse-test-export', 'temp', 'old.pulse-backup')
-  afterEach(() => { backupMock.restoreError = null })
+  afterEach(() => { backupMock.restoreError = null; backupMock.closed = false })
+
+  it('locks when restoring closed the connection and reopening fails', async () => {
+    const { lockApp } = await import('../src/main/auth')
+    vi.mocked(lockApp).mockClear()
+    backupMock.closed = true
+    backupMock.restoreError = new Error('bad backup')
+    backupMock.openError = new Error('open failed')
+    expect(await invoke(IPC.BACKUP_RESTORE_FILE, path)).toMatchObject({ ok: false, error: expect.stringContaining('Sign in again') })
+    expect(lockApp).toHaveBeenCalledOnce()
+  })
 
   it.each([IPC.BACKUP_RESTORE_FILE, IPC.BACKUP_RESTORE_AUTO])('%s reopens the database and explains in plain words', async (channel) => {
+    backupMock.closed = true
     backupMock.restoreError = new Error('end of central directory record signature not found')
     backupMock.opened = 0
     const result = await invoke(channel, path) as { ok: false; error: string }
@@ -484,6 +517,15 @@ describe('a restore leaves a line in the change history (persona study #19)', ()
 })
 
 describe('BACKUP_PREVIEW', () => {
+  it('drops the preview if Pulse closes the data while inspecting the file', async () => {
+    const { clearUserChosenPaths } = await import('../src/main/ipc/ipc-utils')
+    const file = join(safeTmpDir, 'pending.db')
+    writeFileSync(file, 'placeholder')
+    const pending = invoke(IPC.BACKUP_PREVIEW, file)
+    clearUserChosenPaths()
+    expect(await pending).toEqual({ ok: false, error: 'Pulse closed your data. Choose the backup again.' })
+  })
+
   it('fails with empty path', async () => {
     const result = await invoke(IPC.BACKUP_PREVIEW, '') as { ok: false }
     expect(result.ok).toBe(false)
@@ -558,6 +600,35 @@ describe('EXPORT_PDF_PROFILE', () => {
 })
 
 describe('EXPORT_SUPERVISOR_REPORT', () => {
+  const options = {
+    gridId: 1, dateRange: { start: '2028-02-29', end: '2028-02-29' }, columnIds: [1, 2],
+    includeActivityLog: false, includeSystemActivity: true, includeTaskSummary: false,
+    format: 'pdf', destPath: join(tmpdir(), 'pulse-test-export', 'documents', 'report.pdf'),
+  }
+
+  it('checks the selected sections, range, headings and IDs before invoking the writer', async () => {
+    const { exportSupervisorReport } = await import('../src/main/export')
+    vi.mocked(exportSupervisorReport).mockClear()
+    for (const patch of [
+      { includeActivityLog: 'false' }, { includeSystemActivity: 1 }, { includeTaskSummary: null },
+      { dateRange: { start: '2027-02-29', end: '2027-03-01' } },
+      { dateRange: { start: '2027-02-28', end: '2027-02-27' } },
+      { columnIds: [2 ** 60] }, { format: 'doc' }, { workerName: false }, { workerTitle: 123 },
+      { workerOrg: 'x'.repeat(100_001) },
+    ]) {
+      expect(await invoke(IPC.EXPORT_SUPERVISOR_REPORT, { ...options, ...patch })).toEqual({ ok: false, error: 'Invalid export choice' })
+    }
+    expect(exportSupervisorReport).not.toHaveBeenCalled()
+  })
+
+  it('passes a one-day report and optional profile labels through intact', async () => {
+    const { exportSupervisorReport } = await import('../src/main/export')
+    for (const request of [options, { ...options, format: 'csv', workerTitle: 'Équipe', workerOrg: 'A & B', workerName: 'Sam' }]) {
+      expect(await invoke(IPC.EXPORT_SUPERVISOR_REPORT, request)).toEqual({ ok: true, data: true })
+      expect(exportSupervisorReport).toHaveBeenLastCalledWith(request)
+    }
+  })
+
   it('rejects invalid grid ID', async () => {
     const result = await invoke(IPC.EXPORT_SUPERVISOR_REPORT, { gridId: -1, destPath: '/tmp/r.pdf' }) as { ok: false }
     expect(result.ok).toBe(false)
@@ -574,6 +645,22 @@ describe('EXPORT_PDF_CONTACT', () => {
     const result = await invoke(IPC.EXPORT_PDF_CONTACT, 1) as { ok: true; data: null }
     expect(result.ok).toBe(true)
     expect(result.data).toBeNull()
+  })
+
+  it('does not use an old save dialog to export a different session', async () => {
+    const { dialog } = await import('electron')
+    const { clearUserChosenPaths, assertSafePath } = await import('../src/main/ipc/ipc-utils')
+    const filePath = '/srv/old-session/old.pdf'
+    const spy = vi.spyOn(dialog, 'showSaveDialog').mockImplementationOnce(async () => {
+      clearUserChosenPaths()
+      return { canceled: false, filePath }
+    })
+    try {
+      expect(await invoke(IPC.EXPORT_PDF_CONTACT, 1)).toEqual({ ok: true, data: null })
+      expect(() => assertSafePath(filePath)).toThrow()
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('saves to a network folder picked in its own dialog, and the choice vouches only for that folder (F-033)', async () => {
@@ -653,6 +740,24 @@ describe('EXPORT_ALL_CSV', () => {
     expect(result.ok).toBe(false)
   })
 
+  it('stops between files on a session change, before reading another list or the notes', async () => {
+    const { exportCsv } = await import('../src/main/export')
+    const dir = join(tmpdir(), 'pulse-test-export', 'documents')
+    seedGrid(testDb.db, { rowCount: 1 })
+    seedGrid(testDb.db, { rowCount: 1 })
+    const original = testDb
+    const replacement = createTestDb()
+    const calls = vi.mocked(exportCsv).mock.calls.length
+    vi.mocked(exportCsv).mockImplementationOnce(async () => { testDb = replacement })
+    try {
+      expect(await invoke(IPC.EXPORT_ALL_CSV, dir)).toMatchObject({ ok: false, error: expect.stringMatching(/start the export again/i) })
+      expect(vi.mocked(exportCsv).mock.calls.length).toBe(calls + 1)
+    } finally {
+      testDb = original
+      cleanupTestDb(replacement)
+    }
+  })
+
   it('exports every list with hidden columns, gives same-named lists their own file, and adds the notes (X-21)', async () => {
     const dir = join(tmpdir(), 'pulse-test-export', 'documents', `all-${Date.now()}-${Math.random().toString(36).slice(2)}`)
     mkdirSync(dir, { recursive: true })
@@ -719,6 +824,25 @@ describe('IMPORT_DETECT_COLUMNS', () => {
   })
 })
 
+describe('SETUP_TEMPLATE_IMPORT', () => {
+  it('discards the old preview if a different workspace opened during the read', async () => {
+    const { parsePulseFile } = await import('../src/main/templates')
+    const original = testDb
+    const replacement = createTestDb()
+    const read = vi.mocked(parsePulseFile).getMockImplementation()!
+    vi.mocked(parsePulseFile).mockImplementationOnce(async file => {
+      testDb = replacement
+      return read(file)
+    })
+    try {
+      expect(await invoke(IPC.SETUP_TEMPLATE_IMPORT, join(safeTmpDir, 'sample.pulse'))).toMatchObject({ ok: false, error: expect.stringMatching(/closed the file/i) })
+    } finally {
+      testDb = original
+      cleanupTestDb(replacement)
+    }
+  })
+})
+
 describe('IMPORT_FILE_PREVIEW', () => {
   it('rejects relative path', async () => {
     const result = await invoke(IPC.IMPORT_FILE_PREVIEW, 'relative.csv') as { ok: false }
@@ -737,6 +861,22 @@ describe('IMPORT_FILE', () => {
     for (const bad of [null, 'x', { ...base, duplicateStrategy: 'everything' }, { ...base, duplicateColumnId: -1 },
       { ...base, headerRowIndex: 1.5 }, { ...base, headerRowIndex: 100 }, { ...base, cleanData: 'yes' }, { ...base, skipHiddenRows: 1 }]) {
       expect(await invoke(IPC.IMPORT_FILE, bad)).toEqual({ ok: false, error: 'Invalid import options' })
+    }
+  })
+
+  it('requires the identifier from the preview before applying column matches', async () => {
+    const base = { gridId: 1, filePath: join(safeTmpDir, 'import.csv'), columnMappings: [{ sourceIndex: 0, action: 'create' }] }
+    for (const previewId of [undefined, null, 42, 'expired']) {
+      expect(await invoke(IPC.IMPORT_FILE, { ...base, previewId })).toMatchObject({ ok: false, error: expect.stringMatching(/Choose the spreadsheet again/) })
+    }
+  })
+
+  it('rejects malformed matches before reading the file', async () => {
+    const base = { gridId: 1, filePath: join(tmpdir(), 'pulse-test-export', 'temp', 'import.csv') }
+    for (const mapping of [null, {}, { sourceIndex: '0', action: 'skip' }, { sourceIndex: 0, action: -1 },
+      { sourceIndex: -1, action: 'create' }, { sourceIndex: 1, action: 'other' },
+      { sourceIndex: 0, action: 'create', newName: 'x'.repeat(201) }, { sourceIndex: 0, action: 'create', newType: {} }]) {
+      expect(await invoke(IPC.IMPORT_FILE, { ...base, columnMappings: [mapping] })).toMatchObject({ ok: false, error: expect.stringMatching(/column matches/) })
     }
   })
 

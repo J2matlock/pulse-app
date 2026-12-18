@@ -40,7 +40,8 @@ describe('WorkspaceSection', () => {
   it('offers to open a template file, and no gallery of examples', () => {
     render(<WorkspaceSection />)
     expect(screen.getByRole('heading', { name: 'Add lists from a template file' })).toBeTruthy()
-    expect(screen.getByText(/A setup someone made for you.*The file ends in \.pulse\./)).toBeTruthy()
+    expect(screen.getByText(/Open a \.pulse file.*license terms.*whole workspace/)).toBeTruthy()
+    expect(screen.getByText(/Anyone with the file can read the setup.*Made for.*license terms/)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Open a template file…' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Save my setup as a template file…' })).toBeTruthy()
     expect(screen.queryByText(/example/i)).toBeNull()

@@ -42,11 +42,12 @@ function InteractionEntry({
   onDelete,
 }: {
   interaction: ProviderInteraction
-  onUpdate: (id: number, data: { content?: string; contact_type?: string }) => Promise<void>
+  onUpdate: (id: number, data: { content?: string; contact_type?: string }) => Promise<boolean>
   onDelete: (id: number) => Promise<void>
 }) {
   const [editing, setEditing] = useState(false)
   const [editContent, setEditContent] = useState(interaction.content)
+  const [saving, setSaving] = useState(false)
   const editSnippet = useSnippetBox({ value: editContent, setValue: setEditContent })
   const editRef = useRef<HTMLTextAreaElement>(null)
   const config = getTypeConfig(interaction.contact_type)
@@ -60,9 +61,11 @@ function InteractionEntry({
 
   async function handleSave() {
     const trimmed = editContent.trim()
-    if (!trimmed) return
-    await onUpdate(interaction.id, { content: trimmed })
-    setEditing(false)
+    if (!trimmed || saving) return
+    setSaving(true)
+    try {
+      if (await onUpdate(interaction.id, { content: trimmed })) setEditing(false)
+    } finally { setSaving(false) }
   }
 
   async function handleDelete() {
@@ -102,6 +105,7 @@ function InteractionEntry({
               <textarea
                 ref={editRef}
                 value={editContent}
+                readOnly={saving}
                 {...editSnippet.boxProps}
                 onChange={e => { setEditContent(e.target.value); editSnippet.onChange(e) }}
                 onKeyDown={handleEditKeyDown}
@@ -184,7 +188,7 @@ export function ContactInteractionLog({ providerId }: Props) {
     if (!trimmed || submitting) return
     setSubmitting(true)
     try {
-      await addInteraction(providerId, newType, trimmed)
+      if (!await addInteraction(providerId, newType, trimmed)) return
       setNewContent('')
       setNewType('note')
       textareaRef.current?.focus()
@@ -232,6 +236,7 @@ export function ContactInteractionLog({ providerId }: Props) {
         <textarea
           ref={textareaRef}
           value={newContent}
+          readOnly={submitting}
           {...newSnippet.boxProps}
           onChange={e => { setNewContent(e.target.value); newSnippet.onChange(e) }}
           onKeyDown={handleFormKeyDown}

@@ -60,7 +60,7 @@ vi.mock('../src/main/database', async () => {
   }
 })
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 
 async function invoke(channel: string, ...args: unknown[]): Promise<any> {
   const handler = handlers.get(channel)
@@ -120,6 +120,29 @@ describe('CHECKLIST_GET', () => {
 })
 
 describe('CHECKLIST_CREATE_ITEM', () => {
+  it('applies the same detail and date checks on create and edit without partial writes', async () => {
+    const item = await createItem('Original')
+    for (const patch of [
+      { description: '😀'.repeat(2501) }, { recurrence_rule: 'x'.repeat(1001) },
+      { priority: 'other' }, { category: {} }, { due_date: '2027-02-29' },
+      { due_date: '2028-02-29T30:45' }, { due_date: '2028-02-29T13:45 trailing' },
+    ]) {
+      expect(await createItem('Bad', patch)).toMatchObject({ ok: false })
+      expect(await invoke(IPC.CHECKLIST_UPDATE_ITEM, item.data.id, { title: 'Bad', ...patch })).toMatchObject({ ok: false })
+    }
+    expect(testDb.db.prepare('SELECT title FROM checklist_items WHERE row_id = ?').pluck().all(rowId)).toEqual(['Original'])
+  })
+
+  it('preserves calendar dates, ISO timestamps and older SQLite timestamps on edit and Undo', async () => {
+    for (const due_date of ['2028-02-29', '2028-02-29T13:45', '2028-02-29T13:45:00.123Z', '2028-02-29T13:45:00-05:00', '2028-02-29 13:45:00']) {
+      const item = await createItem('Original', { due_date, description: 'x'.repeat(5000) })
+      expect(item).toMatchObject({ ok: true, data: { due_date } })
+      expect(await invoke(IPC.CHECKLIST_UPDATE_ITEM, item.data.id, { due_date, completed_at: due_date }, { silent: true })).toMatchObject({ ok: true })
+      expect(testDb.db.prepare('SELECT due_date, completed_at FROM checklist_items WHERE id = ?').get(item.data.id))
+        .toEqual({ due_date, completed_at: due_date })
+    }
+  })
+
   it('creates an item with defaults', async () => {
     const r = await createItem('New task')
     expect(r.ok).toBe(true)
@@ -170,6 +193,16 @@ describe('CHECKLIST_CREATE_ITEM', () => {
 })
 
 describe('CHECKLIST_UPDATE_ITEM', () => {
+  it('rejects malformed completion flags, metadata and stale-check options', async () => {
+    const item = await createItem('Original')
+    for (const patch of [{ is_completed: '0' }, { is_archived: 2 }, { position: 0.2 }, { completed_by: {} }, { completed_at: 'not a date' }]) {
+      expect(await invoke(IPC.CHECKLIST_UPDATE_ITEM, item.data.id, patch)).toMatchObject({ ok: false })
+    }
+    for (const opts of [{ silent: 1 }, { expectedDue: false }]) {
+      expect(await invoke(IPC.CHECKLIST_UPDATE_ITEM, item.data.id, { is_completed: 1 }, opts)).toMatchObject({ ok: false })
+    }
+  })
+
   it('updates title', async () => {
     const item = await createItem('Original')
     const r = await invoke(IPC.CHECKLIST_UPDATE_ITEM, item.data.id, { title: 'Updated' }) as any
@@ -462,6 +495,12 @@ describe('CHECKLIST_RESET_CYCLE', () => {
 })
 
 describe('CHECKLIST_RESTORE_ITEM', () => {
+  it('checks item and parent IDs before accepting a snapshot', async () => {
+    for (const item of [{ id: -1, row_id: rowId }, { id: 9, row_id: 0 }, { id: 9, row_id: rowId, group_id: 1.5 }]) {
+      expect(await invoke(IPC.CHECKLIST_RESTORE_ITEM, item)).toEqual({ ok: false, error: 'Invalid item format' })
+    }
+  })
+
   it('restores a deleted item', async () => {
     const item = {
       id: 99999, row_id: rowId, title: 'Restored', description: null,

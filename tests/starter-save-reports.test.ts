@@ -27,7 +27,11 @@ vi.mock('../src/main/database', async () => {
 vi.mock('../src/main/logger', () => ({ logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } }))
 
 import { parseStarter } from '../src/shared/starters/schema'
-import { applyStarter, exportWorkspaceStarter } from '../src/main/starters'
+import { applyStarter, loadStarter, exportWorkspaceStarter } from '../src/main/starters'
+import { applyStarterUpdate, planStarterUpdate } from '../src/main/starter-update'
+import { revertSetupChange } from '../src/main/setup-change'
+import { restoreList, trashList } from '../src/main/list-trash'
+import { updateOffer } from '../src/main/template-items'
 import { saveReport, listReports } from '../src/main/report-builder'
 
 const FIXTURE = join(__dirname, 'fixtures', 'templates', 'worked-out-columns.pulse')
@@ -45,6 +49,132 @@ const grid = (name: string) => (testDb.db.prepare('SELECT id FROM grids WHERE na
 const col = (list: string, name: string) => (testDb.db.prepare('SELECT id FROM columns WHERE grid_id = ? AND name = ?').get(grid(list), name) as { id: number }).id
 const report = (list: string, name: string) => listReports(grid(list)).find(r => r.name === name)
 const pinned = () => JSON.parse((testDb.db.prepare("SELECT value FROM settings WHERE key = 'dashboard_reports'").get() as { value: string } | undefined)?.value ?? '[]') as number[]
+
+describe('updating reports that count deadlines on several lists', () => {
+  function file(version: number, description = 'Original instructions', extra = false) {
+    const listKeys = ['studio', 'workshop', ...(extra ? ['theatre'] : [])]
+    const multi = (list: string, lists: string[]) => ({
+      list, name: 'All deadlines', description,
+      config: { source: 'deadlines', filters: [], groupBy: [{ field: 'dl:list' }], values: [{ fn: 'count' }], lists },
+    })
+    const filePath = write({
+      pulse_template: '2.0', type: 'workspace', id: 'spaces', version, name: 'Three spaces',
+      description: 'A fictional workshop for comparing deadlines.', icon: 'drama',
+      lists: listKeys.map(key => ({
+        key, name: key, kind: 'thing',
+        columns: [{ name: 'Name', column_type: 'text', position: 0, is_name_column: 1, is_required: 1 }],
+      })),
+      reports: [multi('studio', listKeys.slice(1)), ...(extra ? [multi('theatre', ['studio'])] : [])],
+    })
+    return { filePath }
+  }
+  const install = () => applyStarter(file(1), {
+    lists: ['studio', 'workshop'], applyWords: false, applyFeatures: false, sampleData: false,
+  })
+  const reportStep = (s: ReturnType<typeof loadStarter>) =>
+    planStarterUpdate(s).groups.flatMap(g => g.items).find(i => i.id === 'report:studio/all deadlines')
+
+  it('treats the shared export ID as a name match at most, including an older installation', () => {
+    const shared = { ...loadStarter(file(1)), id: 'my-setup' }
+    applyStarter({ filePath: write(shared) }, {
+      lists: ['studio', 'workshop'], applyWords: false, applyFeatures: false, sampleData: false,
+    })
+    const next = { ...loadStarter(file(2, 'Different instructions')), id: 'my-setup' }
+    expect(updateOffer(testDb.db, next).kind).toBe('byName')
+    expect(planStarterUpdate(next)).toMatchObject({ byName: true, fromVersion: null })
+    expect(reportStep(next)?.action).toBe('copy')
+    for (const l of next.lists!) l.name += ' elsewhere'
+    expect(updateOffer(testDb.db, next).kind).toBe('none')
+    expect(exportWorkspaceStarter().version).toBeUndefined()
+  })
+
+  it('changes only the original report, keeps its ID and undoes the whole change', () => {
+    expect(install().warnings).toEqual([])
+    const before = report('studio', 'All deadlines')!
+    expect(before.config.lists).toEqual([grid('workshop')])
+    const next = loadStarter(file(2, 'Check both locations'))
+    expect(reportStep(next)?.action).toBe('change')
+    const applied = applyStarterUpdate(next, { take: [] })
+    expect(applied.warnings).toEqual([])
+    expect(report('studio', 'All deadlines')).toMatchObject({
+      id: before.id, config: { lists: [grid('workshop')], about: 'Check both locations' },
+    })
+    expect(reportStep(next)).toBeUndefined()
+    revertSetupChange(applied.undoToken, 'undo')
+    expect(report('studio', 'All deadlines')!.config).toEqual(before.config)
+  })
+
+  it('updates a report gaining a new list and lets that list report on existing ones', () => {
+    install()
+    const next = loadStarter(file(2, undefined, true))
+    expect(reportStep(next)?.action).toBe('change')
+    expect(applyStarterUpdate(next, { take: [] }).warnings).toEqual([])
+    expect(report('studio', 'All deadlines')!.config.lists).toEqual([grid('workshop'), grid('theatre')])
+    expect(report('theatre', 'All deadlines')!.config.lists).toEqual([grid('studio')])
+    expect(planStarterUpdate(next).nothingToDo).toBe(true)
+  })
+
+  it('keeps local changes when the new multi-list report arrives', () => {
+    install()
+    const original = report('studio', 'All deadlines')!
+    saveReport({ id: original.id, gridId: grid('studio'), name: original.name, config: { ...original.config, about: 'My annotations' } })
+    const next = loadStarter(file(2, 'Check both locations'))
+    expect(reportStep(next)?.action).toBe('copy')
+    expect(applyStarterUpdate(next, { take: [] }).warnings).toEqual([])
+    expect(report('studio', 'All deadlines')!.config.about).toBe('My annotations')
+    expect(report('studio', 'All deadlines (updated)')!.config.about).toBe('Check both locations')
+  })
+
+  it.each([false, true])('keeps a temporarily unavailable list and preserves local edits (%s)', edited => {
+    applyStarter(file(1, undefined, true), {
+      lists: ['studio', 'workshop', 'theatre'], applyWords: false, applyFeatures: false, sampleData: false,
+    })
+    const original = report('studio', 'All deadlines')!
+    if (edited) saveReport({ id: original.id, gridId: original.grid_id, name: original.name, config: { ...original.config, about: 'My annotations' } })
+    const before = report('studio', original.name)!
+    const theatre = grid('theatre')
+    trashList(theatre)
+    const next = loadStarter(file(2, undefined, true))
+    expect(reportStep(next)?.action).toBe('unmatched')
+    applyStarterUpdate(next, { take: [] })
+    restoreList(theatre)
+    expect(report('studio', original.name)).toEqual(before)
+    expect(report('studio', 'All deadlines (updated)')).toBeUndefined()
+    expect(reportStep(loadStarter(file(3, 'Updated instructions', true)))?.action).toBe(edited ? 'copy' : 'change')
+  })
+
+  it('resolves a new report after a linked list gains a column in the same update', () => {
+    install()
+    const next = loadStarter(file(2, undefined, true))
+    const [studio, , theatre] = next.lists!
+    studio!.columns.push({ name: 'Street', column_type: 'text', position: 1 })
+    theatre!.links = [{ to: 'studio', label_forward: 'Studio', label_backward: 'Theatres', cardinality: 'many_to_one' }]
+    next.reports!.push({ list: 'theatre', name: 'Addresses', config: {
+      source: 'records', columns: ['lnk:Studio:Street'], filters: [], groupBy: [], values: [{ fn: 'count' }],
+    } })
+    const out = applyStarterUpdate(next, { take: [] })
+    expect(out.warnings).toEqual([])
+    expect(report('theatre', 'Addresses')!.config.columns).toEqual([`lnk:${col('theatre', 'Studio')}:${col('studio', 'Street')}`])
+    expect(planStarterUpdate(next).nothingToDo).toBe(true)
+    revertSetupChange(out.undoToken, 'undo')
+    expect(listReports().some(r => r.name === 'Addresses')).toBe(false)
+  })
+
+  it('warns instead of saving a partial report on a newly added list', () => {
+    install()
+    const workshop = grid('workshop')
+    trashList(workshop)
+    const next = loadStarter(file(2, undefined, true))
+    next.reports!.find(r => r.list === 'theatre')!.config.lists = ['studio', 'workshop']
+    const out = applyStarterUpdate(next, { take: [] })
+    expect(out.warnings).toEqual([expect.stringMatching(/All deadlines.*wasn't added/)])
+    expect(report('theatre', 'All deadlines')).toBeUndefined()
+    restoreList(workshop)
+    const retry = { ...next, version: 3 }
+    expect(applyStarterUpdate(retry, { take: [] }).warnings).toEqual([])
+    expect(report('theatre', 'All deadlines')!.config.lists).toEqual([grid('studio'), workshop])
+  })
+})
 
 /** The reports someone made, on the fixture's lists */
 function makeReports(): void {

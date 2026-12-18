@@ -13,6 +13,7 @@ describe('sorting', () => {
   it('sorts numbers and money as numbers, empty last', () => {
     const rows = [row(1, '1.5'), row(2, '-5'), row(3, null), row(4, '1.25'), row(5, '-10'), row(6, '$1,200')]
     expect(order(rows, numberCompare(1))).toEqual([5, 2, 4, 1, 6, 3])
+    expect(order([row(1, '1 200'), row(2, '0x10'), row(3, '$1,300')], numberCompare(1))).toEqual([1, 3, 2])
   })
 
   it('keeps blanks last when sorted descending too (bug sweep S3)', () => {

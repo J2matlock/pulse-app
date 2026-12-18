@@ -81,7 +81,20 @@ describe('note drafts', () => {
     fireEvent.click(screen.getByTitle('Add a case note'))
     await waitFor(() => expect(getNoteDraft(10)).toBeUndefined())
     // ...and in the database, at once
-    expect(mockInvoke).toHaveBeenCalledWith('note-draft:put', 10, expect.objectContaining({ content: '' }))
+    expect(mockInvoke.mock.calls.find(c => c[0] === 'case-log:create')?.at(-1)).toBe(true)
+  })
+
+  it('keeps edits made while a previous note is saving', async () => {
+    const save = Promise.withResolvers<unknown>()
+    mockInvoke.mockImplementation(async channel => channel === 'case-log:create' ? save.promise : { ok: true, data: channel === 'case-log:get' ? [] : null })
+    render(<CaseLog rowId={10} />)
+    const input = screen.getByPlaceholderText(/Add a note entry/) as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: 'First draft' } })
+    fireEvent.click(screen.getByTitle('Add a case note'))
+    fireEvent.change(input, { target: { value: 'Second draft' } })
+    await act(async () => save.resolve({ ok: true, data: { id: 9, row_id: 10, content: 'First draft', log_type: 'note', created_at: '2026-10-10 10:00:00' } }))
+    expect(input.value).toBe('Second draft')
+    expect(getNoteDraft(10)?.content).toBe('Second draft')
   })
 
   it('brings back the stored draft after a lock or a restart (nothing in memory)', async () => {

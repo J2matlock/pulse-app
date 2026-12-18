@@ -169,6 +169,36 @@ describe('applying a file remembers what came from it', () => {
     expect(updateOffer(db(), loadStarter(V2)).kind).toBe('update')
     expect(updateOffer(db(), loadStarter(V1)).kind).toBe('same')
   })
+
+  it('adding a newer copy leaves the original version and its missing columns alone', () => {
+    applyV1(false)
+    applyStarter(V2, { lists: ['puppets'], applyWords: false, applyFeatures: false, sampleData: false })
+    const next = loadStarter(V2)
+    expect(updateOffer(db(), next)).toMatchObject({ kind: 'update', installedVersion: 1 })
+    const key = 'column:puppets/insurance value'
+    expect(actionOf(planStarterUpdate(next), key)).toBe('add')
+    const copy = column('Puppets 2', 'Insurance value')
+    // Simulate the wrong-list binding saved by an older release.
+    db().prepare(`INSERT INTO template_items(template_id, kind, item_key, list_key, file_name, item_id)
+      VALUES ('puppet-workshop', 'column', 'puppets/insurance value', 'puppets', 'Insurance value', ?)`).run(copy.id)
+    next.version = 3
+    next.lists![0]!.columns.find(c => c.name === 'Insurance value')!.description = 'Updated instructions'
+    expect(actionOf(planStarterUpdate(next), key)).toBe('add')
+    applyStarterUpdate(next, { take: [] })
+    expect(column('Puppets', 'Insurance value').description).toBe('Updated instructions')
+    expect(column('Puppets 2', 'Insurance value')).toEqual(copy)
+  })
+
+  it('adding a previously omitted list remembers it without upgrading the rest', () => {
+    applyV1(false)
+    applyStarter(V2, { lists: ['shows'], applyWords: false, applyFeatures: false, sampleData: false })
+    const next = loadStarter(V2)
+    expect(updateOffer(db(), next)).toMatchObject({ kind: 'update', installedVersion: 1 })
+    db().prepare("UPDATE grids SET name = 'Performances' WHERE name = 'Shows'").run()
+    expect(actionOf(planStarterUpdate(next), 'list:shows')).toBeUndefined()
+    applyStarterUpdate(next, { take: [] })
+    expect(db().prepare("SELECT id FROM grids WHERE name = 'Shows'").get()).toBeUndefined()
+  })
 })
 
 describe('updating a tracked setup', () => {

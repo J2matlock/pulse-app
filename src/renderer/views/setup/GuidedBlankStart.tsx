@@ -6,16 +6,17 @@
  *   1. What's it called?   2. People, things or jobs?   3. The words
  *   4. Details to keep     5. Which dates repeat?      6. A few quick questions
  */
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Plus, Trash2 } from 'lucide-react'
 import { IPC } from '../../../shared/ipc-channels'
-import type { DateRuleAnswer } from '../../../shared/ipc-contract'
 import type { ColumnType, RecordKind } from '../../../shared/types'
 import { guessArticle } from '../../../shared/vocab'
 import { NEUTRAL_WORDS, ownWordsProblem, wordsFromListName } from '../../../shared/listWords'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
-import { DateRepeatPicker, suggestRepeat, type DateAnswer } from './DateRepeatPicker'
+import { DateRepeatPicker, dateRules, datesWithoutReminders, suggestRepeat, type DateAnswer } from './DateRepeatPicker'
+import { currentSession } from '../../utils/workspaceSession'
+import { PrimaryButton } from '../../components/ui/Button'
 import { friendlyError } from '../../utils/friendlyError'
 import { PipMascot, type PipMood } from '../../components/help/PipMascot'
 
@@ -42,6 +43,7 @@ export const SUGGESTIONS: Record<RecordKind, Suggestion[]> = {
     { name: 'Status', type: 'dropdown', options: ['Active', 'Inactive'], checked: true },
     { name: 'Notes', type: 'notes', checked: false },
     { name: 'Start date', type: 'date', checked: false },
+    { name: 'Due date', type: 'date', checked: false },
   ],
   thing: [
     { name: 'Name', type: 'text', checked: true },
@@ -51,6 +53,7 @@ export const SUGGESTIONS: Record<RecordKind, Suggestion[]> = {
     { name: 'Purchased', type: 'date', checked: false },
     { name: 'Warranty ends', type: 'date', checked: false },
     { name: 'Last service', type: 'date', checked: true },
+    { name: 'Due date', type: 'date', checked: false },
   ],
   job: [
     { name: 'Title', type: 'text', checked: true },
@@ -77,7 +80,7 @@ const OWN_TYPES: Array<{ type: ColumnType; label: string }> = [
 
 const h2 = 'text-2xl font-bold text-slate-900 dark:text-slate-100'
 const lead = 'text-base text-slate-600 dark:text-slate-300'
-const field = 'w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 text-base focus:outline-hidden focus:ring-3 focus:ring-blue-500'
+const field = 'w-full min-h-[44px] px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 text-base focus:outline-hidden focus:ring-3 focus:ring-blue-500'
 const box = 'w-5 h-5 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-3 focus:ring-blue-500 flex-shrink-0'
 
 export interface GuidedProgress { gridId: number; name: string; kind: RecordKind; one: string; many: string }
@@ -106,6 +109,10 @@ export function GuidedBlankStart({ onBack, onFinished, resume, onProgress }: Pro
   const [dates, setDates] = useState<Record<number, DateAnswer>>({})
   const [answers, setAnswers] = useState({ checklists: true, tasks: true, timeTracking: false, mileage: false })
   const [busy, setBusy] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const [checking, setChecking] = useState(!!resume)
+  const [retry, setRetry] = useState(0)
+  const [invalidColumn, setInvalidColumn] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const updateWorkspace = useWorkspaceStore(s => s.update)
 
@@ -119,25 +126,41 @@ export function GuidedBlankStart({ onBack, onFinished, resume, onProgress }: Pro
   const columns = useMemo(() => {
     const chosen = picks.filter((p, i) => i === 0 || p.checked)
     const extra = own.filter(o => o.name.trim()).map(o => ({ name: o.name.trim(), type: o.type, checked: true }))
-    // Same name twice would clash; the first one wins
-    const seen = new Set<string>()
-    return [...chosen, ...extra].filter(c => { const k = c.name.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true })
+    return [...chosen, ...extra]
   }, [picks, own])
 
-  const go = (s: Step) => { setError(null); setStep(s) }
+  const go = (s: Step) => { setError(null); setInvalidColumn(null); setStep(s) }
 
-  // Resuming: ask about the list's dates again if it has any
+  // A removed Continue button can leave the keyboard on the page body.
+  // Start each new question at its heading so the next Tab reaches its first answer.
+  useEffect(() => {
+    if (!checking && step !== 1) heading.current?.focus()
+  }, [checking, step])
+
+  // The questions can't be skipped when a saved list takes a while to open.
   useEffect(() => {
     if (!resume) return
+    let live = true
     void safeInvoke(IPC.GRID_GET, resume.gridId).then(r => {
-      if (!r.ok) return
-      const found = [...r.data.columns, ...r.data.hiddenColumns].filter(c => c.column_type === 'date').map(c => ({ id: c.id, name: c.name }))
-      if (found.length === 0) return
+      if (!live) return
+      if (!r.ok) { setError("We couldn't check the dates on your list."); return }
+      const found = datesWithoutReminders([...r.data.columns, ...r.data.hiddenColumns])
       setDateCols(found)
       setDates(Object.fromEntries(found.map(c => [c.id, suggestRepeat(c.name)])))
-      setStep(5)
-    }).catch(() => { /* stay on the last questions */ })
-  }, [resume])
+      setStep(found.length ? 5 : 6)
+      setChecking(false)
+    })
+    return () => { live = false }
+  }, [resume, retry])
+
+  if (checking) {
+    return <div className="p-8 space-y-4">
+      {error ? <>
+        <p role="alert" className={lead}>{error}</p>
+        <PrimaryButton onClick={() => { setError(null); setRetry(n => n + 1) }}>Try again</PrimaryButton>
+      </> : <p role="status" className={lead}>Checking your list…</p>}
+    </div>
+  }
 
   function chooseKind(k: RecordKind) {
     setKind(k)
@@ -149,8 +172,23 @@ export function GuidedBlankStart({ onBack, onFinished, resume, onProgress }: Pro
     go(3)
   }
 
-  /** cols: what to create ("Just the name column" passes only that one) */
-  async function createList(cols: Array<{ name: string; type: ColumnType; options?: string[] }> = columns) {
+  async function createList(nameOnly = false) {
+    const cols: Suggestion[] = nameOnly ? [picks[0]!] : columns
+    if (!nameOnly) {
+      const seen = new Set(picks.filter(p => p.checked).map(p => p.name.toLowerCase()))
+      for (const [i, column] of own.entries()) {
+        const key = column.name.trim().toLowerCase()
+        if (!key) continue
+        if (seen.has(key)) {
+          setError(`“${column.name.trim()}” is already a column. Give this one a different name or remove it.`)
+          setInvalidColumn(i)
+          document.getElementById(`guided-own-${i}`)?.focus()
+          return
+        }
+        seen.add(key)
+      }
+    }
+    const current = currentSession()
     setBusy(true)
     setError(null)
     try {
@@ -161,13 +199,12 @@ export function GuidedBlankStart({ onBack, onFinished, resume, onProgress }: Pro
           ...(c.type === 'dropdown' ? { config: JSON.stringify({ options: c.options ?? ['Yes', 'No'] }) } : {}),
         })),
       })
+      if (!current()) return
       if (!res.ok) { setError("We couldn't create the list — try again"); return }
       const newId = res.data.gridId
       setGridId(newId)
       // Words are saved now, not at the end, so an interruption doesn't lose them
       const term = { one: one.slice(0, 40), many: many.slice(0, 40), article: guessArticle(one) }
-      await safeInvoke(IPC.GRID_SETTINGS_UPDATE, newId, { record_kind: kind, vocab: { record: term } })
-      await updateWorkspace({ vocab: { record: term } })
       onProgress?.({ gridId: newId, name: listName, kind, one: term.one, many: term.many })
       const found = cols.filter(c => c.type === 'date').flatMap(c => {
         const id = res.data.colIdByName[c.name.toLowerCase()]
@@ -176,35 +213,36 @@ export function GuidedBlankStart({ onBack, onFinished, resume, onProgress }: Pro
       setDateCols(found)
       setDates(Object.fromEntries(found.map(c => [c.id, suggestRepeat(c.name)])))
       go(found.length > 0 ? 5 : 6)
+      // Finish repeats these settings. Never offer Create again once the list exists.
+      const saved = await safeInvoke(IPC.GRID_SETTINGS_UPDATE, newId, { record_kind: kind, vocab: { record: term } })
+      if (!current()) return
+      if (!saved.ok) { setError("Your list is ready. Pulse will try saving your words again when you finish."); return }
+      await updateWorkspace({ vocab: { record: term } })
+    } catch {
+      setError("Your list is ready. Pulse will try saving your words again when you finish.")
     } finally { setBusy(false) }
-  }
-
-  async function saveDates() {
-    if (gridId !== null) {
-      const list: DateRuleAnswer[] = Object.entries(dates).flatMap(([id, a]): DateRuleAnswer[] =>
-        a.repeat === 'due' ? [{ columnId: Number(id), repeat: 'due' }]
-          : a.repeat === 'every' ? [{ columnId: Number(id), repeat: 'every', n: a.n, unit: a.unit }] : [])
-      if (list.length > 0) {
-        setBusy(true)
-        try {
-          const res = await safeInvoke(IPC.ONBOARDING_DATE_RULES, gridId, list)
-          if (!res.ok) { setError(friendlyError(res.error, "We couldn't save those dates — try again")); return }
-        } finally { setBusy(false) }
-      }
-    }
-    go(6)
   }
 
   async function finish() {
     if (gridId === null) return
+    const current = currentSession()
     setBusy(true)
     setError(null)
     try {
       const term = { one: one.slice(0, 40), many: many.slice(0, 40), article: guessArticle(one) }
       // The list keeps its own words too, so a later list with other words doesn't change it
       const listRes = await safeInvoke(IPC.GRID_SETTINGS_UPDATE, gridId, { record_kind: kind, vocab: { record: term } })
+      if (!current()) return
       if (!listRes.ok) { setError(friendlyError(listRes.error, "We couldn't save that — try again")); return }
       await updateWorkspace({ vocab: { record: term }, features: answers })
+      if (!current()) return
+      // Back from step six can still change a reminder to "No reminder".
+      const rules = dateRules(dates)
+      if (rules.length) {
+        const res = await safeInvoke(IPC.ONBOARDING_DATE_RULES, gridId, rules)
+        if (!current()) return
+        if (!res.ok) { go(5); setError(friendlyError(res.error, "We couldn't save those dates — try again")); return }
+      }
       await onFinished()
     } catch (err) {
       setError(friendlyError(err instanceof Error ? err.message : null, "We couldn't save that — try again"))
@@ -214,7 +252,7 @@ export function GuidedBlankStart({ onBack, onFinished, resume, onProgress }: Pro
   const nav = (opts: { back?: () => void; skip?: () => void; skipLabel?: string; next: () => void; nextLabel?: string; nextDisabled?: boolean }) => (
     <div className="flex flex-wrap items-center gap-3 pt-2">
       {opts.back && (
-        <button type="button" onClick={opts.back} className="hit-44 inline-flex items-center gap-2 text-base text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 rounded-sm focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500">
+        <button type="button" disabled={busy} onClick={opts.back} className="hit-44 inline-flex items-center gap-2 text-base text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 rounded-sm focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500">
           <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Back
         </button>
       )}
@@ -227,7 +265,7 @@ export function GuidedBlankStart({ onBack, onFinished, resume, onProgress }: Pro
   )
 
   return (
-    <div className="p-8 space-y-5">
+    <fieldset disabled={busy} className="min-w-0 p-8 space-y-5">
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm font-medium text-slate-500 dark:text-slate-400" aria-live="polite">Step {step} of 6</p>
         <PipMascot mood={'welcome' as PipMood} compact />
@@ -235,7 +273,7 @@ export function GuidedBlankStart({ onBack, onFinished, resume, onProgress }: Pro
 
       {step === 1 && (
         <>
-          <h2 className={h2}>What's your first list called?</h2>
+          <h2 ref={heading} tabIndex={-1} className={h2}>What's your first list called?</h2>
           <div>
             <label htmlFor="guided-name" className="sr-only">List name</label>
             <input id="guided-name" className={field} value={name} maxLength={200} autoFocus placeholder="e.g. Customers" onChange={e => setName(e.target.value)} />
@@ -255,7 +293,7 @@ export function GuidedBlankStart({ onBack, onFinished, resume, onProgress }: Pro
 
       {step === 2 && (
         <>
-          <h2 className={h2}>What does it hold?</h2>
+          <h2 ref={heading} tabIndex={-1} className={h2}>What does it hold?</h2>
           <fieldset className="space-y-2">
             <legend className="sr-only">What does it hold?</legend>
             {RECORD_KINDS.map(k => (
@@ -274,7 +312,7 @@ export function GuidedBlankStart({ onBack, onFinished, resume, onProgress }: Pro
 
       {step === 3 && (
         <>
-          <h2 className={h2}>What do you call one of them? And more than one?</h2>
+          <h2 ref={heading} tabIndex={-1} className={h2}>What do you call one of them? And more than one?</h2>
           <p className={lead}>These words are used everywhere, like “Add {words.one.trim() ? guessArticle(one) : 'a'} {one}” and “3 {many} due this week”.</p>
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -293,14 +331,18 @@ export function GuidedBlankStart({ onBack, onFinished, resume, onProgress }: Pro
 
       {step === 4 && (
         <>
-          <h2 className={h2}>Pick the details you want to keep</h2>
-          <p className={lead}>Each one is a column. You can add, rename or remove columns any time.</p>
+          <h2 ref={heading} tabIndex={-1} className={h2}>Pick the details you want to keep</h2>
+          <p className={lead}>Each detail gets its own column. For a deadline, tick Due date or add your own Date column. You can set a reminder next.</p>
           <ul className="space-y-1">
             {picks.map((p, i) => (
               <li key={p.name}>
                 <label className="flex items-center gap-3 cursor-pointer select-none text-base text-slate-800 dark:text-slate-100" style={{ minHeight: 44 }}>
                   <input type="checkbox" className={box} checked={i === 0 || p.checked} disabled={i === 0}
-                    onChange={e => setPicks(ps => ps.map((x, j) => (j === i ? { ...x, checked: e.target.checked } : x)))} />
+                    onChange={e => {
+                      setError(null)
+                      setInvalidColumn(null)
+                      setPicks(ps => ps.map((x, j) => (j === i ? { ...x, checked: e.target.checked } : x)))
+                    }} />
                   {p.name}{i === 0 && <span className="text-sm text-slate-500 dark:text-slate-400">(always)</span>}
                 </label>
               </li>
@@ -311,14 +353,16 @@ export function GuidedBlankStart({ onBack, onFinished, resume, onProgress }: Pro
             {own.map((o, i) => (
               <div key={i} className="flex flex-wrap items-center gap-2">
                 <label className="sr-only" htmlFor={`guided-own-${i}`}>Column name</label>
-                <input id={`guided-own-${i}`} className="input flex-1 min-w-[12rem]" placeholder="Column name" maxLength={100} value={o.name}
-                  onChange={e => setOwn(list => list.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+                <input id={`guided-own-${i}`} autoFocus={i === own.length - 1}
+                  aria-invalid={invalidColumn === i || undefined} aria-describedby={invalidColumn === i ? 'guided-columns-error' : undefined}
+                  className="input flex-1 min-w-[12rem]" placeholder="Column name" maxLength={100} value={o.name}
+                  onChange={e => { setInvalidColumn(null); setError(null); setOwn(list => list.map((x, j) => (j === i ? { ...x, name: e.target.value } : x))) }} />
                 <label className="sr-only" htmlFor={`guided-own-type-${i}`}>Kind of column</label>
                 <select id={`guided-own-type-${i}`} className="input w-auto" value={o.type}
                   onChange={e => setOwn(list => list.map((x, j) => (j === i ? { ...x, type: e.target.value as ColumnType } : x)))}>
                   {OWN_TYPES.map(t => <option key={t.type} value={t.type}>{t.label}</option>)}
                 </select>
-                <button type="button" aria-label={`Remove ${o.name || 'this column'}`} onClick={() => setOwn(list => list.filter((_, j) => j !== i))}
+                <button type="button" aria-label={`Remove ${o.name || 'this column'}`} onClick={() => { setInvalidColumn(null); setError(null); setOwn(list => list.filter((_, j) => j !== i)) }}
                   className="hit-44 p-2 rounded-sm text-slate-500 hover:text-red-600 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500">
                   <Trash2 className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -330,10 +374,10 @@ export function GuidedBlankStart({ onBack, onFinished, resume, onProgress }: Pro
               </button>
             )}
           </div>
-          {error && <p role="alert" className="text-base text-red-700 dark:text-red-300">{error}</p>}
+          {error && <p id="guided-columns-error" role="alert" className="text-base text-red-700 dark:text-red-300">{error}</p>}
           {nav({
             back: () => go(3),
-            skip: () => void createList([picks[0]!]), skipLabel: 'Just the name column',
+            skip: () => void createList(true), skipLabel: 'Just the name column',
             next: () => void createList(), nextLabel: 'Create list',
           })}
         </>
@@ -341,19 +385,19 @@ export function GuidedBlankStart({ onBack, onFinished, resume, onProgress }: Pro
 
       {step === 5 && (
         <>
-          <h2 className={h2}>Do any of these dates repeat or need reminders?</h2>
+          <h2 ref={heading} tabIndex={-1} className={h2}>Do any of these dates repeat or need reminders?</h2>
           <p className={lead}>Dates with a reminder change color as they come due: green, then yellow, orange and red.</p>
           <DateRepeatPicker columns={dateCols} value={dates} onChange={setDates} />
           {error && <p role="alert" className="text-base text-red-700 dark:text-red-300">{error}</p>}
           {/* No Back: the list exists now. Said plainly so the missing button isn't a trap (UX-A-20) */}
           <p className="text-base text-slate-500 dark:text-slate-400">Your list is made. You can add or change columns from the list itself later.</p>
-          {nav({ next: () => void saveDates() })}
+          {nav({ next: () => go(6) })}
         </>
       )}
 
       {step === 6 && (
         <>
-          <h2 className={h2}>A few quick questions</h2>
+          <h2 ref={heading} tabIndex={-1} className={h2}>A few quick questions</h2>
           <p className={lead}>This turns on only what you'll use. You can change it later in Settings → Words & features.</p>
           {([
             ['checklists', `Do you follow step-by-step checklists for each ${one}?`],
@@ -370,6 +414,6 @@ export function GuidedBlankStart({ onBack, onFinished, resume, onProgress }: Pro
           {nav({ back: dateCols.length > 0 ? () => go(5) : undefined, next: () => void finish(), nextLabel: 'Finish' })}
         </>
       )}
-    </div>
+    </fieldset>
   )
 }

@@ -281,12 +281,25 @@ test('c. letters that follow links: groups, the linked book\'s values, which boo
   expect(letter).toContain('Dear Basil Quill,')
   expect(letter).toContain(`The book Rivers of the North was due back on ${longDate(rivers.cells['Due back'])}`)
   expect(letter).not.toContain('{{')
+  const copy = dialog.getByRole('button', { name: 'Copy' })
+  await expect(copy).toBeDisabled()
+  const keep = dialog.getByRole('checkbox', { name: /Keep these parts as written/ })
+  await keep.check()
+  await expect(copy).toBeEnabled()
+  // Changing the draft invalidates approval for the previous text.
+  await text.fill(letter + '\n')
+  await expect(keep).not.toBeChecked()
+  await expect(copy).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Select next part' }).click()
+  await page.keyboard.insertText('Casey Rivers')
+  await expect(text).toHaveValue(/Casey Rivers\s*$/)
+  await expect(copy).toBeEnabled()
   await snap('c2-letter')
 
   // Copying notes it on the book and on the member
   // The clipboard is only written while the window has focus
   await ctx.electronApp.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]?.focus() })
-  await dialog.getByRole('button', { name: 'Copy' }).click()
+  await copy.click()
   await expect(dialog.getByRole('button', { name: 'Copied' })).toBeVisible()
   await expect.poll(() => notesOf(rivers.id)).toContain('Letter: Overdue notice')
   await expect.poll(() => notesOf(basil.id)).toContain('Letter: Overdue notice')
@@ -422,4 +435,19 @@ test('f. each list opens with its columns in the file\'s order and no header cut
   expect(allCut, 'headers cut off').toEqual([])
   await go('#/dashboard')
   await snap('f-dashboard')
+})
+
+test('switching lists from a record page keeps the list just chosen', async () => {
+  for (const [from, to] of [['Books', 'Members'], ['Members', 'Books']] as const) {
+    const first = (await listRecords(from))[0]!
+    const target = (await listRecords(to))[0]!
+    await go('#/profile/' + first.id)
+    await expect(page.locator('main h1')).toContainText(first.name)
+    const link = page.locator(`aside [data-help-list="${to}"]`)
+    await link.click()
+    await expect(page.getByRole('grid')).toBeVisible()
+    await expect(page.locator('main h1')).toHaveText(to)
+    await expect(page.locator(`[data-row-id="${target.id}"]`).first()).toBeVisible()
+    await expect(link).toHaveAttribute('aria-current', 'page')
+  }
 })

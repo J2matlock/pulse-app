@@ -95,13 +95,18 @@ export function CaseLogEntry({ entry, onPin, onEdit, onDelete, onVoid, onComplet
   const [needsExpand, setNeedsExpand] = useState(false)
   const contentTextRef = useRef<HTMLParagraphElement>(null)
 
-  // Detect if content overflows 2 lines
+  // A two-line note can become five lines when the sidebar opens or the
+  // user zooms in. Keep Show less available while the note is expanded.
   useEffect(() => {
     const el = contentTextRef.current
-    if (el && !editing) {
-      setNeedsExpand(el.scrollHeight > el.clientHeight + 1)
-    }
-  }, [entry.content, editing])
+    if (!el || editing || contentExpanded) return
+    const measure = () => setNeedsExpand(el.scrollHeight > el.clientHeight + 1)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [entry.content, editing, contentExpanded])
 
   const activity = useActivityTypes()
   const { t } = useVocab()
@@ -147,12 +152,12 @@ export function CaseLogEntry({ entry, onPin, onEdit, onDelete, onVoid, onComplet
   }
 
   return (
-    <article className={`rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden
+    <article className={`@container wrap-anywhere rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden
       ${entry.is_pinned ? 'ring-1 ring-amber-400/60' : ''}
       ${isSystem ? 'opacity-75' : ''}
     `}>
       {/* Entry header */}
-      <div className={`flex items-center gap-2 px-3 py-2 border-b border-slate-100 dark:border-slate-700/50 ${config.bgClass}`}>
+      <div className={`flex flex-wrap items-center gap-2 px-3 py-2 border-b border-slate-100 dark:border-slate-700/50 ${config.bgClass}`}>
         <span className="text-base leading-none" aria-hidden>{config.icon}</span>
         <span className="text-sm font-medium text-slate-600 dark:text-slate-400">{config.label}</span>
         {heading && <span className="text-base font-semibold text-slate-700 dark:text-slate-200 truncate">{heading}</span>}
@@ -167,14 +172,14 @@ export function CaseLogEntry({ entry, onPin, onEdit, onDelete, onVoid, onComplet
 
         {days.backdated ? (
           // Written up later: show the day it happened, and when it was written for the record
-          <span className="text-sm text-slate-500 dark:text-slate-400 text-right" title={`Written ${formatDateTime(entry.created_at)}`}>
+          <span className="text-sm text-slate-500 dark:text-slate-400 text-right @max-[420px]:basis-full @max-[420px]:text-left" title={`Written ${formatDateTime(entry.created_at)}`}>
             <time dateTime={days.happened} className="block">{formatDate(days.happened)}</time>
             <span className="block">(written {formatDate(days.written)})</span>
           </span>
         ) : (
           <time
             dateTime={entry.created_at}
-            className="text-sm text-slate-500 dark:text-slate-400 text-right"
+            className="text-sm text-slate-500 dark:text-slate-400 text-right @max-[420px]:basis-full @max-[420px]:text-left"
           >
             <span>{relativeTime(entry.created_at)}</span>
             <span className="block text-slate-500 dark:text-slate-400">{formatDateTime(entry.created_at)}</span>
@@ -203,7 +208,7 @@ export function CaseLogEntry({ entry, onPin, onEdit, onDelete, onVoid, onComplet
 
         {/* Actions (not for system entries or voided notes) */}
         {!isSystem && !isVoided && !editing && (
-          <div className="flex items-center gap-0.5">
+          <div className="flex flex-wrap min-w-0 items-center gap-0.5 @max-[420px]:gap-3">
             <button
               onClick={() => onPin(entry.id, entry.is_pinned !== 1)}
               title={entry.is_pinned ? 'Unpin' : 'Pin'}
@@ -226,7 +231,7 @@ export function CaseLogEntry({ entry, onPin, onEdit, onDelete, onVoid, onComplet
                 voided, which asks for a reason because the reason is part of the record */}
             {askVoid && !canDelete ? (
               <form
-                className="flex items-center gap-1"
+                className="flex flex-wrap items-center gap-2 min-w-0"
                 onSubmit={e => { e.preventDefault(); onVoid(entry.id, voidReason.trim() || 'Voided'); setAskVoid(false); setVoidReason('') }}
               >
                 <input
@@ -236,7 +241,7 @@ export function CaseLogEntry({ entry, onPin, onEdit, onDelete, onVoid, onComplet
                   placeholder="Reason (optional)"
                   aria-label={`Reason for voiding this ${t('activity')}`}
                   maxLength={200}
-                  className="w-40 px-2 py-0.5 text-base rounded-sm border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800
+                  className="w-40 max-w-full @max-[420px]:w-full @max-[420px]:min-h-[44px] px-2 py-0.5 text-base rounded-sm border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800
                              focus:outline-hidden focus:ring-3 focus:ring-blue-500"
                 />
                 <DangerButton size="compact" type="submit">
@@ -294,7 +299,7 @@ export function CaseLogEntry({ entry, onPin, onEdit, onDelete, onVoid, onComplet
             />
             {snippet.menu}
             {onSetDay && !isSystem && (
-              <label className="flex items-center gap-2 text-base text-slate-700 dark:text-slate-200">When
+              <label className="flex flex-wrap items-center gap-2 text-base text-slate-700 dark:text-slate-200">When
                 <input type="date" className="input w-auto" max={localDateString()} value={editDay} onChange={e => setEditDay(e.target.value)} />
               </label>
             )}
@@ -318,7 +323,7 @@ export function CaseLogEntry({ entry, onPin, onEdit, onDelete, onVoid, onComplet
             {!editContent.trim() && (
               <p className="text-base text-amber-800 dark:text-amber-300">This {t('activity')} can't be empty. To remove it, use Void.</p>
             )}
-            <div className="flex gap-2 justify-end">
+            <div className="flex flex-wrap gap-2 justify-end">
               <button
                 onClick={() => { setEditing(false); setEditContent(entry.content) }}
                 className="btn-secondary px-3 py-1.5 text-base"

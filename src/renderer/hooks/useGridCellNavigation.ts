@@ -111,10 +111,16 @@ export function useGridCellNavigation({
   useEffect(() => () => { cancelRef.current?.() }, [])
 
   const selectCell = useCallback((rowId: number, columnId: number) => {
+    // A click or an editor receiving focus can beat the next frame after a
+    // save. Let the new selection win, even in the cell we were returning to.
+    cancelRef.current?.()
+    cancelRef.current = null
     setSelectedCell({ rowId, columnId })
   }, [])
 
   const clearSelection = useCallback(() => {
+    cancelRef.current?.()
+    cancelRef.current = null
     setSelectedCell(null)
   }, [])
 
@@ -122,6 +128,7 @@ export function useGridCellNavigation({
     const target = { rowId, columnId }
     setSelectedCell(target)
     cancelRef.current?.()
+    const focusBefore = document.activeElement
     const idsBefore = visualRowIdsRef.current
     let waitedForRows = false
     let scrolled = false
@@ -129,6 +136,10 @@ export function useGridCellNavigation({
     // (a save that re-sorts the list moves the record, so it's looked up again then)
     const attempt = () => {
       cancelRef.current = null
+      // Blur saves the cell before the clicked control (Help, search, etc.)
+      // receives focus. Don't take it back once that control has it.
+      const active = document.activeElement
+      if (active && active !== document.body && active !== focusBefore) return
       if (!waitedForRows && visualRowIdsRef.current !== idsBefore) {
         waitedForRows = true
         cancelRef.current = afterNextFrame(attempt)

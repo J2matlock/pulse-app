@@ -3,7 +3,7 @@
  *
  * The main contacts.test.ts covers basic add/update/delete via the barrel.
  * This file tests the split module's edge cases: invalid types, content
- * truncation, limit parameter, and update validation.
+ * length, limit parameter, and update validation.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createTestDb, cleanupTestDb, type TestDb } from './helpers'
@@ -51,12 +51,16 @@ describe('addInteraction — validation', () => {
   })
 })
 
-describe('addInteraction — content truncation', () => {
-  it('truncates content exceeding 10,000 characters', () => {
+describe('addInteraction — content length', () => {
+  it('stores long entries through 100,000 characters and refuses oversize text', () => {
     const p = createProvider({ name: 'Dr. Long' })
-    const longContent = 'x'.repeat(15_000)
+    const longContent = 'x'.repeat(99_998) + '😀'
     const ix = addInteraction(p.id, 'note', longContent)
-    expect(ix.content.length).toBe(10_000)
+    expect(ix.content).toBe(longContent)
+    expect(() => addInteraction(p.id, 'note', longContent + 'x')).toThrow(/100,000/)
+    expect(getInteractions(p.id)).toHaveLength(1)
+    expect(createProvider({ name: 'Sam', notes: longContent }).notes).toBe(longContent)
+    expect(() => createProvider({ name: 'Sam', notes: longContent + 'x' })).toThrow(/100,000/)
   })
 
   it('preserves content under the limit', () => {
@@ -158,12 +162,14 @@ describe('updateInteraction — validation', () => {
     expect(after[0].content).toBe('Keep this')
   })
 
-  it('truncates content on update if exceeding limit', () => {
+  it('keeps long updates and refuses an oversize update without dropping existing text', () => {
     const p = createProvider({ name: 'Dr. TruncUpdate' })
     const ix = addInteraction(p.id, 'note', 'Short')
     updateInteraction(ix.id, { content: 'y'.repeat(15_000) })
     const after = getInteractions(p.id)
-    expect(after[0].content.length).toBe(10_000)
+    expect(after[0].content.length).toBe(15_000)
+    expect(() => updateInteraction(ix.id, { content: 'x'.repeat(100_001) })).toThrow(/100,000/)
+    expect(getInteractions(p.id)[0]).toEqual(after[0])
   })
 })
 

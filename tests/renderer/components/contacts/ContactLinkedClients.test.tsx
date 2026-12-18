@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import toast from 'react-hot-toast'
+import { CONTACT_TEXT_LIMIT, CONTACT_TEXT_TOO_LONG } from '../../../../src/shared/contactLimits'
 import { MemoryRouter } from 'react-router-dom'
 
 vi.mock('lucide-react', async () => (await import('../../lucideMock')).lucideMock)
@@ -47,6 +48,12 @@ describe('ContactLinkedClients picker', () => {
     await act(async () => { await new Promise(r => setTimeout(r, 10)) })
     expect(screen.getByText('Units')).toBeTruthy()
     fireEvent.click(screen.getByText('Unit 12B'))
+    const input = screen.getByPlaceholderText('Notes (optional)')
+    fireEvent.change(input, { target: { value: 'x'.repeat(CONTACT_TEXT_LIMIT + 1) } })
+    fireEvent.click(screen.getByRole('button', { name: 'Link Client' }))
+    expect(toast.error).toHaveBeenCalledWith(CONTACT_TEXT_TOO_LONG)
+    expect(linkClient).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: '' } })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Link Client' })) })
     expect(linkClient).toHaveBeenCalledWith(3, 55, 2, undefined)
   })

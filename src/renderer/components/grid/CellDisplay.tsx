@@ -6,8 +6,9 @@ import { daysUntilSource } from './gridSort'
 import { useAlertStore } from '../../stores/alertStore'
 import { useGridStore } from '../../stores/gridStore'
 import { useEverydayMode } from '../../stores/everydayModeStore'
-import { formatDue, isUsedUp, type DeadlineResult } from '../../../shared/deadlineEngine'
-import { cellText } from '../../../shared/cellText'
+import type { DeadlineResult } from '../../../shared/deadlineEngine'
+import { cellText, deadlineText, formatDateAs } from '../../../shared/cellText'
+import { parseNumberCell } from '../../../shared/numbers'
 import { isNotADate } from '../../../shared/ymd'
 import { canBeRequired, isMissingValue } from '../../../shared/requiredFields'
 import { LinkCell } from './LinkCell'
@@ -143,8 +144,8 @@ export const CellDisplay = React.memo(function CellDisplay({ column, value, row,
 
     case 'currency': {
       if (!value) return <span className="text-slate-300 dark:text-slate-500">—</span>
-      const num = parseFloat(value)
-      if (!Number.isFinite(num)) return <span className="truncate">{value}</span>
+      const num = parseNumberCell(value)
+      if (num === null) return <span className="truncate">{value}</span>
       return (
         <span className="tabular-nums">
           {USD.format(num)}
@@ -201,20 +202,12 @@ export const CellDisplay = React.memo(function CellDisplay({ column, value, row,
   }
 })
 
-// One formatter each, made once: toLocale*String with options builds a new one on every call,
-// and the grid formats every money and date cell it draws
+// Reuse the formatter across the grid's money cells.
 const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
-const CELL_DATE = new Intl.DateTimeFormat('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' })
 
 /** A date the way list cells show it (also used by the filter chips) */
 export function formatDate(value: string): string {
-  try {
-    const d = new Date(value.includes('T') ? value : `${value}T00:00:00`)
-    if (isNaN(d.getTime())) return value
-    return CELL_DATE.format(d)
-  } catch {
-    return value
-  }
+  return formatDateAs(value, 'us')
 }
 
 /** A summary or calculated cell: what it works out to, and how, on hover; nothing when there's nothing to show */
@@ -275,17 +268,7 @@ function DeadlineCell({ column, value, row, parsedConfig }: { column: Column; va
 
 /** What a deadline column's cell says for a rule's result */
 export function deadlineCellText(res: DeadlineResult, value: string | null): string {
-  if (res.state === 'done') return `Done${value ? ` ${formatDue(value.slice(0, 10))}` : ''}`
-  if (res.state === 'paused') return 'Paused'
-  if (!res.due && res.upcoming) return `Next ${formatDue(res.upcoming)}`
-  if (!res.due || res.daysUntil === null) return '—'
-  // A used-up quota: "All 12 used · ends Dec 31, 2026", not "today"
-  if (isUsedUp(res)) return `${res.label ?? 'All used'} · ends ${formatDue(res.due)}`
-  const d = res.daysUntil
-  const when = d < 0 ? `${-d} day${d === -1 ? '' : 's'} late` : d === 0 ? 'today' : `in ${d} day${d === 1 ? '' : 's'}`
-  // "Missing · 26 days late": its date is only when it counts from
-  if (res.missing) return `${res.label ?? 'Missing'} · ${when}`
-  return `${res.label ? `${res.label} · ` : ''}${formatDue(res.due)} · ${when}`
+  return deadlineText(res, value) || '—'
 }
 
 /** A date column set to "Show only the date" (the default): its deadline words go in the tooltip, not the cell */

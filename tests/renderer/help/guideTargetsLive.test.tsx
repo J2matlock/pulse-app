@@ -25,12 +25,13 @@ Object.defineProperty(window, 'api', {
   configurable: true,
 })
 
-import { findTarget, resolveGuideTarget } from '../../../src/renderer/components/help/findTarget'
+import { findTarget, resolveGuideTarget, ensureFirstRecordOpen, namedProblem, prepareNamed } from '../../../src/renderer/components/help/findTarget'
 import { HelpHost } from '../../../src/renderer/components/help/HelpHost'
 import { useHelpStore } from '../../../src/renderer/stores/helpStore'
 import { useGridStore } from '../../../src/renderer/stores/gridStore'
 import SettingsView from '../../../src/renderer/views/SettingsView'
 import { setWords, setFeatures } from '../vocabFixture'
+import { helpTopic } from '../../../src/shared/help/topics'
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -47,6 +48,151 @@ afterEach(() => {
 })
 
 describe('findTarget & resolveGuideTarget robustness', () => {
+  it('points at the saved report or its open preview without starting a different report or unpinning one', () => {
+    const clicked = vi.fn()
+    const { rerender } = render(<>
+      <button onClick={clicked}>New report</button>
+      <button onClick={clicked} data-help-report="Weekly">Weekly</button>
+    </>)
+    const pin = helpTopic('report-pin')!.guide
+    const save = helpTopic('report-export')!.guide
+    for (const guide of [pin, save]) expect(findTarget(guide[0]!.target)?.dataset.helpReport).toBe('Weekly')
+    rerender(<>
+      <button onClick={clicked}>New report</button>
+      <h3 id="report-preview">Preview</h3>
+      <button onClick={clicked}>Take off the dashboard</button>
+      <button onClick={clicked}>Save as PDF…</button>
+    </>)
+    for (const guide of [pin, save]) expect(findTarget(guide[0]!.target)?.id).toBe('report-preview')
+    expect(findTarget(save[1]!.target)?.textContent).toBe('Save as PDF…')
+    const already = resolveGuideTarget(pin[1]!.target)
+    expect(already.el?.id).toBe('report-preview')
+    expect(already.hint).toContain('already on the dashboard')
+    expect(clicked).not.toHaveBeenCalled()
+  })
+
+  it('points at an attached file only if one is present and leaves it closed', () => {
+    const open = vi.fn()
+    const target = helpTopic('file-open')!.guide[0]!.target
+    const { rerender } = render(<button>Add files…</button>)
+    expect(findTarget(target)).toBeNull()
+    rerender(<><button>Add files…</button><button data-file-open="27" onClick={open}>Invoice.pdf</button></>)
+    expect(findTarget(target)?.dataset.fileOpen).toBe('27')
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('explains the second place prerequisite and follows both folder button labels', () => {
+    const choose = helpTopic('backup-second-place')!.guide[1]!.target
+    const test = helpTopic('backup-test')!.guide[1]!.target
+    const { rerender } = render(<>
+      <button>Back up now…</button>
+      <section data-testid="second-place"><button>Choose a folder…</button></section>
+    </>)
+    expect(findTarget(choose)?.textContent).toBe('Choose a folder…')
+    const before = resolveGuideTarget(test)
+    expect(before.hint).toContain('choose a second place')
+    expect(before.el).toBe(findTarget(choose))
+    rerender(<section data-testid="second-place"><button>Test my backup</button><button>Change folder…</button></section>)
+    expect(findTarget(choose)?.textContent).toBe('Change folder…')
+    expect(resolveGuideTarget(test)).toEqual({ el: findTarget(test) })
+    expect(findTarget(test)?.textContent).toBe('Test my backup')
+  })
+
+  it('excludes commands named like templates or lists, other forms and selection cells', () => {
+    useGridStore.setState({
+      grids: [{ id: 1, name: 'Reports' }],
+      columns: [{ id: 12, name: 'Code', column_type: 'text' }, { id: 13, name: 'Customers', column_type: 'link' }],
+    } as never)
+    render(<>
+      <button type="button">Delete template</button>
+      <button type="button" data-help-checklist="Delete template">Delete template</button>
+      <button type="button" data-help-letter="Delete template">Delete template</button>
+      <button type="button" data-help-form="Delete template" data-help-grid="2">Delete template</button>
+      <button type="button" data-help-form="Delete template" data-help-grid="1">Delete template</button>
+      <button type="button">Reports</button>
+      <button type="button" data-help-list="Reports">Reports</button>
+      <div role="gridcell">Select all</div>
+      <div role="gridcell" data-col-id="12">X</div>
+      <div role="gridcell" data-col-id="13">Y</div>
+    </>)
+    const label = 'Delete template'
+    expect(findTarget({ label })?.hasAttribute('data-help-checklist')).toBe(false)
+    expect(findTarget({ label, template: 'checklist' })?.dataset.helpChecklist).toBe(label)
+    expect(findTarget({ label, template: 'letter' })?.dataset.helpLetter).toBe(label)
+    expect(findTarget({ label: 'Delete', template: 'letter' })).toBeNull()
+    expect(findTarget({ list: 'Reports' })?.dataset.helpList).toBe('Reports')
+    expect(findTarget({ list: 'Reports', form: label })?.dataset.helpGrid).toBe('1')
+    expect(findTarget({ css: '[role="gridcell"][data-col-id]' }, undefined, document, { topicNeeds: ['link'] })?.textContent).toBe('Y')
+  })
+
+  it('matches a report by its exact name even when a button or another report starts the same way', () => {
+    render(<>
+      <button type="button">New report</button>
+      <button type="button" data-help-report="New report monthly">New report monthly</button>
+      <button type="button" data-help-report="New report"><span>New report</span><span>Sales</span></button>
+    </>)
+    expect(findTarget({ report: 'New report' })?.dataset.helpReport).toBe('New report')
+    expect(findTarget({ report: 'New' })).toBeNull()
+    expect(findTarget({ report: 'new REPORT monthly' })?.dataset.helpReport).toBe('New report monthly')
+    window.location.hash = '#/reports?id=2'
+    prepareNamed({ report: 'New report' })
+    expect(window.location.hash).toBe('#/reports')
+  })
+
+  it('switches to the board and finds the real lane even when the label contains a count', () => {
+    const setViewMode = vi.fn()
+    const original = useGridStore.getState().setViewMode
+    useGridStore.setState({ activeGridId: 1, loadedGridId: 1, setViewMode })
+    try {
+      render(<>
+        <section role="listitem" aria-label="Ready, 2" data-lane-key="Ready" />
+        <section role="listitem" aria-label="Ready, 2, 3" data-lane-key="Ready, 2" />
+      </>)
+      const target = { list: 'Clients', stage: 'Ready, 2' }
+      prepareNamed(target)
+      expect(setViewMode).toHaveBeenCalledWith('board')
+      expect(resolveGuideTarget(target).el?.dataset.laneKey).toBe('Ready, 2')
+    } finally { useGridStore.setState({ setViewMode: original }) }
+  })
+
+  it('selects the right view after list words change mid-load, ignoring a cancelled step', async () => {
+    const setViewMode = vi.fn()
+    const before = useGridStore.getState()
+    useGridStore.setState({ activeGridId: 1, loadedGridId: null, isLoading: true, viewMode: 'table', setViewMode })
+    try {
+      prepareNamed({ list: 'Clients', stage: 'New' }, () => true)
+      prepareNamed({ list: 'Clients', column: 'Date' })
+      expect(setViewMode).not.toHaveBeenCalled()
+      useGridStore.setState({ loadedGridId: 1, viewMode: 'board', isLoading: false })
+      await Promise.resolve()
+      expect(setViewMode.mock.calls).toEqual([['table']])
+      useGridStore.setState({ isLoading: true, viewMode: 'table' })
+      prepareNamed({ list: 'Clients', stage: 'New' })
+      useGridStore.setState({ isLoading: false })
+      await Promise.resolve()
+      expect(setViewMode.mock.calls).toEqual([['table'], ['board']])
+      useGridStore.setState({ isLoading: true })
+      prepareNamed({ list: 'Clients', stage: 'New' })
+      useGridStore.setState({ activeGridId: 2, isLoading: false, loadedGridId: 2 })
+      await Promise.resolve()
+      expect(setViewMode).toHaveBeenCalledTimes(2)
+    } finally { useGridStore.setState(before) }
+  })
+
+  it('waits for the requested list and never opens a stale record on a failed switch', async () => {
+    useGridStore.setState({ activeGridId: 1, loadedGridId: null, isLoading: true })
+    const failed = ensureFirstRecordOpen(1)
+    useGridStore.setState({ isLoading: false })
+    expect(await failed).toBe(false)
+    expect(window.location.hash).toBe('#/grid')
+    useGridStore.setState({ isLoading: true })
+    const pending = ensureFirstRecordOpen(1)
+    useGridStore.setState({ isLoading: false, loadedGridId: 1, rows: [{ row_id: 55 }], hiddenColumns: [{ name: 'Region' }] } as never)
+    expect(await pending).toBe(true)
+    expect(window.location.hash).toBe('#/profile/55')
+    expect(namedProblem({ list: 'Clients', column: 'Region' })).toContain('hidden')
+  })
+
   it('resolves controls named via aria-labelledby (e.g. Toggle switches)', () => {
     render(
       <div>
@@ -209,7 +355,7 @@ describe('findTarget & resolveGuideTarget robustness', () => {
           <button type="button" aria-expanded="false" aria-controls="pay-body">Payments</button>
           <div id="pay-body" hidden>
             <button type="button">+ New</button>
-            <button type="button">Take a payment</button>
+            <button type="button" data-help-form="Take a payment" data-help-grid="2">Take a payment</button>
           </div>
         </section>
       </div>,
@@ -229,10 +375,54 @@ describe('findTarget & resolveGuideTarget robustness', () => {
     const inDialog = resolveGuideTarget({ list: 'Payments', column: 'Covers through' })
     expect(inDialog.el?.id).toBe('covers')
     expect(window.location.hash).toBe('#/profile/1')
+    rerender(<div role="dialog" aria-label="Take a payment">
+      <button type="button">Cancel</button>
+      <div data-help-column="Cancel" data-help-grid="2">
+        <input aria-label="Do we need to cancel?" />
+      </div>
+    </div>)
+    expect(findTarget({ list: 'Payments', column: 'Cancel' })?.tagName).toBe('INPUT')
+    expect(findTarget({ list: 'Units', column: 'Cancel' })).toBeNull()
   })
 })
 
 describe('SettingsView & GuideOverlay integration', () => {
+  it('aims from Pip itself, including after scrolling inside the guide', () => {
+    document.documentElement.classList.add('reduce-motion')
+    try {
+      render(<MemoryRouter><button type="button" data-help-button="">Help</button><HelpHost /></MemoryRouter>)
+      const control = screen.getByRole('button', { name: 'Help' })
+      control.getBoundingClientRect = () => new DOMRect(80, 280, 40, 40)
+      const step = { do: 'Open Help.', why: 'Ask a question.', next: 'Type it.', target: { css: '[data-help-button]' } }
+      act(() => useHelpStore.getState().startSteps('Ask', [step, step]))
+      const pip = screen.getByTestId('pip-mascot-compact')
+      const tip = pip.querySelector('[data-pip-node="0"]')!
+      const content = document.querySelector('[data-guide-content]')!
+      let top = 180
+      pip.parentElement!.getBoundingClientRect = () => new DOMRect(180, top, 40, 40)
+      fireEvent.scroll(content)
+      // From (200, 200) to (100, 300), the tip is 135 degrees clockwise.
+      expect(Number(tip.getAttribute('cx'))).toBeCloseTo(28.2, 1)
+      expect(Number(tip.getAttribute('cy'))).toBeCloseTo(67.8, 1)
+      top = 280
+      fireEvent.scroll(content)
+      expect(tip.getAttribute('cx')).toBe('20')
+      expect(tip.getAttribute('cy')).toBe('48')
+    } finally { document.documentElement.classList.remove('reduce-motion') }
+  })
+
+  it('keeps Pip calm with no arrow when the Trash is empty', async () => {
+    window.location.hash = '#/trash'
+    render(<MemoryRouter><p>The Trash is empty</p><HelpHost /></MemoryRouter>)
+    act(() => useHelpStore.getState().startSteps('Restore', [
+      { do: 'Restore.', why: 'Bring it back.', next: 'Done.', target: { label: 'Restore' } },
+    ]))
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600) })
+    expect(document.querySelector('[data-guide-why]')?.textContent).toContain('The Trash is empty')
+    expect(screen.getByTestId('pip-mascot-compact').dataset.pipMood).toBe('calm')
+    expect(screen.queryByTestId('guide-pointer')).toBeNull()
+  })
+
   it('switches SettingsView active tab when window.location.hash changes while mounted', async () => {
     window.location.hash = '#/settings?tab=workspace'
     render(

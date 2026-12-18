@@ -33,6 +33,20 @@ beforeEach(() => { testDb = createTestDb() })
 afterEach(() => { cleanupTestDb(testDb) })
 
 describe('exportCsv', () => {
+  it('keeps manual contact details aligned with selected, archived and reordered records', async () => {
+    const { gridId, rowIds } = seedGrid(testDb.db, { rowCount: 4, columnCount: 1 })
+    const contact = testDb.db.prepare('UPDATE rows SET manual_contacts = ? WHERE id = ?')
+    rowIds.forEach((id, i) => contact.run(JSON.stringify([{ label: 'Work', value: `555-000${i}` }]), id))
+    testDb.db.prepare("UPDATE rows SET is_active = 0, archived_at = datetime('now') WHERE id = ?").run(rowIds[1])
+    testDb.db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now') WHERE id = ?").run(rowIds[2])
+    const destPath = join(testDb.tmpDir, 'contacts.csv')
+    await exportCsv({ gridId, columnIds: [], activeRowIds: [rowIds[1]!, rowIds[2]!, rowIds[0]!], destPath })
+    const parsed = Papa.parse<Record<string, string>>(readFileSync(destPath, 'utf8'), { header: true })
+    expect(parsed.data.map(row => [row['Other contact info'], row.Archived])).toEqual([
+      ['Work: 555-0001', 'Yes'], ['Work: 555-0000', ''],
+    ])
+  })
+
   it('exports all columns and rows to a valid CSV file', async () => {
     const { gridId, columnIds, rowIds } = seedGrid(testDb.db, { rowCount: 3, columnCount: 3 })
     testDb.db.prepare('UPDATE columns SET name = ? WHERE id = ?').run('Name', columnIds[0])

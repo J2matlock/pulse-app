@@ -244,6 +244,7 @@ export function FormBuilder({ gridId, form, onSwitchGrid, onSaved, onCancel }: {
 
   return (
     <div className="space-y-4">
+      {form?.fullAmountProblem && <p role="alert" className="text-base text-red-700 dark:text-red-400">{form.fullAmountProblem}</p>}
       {childLists.length > 0 && onSwitchGrid && (
         <div className="rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 px-4 py-2 flex flex-wrap items-center gap-2 text-sm text-slate-700 dark:text-slate-200">
           <span>Want a form that logs a new linked item from each {t('record')}'s page? Build it on:</span>
@@ -316,7 +317,7 @@ export function FormBuilder({ gridId, form, onSwitchGrid, onSaved, onCancel }: {
                     )
                   }
                   const fieldLabel = f.kind === 'column' ? (f.label || c?.name || 'Column') : f.label
-                  const isReq = f.kind === 'column' ? (f.required ?? (c ? requiredByColumn(c) : false)) : !!f.required
+                  const isReq = f.kind === 'column' ? f.start?.fullAmount || (f.required ?? (c ? requiredByColumn(c) : false)) : !!f.required
                   return (
                     <div key={key} className={f.kind === 'column' && f.width === 'half' ? '' : 'sm:col-span-2'}>
                       <p className="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1">
@@ -370,7 +371,7 @@ export function FormBuilder({ gridId, form, onSwitchGrid, onSaved, onCancel }: {
                       <input type="checkbox" className="w-5 h-5"
                         checked={f.kind === 'column' ? (f.required ?? (c ? requiredByColumn(c) : false)) : !!f.required}
                         onChange={e => patch(i, { required: f.kind === 'column' ? e.target.checked : e.target.checked || undefined })} />
-                      Required
+                      {f.kind === 'column' && f.start?.fullAmount ? 'Also required when editing' : 'Required'}
                     </label>}
                     {f.kind === 'column' && (
                       <label className="flex items-center gap-2 text-base text-slate-700 dark:text-slate-200 cursor-pointer" style={{ minHeight: 44 }}>
@@ -379,7 +380,7 @@ export function FormBuilder({ gridId, form, onSwitchGrid, onSaved, onCancel }: {
                       </label>
                     )}
                   </div>
-                  {f.kind === 'column' && c && c.column_type !== 'link' && !formShowsOnly(c.column_type) && alsoLinks.length > 0 && (
+                  {f.kind === 'column' && c && ((c.column_type !== 'link' && !formShowsOnly(c.column_type) && alsoLinks.length > 0) || f.start?.fullAmount) && (
                     <FormAlsoSettings label={`Also update a linked ${alsoWord}`} title={title} entries={alsoList(f).filter(a => a.linkColumnId !== undefined)} column={c} links={alsoLinks}
                       otherColumns={id => others[id]} ensureOther={ensureOther} questions={conditionQuestions.filter(q => q.column.id !== c.id)} onChange={entries => setAlso(i, false, entries)} />
                   )}

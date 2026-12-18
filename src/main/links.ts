@@ -290,6 +290,21 @@ export function otherGridOf(type: LinkType, direction: LinkDirection): number {
   return direction === 'forward' ? type.to_grid_id : type.from_grid_id
 }
 
+/** Called inside the link or form transaction so a later error also rolls back defaults and numbers. */
+export function createNamedRecord(gridId: number, clean: string): number {
+  const db = getDb()
+  if (!db.prepare(`SELECT 1 FROM grids WHERE id = ? AND ${liveGrid('')}`).get(gridId)) throw new LinkError(`That ${word('list')} is no longer available.`)
+  const nameCol = db.prepare('SELECT id FROM columns WHERE grid_id = ? AND is_name_column = 1 ORDER BY position LIMIT 1').get(gridId) as { id: number } | undefined
+  if (!nameCol) throw new LinkError(`That ${word('list')} has no name column to fill in.`)
+  const maxPos = (db.prepare('SELECT MAX(position) AS p FROM rows WHERE grid_id = ?').get(gridId) as { p: number | null }).p ?? -1
+  const newId = Number(db.prepare("INSERT INTO rows (grid_id, position, created_at, updated_at) VALUES (?, ?, datetime('now'), datetime('now'))").run(gridId, maxPos + 1).lastInsertRowid)
+  db.prepare("INSERT INTO cells (row_id, column_id, value, updated_at) VALUES (?, ?, ?, datetime('now'))").run(newId, nameCol.id, clean)
+  applyStartingValues(gridId, newId)
+  assignAutoNumbers(gridId, [newId])
+  if (hasDisplayFormat(gridId)) refreshDisplayNames(gridId, [newId])
+  return newId
+}
+
 /**
  * "New Customer…" in the link picker: add a record with this name to the
  * other list and link it, in one step.
@@ -302,14 +317,7 @@ export function createLinkedRecord(typeId: number, direction: LinkDirection, row
   if (!clean) throw new LinkError('Type a name first.')
   const gridId = otherGridOf(type, direction)
   return db.transaction(() => {
-    const nameCol = db.prepare('SELECT id FROM columns WHERE grid_id = ? AND is_name_column = 1 ORDER BY position LIMIT 1').get(gridId) as { id: number } | undefined
-    if (!nameCol) throw new LinkError(`That ${word('list')} has no name column to fill in.`)
-    const maxPos = (db.prepare('SELECT MAX(position) AS p FROM rows WHERE grid_id = ?').get(gridId) as { p: number | null }).p ?? -1
-    const newId = Number(db.prepare("INSERT INTO rows (grid_id, position, created_at, updated_at) VALUES (?, ?, datetime('now'), datetime('now'))").run(gridId, maxPos + 1).lastInsertRowid)
-    db.prepare("INSERT INTO cells (row_id, column_id, value, updated_at) VALUES (?, ?, ?, datetime('now'))").run(newId, nameCol.id, clean)
-    applyStartingValues(gridId, newId)
-    assignAutoNumbers(gridId, [newId])
-    if (hasDisplayFormat(gridId)) refreshDisplayNames(gridId, [newId])
+    const newId = createNamedRecord(gridId, clean)
     const change = direction === 'forward' ? addLink(typeId, rowId, newId, opts) : addLink(typeId, newId, rowId, opts)
     return { rowId: newId, change }
   })()

@@ -35,7 +35,9 @@ export function prefs(): Store<Prefs> {
   try {
     store = tightenStore(new Store<Prefs>(privateStoreOptions('pulse-prefs', cwd)))
   } catch (err) {
-    logNonFatal('app', 'Failed to load prefs store, resetting', err)
+    // Transient access or disk errors aren't permission to delete preferences.
+    if (!(err instanceof SyntaxError)) throw err
+    logNonFatal('app', 'Failed to read malformed preferences, resetting', err)
     try {
       unlinkSync(join(cwd, 'pulse-prefs.json'))
     } catch (unlinkErr) { logNonFatal('app', 'Failed to delete corrupt prefs file', unlinkErr) }

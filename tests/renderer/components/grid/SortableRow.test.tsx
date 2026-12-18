@@ -15,23 +15,6 @@ if (!globalThis.crypto?.randomUUID) {
 
 vi.mock('lucide-react', async () => (await import('../../lucideMock')).lucideMock)
 
-// The words a dated cell shows are real; colors stay off (getMatchingThreshold → null)
-vi.mock('../../../../src/renderer/utils/deadlineCalc', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../../src/renderer/utils/deadlineCalc')>()
-  return {
-    computeDaysUntil: () => 10,
-    getMatchingThreshold: () => null,
-    formatDeadlineTooltip: () => '',
-    evaluateRuleForRow: actual.evaluateRuleForRow,
-    deadlineChipText: actual.deadlineChipText,
-    formatResultTooltip: actual.formatResultTooltip,
-  }
-})
-
-vi.mock('../../../../src/renderer/utils/alertColors', () => ({
-  resolveAlertColor: () => ({ className: '', style: {} }),
-}))
-
 vi.mock('../../../../src/renderer/components/grid/CellConditionalFormatPanel', () => ({
   evalCellFormat: () => null,
 }))
@@ -391,6 +374,19 @@ describe('SortableRow', () => {
     for (const lead of container.querySelectorAll('.grid-lead-cell')) expect(lead.className).toMatch(/(^|\s)bg-blue-100(\s|$)/)
   })
 
+  it('stripes by position in the entire list, even when its neighbours unmount', () => {
+    const props = makeProps({ rowIndex: 41 })
+    const { container, rerender } = render(<SortableRow {...props} />)
+    const striped = () => !!container.querySelector('.grid-stripe')
+    expect(striped()).toBe(true)
+    rerender(<SortableRow {...props} ariaRowIndex={48} />)
+    expect(striped()).toBe(false)
+    rerender(<SortableRow {...props} ariaRowIndex={49} />)
+    expect(striped()).toBe(true)
+    rerender(<SortableRow {...props} ariaRowIndex={49} isSelected />)
+    expect(striped()).toBe(false)
+  })
+
   it('an unselected record keeps the white cells and the hover tint', () => {
     const { container } = render(<SortableRow {...makeProps()} />)
     const row = container.querySelector('[role="row"]')!
@@ -439,6 +435,14 @@ describe('SortableRow', () => {
         const config = { alert_rule_id: 5, date_only: dateOnly }
         return { ...props, alertRuleMap: new Map([[5, banded]]), parsedColumnConfigs: new Map([[2, { config, conditionalFormat: [] }]]) as unknown as SortableRowProps['parsedColumnConfigs'] }
       }
+
+      it('a deadline keeps its color on a striped row', () => {
+        const { container } = render(<SortableRow {...dateOnlyProps(daysFromToday(5), false)} rowIndex={1} />)
+        expect(container.querySelector('[data-col-id="1"]')!.className).toContain('grid-stripe')
+        const due = container.querySelector<HTMLElement>('[data-col-id="2"]')!
+        expect(due.style.backgroundColor).toBeTruthy()
+        expect(due.className).not.toContain('grid-stripe')
+      })
 
       it('off: the words show beside the date', () => {
         render(<SortableRow {...dateOnlyProps(daysFromToday(5), false)} />)

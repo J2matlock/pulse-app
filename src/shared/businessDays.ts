@@ -34,8 +34,9 @@ export function addBusinessDays(ymd: string, n: number, cal: WorkCalendar): stri
   const step = n > 0 ? 1 : -1
   let left = Math.abs(n)
   let cur = ymd
-  // Holidays are finite, so a run of days off can't be longer than this
-  for (let guard = 0; left > 0 && guard < Math.abs(n) * 7 + MAX_HOLIDAYS + 7; guard++) {
+  // With just one working day each week, each holiday can cost a whole week.
+  const maxDays = (left + cal.holidays.size) * 7
+  for (let guard = 0; left > 0 && guard < maxDays; guard++) {
     cur = shift(cur, step)
     if (!isDayOff(cur, cal)) left--
   }
@@ -45,17 +46,13 @@ export function addBusinessDays(ymd: string, n: number, cal: WorkCalendar): stri
 /** The same day if it's a working day, otherwise the working day before it. */
 export function rollBackToBusinessDay(ymd: string, cal: WorkCalendar): string {
   if (cal.weekend.length >= 7) return ymd
-  let cur = ymd
-  for (let guard = 0; isDayOff(cur, cal) && guard < MAX_HOLIDAYS + 7; guard++) cur = shift(cur, -1)
-  return cur
+  return isDayOff(ymd, cal) ? addBusinessDays(ymd, -1, cal) : ymd
 }
 
 /** The same day if it's a working day, otherwise the next working day (most court and agency rules). */
 export function rollForwardToBusinessDay(ymd: string, cal: WorkCalendar): string {
   if (cal.weekend.length >= 7) return ymd
-  let cur = ymd
-  for (let guard = 0; isDayOff(cur, cal) && guard < MAX_HOLIDAYS + 7; guard++) cur = shift(cur, 1)
-  return cur
+  return isDayOff(ymd, cal) ? addBusinessDays(ymd, 1, cal) : ymd
 }
 
 function nthWeekday(year: number, month: number, weekday: number, n: number): string {

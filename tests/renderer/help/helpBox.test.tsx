@@ -45,8 +45,8 @@ beforeEach(() => {
   setFeatures()
   window.location.hash = '#/grid'
   try { localStorage.clear() } catch { /* jsdom always has it */ }
-  useHelpStore.setState({ open: false, minimized: false, topicId: null, section: null, query: '', guide: null, tip: null, bubbleScale: 1, speed: 'normal', rect: null })
-  useGridStore.setState({ rows: [{ row_id: 1 }], grids: [{ id: 1, name: 'Members' }] } as never)
+  useHelpStore.setState(useHelpStore.getInitialState())
+  useGridStore.setState({ ...useGridStore.getInitialState(), rows: [{ row_id: 1 }], grids: [{ id: 1, name: 'Members' }] } as never)
 })
 afterEach(() => { vi.useRealTimers() })
 
@@ -61,8 +61,9 @@ describe('the help box', () => {
     const first = within(answers).getAllByRole('button')[0]!
     expect(first.textContent).toContain('Best match')
     expect(first.textContent).toContain('Add a client')
-    fireEvent.click(first)
-    expect(within(win).getByRole('heading', { name: 'Add a client' })).toBeTruthy()
+    // Opening a topic refreshes the setup, even when the answer is built in.
+    await act(async () => { fireEvent.click(first) })
+    expect(document.activeElement).toBe(within(win).getByRole('heading', { name: 'Add a client' }))
     expect(within(win).getByRole('button', { name: 'Show me' })).toBeTruthy()
     expect(within(win).getByRole('button', { name: 'Take me there' })).toBeTruthy()
     vi.useRealTimers()
@@ -87,8 +88,15 @@ describe('the help box', () => {
     expect(within(bubble).getByText('Step 2 of 2')).toBeTruthy()
     fireEvent.click(within(bubble).getByRole('button', { name: 'Back' }))
     expect(within(bubble).getByText('Step 1 of 2')).toBeTruthy()
+    const content = bubble.querySelector<HTMLElement>('[data-guide-content]')!
+    Object.defineProperties(content, { scrollHeight: { value: 900 }, clientHeight: { value: 220 } })
+    fireEvent.keyDown(bubble, { key: 'PageDown' })
+    expect(content.scrollTop).toBeGreaterThan(0)
+    fireEvent.keyDown(bubble, { key: 'ArrowRight', ctrlKey: true })
+    expect(within(bubble).getByText('Step 1 of 2')).toBeTruthy()
     // The keyboard does the same: → Next, ← Back, R again, Esc stop
     fireEvent.keyDown(bubble, { key: 'ArrowRight' })
+    expect(content.scrollTop).toBe(0)
     expect(within(bubble).getByText('Step 2 of 2')).toBeTruthy()
     fireEvent.keyDown(bubble, { key: 'ArrowLeft' })
     const replay = useHelpStore.getState().guide!.replay
@@ -110,15 +118,14 @@ describe('the help box', () => {
   })
 
   it('never points at a control a dialog covers: once opened it says so, and opened before it says what is in the way', async () => {
-    const doc = document as Document & { elementsFromPoint?: (x: number, y: number) => Element[] }
+    const doc: Partial<Pick<Document, 'elementsFromPoint'>> = document
     const rectOf = (r: { left: number; top: number; width: number; height: number }) => () => ({ ...r, x: r.left, y: r.top, right: r.left + r.width, bottom: r.top + r.height, toJSON: () => r }) as DOMRect
-    let dialog: HTMLElement | null = null
+    const dialog = document.createElement('div')
     doc.elementsFromPoint = () => {
       const add = document.querySelector('[data-tour="add-client"]')
-      return [dialog, add].filter((e): e is Element => !!e)
+      return [dialog.isConnected ? dialog : null, add].filter((e): e is Element => !!e)
     }
     const openDialog = () => {
-      dialog = document.createElement('div')
       dialog.setAttribute('role', 'dialog')
       dialog.setAttribute('aria-label', 'A form')
       dialog.getBoundingClientRect = rectOf({ left: 0, top: 0, width: 800, height: 600 })
@@ -137,6 +144,7 @@ describe('the help box', () => {
       await settle()
       expect(document.querySelector('[data-guide-box]')).toBeNull()
       expect(screen.queryByTestId('guide-pointer')).toBeNull()
+      expect(screen.getByTestId('pip-mascot-compact').dataset.pipMood).toBe('calm')
       expect(screen.getByRole('dialog', { name: /^Show me:/ }).textContent).toMatch(/That's it open/)
       act(() => useHelpStore.getState().stop())
       unmount()
@@ -149,6 +157,7 @@ describe('the help box', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(1600) })
       expect(document.querySelector('[data-guide-box]')).toBeNull()
       expect(screen.getByRole('dialog', { name: /^Show me:/ }).textContent).toMatch(/behind the box that is open now/)
+      expect(screen.getByTestId('pip-mascot-compact').dataset.pipMood).toBe('puzzled')
       act(() => useHelpStore.getState().stop())
       unmount2()
 
@@ -163,7 +172,7 @@ describe('the help box', () => {
       expect(document.querySelector('[data-guide-box]')).toBeNull()
       expect(screen.getByRole('dialog', { name: /^Show me:/ }).textContent).toMatch(/I can't see "Find and replace…" in what is open now/)
     } finally {
-      dialog?.remove()
+      dialog.remove()
       delete doc.elementsFromPoint
     }
   })
@@ -180,7 +189,7 @@ describe('the help box', () => {
       expect(bubble.textContent).toMatch(/I can't see "Find and replace…" on the screen yet/)
       expect(bubble.textContent).not.toContain('Everyday mode is on')
     } finally {
-      useEverydayModeStore.setState({ everydayMode: false })
+      act(() => useEverydayModeStore.setState({ everydayMode: false }))
     }
   })
 
@@ -240,6 +249,21 @@ describe('the help box', () => {
     expect((screen.getByTestId('guide-pointer') as HTMLElement).style.transition).toBe('none')
     document.documentElement.classList.remove('reduce-motion')
     useSettingsStore.setState({ reducedMotion: false } as never)
+  })
+
+  it('drops an in-progress glide when Less movement changes while the guide is open', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    try {
+      render(<App />)
+      act(() => useHelpStore.getState().startGuide('rec-add'))
+      const pointer = screen.getByTestId('guide-pointer')
+      expect(pointer.style.transition).toContain('1300ms')
+      await act(async () => { document.documentElement.classList.add('reduce-motion') })
+      expect(pointer.style.transition).toBe('none')
+    } finally {
+      await act(async () => { document.documentElement.classList.remove('reduce-motion') })
+      vi.unstubAllGlobals()
+    }
   })
 
   it('minimises to a small bar and comes back; Escape closes it', async () => {
@@ -331,7 +355,9 @@ describe('sections under a topic', () => {
     // A section asked for (a search hit inside it) opens
     act(() => useHelpStore.getState().openTopic('rec-archive', 'not'))
     await settle()
-    expect(within(win).getByRole('button', { name: 'What it does not do' }).getAttribute('aria-expanded')).toBe('true')
+    const detail = within(win).getByRole('button', { name: 'What it does not do' })
+    expect(detail.getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(detail)
   })
 
   it('remembers the kind a person opens most, and starts with it open', async () => {
@@ -379,6 +405,23 @@ describe('this setup', () => {
     expect(within(screen.getByRole('list', { name: 'Answers, best first' })).getAllByRole('button')[0]!.textContent).toContain('From your template')
   })
 
+  it('describes an empty search honestly and promises no guided steps for a plain tip', async () => {
+    render(<App />)
+    act(() => useHelpStore.getState().ask())
+    await settle()
+    const query = screen.getByLabelText('What do you want to do?')
+    const speech = () => document.querySelector('[data-pip-speech="shown"]')?.textContent
+    fireEvent.change(query, { target: { value: 'qzxxywwx' } })
+    expect(speech()).toMatch(/couldn't match/)
+    fireEvent.change(query, { target: { value: 'spring launch order' } })
+    expect(speech()).toMatch(/I found/)
+    fireEvent.keyDown(query, { key: 'Enter', isComposing: true })
+    expect(useHelpStore.getState().topicId).toBeNull()
+    await act(async () => { fireEvent.keyDown(query, { key: 'Enter' }) })
+    expect(speech()).toContain('Back to the answers')
+    expect(screen.queryByRole('button', { name: 'Show me' })).toBeNull()
+  })
+
   it('a guide naming things finds them in the live workspace, and says plainly when one is gone', async () => {
     setFeatures({ forms: true })
     render(<App><button type="button">Use a form</button></App>)
@@ -390,7 +433,7 @@ describe('this setup', () => {
     expect(screen.getByTestId('guide-pointer')).toBeTruthy()
     act(() => useHelpStore.getState().startSteps('Gone', [{ target: { list: 'Lockers', column: 'Size' }, do: 'Look.', why: 'Why.', next: 'Then.' }]))
     await settle()
-    expect(screen.getByRole('dialog', { name: /^Show me:/ }).textContent).toContain('There\'s no list called "Lockers" in this setup any more. You can carry on with Next.')
+    expect(screen.getByRole('dialog', { name: /^Show me:/ }).textContent).toContain('There\'s no list called "Lockers" in this setup any more. Choose “Done” to finish.')
   })
 })
 

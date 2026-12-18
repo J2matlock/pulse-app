@@ -10,14 +10,16 @@ import { handlersFor, idArg, schemaArg } from './ipc-define'
 import { buildFormPdf, FormPrintError } from '../export-forms'
 import { atomicWriteFileAsync } from '../export-shared'
 import { localDateString } from '../../shared/dates'
-import { FormError, listForms, getForm, saveForm, deleteForm, submitForm, undoFormSubmit, redoFormSubmit, movedOf, unlinkedOf, formStartValues, type FormValues } from '../forms'
+import { FormError, listForms, getForm, saveForm, deleteForm, submitForm, undoFormSubmit, redoFormSubmit, redoClearUpdate, movedOf, unlinkedOf, formStartValues, type FormValues } from '../forms'
 import { deleteKeepingCopy } from '../library-restore'
 import { getDb } from '../database'
+import { LinkError } from '../links'
+import { newLinksSchema, replayLinkedSubmit, submitWithLinks } from './linked-submit'
 import { followRenames, type Renamed } from '../rename-follow'
 
 function action<T>(fn: () => T) {
   try { return ok(fn()) } catch (err) {
-    if (err instanceof FormError) return fail(err.message)
+    if (err instanceof FormError || err instanceof LinkError) return fail(err.message)
     throw err
   }
 }
@@ -27,11 +29,12 @@ const validCarried = (v: unknown): boolean => {
   if (!Array.isArray(v) || v.length > 5000) return false
   return v.every(e => !!e && typeof e === 'object' && validId((e as Record<string, unknown>).rowId) && validId((e as Record<string, unknown>).columnId)
     && [(e as Record<string, unknown>).previous, (e as Record<string, unknown>).next].every(x => x === null || typeof x === 'string')
-    && optionalId((e as Record<string, unknown>).noteId))
+    && optionalId((e as Record<string, unknown>).noteId) && optionalToken((e as Record<string, unknown>).reset))
 }
 
 /** A carried cell's change note: none, or a note id */
 const optionalId = (v: unknown): boolean => v === undefined || v === null || validId(v)
+const optionalToken = (v: unknown): boolean => v === undefined || (typeof v === 'string' && v.length === 36)
 
 const validLinkRef = (v: unknown): boolean => !!v && typeof v === 'object'
   && validId((v as Record<string, unknown>).typeId) && validId((v as Record<string, unknown>).fromRowId) && validId((v as Record<string, unknown>).toRowId)
@@ -67,7 +70,8 @@ const validCarryMemo = (v: unknown): boolean => v === undefined || (!!v && typeo
 function validChange(v: unknown): v is FormChange {
   if (!v || typeof v !== 'object') return false
   const c = v as Record<string, unknown>
-  return validId(c.rowId) && typeof c.created === 'boolean' && (c.noteId === null || validId(c.noteId))
+  return optionalToken(c.linkedToken) && optionalToken(c.carryResetToken)
+    && validId(c.rowId) && typeof c.created === 'boolean' && (c.noteId === null || validId(c.noteId))
     && !!c.previous && typeof c.previous === 'object' && !!c.previousLinks && typeof c.previousLinks === 'object'
     && validCarried(c.carried) && validReplaced(c.replacedLinks) && validMoved(c.moved) && validUnlinked(c.unlinked) && validUsed(c.used) && validCarryMemo(c.carryMemo)
 }
@@ -121,33 +125,45 @@ export function registerFormHandlers(): void {
     z.unknown(),
     // A new record started from another record's page: the link back to it, made in the same step
     schemaArg(formBackLinkSchema.nullish(), 'Invalid request'),
-  ], (formId, rowId, values, noteAnswers, back) => {
+    schemaArg(newLinksSchema.optional(), 'Check the new names and keep each one to 500 characters or fewer.'),
+  ], (formId, rowId, values, noteAnswers, back, links) => {
     const notes = (noteAnswers && typeof noteAnswers === 'object' ? noteAnswers : {}) as Record<string, unknown>
     if (!Object.values(notes).every(v => typeof v === 'string' && v.length <= 20_000)) return fail('Invalid answers')
     const form = getForm(formId)
     if (!form) return fail('That form no longer exists.')
-    const res = action(() => submitForm(formId, rowId, values, notes as Record<string, string>, back ?? null))
+    const res = action(() => links?.length
+      ? submitWithLinks(form, rowId, values, notes as Record<string, string>, back ?? null, links)
+      : submitForm(formId, rowId, values, notes as Record<string, string>, back ?? null))
     if (res.ok && res.data.noteId !== null) notifyCaseLogChanged(res.data.rowId)
     if (res.ok) announceCarried(res.data, back && res.data.created ? [back.rowId, res.data.rowId] : [])
     return res
   }, { write: true })
 
   define(IPC.FORM_UNDO, [changeArg()], (change) => {
-    const res = action(() => undoFormSubmit(change))
-    if (res.ok && change.noteId !== null) notifyCaseLogChanged(change.rowId)
-    if (res.ok) announceCarried(change)
-    return res
+    const res = action(() => {
+      if (change.linkedToken) return replayLinkedSubmit(change.linkedToken, 'undo')
+      undoFormSubmit(change)
+      return change
+    })
+    if (!res.ok) return res
+    if (res.data.noteId !== null) notifyCaseLogChanged(res.data.rowId)
+    announceCarried(res.data)
+    return ok(undefined)
   }, { write: true })
 
   // Redo of a submit that made a record: bring it back from the Trash (false when it's gone). The
   // change comes back with its linked record moved again, so the next undo takes that move back.
   define(IPC.FORM_REDO, [changeArg()], (change) => {
-    const res = action(() => redoFormSubmit(change))
+    const res = action(() => {
+      if (change.linkedToken) return replayLinkedSubmit(change.linkedToken, 'redo')
+      if (change.carryResetToken && !change.created) return redoClearUpdate(change)
+      return redoFormSubmit(change) && change
+    })
     if (!res.ok) return res
     if (!res.data) return ok(false as const)
-    notifyCaseLogChanged(change.rowId)
-    announceCarried(change)
-    return ok(change)
+    notifyCaseLogChanged(res.data.rowId)
+    announceCarried(res.data)
+    return ok(res.data)
   }, { write: true })
 
   // Starting values of questions that start from a linked record (forms, second round)

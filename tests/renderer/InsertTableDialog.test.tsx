@@ -9,7 +9,7 @@ const scope = {
   links: [{ label: 'Charges', listName: 'Charges', columns: [
     { name: 'Date', kind: 'date' }, { name: 'Item', kind: 'text' }, { name: 'Amount', kind: 'money' }, { name: 'Paid', kind: 'yesno' }, { name: 'Age', kind: null },
   ], far: [{ link: 'Unit', listName: 'Units', columns: [{ name: 'Address', kind: 'text' }, { name: 'Age', kind: null }] }] }],
-  own: [{ name: 'Amount owed', kind: 'money' }],
+  own: [{ name: 'Amount owed', kind: 'money' }, { name: 'Start', kind: 'date' }, { name: 'End', kind: 'date' }],
 }
 const invoke = vi.fn(async (channel: string, ...args: unknown[]) => {
   if (channel === 'letter-table:options') return { ok: true, data: scope }
@@ -62,6 +62,33 @@ describe('Insert a table', () => {
     await waitFor(() => expect(screen.getByTestId('table-preview').textContent).toContain('PREVIEW-ROW'))
     fireEvent.click(screen.getByText('Insert table'))
     expect(onInsert).toHaveBeenCalledWith('{{table: Charges | show Date, Item, Amount, Unit.Address | period Date this month | sort Date oldest first | running total Amount | carried forward as Opening balance}}')
+  })
+
+  it('offers a carried balance for month to date and drops it when switching to all history through today', async () => {
+    const onInsert = vi.fn()
+    render(<InsertTableDialog gridId={7} onInsert={onInsert} onClose={() => {}} />)
+    const dates = await screen.findByLabelText('Which dates')
+    await waitFor(() => expect((screen.getByLabelText('Date') as HTMLInputElement).checked).toBe(true))
+    fireEvent.click(screen.getByText('Add a running total column'))
+    fireEvent.change(dates, { target: { value: 'month_to_date' } })
+    fireEvent.click(screen.getByText('Start with the balance carried forward'))
+    expect(screen.getByText(/period Date month to date.*carried forward/)).toBeTruthy()
+    fireEvent.change(dates, { target: { value: 'through_today' } })
+    expect(screen.queryByText('Start with the balance carried forward')).toBeNull()
+    fireEvent.click(screen.getByText('Insert table'))
+    expect(onInsert).toHaveBeenCalledWith('{{table: Charges | show Date, Item, Amount | period Date through today | sort Date oldest first | total Amount | running total Amount}}')
+  })
+
+  it('requires both date choices before inserting a custom range', async () => {
+    render(<InsertTableDialog gridId={7} onInsert={() => {}} onClose={() => {}} />)
+    const dates = await screen.findByLabelText('Which dates')
+    await waitFor(() => expect((screen.getByLabelText('Date') as HTMLInputElement).checked).toBe(true))
+    fireEvent.change(dates, { target: { value: 'between' } })
+    const insert = screen.getByText('Insert table').closest('button')!
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: 'Start' } })
+    expect(insert.disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: 'End' } })
+    expect(insert.disabled).toBe(false)
   })
 
   it('shows why a table can\'t be filled in, and won\'t insert it', async () => {

@@ -148,6 +148,7 @@ describe('formatResultTooltip', () => {
   it('says a used-up allowance is used up, not "Due today"', () => {
     const tip = formatResultTooltip({ due: '2026-12-31', state: 'overdue', daysUntil: 0, estimated: false, label: 'All 12 used', detail: '' })
     expect(tip).toBe('All 12 used · ends Dec 31, 2026')
+    expect(formatResultTooltip({ due: '2026-12-31', state: 'overdue', daysUntil: 0, estimated: false, label: 'Missing', missing: true, detail: '' })).toBe('Missing')
   })
 })
 
@@ -231,6 +232,7 @@ describe('computeAge', () => {
 
   it('returns dash for invalid date', () => {
     expect(computeAge('not-a-date')).toBe('—')
+    expect(computeAge('2010-02-30')).toBe('—')
   })
 })
 

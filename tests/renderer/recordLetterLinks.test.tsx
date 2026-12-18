@@ -11,9 +11,11 @@ Object.defineProperty(window, 'api', {
 })
 vi.mock('lucide-react', async () => (await import('./lucideMock')).lucideMock)
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }))
-vi.mock('../../src/renderer/hooks/useCopyFeedback', () => ({ useCopyFeedback: () => ({ copied: false, copyToClipboard: vi.fn(async () => {}) }) }))
+vi.mock('../../src/renderer/utils/printLetter', () => ({ printLetterText: vi.fn() }))
 
 import { RecordLetterDialog } from '../../src/renderer/components/profile/RecordLetterDialog'
+import { printLetterText } from '../../src/renderer/utils/printLetter'
+import toast from 'react-hot-toast'
 import { setWords } from './vocabFixture'
 import { HUMAN_SERVICES_VOCAB } from '../../src/shared/vocab'
 import type { LetterTemplateFit, LetterLinkTarget } from '../../src/shared/letterFit'
@@ -154,6 +156,19 @@ describe('a letter made through a link', () => {
     expect(screen.queryByText(/^Filled in from/)).toBeNull()
     // The warning says which placeholders this record can't fill in
     expect(screen.getByText(/aren't recognized|weren't recognized|weren.t recognized|left as typed/i)).toBeTruthy()
+    const save = screen.getByRole('button', { name: /Save as PDF/ }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+    fireEvent.click(save)
+    expect(notes).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Select next part' }))
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement
+    expect(document.activeElement).toBe(box)
+    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe('{{field:Due back}}')
+    fireEvent.click(screen.getByLabelText(/Keep these parts as written/))
+    expect(save.disabled).toBe(false)
+    fireEvent.change(box, { target: { value: 'Due {{field:Due back}}' } })
+    expect(save.disabled).toBe(true)
+    fireEvent.click(screen.getByLabelText(/Keep these parts as written/))
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Save as PDF/ })) })
     expect(notes).toEqual([[10, 'Letter: Overdue notice', 'system', null]])
     // One click goes back to the linked book
@@ -193,6 +208,71 @@ describe('a letter made through a link', () => {
 })
 
 describe('letters that fit here, and letters for another list', () => {
+  it('only notes a successful copy, leaving a refused copy ready for manual copying', async () => {
+    open(); await settle()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Fill in letter' })) })
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement
+    const clipboard = vi.mocked(window.api.copyToClipboard)
+    clipboard.mockResolvedValueOnce({ ok: false, error: 'Copy failed.' })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy' })) })
+    expect(notes).toEqual([])
+    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe(box.value)
+    clipboard.mockResolvedValueOnce({ ok: true, data: true })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy' })) })
+    expect(clipboard).toHaveBeenLastCalledWith(box.value)
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeTruthy()
+    expect(notes).toEqual([[10, 'Letter: Welcome letter', 'system', null]])
+  })
+
+  it('never notes a print request or a cancelled PDF save as a completed letter', async () => {
+    open(); await settle()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Fill in letter' })) })
+    const print = screen.getByRole('button', { name: /Print…/ })
+    vi.mocked(printLetterText).mockReturnValueOnce(false).mockReturnValueOnce(true)
+    fireEvent.click(print)
+    expect(toast.error).toHaveBeenCalledWith("We couldn't open the print dialog. Try saving as a PDF.")
+    fireEvent.click(print)
+    expect(printLetterText).toHaveBeenCalledTimes(2)
+    const save = screen.getByRole('button', { name: /Save as PDF/ })
+    mockInvoke.mockResolvedValueOnce({ ok: true, data: null })
+    await act(async () => { fireEvent.click(save) })
+    expect(notes).toEqual([])
+    await act(async () => { fireEvent.click(save) })
+    expect(notes).toEqual([[10, 'Letter: Welcome letter', 'system', null]])
+  })
+
+  it('keeps a wide table aligned while the letter stays editable, then restores the normal picker width', async () => {
+    open(); await settle()
+    const line = 'Reading'.padEnd(112) + 'Amount'
+    const table = {
+      text: line + '\n' + 'Meter reading'.padEnd(112) + '$55.00',
+      head: ['Reading', 'Amount'], body: [['Meter reading', '$55.00']],
+      align: ['left', 'right'], empty: false, lines: [], totals: null,
+    }
+    const text = 'Dear Ada,\n' + table.text
+    mockInvoke.mockResolvedValueOnce({ ok: true, data: { text, tables: [table], unknown: [] } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Fill in letter' })) })
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement
+    expect(box.value).toBe(text)
+    expect(box.classList.contains('font-mono')).toBe(true)
+    expect(box.style.minWidth).toContain(`${line.length}ch`)
+    expect(box.parentElement!.classList.contains('overflow-x-auto')).toBe(true)
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.style.maxWidth).toContain('82rem')
+    const edited = text.replace('Dear Ada,', 'Hello Ada,')
+    fireEvent.change(box, { target: { value: edited } })
+    expect(screen.queryByText(/Edited tables/)).toBeNull()
+    fireEvent.change(box, { target: { value: edited + '1' } })
+    const note = screen.getByText(/Edited tables/)
+    expect(box.getAttribute('aria-describedby')).toBe(note.id)
+    fireEvent.change(box, { target: { value: edited } })
+    expect(screen.queryByText(/Edited tables/)).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Save as PDF/ })) })
+    expect(mockInvoke).toHaveBeenCalledWith('letter-template:export-pdf', { text: edited, tables: [table] })
+    fireEvent.click(screen.getByRole('button', { name: 'Change template' }))
+    expect(dialog.style.maxWidth).toBe('')
+  })
+
   it('a letter that fits here is made for this record and noted once, on it', async () => {
     open(); await settle()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Fill in letter' })) })

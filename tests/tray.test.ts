@@ -27,6 +27,7 @@ vi.mock('../src/main/ipc/ipc-utils', () => ({ logNonFatal: () => {} }))
 
 import { trayTooltip, closeToTray, initTray, isTrayMode, setTrayMode, afterTrayLock } from '../src/main/tray'
 import { loginItemOptions, startedHidden, HIDDEN_FLAG } from '../src/main/login-item'
+import { signInGuard } from '../src/main/lockers'
 
 const win = () => ({ hide: () => { h.order.push('hide') } }) as unknown as import('electron').BrowserWindow
 
@@ -89,10 +90,21 @@ describe('closing the window in background mode', () => {
     expect(h.order).toEqual(['hide', 'copy outside', 'backup', 'lock'])
   })
 
-  it('does not lock or back up again when already locked', async () => {
-    initTray({ window: () => null, isUnlocked: () => false, lock: async () => { h.order.push('lock') } })
+  it('cancels a sign-in before the key is ready and still locks on a later close', async () => {
+    let unlocked = false
+    initTray({ window: () => null, isUnlocked: () => unlocked, lock: async () => { h.order.push('lock'); unlocked = false } })
+    const pending = signInGuard()
     await closeToTray(win())
     expect(h.order).toEqual(['hide'])
+    expect(pending).toThrow(/locked/)
+
+    // Reopen from the tray, sign in normally and close a second time.
+    const next = signInGuard()
+    expect(next).not.toThrow()
+    unlocked = true
+    await closeToTray(win())
+    expect(unlocked).toBe(false)
+    expect(h.order).toEqual(['hide', 'hide', 'copy outside', 'backup', 'lock'])
   })
 
   it('is off until turned on, and the choice is remembered', () => {

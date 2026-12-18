@@ -1,283 +1,71 @@
-# Pulse by BaringaSoft -- Security & Architecture Brief
+# Pulse 4.0 security and architecture brief
 
-**Version:** 0.1.0
-**Date:** March 2026
-**Prepared for:** IT Security Review & Procurement Evaluation
-**Contact:** baringasoft@tuta.com
-**Source code:** https://github.com/J2matlock/pulse-app (GNU GPL v3)
+For IT and procurement review · December 18, 2026 · [Source](https://github.com/J2matlock/pulse-app) · [Report a security concern](../SECURITY.md)
 
----
+## 1. Scope and data flow
 
-## 1. Architecture Overview
+Pulse is an offline-first Electron desktop application for tracking records and deadlines. One person works in a local workspace at a time. A shared computer does not gain separate Pulse roles, permissions or individual audit identities. Everyday mode hides setup controls to reduce mistakes. Anyone with access to the open workspace can turn those controls back on.
 
-Pulse is a **100% offline desktop application** for caseload management. It is designed for care coordinators, social workers, case managers, and similar professionals who manage caseloads of people with recurring deadlines.
+| Component | Data and boundary | Check in source |
+| --- | --- | --- |
+| Renderer | React views display the open workspace. UI state and some unfinished form drafts can live in memory across a lock. | [App](../src/renderer/App.tsx), [form drafts](../src/renderer/utils/formDrafts.ts) |
+| Preload | The isolated bridge exposes a limited set of operations and events. | [Preload](../src/preload/index.ts) |
+| Main process | Verifies the calling frame, validates operation arguments, opens the local database, handles files, printing and permitted links. | [IPC helpers](../src/main/ipc/ipc-utils.ts), [handler definitions](../src/main/ipc/ipc-define.ts) |
+| Database | SQLite with encryption, including current attachments. Temporary SQLite query data stays in memory. | [Database](../src/main/database.ts), [cipher settings](../src/main/cipher-settings.ts) |
+| Settings | Preferences, credential metadata and wrapped keys are separate from the database. Treat password hints as public on the lock screen. | [Private files](../src/main/private-files.ts), [authentication](../src/main/auth.ts) |
+| Outside the database | The clipboard, print spooler, exported reports, spreadsheet files and copies opened in other viewers may contain readable information. | [Privacy](../PRIVACY.md), [attachment files](../src/main/attachment-files.ts) |
 
-### Zero-Network Architecture
+The Windows portable build normally keeps `PulseData` beside `PULSE.exe`. The folder and executable are separate. Linux builds use the application data directory. Verify the actual data and backup locations on the deployment device. Do not place a live database on a shared drive for simultaneous editing.
 
-**Client data never leaves the computer unencrypted. There is no BaringaSoft server, no BaringaSoft cloud, no telemetry.**
+## 2. Device and credential protection
 
-- No telemetry or analytics
-- No crash reporting
-- No automatic updates (installing an update is always manual)
-- No data synchronization
-- On its own, Pulse makes one kind of outbound call: an update check once each time Pulse is unlocked (GET of a public version file on GitHub; no data sent, GitHub sees only the computer's IP address). It can be turned off in Settings → About.
-- Direct Google Drive backup (Pulse signing in to Google Drive itself) is not in Pulse 4.0: no sign-in is offered and nothing uploads. An off-site copy goes through a folder a sync app (Google Drive, OneDrive, Dropbox) keeps in sync; Pulse only writes the encrypted `.pulse-backup` file there.
-- The update check uses Chromium's standard TLS 1.3; post-quantum key exchange is used only when the server supports it, and Pulse doesn't enforce it.
+- The main process creates a random 256-bit database key. Pulse uses the SQLCipher scheme in `better-sqlite3-multiple-ciphers`. The driver settings are explicit, including page authentication with SHA-512. A 256,000-iteration database setting is separate from the password wrapping described below.
+- A password-derived key wraps the database key with AES-256-GCM. New slots use scrypt with N = 65,536, r = 8 and p = 1. Older PBKDF2-SHA256 slots with 600,000 iterations remain readable. Unlocking with an old password upgrades its slot. An optional recovery key protects a separate copy. Where available, OS credential protection adds a local layer. Check the actual platform and account configuration.
+- New passwords require 12 characters or more and reject some common choices. Pulse uses bcrypt for password checks and pre-hashes passwords over 72 bytes. Wrong attempts can delay further sign-ins. This local delay cannot prevent someone from guessing offline against a copied backup. Use a long, unique passphrase.
+- Anyone with a usable recovery key can regain access. Store it separately. Pulse cannot provide a replacement password for a locked workspace. Old backup files may still open with their original credentials after a password or key change. Restrict access to previous copies.
+- The idle timeout defaults to 15 minutes with a maximum of two hours. The app responds to supported sleep and OS lock events. It closes the database, overwrites its active key buffer and tries to clear the clipboard. JavaScript strings, process memory, clipboard history, other applications and the operating system may retain information. Use a locked OS account and full-disk encryption.
+- On Unix, Pulse requests owner-only access for private files and directories. Check actual permissions, ACLs, backup destinations and removable media in the target environment. Deleting a file is not secure erasure.
 
-### Data Flow
+## 3. Files, imports and backups
 
-```
-User --> Application (Electron) --> Local Encrypted SQLite Database --> User's Machine Only
-```
+**Storage and viewing.** Current attachments live in the encrypted database. To open one, Pulse checks the file type and writes a readable temporary copy in a private directory for the operating system’s viewer. It schedules cleanup after ten minutes and tries again on lock, quit and startup. File locks or another program’s cache can leave copies. Type checks cannot establish that a document is safe. Earlier Pulse 1 attachments may still exist as ordinary files. Settings → Security identifies these.
 
-All data remains on the user's device. There is no server component. The only ways data leaves the device through the application are files the user saves (exports, PDFs, backups to a folder they choose). A backup in a synced cloud folder is uploaded by that folder's own sync app, already encrypted.
+**Exports.** CSV, PDF, vCard and saved copies can contain personal information without encryption. Review a setup exported as a `.pulse` file too. It can contain identifying text in choices, rules, letters, examples or instructions. A setup file does not replace a backup.
 
-### Platform Support
+**Recovery.** Pulse creates rolling backups and supports scheduled backups and portable `.pulse-backup` archives. These contain encrypted database contents. A portable key envelope permits recovery on another machine with the corresponding password or recovery key. Handle the archive as sensitive, including its metadata. Use a supported version of Pulse to check a backup and rehearse recovery on an isolated device before replacing a live workspace.
 
-- Windows (portable .exe, no installation required)
-- Linux (AppImage)
-- macOS (dmg)
+**Limits.** The restore path checks archive entries, sizes, integrity and database compatibility. A safety copy and staged replacement reduce the risk of losing the original. File errors, power loss, unavailable drives and simultaneous edits can still interrupt work. Protect an independent copy before a restore or setup update. See [backup logic](../src/main/backup.ts) and [key transitions](../src/main/key-switch.ts).
 
----
+## 4. Network and delivery
 
-## 2. Data Protection
+The application does not require a hosted account, analytics or crash reporting. The optional update check reads public version information from GitHub over HTTPS. The request sends no workspace contents. GitHub receives normal connection details including the IP address. Disable checking in Settings → About. Updates require a manual installation decision. Links opened by the user are handled by the browser.
 
-### Encryption at Rest
+Direct Google Drive backup is not in Pulse 4.0. If an earlier test build saved a Google Drive sign-in, the next unlock forgets that sign-in and attempts to revoke the token with Google. Erasing data also attempts revocation. A user can choose a synced folder for an encrypted backup. The separate sync client and its provider then handle the copy. Review that provider, the account, retention and access independently.
 
-| Property | Detail |
-|-|-|
-| Engine | SQLCipher 4 (bundled statically) |
-| Algorithm | AES-256 in CBC mode |
-| KDF | PBKDF2-HMAC-SHA512, 256,000 iterations |
-| HMAC | HMAC-SHA512 per database page |
-| Page size | 4,096 bytes |
-| Key length | 256-bit random key (crypto.randomBytes) |
+The public website, optional business setup requests, payment processing and email are separate services. Do not submit production records, passwords, recovery keys or backups through those channels. See [Privacy](../PRIVACY.md) for the form and order data flow.
 
-The database key is a cryptographically random 256-bit value generated at initial setup. It is **never stored in plaintext** on disk.
+Check the release’s signing status, download source and published SHA-256 checksums before distributing it. A checksum from the same source helps identify a changed download but does not independently prove the publisher's identity. The [release security notes](../SECURITY.md) describe this build. Follow your organization’s software approval process.
 
-### Key Management
+## 5. Desktop controls and limitations
 
-The database encryption key is protected using a **key-wrapping pattern**:
+- The packaged renderer uses the bundled `app://` protocol, context isolation and a sandbox. Node integration is disabled. The production CSP restricts scripts and connections to the application origin. Inline styles are permitted. See [main window setup](../src/main/index.ts) and [web contents guard](../src/main/web-contents-guard.ts). On Linux, Pulse uses Electron’s [native display selection](https://www.electronjs.org/docs/latest/breaking-changes#removed-electron_ozone_platform_hint-environment-variable) and keeps the GPU sandbox on. The [AppImage launcher](../build/AppRun) reports a possible policy block if Chromium cannot start. It does not weaken machine policy.
+- Permission requests are denied by default. Navigation, window creation and external links are restricted. User-provided paths and file content need validation in the main process regardless of the renderer’s checks.
+- The activity timeline, note versions and bounded cell history help correct mistakes. They do not provide a complete, independent or immutable audit log. Locking does not protect against a compromised operating system or someone using an unlocked session.
+- Accessibility features include keyboard shortcuts, scaling, contrast options, reduced motion and focus management. Automated checks cover selected interactions. Test real users’ workflows with their assistive technology before relying on them. This brief makes no conformance or certification claim.
 
-1. User's password is processed through memory-hard **scrypt** (N = 65536, r = 8, p = 1; 64 MiB) with a unique 32-byte salt. Credentials written before 4.0 used **PBKDF2-SHA256 with 600,000 iterations**; they still unwrap and are re-wrapped with scrypt at the next password unlock
-2. The derived key encrypts (wraps) the database key using **AES-256-GCM** with a 12-byte IV and authentication tag
-3. Only the wrapped (encrypted) key is stored on disk
-4. On supported platforms, the wrapped key is further protected by the OS credential store (**DPAPI** on Windows, **Keychain** on macOS, **libsecret** on Linux) via Electron's safeStorage API
-5. Password-, recovery-key-, and backup-envelope unwrapping all rely on the same scrypt (or legacy PBKDF2) + AES-256-GCM construction; the OS credential store is an additional layer on this computer only (see Backup Security for portability)
-6. The raw database key exists in memory only while the application is unlocked
-7. On lock or close, the in-memory key is **cryptographically zeroed** (overwritten with random bytes before nulling)
-8. The credential file is never deleted automatically; an unreadable file is quarantined and a last-known-good copy is restored
+## 6. Review before regulated use
 
-### Authentication
+An organization must evaluate its intended workflow, applicable rules and supporting services. This brief cannot establish compliance, determine contractual obligations, authorize storage of regulated information or rule out incident reporting. Consult your privacy and security staff before use.
 
-| Property | Detail |
-|-|-|
-| Password hashing | bcrypt, 12 rounds |
-| Password policy | New passwords: 12+ characters, common passwords refused; strength meter |
-| Failed-attempt notice | Wrong attempts since the last unlock are shown at the next unlock |
-| Brute-force protection | Progressive lockout: 30s after 5 failures, 60s after 10, 5min after 15 (max 30min) |
-| Lockout persistence | Survives application restart |
-| Recovery | 28-character recovery key generated at setup, displayed as XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX (unambiguous character set, no modulo bias) |
-| Credential changes | Creating, replacing, or revoking the recovery key requires the current password; password reset without the old password is only possible after a recovery-key unlock |
-| Auto-lock | Inactivity timeout (5 min–2 h, no "never"), plus immediate lock when the computer sleeps, the screen locks, or the user switches |
-| Lock on launch | Password required on every application start |
+| Review area | Questions for the organization |
+| --- | --- |
+| Health information | Which administrative, physical and technical safeguards apply? Does this use require named users, access logging, a risk assessment or agreements with any service provider? See the [HHS Security Rule overview](https://www.hhs.gov/hipaa/for-professionals/security/laws-regulations/index.html). |
+| Student information | Who can access the device, export records, receive reports or retain copies? Check [Department of Education FERPA guidance](https://studentprivacy.ed.gov/ferpa). |
+| Substance use disorder records | Determine whether the records and intended disclosures fall within [42 CFR Part 2](https://www.hhs.gov/hipaa/for-professionals/regulatory-initiatives/fact-sheet-42-cfr-part-2-final-rule/index.html). Review consent, disclosure and retention requirements with qualified staff. |
+| Loss or suspected exposure | Preserve evidence and follow the organization’s incident response process. Consider the state of the device, keys, readable copies, backups, recipients and applicable law. Encryption alone cannot settle the notification question. See [HHS breach notification guidance](https://www.hhs.gov/hipaa/for-professionals/breach-notification/index.html) where relevant. |
 
-### File System Security
+## 7. Materials for verification
 
-- Database file permissions: `0600` (owner read/write only) on Unix
-- Process umask set to `0077` during database operations
-- Backup directory permissions: `0700` (owner only)
-- Backup files: `0600` (owner read/write only)
+Use the exact release revision. [package.json](../package.json) and the [lockfile](../package-lock.json) record dependencies. The repository includes a [CycloneDX inventory](../sbom.json), [license summary](../licenses.txt) and [third-party notices](../THIRD_PARTY_LICENSES.txt). The staging build installs locked production dependencies and compares them against the lockfile. Check the packaged application, native modules and platform-specific permissions on each target OS as well.
 
-### Backup Security
-
-- Backups are copies of the SQLCipher-encrypted database (encrypted at rest by default)
-- Each `.pulse-backup` includes a **key envelope**: the database key wrapped by the user's password and recovery key (scrypt + AES-256-GCM, or PBKDF2-600k for a slot not yet re-wrapped), without the machine-bound OS layer. A backup can therefore be restored on a new computer with the password or recovery key — and is protected by those alone, like any password-protected archive
-- SHA-256 integrity hash verified on restore; the key is proven to open the backup before any existing data is touched, and an existing database is moved aside rather than overwritten
-- Path traversal protection on archive extraction (validated against `..`, `/`, `\`)
-- Zip bomb protection: 200MB compressed limit, 2GB uncompressed limit
-- Atomic write pattern (temp file + fsync + rename) prevents corruption on power loss
-- Temporary files cleaned up in `finally` blocks
-
----
-
-## 3. Application Security
-
-### Electron Hardening
-
-Pulse follows Electron security best practices:
-
-| Security Control | Status |
-|-|-|
-| Context Isolation | Enabled |
-| Sandbox | Enabled |
-| Node Integration | Disabled |
-| DevTools in Production | Disabled |
-| Web Security | Enabled |
-| Permission Requests | All denied |
-| Navigation Guards | Cross-origin blocked |
-| New Window Creation | Blocked |
-| F12 / DevTools Shortcut | Blocked in production |
-
-### Content Security Policy
-
-Applied at the protocol level (not meta tag), enforced for all renderer content:
-
-```
-default-src 'self';
-script-src 'self';
-style-src 'self' 'unsafe-inline';
-img-src 'self' data:;
-font-src 'self';
-connect-src 'self';
-object-src 'none';
-base-uri 'none';
-form-action 'none';
-```
-
-No `eval()`, no remote code loading, no inline scripts in production.
-
-### Custom Protocol
-
-The application uses a custom `app://` protocol instead of `file://`, with path traversal guards that validate all requested paths are within the application bundle.
-
-### SQL Injection Prevention
-
-- All database queries use **parameterized statements** with `?` placeholders
-- Dynamic column identifiers validated as safe positive integers before interpolation
-- Database key format validated with strict regex (`/^[0-9a-f]{64}$/`) before use in PRAGMA
-- Prepared statement cache with LRU eviction for performance
-
-### Input Sanitization
-
-- HTML content sanitized with DOMPurify before rendering
-- File paths from user input validated against directory traversal
-- All IPC (Inter-Process Communication) calls wrapped in try/catch with user-friendly error messages
-
----
-
-## 4. Compliance Positioning
-
-### HIPAA (Health Insurance Portability and Accountability Act)
-
-BaringaSoft is not a covered entity, and because it never creates, receives, maintains, or transmits the ePHI stored in Pulse, it is not a business associate under HHS guidance on software vendors without access to PHI, so a Business Associate Agreement (BAA) is generally not required (each organization's compliance office makes the final determination). However, for organizations that store PHI locally, Pulse provides safeguards aligned with the HIPAA Security Rule (45 CFR 164.312):
-
-- **Access Control (164.312(a)):** Password authentication on every launch, auto-lock after inactivity, progressive brute-force lockout
-- **Encryption (164.312(a)(2)(iv)):** AES-256 encryption at rest via SQLCipher
-- **Integrity (164.312(c)):** SHA-256 backup verification, parameterized queries preventing injection
-- **Audit Controls (164.312(b)):** Change tracking and activity timeline for all data modifications
-
-These technical controls satisfy encryption, access control, and integrity requirements without introducing the transmission risks that trigger most HIPAA enforcement actions.
-
-### FERPA (Family Educational Rights and Privacy Act)
-
-Because Pulse stores all data locally and sends nothing unencrypted, education records never leave the device in readable form, eliminating the third-party disclosure risks that FERPA's "reasonable methods" standard is designed to prevent. The encrypted local database, per-launch authentication, and inactivity lock meet FERPA's requirement for technical safeguards on systems storing student records. No vendor data sharing agreement is needed since Pulse never accesses, processes, or stores data on external servers.
-
-### 42 CFR Part 2 (Substance Use Disorder Records)
-
-Part 2's strict re-disclosure prohibitions make offline architecture ideal for SUD records. Pulse's local-only design means substance use disorder data is never transmitted in readable form. Combined with AES-256 encryption and mandatory authentication, this architecture provides the strongest possible technical barrier against unauthorized disclosures.
-
-### State Data Breach Notification Laws
-
-All 50 U.S. states exempt encrypted data from breach notification requirements when the encryption key has not been compromised. Pulse's SQLCipher AES-256 encryption, with the key wrapped by the user's password via memory-hard scrypt and never stored in plaintext, means that even physical device theft does not constitute a reportable breach under any state statute, provided the password remains uncompromised.
-
-### SOC 2
-
-As a locally-installed tool with no cloud component, Pulse falls outside SOC 2's scope (which applies to service organizations processing customer data). However, Pulse supports an organization's own SOC 2 posture by enforcing:
-
-- **Confidentiality:** Encryption at rest
-- **Security:** Authentication and auto-lock
-- **Processing Integrity:** Audit trails and change tracking
-
-Pulse does not introduce a new third-party data processor into the organization's compliance boundary.
-
----
-
-## 5. Accessibility
-
-Pulse is designed toward **WCAG 2.0 Level AA** conformance:
-
-| Criterion | Implementation |
-|-|-|
-| 2.1.1 Keyboard | Full keyboard navigation: Tab, Shift+Tab, Arrow keys, Enter, Escape, F2, Home/End |
-| 2.4.7 Focus Visible | 3px solid focus rings on all interactive elements |
-| 1.4.4 Resize Text | 15px minimum font size throughout the application |
-| Target Size | 44px minimum height for all interactive elements |
-| Color Independence | Deadline status communicated via text labels in addition to color |
-| Dark Mode | Full dark mode support with appropriate contrast ratios |
-
-A formal **VPAT (Voluntary Product Accessibility Template)** is available upon request.
-
----
-
-## 6. Software Bill of Materials (SBOM)
-
-A complete CycloneDX 1.6 SBOM (`sbom.json`) is available upon request or included with the application distribution.
-
-### Dependency Summary
-
-| Metric | Value |
-|-|-|
-| Total production components | 255 |
-| Direct dependencies | 28 |
-
-### License Distribution (Production)
-
-| License | Count |
-|-|-|
-| MIT | 245 |
-| ISC | 17 |
-| BSD-3-Clause | 4 |
-| Apache-2.0 | 4 |
-| BSD-2-Clause | 2 |
-| Other permissive (0BSD, Unlicense, Python-2.0, Zlib) | 5 |
-| Dual-licensed (permissive option available) | 3 |
-
-**No copyleft-only (GPL, AGPL, LGPL) dependencies.** Every dependency's license is compatible with Pulse's own license, the GNU GPL v3. Dual-licensed packages (DOMPurify: MPL-2.0 or Apache-2.0; JSZip: MIT or GPL-3.0) are used under their permissive license option.
-
-### Key Components
-
-| Component | Version | License | Purpose |
-|-|-|-|-|
-| Electron | 39.7.0 | MIT | Application framework |
-| better-sqlite3-multiple-ciphers | 12.6.2 | MIT | SQLCipher database engine |
-| React | 19.2.4 | MIT | UI framework |
-| DOMPurify | 3.3.1 | Apache-2.0 | HTML sanitization |
-| ExcelJS | 4.4.0 | MIT | Spreadsheet import |
-| bcryptjs | 3.0.3 | MIT | Password hashing |
-| Zod | 4.3.6 | MIT | Input validation |
-
----
-
-## 7. Frequently Asked Questions
-
-**Q: Does the application phone home?**
-A: On its own, only one kind of request is made: an update check once each time Pulse is unlocked (reads a public version file; nothing is sent). It sends no PHI or personally identifiable information, and it can be turned off. Pulse doesn't sign in to Google Drive or any other cloud service; a synced folder's own app uploads any backup put there.
-
-**Q: Where is my data stored?**
-A: In a single encrypted SQLite database file on your local machine, in the standard application data directory for your operating system (e.g., `%APPDATA%` on Windows, `~/.config` on Linux).
-
-**Q: What happens if my computer is stolen?**
-A: The database is encrypted with AES-256. Without the password, the data is unreadable. Under all 50 U.S. state breach notification laws, encrypted data whose key has not been compromised is exempt from breach reporting.
-
-**Q: Can my IT department audit the application?**
-A: Yes. Pulse is open source under the GNU GPL v3, so the complete source code is public for review at https://github.com/J2matlock/pulse-app. We also provide a CycloneDX SBOM, this security brief and full third-party license documentation.
-
-**Q: Is the application code signed?**
-A: No. Pulse is free and open source, and the Windows build is not code-signed, so Windows SmartScreen asks for confirmation on first run (More info → Run anyway). Each release lists SHA-256 checksums, and your IT team can build Pulse from the public source code instead.
-
-**Q: Does the application auto-update?**
-A: No. Updates are never installed automatically. Users must manually check for updates and choose to install them.
-
----
-
-## 8. Contact
-
-For security questions, SBOM requests, or to schedule a security review:
-
-- **Email:** baringasoft@tuta.com
-- **Security Issues:** baringasoft@tuta.com (subject: SECURITY)
-
----
-
-*This document is intended for IT security reviewers and procurement teams. It describes the security architecture of Pulse as of the version and date listed above.*
+Questions or concerns can go to baringasoft@tuta.com. Use invented examples only. Follow [the reporting instructions](../SECURITY.md) for a security issue.

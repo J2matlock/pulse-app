@@ -8,7 +8,7 @@ import { z } from 'zod'
 import { textLength } from '../../shared/textLength'
 import { IPC } from '../../shared/ipc-channels'
 import { LIVE_GRID, NOT_TRASHED_ROW } from '../../shared/liveRecords'
-import { logNonFatal, ok, fail, assertSafePath, validId, notifyCaseLogChanged, pickSavePath } from './ipc-utils'
+import { logNonFatal, ok, fail, assertSafePath, fileSessionGuard, validId, notifyCaseLogChanged, pickSavePath } from './ipc-utils'
 import { handlersFor, idArg, idListArg, textArg } from './ipc-define'
 import { getDb } from '../database'
 import {
@@ -28,7 +28,8 @@ import { word } from '../vocab'
 import { atomicWriteFileAsync } from '../export-shared'
 import { vcardFieldKey } from '../contacts-vcard'
 import { decodeCsvBytes } from '../import'
-import { deleteCategoryKeepingCopy, deleteContactsKeepingCopy, deleteDetailKeepingCopy, restoreKeptRows, KeptRestoreError } from '../kept-copies'
+import { CONTACT_TEXT_LIMIT, CONTACT_TEXT_TOO_LONG } from '../../shared/contactLimits'
+import { deleteInteractionKeepingCopy, deleteCategoryKeepingCopy, deleteContactsKeepingCopy, deleteDetailKeepingCopy, restoreKeptRows, KeptRestoreError } from '../kept-copies'
 
 const BAD_COLOR = 'Choose a color from the swatches, or type one like #3b82f6.'
 
@@ -109,7 +110,7 @@ export function registerContactHandlers(): void {
 
   define(IPC.CONTACTS_RESTORE, [textArg('Invalid request', { min: 1, max: 100 })], (token) => {
     try {
-      return ok({ ids: restoreKeptRows(token, ['contact', 'contact-category', 'contact-detail']).ids })
+      return ok({ ids: restoreKeptRows(token, ['contact', 'contact-category', 'contact-detail', 'interaction']).ids })
     } catch (err) {
       if (err instanceof KeptRestoreError) return fail(err.message)
       throw err
@@ -133,7 +134,9 @@ export function registerContactHandlers(): void {
 
   // silent: an undo or redo step putting back a link; the note the first link or unlink wrote is voided or
   // brought back by that step, so it writes no new one
-  define(IPC.CONTACTS_LINK_CLIENT, [idArg(), idArg(), idArg(), z.custom<string | undefined>().optional(), z.boolean().optional()], (providerId, rowId, gridId, notes, silent) => {
+  define(IPC.CONTACTS_LINK_CLIENT, [
+    idArg(), idArg(), idArg(), textArg(CONTACT_TEXT_TOO_LONG, { max: CONTACT_TEXT_LIMIT }).optional(), z.boolean().optional(),
+  ], (providerId, rowId, gridId, notes, silent) => {
     const db = getDb()
     const okTarget = db.prepare(`SELECT 1 FROM rows r JOIN grids g ON g.id = r.grid_id WHERE r.id = ? AND r.grid_id = ? AND ${NOT_TRASHED_ROW} AND ${LIVE_GRID}`).get(rowId, gridId)
     const okProv = db.prepare('SELECT 1 FROM providers WHERE id = ?').get(providerId)
@@ -186,7 +189,7 @@ export function registerContactHandlers(): void {
   define(IPC.CONTACTS_ADD_INTERACTION, [
     idArg(),
     z.enum(PROVIDER_CONTACT_TYPES, 'Invalid interaction type'),
-    textArg('Content too long (100,000 character limit)', { max: 100_000 }),
+    textArg(CONTACT_TEXT_TOO_LONG, { max: CONTACT_TEXT_LIMIT }),
     z.string('Invalid date format').regex(/^\d{4}-\d{2}-\d{2}/, 'Invalid date format').optional(),
   ], (providerId, contactType, content, createdAt) => {
     return ok(addInteraction(providerId, contactType, content, createdAt))
@@ -194,13 +197,14 @@ export function registerContactHandlers(): void {
 
   // A missing data object still throws in the body (generic message), as before
   define(IPC.CONTACTS_UPDATE_INTERACTION, [idArg(), z.custom<{ content?: string; contact_type?: string }>()], (id, data) => {
-    if (data.content !== undefined && (typeof data.content !== 'string' || data.content.length > 100_000)) return fail('Content too long')
+    if (data.content !== undefined && (typeof data.content !== 'string' || data.content.length > CONTACT_TEXT_LIMIT)) return fail(CONTACT_TEXT_TOO_LONG)
     if (data.contact_type !== undefined && !VALID_INTERACTION_TYPES.has(data.contact_type)) return fail('Invalid interaction type')
     updateInteraction(id, data); return ok(true)
   }, { write: true })
 
   define(IPC.CONTACTS_DELETE_INTERACTION, [idArg()], (id) => {
-    deleteInteraction(id); return ok(true)
+    const token = deleteInteractionKeepingCopy(id, () => deleteInteraction(id))
+    return token ? ok({ token }) : fail('That history entry no longer exists.')
   }, { write: true })
 
   define(IPC.CONTACTS_MARK_AVAILABILITY_CHECKED, [idArg()], (providerId) => {
@@ -235,7 +239,10 @@ export function registerContactHandlers(): void {
     const stat = statSync(filePath)
     if (stat.size > 10 * 1024 * 1024) return fail('That vCard file is bigger than 10 MB. Split it into smaller files and try again.')
     // Outlook and older phones write vCard 2.1 in Windows-1252 or UTF-16; read them like a CSV (Q-079)
-    const content = decodeCsvBytes(await readFile(filePath)).text
+    const stillCurrent = fileSessionGuard()
+    const bytes = await readFile(filePath)
+    if (!stillCurrent()) return fail('Pulse closed your data. Choose the vCard file again.')
+    const content = decodeCsvBytes(bytes).text
     const parsed = parseVCard(content)
 
     // Resolve CATEGORIES field to category_id (case-insensitive, first matching category wins).

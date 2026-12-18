@@ -20,16 +20,17 @@
 import * as crypto from 'crypto'
 import bcrypt from 'bcryptjs'
 import Store from 'electron-store'
-import { safeStorage, dialog, clipboard } from 'electron'
-import { existsSync, renameSync, copyFileSync, chmodSync } from 'fs'
+import { safeStorage, clipboard } from 'electron'
+import { existsSync, renameSync, copyFileSync, chmodSync, constants, closeSync, fsyncSync, lstatSync, openSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { getPortableDataDir } from './data-dir'
-import { ensurePrivateDir, privateStoreOptions, tightenStore } from './private-files'
+import { ensurePrivateDir, privateStoreOptions, tightenStore, PRIVATE_FILE_MODE } from './private-files'
 import { logger } from './logger'
 import { logNonFatal } from './ipc/ipc-utils'
-import { checkNewPassword } from '../shared/passwordPolicy'
+import { checkNewPassword, checkPasswordHint } from '../shared/passwordPolicy'
 import { KEYRING_UNAVAILABLE, NEWER_SIGN_IN } from '../shared/authErrors'
-import { isNewerWrapFormat } from './key-format'
+import { isNewerWrapFormat, hasPasswordSlotShape } from './key-format'
+import { cancelPendingSignIn, signInGuard } from './lockers'
 
 /**
  * bcrypt silently truncates passwords at 72 bytes. Pre-hash with SHA-256 for longer
@@ -43,9 +44,11 @@ export function normalizePassword(password: string): string {
 }
 
 /** Enforce the new-password policy (only when a password is being set, never on unlock). */
-function assertNewPasswordOk(password: string): void {
+function assertNewPasswordOk(password: string, hint: string, previousPassword = ''): void {
   const check = checkNewPassword(password ?? '')
   if (!check.ok) throw new Error(check.message)
+  const problem = checkPasswordHint(password, hint) ?? checkPasswordHint(previousPassword, hint)
+  if (problem) throw new Error(problem)
 }
 
 /**
@@ -77,12 +80,24 @@ interface SecureStore {
   pending_salt_password: string
   pending_wrapped_db_key_password: string
   db_path: string
+  // Present only from the first password write to the first successful database open.
+  creating_workspace?: boolean
+  failed_attempts?: number
+  lockout_until?: number
 }
 
 const HEX64 = /^[0-9a-f]{64}$/
 
 const PENDING_FIELDS = ['pending_password_hash', 'pending_password_hint', 'pending_salt_password', 'pending_wrapped_db_key_password'] as const
 const RECOVERY_FIELDS = ['recovery_key_hash', 'salt_recovery', 'wrapped_db_key_recovery', 'recovery_used_at'] as const
+
+const PASSWORD_FIELDS = ['password_hash', 'salt_password', 'wrapped_db_key_password', 'password_hint'] as const
+const SLOT_FIELDS = [...PASSWORD_FIELDS, ...PENDING_FIELDS, ...RECOVERY_FIELDS, 'creating_workspace'] as const
+const SLOT_KEYS = [
+  ['password_hash', 'salt_password', 'wrapped_db_key_password'],
+  ['pending_password_hash', 'pending_salt_password', 'pending_wrapped_db_key_password'],
+  ['recovery_key_hash', 'salt_recovery', 'wrapped_db_key_recovery'],
+] as const
 
 const SECURE_STORE_NAME = 'pulse-secure'
 let _dataDir: string | null = null
@@ -104,16 +119,44 @@ function getSecureStoreBackupPath(): string {
   return join(getDataDir(), `${SECURE_STORE_NAME}.backup.json`)
 }
 
-/**
- * Move an unreadable credential file aside. NEVER delete it: it holds the only
- * wrapped copy of the DB key, and deleting it makes the database and every
- * backup permanently unreadable.
- */
-function quarantineSecureStore(): void {
-  try {
-    const storePath = getSecureStorePath()
-    if (existsSync(storePath)) renameSync(storePath, join(getDataDir(), `${SECURE_STORE_NAME}.corrupt-${Date.now()}.json`))
-  } catch (err) { logNonFatal('auth', 'Failed to quarantine corrupt pulse-secure.json', err) }
+/** A moved-aside file may still be the only copy of a wrapped key. Never overwrite it. */
+function quarantineSecureStore(path: string): string {
+  const dest = join(getDataDir(), `${SECURE_STORE_NAME}.corrupt-${Date.now()}-${crypto.randomUUID()}.json`)
+  renameSync(path, dest)
+  return dest
+}
+
+/** Only a missing file means "no data". Propagate access errors to the startup error screen. */
+function hasLocalDatabase(): boolean {
+  const dir = getDataDir()
+  for (const name of ['pulse.db', 'pulse.db-wal', 'pulse.db-journal']) {
+    if (statSync(join(dir, name), { throwIfNoEntry: false })?.size) return true
+  }
+  return readdirSync(dir).some(name => /^pulse-moved-for-restore-.*\.db(?:-wal|-journal)?$/.test(name))
+}
+
+function hasSignInEntries(store: Store<SecureStore>): boolean {
+  return SLOT_FIELDS.some(field => store.has(field))
+}
+
+function isStoredSecret(value: unknown, kind: 'hash' | 'wrap'): boolean {
+  if (typeof value !== 'string' || !value) return false
+  if (value.startsWith(ENC_PREFIX)) {
+    const encoded = value.slice(ENC_PREFIX.length)
+    return encoded.length >= 32 && Buffer.from(encoded, 'base64').toString('base64') === encoded
+  }
+  return kind === 'hash' ? /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(value)
+    : hasPasswordSlotShape(value) || isNewerWrapFormat(value)
+}
+
+function isCredentialSnapshot(value: unknown): value is SecureStore {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const snapshot = value as Partial<SecureStore>
+  return SLOT_KEYS.every(([hash, salt, wrap], i) => {
+    if (i > 0 && ![hash, salt, wrap].some(k => k in snapshot)) return true
+    return isStoredSecret(snapshot[hash], 'hash') && typeof snapshot[salt] === 'string'
+      && HEX64.test(snapshot[salt]) && isStoredSecret(snapshot[wrap], 'wrap')
+  })
 }
 
 function getStore(): Store<SecureStore> {
@@ -121,60 +164,140 @@ function getStore(): Store<SecureStore> {
   const dir = getDataDir()
   const storePath = getSecureStorePath()
   const backupPath = getSecureStoreBackupPath()
+  const open = () => tightenStore(new Store<SecureStore>(privateStoreOptions(SECURE_STORE_NAME, dir)))
+  let current: Store<SecureStore> | undefined
   try {
-    _store = tightenStore(new Store<SecureStore>(privateStoreOptions(SECURE_STORE_NAME, dir)))
+    current = open()
   } catch (err) {
-    logger.error('auth', 'pulse-secure.json is unreadable — quarantining and trying the backup copy', err)
-    quarantineSecureStore()
-    if (existsSync(backupPath)) {
+    // A permission error must never move a working sign-in out of the way.
+    if (!(err instanceof SyntaxError)) throw err
+    logger.error('auth', 'The saved sign-in is damaged. Preserving it before trying the local copy.', err)
+    quarantineSecureStore(storePath)
+  }
+
+  // electron-store silently reads a missing file as {}. A live workspace
+  // with no sign-in is a recovery case, never permission to set a new key.
+  if ((!current || Object.keys(current.store ?? {}).length === 0) && hasLocalDatabase()) {
+    const info = lstatSync(backupPath, { throwIfNoEntry: false })
+    if (info?.isFile() && info.size > 0 && info.size <= 1024 * 1024) {
+      let snapshot: Partial<SecureStore> | null = null
       try {
-        copyFileSync(backupPath, storePath)
-        _store = tightenStore(new Store<SecureStore>(privateStoreOptions(SECURE_STORE_NAME, dir)))
-        return _store
-      } catch (restoreErr) {
-        logger.error('auth', 'Backup copy of pulse-secure.json is also unreadable', restoreErr)
-        quarantineSecureStore()
+        snapshot = JSON.parse(readFileSync(backupPath, 'utf8'))
+      } catch (err) {
+        if (!(err instanceof SyntaxError)) throw err
+        logNonFatal('auth', 'The local sign-in copy is damaged too', err)
+      }
+      if (isCredentialSnapshot(snapshot)) {
+        if (existsSync(storePath)) quarantineSecureStore(storePath)
+        // Recover the wrapped slots only. Unlock still requires authentication
+        // and opening the actual database, including interrupted key switches.
+        copyFileSync(backupPath, storePath, constants.COPYFILE_EXCL)
+        current = open()
+        logger.warn('auth', 'Recovered the saved sign-in from its local copy')
       }
     }
-    _store = tightenStore(new Store<SecureStore>(privateStoreOptions(SECURE_STORE_NAME, dir)))
   }
+  _store = current ?? open()
   return _store
 }
 
-/** Refresh the last-known-good copy of the credential file (atomic tmp + rename). */
-function snapshotSecureStore(): void {
+/** conf can replace a live file after a short write. For the sign-in, stage
+ * the exact JSON in the same folder and verify its bytes before publication.
+ * The file uses the normal, unencrypted electron-store JSON format. Individual
+ * secrets inside it are already wrapped. The store reads the file on each get.
+ * Keep the temporary name covered by Erase everything and the IPC path guard. */
+function publishSignIn(path: string, bytes: Buffer, beforePublish?: () => void): void {
+  const tmp = join(getDataDir(), `${SECURE_STORE_NAME}.snapshot-${crypto.randomUUID()}.json`)
+  const fd = openSync(tmp, 'wx', PRIVATE_FILE_MODE)
   try {
-    const storePath = getSecureStorePath()
-    const backupPath = getSecureStoreBackupPath()
-    if (!existsSync(storePath)) return
-    const tmp = backupPath + '.tmp'
-    copyFileSync(storePath, tmp)
-    renameSync(tmp, backupPath)
-    try { chmodSync(backupPath, 0o600) } catch { /* expected on Windows */ }
-  } catch (err) { logNonFatal('auth', 'Failed to snapshot pulse-secure.json', err) }
+    try {
+      writeFileSync(fd, bytes)
+      fsyncSync(fd)
+    } finally { closeSync(fd) }
+    if (!readFileSync(tmp).equals(bytes)) throw new Error('The drive could not save the complete sign-in file. Check the free space and try again.')
+    beforePublish?.()
+    renameSync(tmp, path)
+  } catch (err) {
+    try { unlinkSync(tmp) } catch (cleanup) { logNonFatal('auth', 'Remove incomplete sign-in file', cleanup) }
+    throw err
+  }
+  // A rekey may start as soon as this returns. Flush the containing directory
+  // on systems that permit it. A completed rename cannot be treated as failed.
+  if (process.platform !== 'win32') {
+    try {
+      const dir = openSync(getDataDir(), 'r')
+      try { fsyncSync(dir) } finally { closeSync(dir) }
+    } catch (err) { logNonFatal('auth', 'Flush sign-in directory', err) }
+  }
 }
 
-/** Plain words (audit F-36): what's missing, what it means, and that the data is still safe */
-export const KEYRING_MISSING_MESSAGE =
-  "This computer doesn't offer its own password vault, so Pulse's lock is a little weaker here. " +
-  'Your data is still encrypted. If someone who looks after this computer can turn on a password vault ' +
-  '(on Linux, a "keyring"), Pulse will use it.'
-
-// Check OS-level credential encryption after app is ready.
-// Must be called from index.ts inside app.whenReady() — calling safeStorage
-// before ready returns false on Windows even though DPAPI is available.
-export function checkSafeStorageAvailability(): void {
-  // Skip dialog in E2E test mode to avoid blocking the test runner
-  if (process.env.NODE_ENV === 'test') return
-  const s = getStore()
-  if (!safeStorage.isEncryptionAvailable() && !s.get('safeStorage_warning_shown' as never)) {
-    dialog.showMessageBoxSync({
-      type: 'warning',
-      title: 'A note about your lock',
-      message: KEYRING_MISSING_MESSAGE,
-    })
-    s.set('safeStorage_warning_shown' as never, true as never)
+/** Slot changes retire the previous fallback before they take effect, so a
+ * failure making a new fallback can never revive an old password. Counter
+ * and path updates must protect the primary file just as carefully, but never
+ * refresh a credential snapshot before a successful database open. */
+function saveSignIn(values: Partial<SecureStore>, mode: 'slots' | 'replace' | 'metadata'): void {
+  const store = getStore()
+  if (!store.path) {
+    // An in-memory store has no primary or fallback file to publish.
+    if (mode === 'replace') store.store = values as SecureStore
+    else store.set(values)
+    return
   }
+  const next = mode === 'replace' ? values : { ...store.store, ...values }
+  const bytes = Buffer.from(JSON.stringify(next, null, '\t'))
+  if (mode === 'metadata') {
+    publishSignIn(store.path, bytes)
+    return
+  }
+  rotateSignInCopy(bytes, retire => publishSignIn(store.path, bytes, retire))
+}
+
+function rotateSignInCopy(bytes: Buffer, publish: (retire: () => void) => void): void {
+  const backupPath = getSecureStoreBackupPath()
+  const info = lstatSync(backupPath, { throwIfNoEntry: false })
+  if (info && !info.isFile()) throw new Error('The sign-in backup is not a regular file.')
+  const duplicate = !!info && snapshotMatchesCurrent(false)
+  let retired: string | undefined
+  try {
+    publish(() => { if (info) retired = quarantineSecureStore(backupPath) })
+  } catch (err) {
+    // Publication failed. The old sign-in is still current.
+    if (retired && duplicate) {
+      try { renameSync(retired, backupPath) } catch (restoreErr) { logNonFatal('auth', 'Restore previous sign-in copy', restoreErr) }
+    }
+    throw err
+  }
+  try {
+    publishSignIn(backupPath, bytes)
+    if (retired && duplicate) unlinkSync(retired)
+  } catch (err) {
+    // Never roll back the database after the new credentials are in place.
+    logNonFatal('auth', 'Save the local sign-in copy', err)
+  }
+}
+
+/** Paths and counters can change without a credential change. A different
+ * set of wrapped keys may be irreplaceable, so keep it in quarantine. */
+function snapshotMatchesCurrent(includeRecoveryUse: boolean): boolean {
+  const path = getSecureStoreBackupPath()
+  const info = lstatSync(path, { throwIfNoEntry: false })
+  if (!info?.isFile() || info.size > 1024 * 1024) return false
+  try {
+    const copy = JSON.parse(readFileSync(path, 'utf8'))
+    const current = getStore().store
+    return isCredentialSnapshot(copy) && SLOT_FIELDS.every(k =>
+      (!includeRecoveryUse && k === 'recovery_used_at') || copy[k] === current[k])
+  } catch (err) {
+    if (err instanceof SyntaxError) return false
+    throw err
+  }
+}
+
+/** Only a key that opened the workspace can refresh an older or missing fallback. */
+function refreshCredentialSnapshot(): void {
+  if (!existsSync(getSecureStorePath()) || snapshotMatchesCurrent(true)) return
+  const bytes = readFileSync(getSecureStorePath())
+  if (isCredentialSnapshot(JSON.parse(bytes.toString('utf8')))) rotateSignInCopy(bytes, retire => retire())
 }
 
 // OS-level encryption helpers — encrypts sensitive values using the OS keychain
@@ -185,15 +308,23 @@ const ENC_PREFIX = 'enc:'
 /** Prepare a value for secure storage (encrypt if available) without writing. */
 function secureValue(value: string): string {
   if (safeStorage.isEncryptionAvailable()) {
-    const encrypted = safeStorage.encryptString(value)
-    return `${ENC_PREFIX}${encrypted.toString('base64')}`
+    // Don't retire a working slot unless the current OS account can read
+    // what the vault just encrypted. A vault can become unavailable mid-save.
+    try {
+      const encrypted = safeStorage.encryptString(value)
+      if (safeStorage.decryptString(encrypted) !== value) throw new Error('Vault check failed')
+      return `${ENC_PREFIX}${encrypted.toString('base64')}`
+    } catch {
+      throw new Error("Pulse couldn't verify the new sign-in with this computer's password vault. Check that the vault is unlocked and try again.")
+    }
   }
   return value
 }
 
 function secureGet(key: keyof SecureStore, fallback = ''): string {
   const raw = getStore().get(key, fallback as never) as string
-  if (typeof raw === 'string' && raw.startsWith(ENC_PREFIX)) {
+  if (typeof raw !== 'string') throw new Error(CREDENTIALS_UNREADABLE)
+  if (raw.startsWith(ENC_PREFIX)) {
     // The value was encrypted by the OS vault, which isn't available right now
     // (e.g. the Linux keyring isn't unlocked yet). Handing back the "enc:..." text
     // would make the right password look wrong and count toward lockout (AUDIT-021).
@@ -215,15 +346,21 @@ function secureGet(key: keyof SecureStore, fallback = ''): string {
 export const CREDENTIALS_UNREADABLE =
   "This computer can't read Pulse's saved sign-in data. This happens when the data folder was copied from another computer or another computer account. Use \"Restore from a backup\" to open a .pulse-backup file with your password or recovery key."
 
-/** True when credentials exist but this machine's OS keystore can't decrypt them. */
+/** Existing data with a missing sign-in or a sign-in protected by another account. */
 export function areCredentialsUnreadable(): boolean {
-  if (!isPasswordSetup()) return false
+  if (!isPasswordSetup()) return hasLocalDatabase()
+  // A partial primary must never revive a different password from the fallback.
+  // Keep the unlock page available if even one current, pending or recovery slot works.
+  return !SLOT_KEYS.some(usableOrWaitingForVault)
+}
+
+function usableOrWaitingForVault([hash, salt, wrap]: typeof SLOT_KEYS[number]): boolean {
   try {
-    secureGet('wrapped_db_key_password')
-    return false
+    return HEX64.test(secureGet(salt)) && isStoredSecret(secureGet(hash), 'hash') && isStoredSecret(secureGet(wrap), 'wrap')
   } catch (err) {
-    // A vault that isn't ready yet is not a folder from another computer: don't offer a restore
-    return !(err instanceof Error && err.message === KEYRING_UNAVAILABLE)
+    if (err instanceof Error && err.message === KEYRING_UNAVAILABLE) return true
+    if (err instanceof Error && err.message === CREDENTIALS_UNREADABLE) return false
+    throw err
   }
 }
 
@@ -233,16 +370,26 @@ export function areCredentialsUnreadable(): boolean {
 // The live DB key, held in memory only while the app is unlocked.
 // Stored as a Buffer so it can be zeroed on lock (strings are immutable in JS).
 let liveDbKey: Buffer | null = null
+// Contains only already-wrapped values. Keep the old version's sign-in intact
+// until the database upgrade has succeeded as well.
+let preparedUpgrade: Partial<SecureStore> | null = null
 
 /**
  * The only way to replace liveDbKey: the old Buffer is zeroed first, so an unlock
- * while already unlocked (change password, factory reset) or a restore doesn't
+ * while already unlocked or a restore doesn't
  * leave an extra copy of the key for GC (AUDIT-098). Callers of getDbKey() turn it
  * into hex straight away and never keep the Buffer, so zeroing it is safe.
  */
 function setLiveKey(next: Buffer | null): void {
   if (liveDbKey && liveDbKey !== next) liveDbKey.fill(0)
   liveDbKey = next
+  preparedUpgrade = null
+}
+
+// Identity matters here. Locking and signing in again with the same password
+// creates a different buffer, even though the database key has the same bytes.
+function requireSameSession(key: Buffer): void {
+  if (liveDbKey !== key) throw new Error('Pulse locked before the change finished. Sign in and try again.')
 }
 
 /**
@@ -285,9 +432,13 @@ const LOCKOUT_THRESHOLDS = [
   { attempts: 15, delayMs: 300_000 }, // 5 minutes after 15
 ]
 
-function _getFailedAttempts(): number { return getStore().get('failed_attempts' as never, 0 as never) as number }
+function _getFailedAttempts(): number {
+  const count = getStore().get('failed_attempts', 0)
+  return Number.isSafeInteger(count) && count >= 0 ? count : 0
+}
 function _getLockoutUntil(): number {
-  const v = getStore().get('lockout_until' as never, 0 as never) as number
+  const v = getStore().get('lockout_until', 0)
+  if (!Number.isFinite(v) || v < 0) return 0
   // Safety cap: never lock out beyond 30 minutes from now
   return Math.min(v, Date.now() + MAX_LOCKOUT_MS)
 }
@@ -308,22 +459,20 @@ function checkAndApplyLockout(): string | null {
 }
 
 function recordFailedAttempt(): void {
-  const s = getStore()
   const failedAttempts = _getFailedAttempts() + 1
-  s.set('failed_attempts' as never, failedAttempts as never)
+  let until = 0
   for (let i = LOCKOUT_THRESHOLDS.length - 1; i >= 0; i--) {
     const threshold = LOCKOUT_THRESHOLDS[i]!
     if (failedAttempts >= threshold.attempts) {
-      s.set('lockout_until' as never, (Date.now() + threshold.delayMs) as never)
+      until = Date.now() + threshold.delayMs
       break
     }
   }
+  saveSignIn({ failed_attempts: failedAttempts, lockout_until: until }, 'metadata')
 }
 
 function resetFailedAttempts(): void {
-  const s = getStore()
-  s.set('failed_attempts' as never, 0 as never)
-  s.set('lockout_until' as never, 0 as never)
+  if (_getFailedAttempts() || _getLockoutUntil()) saveSignIn({ failed_attempts: 0, lockout_until: 0 }, 'metadata')
 }
 
 // NOTE: Callers convert the returned Buffer to a hex string for SQLCipher pragma.
@@ -342,11 +491,15 @@ export function getDbKey(): Buffer {
 }
 
 export function isPasswordSetup(): boolean {
-  return getStore().has('password_hash')
+  return hasSignInEntries(getStore())
+}
+
+export function workspaceCreationPending(): boolean {
+  return getStore().get('creating_workspace') === true && !hasLocalDatabase()
 }
 
 export function hasRecoveryKey(): boolean {
-  return getStore().has('recovery_key_hash')
+  return usableOrWaitingForVault(SLOT_KEYS[2])
 }
 
 /** The current recovery key has unlocked Pulse once already: someone saw it, so make a new one (persona study #19) */
@@ -357,8 +510,7 @@ export function recoveryKeyWasUsed(): boolean {
 
 // Known limitation: when safeStorage.isEncryptionAvailable() is false (e.g., Linux
 // without gnome-keyring/kwallet), the password hint is stored as plaintext in the
-// electron-store JSON file. The checkSafeStorageAvailability() dialog warns users
-// about this on first launch.
+// electron-store JSON file. Setup and Settings explain the additional OS protection.
 export function getPasswordHint(): string {
   if (!safeStorage.isEncryptionAvailable()) {
     logger.warn('auth', 'Password hint retrieved without OS-level encryption — hint is stored in plaintext')
@@ -385,26 +537,17 @@ export async function setupPassword(
   if (!password) {
     throw new Error('Password cannot be empty')
   }
-  assertNewPasswordOk(password)
+  assertNewPasswordOk(password, hint)
 
   // Generate the random 256-bit DB encryption key
-  await writePasswordCredentials(crypto.randomBytes(32), password, hint, dbPath)
+  const check = signInGuard()
+  const dbKey = crypto.randomBytes(32)
+  try {
+    const values = await preparePasswordCredentials(dbKey, password, hint, dbPath)
+    check()
+    commitPasswordCredentials(dbKey, values)
+  } finally { dbKey.fill(0) }
   logger.info('auth', 'Password setup complete')
-}
-
-/**
- * Wrap `dbKey` with a (raw, user-typed) password and persist a fresh credential
- * set. Used by first-run setup and by restoring a backup on a new computer,
- * where the DB key comes from the backup's key envelope instead.
- */
-async function writePasswordCredentials(
-  dbKey: Buffer,
-  password: string,
-  hint: string,
-  dbPath: string,
-  recovery?: { salt: string; wrapped: string; hash: string }
-): Promise<void> {
-  commitPasswordCredentials(dbKey, await preparePasswordCredentials(dbKey, password, hint, dbPath, recovery))
 }
 
 /**
@@ -439,42 +582,38 @@ async function preparePasswordCredentials(
   }
 }
 
-function commitPasswordCredentials(dbKey: Buffer, values: Partial<SecureStore>): void {
-  // Atomic write: batch all credential keys into a single store.set() call
-  // to prevent inconsistent state if the app crashes mid-write.
-  getStore().set(values)
+function commitPasswordCredentials(dbKey: Buffer, values: Partial<SecureStore>, replace = false): void {
+  // A restore replaces every field, including any previous recovery key,
+  // pending slot and lockout, without first emptying the live credential file.
+  if (replace) saveSignIn(values, 'replace')
+  else saveSignIn({ ...values, creating_workspace: true }, 'slots')
 
   // Restrict file permissions so wrapped key material isn't world-readable (0600 = owner only)
   const storePath = getSecureStorePath()
   if (process.platform !== 'win32' && existsSync(storePath)) {
     try { chmodSync(storePath, 0o600) } catch (err) { logNonFatal('auth', 'chmod 0600 on secure store failed', err) }
   }
-  snapshotSecureStore()
 
   setLiveKey(Buffer.from(dbKey))
   clearSpareUnlockKeys()
   liveKeySlot = 'current'
-  credentialGrace = 'setup'
-  setupGraceUntil = Date.now() + SETUP_GRACE_MS
+  // Restoring an existing workspace never starts the first-run key offer.
+  credentialGrace = replace ? null : 'setup'
+  setupGraceUntil = replace ? 0 : Date.now() + SETUP_GRACE_MS
 }
 
 /** Re-check the current password without touching liveDbKey (for sensitive settings changes). */
 async function confirmCurrentPassword(password: unknown): Promise<void> {
-  if (hasCredentialGrace()) return
+  if (password === undefined && hasCredentialGrace()) return
   if (typeof password !== 'string' || password.length === 0) throw new Error('Enter your current password to continue')
-  const lockoutMsg = checkAndApplyLockout()
-  if (lockoutMsg) throw new Error(lockoutMsg)
-  const hash = secureGet('password_hash')
-  for (const candidate of passwordCandidates(password)) {
-    if (await bcrypt.compare(candidate.value, hash)) { resetFailedAttempts(); return }
-  }
-  recordFailedAttempt()
-  throw new Error('Incorrect password')
+  await reauthenticate(password)
 }
 
-/**
- * Verify password and unlock: unwrap the DB key.
- */
+/** A sensitive action checks the password even during setup grace. It can never unlock Pulse. */
+export async function reauthenticate(password: string): Promise<void> {
+  await unlockWithPassword(password, getDbKey())
+}
+
 /**
  * Verify password and unlock. Returns how many wrong attempts happened since the
  * last successful unlock, so the user can spot someone guessing their password.
@@ -485,16 +624,25 @@ export async function verifyAndUnlock(password: string): Promise<{ failedAttempt
 
 async function unlockWithPassword(
   password: string,
-  opts?: { skipMigration?: boolean },
+  session?: Buffer,
 ): Promise<{ failedAttempts: number }> {
+  const check = signInGuard()
   const lockoutMsg = checkAndApplyLockout()
   if (lockoutMsg) {
     logger.warn('auth', 'Account locked', { failedAttempts: _getFailedAttempts() })
     throw new Error(lockoutMsg)
   }
 
-  const hash = secureGet('password_hash')
-  if (!hash) throw new Error('No password set')
+  let hash = ''
+  try {
+    hash = secureGet('password_hash')
+  } catch (err) {
+    if (!(err instanceof Error && err.message === CREDENTIALS_UNREADABLE && hasPendingKeySwitch())) throw err
+  }
+  if (!hash && !hasPendingKeySwitch()) {
+    if (hasRecoveryKey()) throw new Error("Pulse can't read the saved password information. Use your recovery key to set a new password.")
+    throw new Error('No password set')
+  }
 
   let match: { value: string; legacy: boolean } | undefined
   for (const candidate of passwordCandidates(password)) {
@@ -511,6 +659,7 @@ async function unlockWithPassword(
 
   const failedAttempts = _getFailedAttempts()
   let currentKey: Buffer | null = null
+  let upgrade: Partial<SecureStore> | null = null
   if (match) {
     try {
       currentKey = await unwrapCurrentSlot(match.value)
@@ -527,7 +676,32 @@ async function unlockWithPassword(
       logNonFatal('auth', 'current slot did not unwrap; trying the pending slot', err)
     }
   }
-  resetFailedAttempts()
+  try {
+    check()
+    resetFailedAttempts()
+    if (session) {
+      requireSameSession(session)
+      if (!currentKey?.equals(session)) throw new Error('Incorrect password')
+      currentKey.fill(0)
+      pendingKey?.fill(0)
+      return { failedAttempts }
+    }
+    // A legacy credential upgrade can take another second. Keep the key
+    // private until sign-in finishes, including if the computer suspends.
+    if (currentKey && !hasPendingKeySwitch()) {
+      try {
+        const storedWrapped = secureGet('wrapped_db_key_password')
+        if (match?.legacy || !isScryptWrapped(storedWrapped)) {
+          upgrade = await preparePasswordRewrap(password, secureGet('password_hint', ''), currentKey, check)
+        }
+      } catch (err) { logNonFatal('auth', 'credential format migration', err) }
+      check()
+    }
+  } catch (err) {
+    currentKey?.fill(0)
+    pendingKey?.fill(0)
+    throw err
+  }
 
   // Current first: if the rekey never finished, opening with the old key also rolls back its journal
   const candidates: Array<{ slot: KeySlot; key: Buffer }> = []
@@ -539,19 +713,9 @@ async function unlockWithPassword(
   setLiveKey(first.key)
   liveKeySlot = first.slot
   spareUnlockKeys = rest
-  if (!existsSync(getSecureStoreBackupPath())) snapshotSecureStore()
+  preparedUpgrade = upgrade
   logger.info('auth', 'Unlock successful')
 
-  if (!opts?.skipMigration && liveKeySlot === 'current' && !hasPendingKeySwitch()) {
-    try {
-      const storedWrapped = secureGet('wrapped_db_key_password')
-      if (match?.legacy || !isScryptWrapped(storedWrapped)) {
-        // Re-wrap under normalized password + memory-hard scrypt so future unlocks and backups use scrypt
-        await rewrapPassword(password, secureGet('password_hint', ''))
-        logger.info('auth', 'Upgraded stored password credentials to normalized scrypt format')
-      }
-    } catch (err) { logNonFatal('auth', 'credential format migration', err) }
-  }
   return { failedAttempts }
 }
 
@@ -574,6 +738,18 @@ async function unwrapCurrentSlot(passwordForm: string): Promise<Buffer> {
 
 // ── Re-encrypt key switch (P-001) ────────────────────────────────────────────
 
+/**
+ * The password slot gets a fresh random salt on every restore, even if
+ * the database key and password are unchanged. Identify the pre-restore
+ * sign-in without including a key, password or recoverable salt in a name.
+ */
+export function restoreSlotTag(): string | null {
+  const s = getStore()
+  const salt = s.get('salt_password') || s.get('salt_recovery')
+  if (typeof salt !== 'string' || !HEX64.test(salt)) return null
+  return crypto.createHash('sha256').update('Pulse restore slot ' + salt).digest('hex').slice(0, 32)
+}
+
 export function hasPendingKeySwitch(): boolean {
   return getStore().has('pending_wrapped_db_key_password')
 }
@@ -590,22 +766,26 @@ async function unwrapPendingSlot(password: string): Promise<Buffer | null> {
     const rawDbKey = await unwrapWithPassphrase(secureGet('pending_wrapped_db_key_password'), normalized, Buffer.from(saltHex, 'hex'))
     return HEX64.test(rawDbKey) ? Buffer.from(rawDbKey, 'hex') : null
   } catch (err) {
-    if (err instanceof Error && err.message === KEYRING_UNAVAILABLE) throw err
+    if (err instanceof Error && (err.message === KEYRING_UNAVAILABLE || err.message === NEWER_SIGN_IN)) throw err
     logNonFatal('auth', 'unwrap pending credential slot', err)
     return null
   }
 }
 
 /**
- * Replace the whole credential file in one write (atomic temp + rename in conf),
+ * Replace the whole credential file in one verified write,
  * so a crash can't leave half a slot: electron-store's delete() writes once per key.
  */
 function replaceSecureStore(edit: (values: Record<string, unknown>) => void): void {
   const s = getStore()
   const next = { ...(s.store as unknown as Record<string, unknown>) }
   edit(next)
-  s.store = next as unknown as SecureStore
-  snapshotSecureStore()
+  saveSignIn(next, 'replace')
+}
+
+/** Before putting back any older file, give every other key a chance on today's data. */
+export function spareKeyMatches(opens: (hexKey: string) => boolean): boolean {
+  return spareUnlockKeys.some(({ key }) => opens(key.toString('hex')))
 }
 
 /**
@@ -629,7 +809,21 @@ export function tryNextUnlockKey(): boolean {
  */
 export function settleUnlockedKey(): void {
   clearSpareUnlockKeys()
-  if (!hasPendingKeySwitch()) return
+  if (!hasPendingKeySwitch()) {
+    const upgrade = preparedUpgrade
+    preparedUpgrade = null
+    if (getStore().get('creating_workspace') === true) {
+      replaceSecureStore(v => { delete v.creating_workspace })
+    }
+    // These improvements are optional. A full disk needn't prevent reading the data.
+    try {
+      if (upgrade) {
+        saveSignIn(upgrade, 'slots')
+        logger.info('auth', 'Upgraded stored password credentials to normalized scrypt format')
+      } else refreshCredentialSnapshot()
+    } catch (err) { logNonFatal('auth', 'refresh credentials after unlock', err) }
+    return
+  }
   if (liveKeySlot === 'pending') {
     promotePendingSlot()
     logger.warn('auth', 'Finished a re-encrypt that was cut short: the new password is now the one in use')
@@ -646,19 +840,20 @@ export function settleUnlockedKey(): void {
  * the password policy (revoking with re-encrypt keeps the current password).
  */
 export async function beginKeySwitch(newKey: Buffer, newPassword: string, newHint: string): Promise<void> {
-  if (!liveDbKey) throw new Error('Database is locked')
+  const session = getDbKey()
   if (newKey.length !== 32) throw new Error('Invalid database key format')
   const normalized = normalizePassword(newPassword)
   const passwordHash = await bcrypt.hash(normalized, 12)
   const saltPassword = crypto.randomBytes(32)
   const wrapped = await wrapWithPassphrase(newKey.toString('hex'), normalized, saltPassword)
-  getStore().set({
+  requireSameSession(session)
+  const pending = {
     pending_password_hash: secureValue(passwordHash),
     pending_password_hint: secureValue(newHint),
     pending_salt_password: saltPassword.toString('hex'),
     pending_wrapped_db_key_password: secureValue(wrapped),
-  })
-  snapshotSecureStore()
+  }
+  saveSignIn(pending, 'slots')
 }
 
 function promotePendingSlot(): void {
@@ -688,23 +883,28 @@ export function abandonKeySwitch(): void {
   replaceSecureStore(v => { for (const k of PENDING_FIELDS) delete v[k] })
 }
 
-/** Re-wrap the live DB key under a (raw, user-typed) password. Recovery key unaffected. */
+/** Re-wrap the database key under a user-typed password. Recovery key unaffected. */
 async function rewrapPassword(newPassword: string, newHint: string): Promise<void> {
-  if (!liveDbKey) throw new Error('Database is locked')
+  const key = getDbKey()
+  const values = await preparePasswordRewrap(newPassword, newHint, key, () => requireSameSession(key))
+  requireSameSession(key)
+  saveSignIn(values, 'slots')
+}
+
+async function preparePasswordRewrap(newPassword: string, newHint: string, key: Buffer, check: () => void): Promise<Partial<SecureStore>> {
   const normalized = normalizePassword(newPassword)
   const passwordHash = await bcrypt.hash(normalized, 12)
   const saltPassword = crypto.randomBytes(32)
-  const wrappedDbKey = await wrapWithPassphrase(liveDbKey.toString('hex'), normalized, saltPassword)
+  check()
+  const wrappedDbKey = await wrapWithPassphrase(key.toString('hex'), normalized, saltPassword)
+  check()
 
-  // Atomic write: batch all credential keys into a single store.set() call
-  // to prevent inconsistent state if the app crashes mid-write.
-  getStore().set({
-    password_hash: secureValue(passwordHash) as never,
-    password_hint: secureValue(newHint) as never,
-    salt_password: saltPassword.toString('hex') as never,
-    wrapped_db_key_password: secureValue(wrappedDbKey) as never,
-  })
-  snapshotSecureStore()
+  return {
+    password_hash: secureValue(passwordHash),
+    password_hint: secureValue(newHint),
+    salt_password: saltPassword.toString('hex'),
+    wrapped_db_key_password: secureValue(wrappedDbKey),
+  }
 }
 
 /**
@@ -712,25 +912,25 @@ async function rewrapPassword(newPassword: string, newHint: string): Promise<voi
  * Returns the recovery key string for display (never stored).
  */
 export async function generateRecoveryKey(currentPassword?: string): Promise<string> {
-  if (!liveDbKey) throw new Error('Database is locked')
+  const session = getDbKey()
   await confirmCurrentPassword(currentPassword)
 
   const recoveryKey = generateRecoveryKeyString()
   const recoveryHash = await bcrypt.hash(recoveryKey, 12)
 
   const saltRecovery = crypto.randomBytes(32)
-  const wrappedDbKey = await wrapWithPassphrase(liveDbKey.toString('hex'), recoveryKey, saltRecovery)
+  requireSameSession(session)
+  const wrappedDbKey = await wrapWithPassphrase(session.toString('hex'), recoveryKey, saltRecovery)
+  requireSameSession(session)
 
-  // Atomic write: batch all recovery credential keys into a single store.set() call
-  const s = getStore()
-  s.set({
-    recovery_key_hash: secureValue(recoveryHash) as never,
-    salt_recovery: saltRecovery.toString('hex') as never,
-    wrapped_db_key_recovery: secureValue(wrappedDbKey) as never,
+  // If the write fails the old key must still work. A second write to
+  // clear the used flag could fail after replacing the key but before display.
+  replaceSecureStore(values => {
+    values.recovery_key_hash = secureValue(recoveryHash)
+    values.salt_recovery = saltRecovery.toString('hex')
+    values.wrapped_db_key_recovery = secureValue(wrappedDbKey)
+    delete values.recovery_used_at
   })
-  // A new key hasn't been used
-  s.delete('recovery_used_at')
-  snapshotSecureStore()
 
   logger.info('auth', 'Recovery key generated')
   return recoveryKey
@@ -741,6 +941,7 @@ export async function generateRecoveryKey(currentPassword?: string): Promise<str
  * Returns the raw DB key.
  */
 export async function verifyAndUnlockRecovery(recoveryKey: string): Promise<void> {
+  const check = signInGuard()
   const lockoutMsg = checkAndApplyLockout()
   if (lockoutMsg) {
     logger.warn('auth', 'Account locked during recovery attempt', { failedAttempts: _getFailedAttempts() })
@@ -767,14 +968,14 @@ export async function verifyAndUnlockRecovery(recoveryKey: string): Promise<void
   const wrapped = secureGet('wrapped_db_key_recovery')
   const rawDbKey = await unwrapWithPassphrase(wrapped, recoveryKey, salt)
 
+  check()
   clearSpareUnlockKeys()
   setLiveKey(Buffer.from(rawDbKey, 'hex'))
   liveKeySlot = 'recovery'
   credentialGrace = 'recovery'
   // Not a secret, and it doesn't change how the key unlocks: Settings uses it to suggest a new key
   try {
-    getStore().set('recovery_used_at', new Date().toISOString())
-    snapshotSecureStore()
+    saveSignIn({ recovery_used_at: new Date().toISOString() }, 'metadata')
   } catch (err) { logNonFatal('auth', 'could not note that the recovery key was used', err) }
   logger.info('auth', 'Recovery unlock successful')
 }
@@ -784,10 +985,9 @@ export async function verifyAndUnlockRecovery(recoveryKey: string): Promise<void
  */
 export async function changePassword(oldPassword: string, newPassword: string, newHint: string): Promise<void> {
   if (!liveDbKey) throw new Error('Database is locked')
-  assertNewPasswordOk(newPassword)
+  assertNewPasswordOk(newPassword, newHint, oldPassword)
 
-  // Verify old password (skip redundant KDF migration since rewrapPassword runs next)
-  await unlockWithPassword(oldPassword, { skipMigration: true })
+  await reauthenticate(oldPassword)
 
   await rewrapPassword(newPassword, newHint)
   logger.info('auth', 'Password changed')
@@ -799,7 +999,7 @@ export async function changePassword(oldPassword: string, newPassword: string, n
  * memory from verifyAndUnlockRecovery().
  */
 export async function resetPasswordAfterRecovery(newPassword: string, newHint: string): Promise<void> {
-  assertNewPasswordOk(newPassword)
+  assertNewPasswordOk(newPassword, newHint)
   if (!liveDbKey) throw new Error('Database is locked — recovery unlock must happen first')
   // Without this, any unlocked session could replace the password without knowing it
   if (credentialGrace !== 'recovery') throw new Error('Password reset is only available after unlocking with your recovery key')
@@ -814,24 +1014,22 @@ export async function resetPasswordAfterRecovery(newPassword: string, newHint: s
  * Revoke the recovery key — password-only access from here on.
  */
 export async function revokeRecoveryKey(currentPassword?: string): Promise<void> {
+  const session = getDbKey()
   await confirmCurrentPassword(currentPassword)
-  const s = getStore()
-  s.delete('recovery_key_hash')
-  s.delete('salt_recovery')
-  s.delete('wrapped_db_key_recovery')
-  s.delete('recovery_used_at')
-  snapshotSecureStore()
+  requireSameSession(session)
+  replaceSecureStore(v => { for (const k of RECOVERY_FIELDS) delete v[k] })
 }
 
 /**
  * Lock the app — wipe the in-memory DB key.
  */
 export function lockApp(): void {
-  clipboard.clear()
+  cancelPendingSignIn()
   setLiveKey(null)
   clearSpareUnlockKeys()
   liveKeySlot = null
   credentialGrace = null
+  try { clipboard.clear() } catch (err) { logNonFatal('auth', 'clear clipboard on lock', err) }
   logger.info('auth', 'App locked')
 }
 
@@ -840,7 +1038,7 @@ export function getStoredDbPath(): string {
 }
 
 export function setStoredDbPath(dbPath: string): void {
-  getStore().set('db_path', dbPath)
+  if (getStoredDbPath() !== dbPath) saveSignIn({ db_path: dbPath }, 'metadata')
 }
 
 // ── Portable key envelope (backups) ──────────────────────────────────────────
@@ -871,7 +1069,10 @@ export function getKeyEnvelope(): KeyEnvelope | null {
     const wrappedPassword = secureGet('wrapped_db_key_password')
     if (!saltPassword || !wrappedPassword) return null
     const env: KeyEnvelope = { v: 1, salt_password: saltPassword, wrapped_db_key_password: wrappedPassword }
-    if (hasRecoveryKey()) {
+    // A damaged recovery slot must block a new portable backup. Omitting it
+    // silently would replace the last copy that the printed key could open.
+    if (RECOVERY_FIELDS.some(k => k !== 'recovery_used_at' && s.has(k))) {
+      if (!hasRecoveryKey()) return null
       env.salt_recovery = s.get('salt_recovery', '') as string
       env.wrapped_db_key_recovery = secureGet('wrapped_db_key_recovery')
       env.recovery_key_hash = secureGet('recovery_key_hash')
@@ -931,7 +1132,7 @@ export async function unwrapKeyEnvelope(env: KeyEnvelope, secret: string, opened
  */
 export async function adoptRestoredDbKey(dbKey: Buffer, env: KeyEnvelope, newPassword: string, hint: string, dbPath: string,
   opts: { beforeCommit?: () => void; recoveryUsed?: boolean } = {}): Promise<void> {
-  assertNewPasswordOk(newPassword)
+  assertNewPasswordOk(newPassword, hint)
   const recovery = env.salt_recovery && env.wrapped_db_key_recovery && env.recovery_key_hash
     ? { salt: env.salt_recovery, wrapped: env.wrapped_db_key_recovery, hash: env.recovery_key_hash }
     : undefined
@@ -941,14 +1142,14 @@ export async function adoptRestoredDbKey(dbKey: Buffer, env: KeyEnvelope, newPas
   // Not a secret; written with the rest, so it is never left behind for a recovery key it doesn't belong to
   if (recovery && opts.recoveryUsed) values.recovery_used_at = new Date().toISOString()
   opts.beforeCommit?.()
-  if (isPasswordSetup()) {
-    // Credentials unreadable, or Settings is restoring another Pulse's backup:
-    // the old credential file is moved aside, never deleted
-    quarantineSecureStore()
-    getStore().clear()
+  const storePath = getSecureStorePath()
+  getStore() // Preserve any damaged primary before replacing the whole sign-in.
+  if (existsSync(storePath)) {
+    // Leave the old sign-in in place until the atomic replacement succeeds.
+    // A failed write must still unlock the database the restore puts back.
+    copyFileSync(storePath, join(getDataDir(), `${SECURE_STORE_NAME}.corrupt-${Date.now()}-${crypto.randomUUID()}.json`), constants.COPYFILE_EXCL)
   }
-  resetFailedAttempts()
-  commitPasswordCredentials(dbKey, values)
+  commitPasswordCredentials(dbKey, values, true)
   logger.info('auth', 'Credentials rebuilt from backup key envelope', { recoveryCarried: !!recovery })
 }
 

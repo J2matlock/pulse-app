@@ -12,6 +12,7 @@ const HELP = join(__dirname, '../../../src/renderer/components/help')
 const bubble = readFileSync(join(HELP, 'GuideOverlay.tsx'), 'utf8')
 const windowSrc = readFileSync(join(HELP, 'HelpWindow.tsx'), 'utf8')
 const ask = readFileSync(join(HELP, 'HelpAsk.tsx'), 'utf8')
+const pip = readFileSync(join(HELP, 'PipMascot.tsx'), 'utf8')
 
 /** Tailwind's slate and blue, as sRGB */
 const HEX: Record<string, string> = {
@@ -30,6 +31,21 @@ function ratio(a: string, b: string): number {
 }
 
 describe('help box contrast', () => {
+  it('keeps the Hide companion label readable on both tinted cards', () => {
+    const hideButton = pip.split('Hide companion')[0]!.split('<button').at(-1)!
+    expect(hideButton).toContain('text-slate-600 dark:text-slate-300')
+    expect(pip).toContain('bg-blue-50/70 dark:bg-slate-800/80')
+    // Use the least contrasting solid background beneath each card.
+    expect(ratio('slate-600', 'blue-50')).toBeGreaterThanOrEqual(4.5)
+    expect(ratio('slate-300', 'slate-800')).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('keeps an outline around the control when Windows removes the spotlight shadows', () => {
+    const css = readFileSync(join(HELP, '../../styles/globals.css'), 'utf8')
+    expect(bubble).toContain('data-guide-box=')
+    expect(css).toMatch(/@media \(forced-colors: active\)\s*\{[^}]*\[data-guide-box\]\s*\{\s*outline: 3px solid Highlight/)
+  })
+
   it('the bubble and the window have a solid background, never see-through', () => {
     for (const src of [bubble, windowSrc]) {
       expect(src).toContain('bg-white dark:bg-slate-900')

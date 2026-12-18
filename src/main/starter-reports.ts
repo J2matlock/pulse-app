@@ -169,12 +169,19 @@ export function resolveColumns(config: unknown, cols: Col[], gridId: number, gri
   return out
 }
 
+/** A partial install can omit some lists. An update must never save that
+ * reduced scope over a report, even when a list is only in the Trash. */
+export function missingReportList(config: Record<string, unknown>, available: (key: string) => boolean): boolean {
+  return config.source === 'deadlines' && Array.isArray(config.lists)
+    && config.lists.some(key => typeof key !== 'string' || !available(key))
+}
+
 /**
  * Saves the ready-made reports for the lists just added (list key → id; the
  * first is the main list). Returns warnings for any of the starter's own that
  * couldn't be added.
  */
-export function addStarterReports(s: Starter, gridIds: Record<string, number>, order: string[], pin = false): string[] {
+export function addStarterReports(s: Starter, gridIds: Record<string, number>, order: string[], pin = false, updating = false): string[] {
   const warnings: string[] = []
   const pinned: number[] = []
   const save = (gridId: number, name: string, config: unknown): number => {
@@ -196,8 +203,15 @@ export function addStarterReports(s: Starter, gridIds: Record<string, number>, o
     }
   })
   for (const r of s.reports ?? []) {
+    // Updates can add a list whose report also reads existing lists. Those
+    // IDs are available to the report but only new lists receive reports here.
+    if (!order.includes(r.list)) continue
     const gridId = Object.hasOwn(gridIds, r.list) ? gridIds[r.list] : undefined
     if (!gridId) continue // that list wasn't added
+    if (updating && missingReportList(r.config, key => Object.hasOwn(gridIds, key))) {
+      warnings.push(`The report "${r.name}" wasn't added because one of its ${word('list', { many: true })} isn't available.`)
+      continue
+    }
     try {
       const config = resolveColumns(r.config, columnsOf(gridId), gridId, gridIds) as Record<string, unknown>
       const id = save(gridId, r.name, { ...config, ...(r.description ? { about: r.description } : {}) })

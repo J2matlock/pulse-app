@@ -46,7 +46,7 @@ vi.mock('../src/main/database', () => ({
 import { getClientName, batchGetClientNames } from '../src/main/export-shared'
 import { parseImportFile, executeImport } from '../src/main/import'
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 async function invoke(channel: string, ...args: unknown[]): Promise<{ ok: boolean; data?: unknown; error?: string }> {
   const handler = handlers.get(channel)
   if (!handler) throw new Error(`No handler for: ${channel}`)

@@ -25,6 +25,12 @@ describe('search', () => {
     expect(rowMatchesSearch(r, money, '1300')).toBe(false)
   })
 
+  it('filters grouped amounts as numbers and leaves invalid amounts out of totals', () => {
+    const over = (amount: string) => matchFilter({ ...row, col_7: amount }, { columnId: 7, operator: 'gt', value: '10' }, [col(7, 'currency')])
+    expect(over('$1,200.00')).toBe(true)
+    for (const invalid of ['12abc', 'Infinity', '0x10']) expect(over(invalid), invalid).toBe(false)
+  })
+
   it('the board searches the same way', () => {
     expect(visibleRows([row], columns, { activeFilters: [], filterMode: 'and', showStarredOnly: false, searchQuery: '@example' })).toHaveLength(1)
   })
@@ -35,6 +41,13 @@ describe('due status filter', () => {
   const rules = new Map([[9, rule]])
   const cols = [col(1, 'text'), col(2, 'date', JSON.stringify({ alert_rule_id: 9 })), col(3, 'date')]
   const r = (id: number, last: string) => ({ row_id: id, col_2: last } as unknown as GridRow)
+
+  it('counts a missing date that is already late on the first day under Overdue alone', () => {
+    const missing = { ...rule, kind: 'missing' as const, rule_config: JSON.stringify({ kind: 'missing' }) }
+    const matches = (value: string) => matchFilter(r(1, ''), { columnId: ANY_DEADLINE_COLUMN_ID, operator: 'due_status', value }, cols, undefined, new Map([[9, missing]]))
+    expect(matches('overdue')).toBe(true)
+    for (const status of ['today', 'next7', 'next30']) expect(matches(status), status).toBe(false)
+  })
 
   it('buckets deadlines like their colors, on one column or any', () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date(2026, 9, 10, 12))

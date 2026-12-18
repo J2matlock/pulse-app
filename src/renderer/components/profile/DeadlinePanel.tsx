@@ -3,12 +3,13 @@ import { Calendar } from 'lucide-react'
 import type { Column, GridRow, ParsedAlertRule } from '../../../shared/types'
 import { computeDaysUntil, computeEffectiveDeadline, getAlertThreshold, evaluateRuleForRow, rowInterval } from '../../utils/deadlineCalc'
 import { takesDeadlineRule } from '../../../shared/types'
-import { engineRuleFrom, sequenceAnchor, sequenceStepDue, ymdToDate, type DeadlineResult, type SequenceConfig } from '../../../shared/deadlineEngine'
+import { engineRuleFrom, isUsedUp, sequenceAnchor, sequenceStepDue, ymdToDate, type DeadlineResult, type SequenceConfig } from '../../../shared/deadlineEngine'
 import { useGridStore } from '../../stores/gridStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { IPC } from '../../../shared/ipc-channels'
-import { localDateString, shortDate } from '../../../shared/dates'
+import { shortDate } from '../../../shared/dates'
+import { toYmd } from '../../../shared/ymd'
 import { useToday } from '../../hooks/useToday'
 import { hasInterval, type RuleInterval } from '../../../shared/ruleInterval'
 import { PrimaryButton } from '../ui/Button'
@@ -52,9 +53,8 @@ function cardBg(bgClass: string): React.CSSProperties {
 }
 
 function formatDate(dateStr: string): string {
-  const d = new Date(dateStr.includes('T') ? dateStr : `${dateStr}T00:00:00`)
-  if (isNaN(d.getTime())) return dateStr
-  return shortDate(d)
+  const day = toYmd(dateStr)
+  return day ? shortDate(ymdToDate(day)) : dateStr
 }
 
 function formatUrgency(daysUntil: number): string {
@@ -93,10 +93,8 @@ function computeProgress(daysUntil: number, rule: ParsedAlertRule | undefined, r
 
 // Date input value (YYYY-MM-DD) from a stored date string
 function toInputDate(dateStr: string | null): string {
-  if (!dateStr) return ''
-  const d = new Date(dateStr.includes('T') ? dateStr : `${dateStr}T00:00:00`)
-  if (isNaN(d.getTime())) return dateStr
-  return localDateString(d)
+  // Keep unrecognized text intact if the editor loses focus without a change.
+  return toYmd(dateStr) ?? dateStr ?? ''
 }
 
 interface DateDeadline {
@@ -129,7 +127,7 @@ export function DeadlinePanel({
   const [editValue, setEditValue] = useState('')
   const [isSaving, setIsSaving] = useState(false)
 
-  const progressContext = useGridStore(s => s.deadlineContext.progress)
+  const { progress: progressContext } = useGridStore(s => s.deadlineContext)
   // Done, Done on…, Extend… come from the shared deadline card, with main's engine
   // behind them, as on the grid, the Calendar and the dashboard (UX pass Q3)
   const { infos, reload } = useRecordDeadlines([row.row_id], { includeDone: true })
@@ -156,9 +154,12 @@ export function DeadlinePanel({
 
       const rule = alertRuleId != null ? alertRules.find(r => r.id === alertRuleId) : undefined
 
-      // Other kinds than "date + interval" (W05) can be due with this cell empty: the engine decides
-      if (rule && rule.kind && rule.kind !== 'interval') {
-        const result = evaluateRuleForRow(rule, rawValue, row, col.id)
+      // A blank date may itself be overdue. A computed date needs its
+      // own status here because it has no date editor to display it in.
+      const engineResult = rule ? evaluateRuleForRow(rule, rawValue, row, col.id) : null
+      if (engineResult && (col.column_type !== 'date' || (rule?.kind ?? 'interval') !== 'interval' ||
+        engineResult.missing || engineResult.state === 'paused' || engineResult.state === 'done')) {
+        const result = engineResult
         const d = result.daysUntil
         const threshold = d !== null ? getAlertThreshold(d, rule) : null
         return { col, rawValue, rule, daysUntil: d, bgClass: threshold?.bgClass ?? null, urgencyScore: d ?? Infinity, result, engine: result }
@@ -168,13 +169,7 @@ export function DeadlinePanel({
         return { col, rawValue: null, rule, daysUntil: null, bgClass: null, urgencyScore: Infinity, result: null, engine: null }
       }
 
-      // The engine too, so an extension (W05) moves the date here as everywhere else
-      const engineResult = rule ? evaluateRuleForRow(rule, rawValue, row, col.id) : null
       const daysUntil = engineResult ? engineResult.daysUntil : computeDaysUntil(rawValue, rowInterval(rule, row))
-      // A one-off date marked Finished (Decision E1): say so, as the list's chip does
-      if (engineResult?.state === 'done') {
-        return { col, rawValue, rule, daysUntil: null, bgClass: null, urgencyScore: Infinity, result: engineResult, engine: engineResult }
-      }
       // Unparseable date: no color, sort with the empties instead of as "due today"
       if (daysUntil === null) {
         return { col, rawValue, rule, daysUntil: null, bgClass: null, urgencyScore: Infinity, result: null, engine: null }
@@ -279,7 +274,7 @@ export function DeadlinePanel({
         Deadlines
       </h2>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 @min-[480px]:grid-cols-2 gap-3">
         {deadlines.map(({ col, rawValue, rule, daysUntil, bgClass, result, engine }) => {
           const isEditing = editingColId === col.id
           const accentColor = bgClass ? solidColor(bgClass) : '#94a3b8'
@@ -298,7 +293,7 @@ export function DeadlinePanel({
           const storedIsLastDone = !!rule && ((rule.kind ?? 'interval') !== 'interval' || hasInterval(interval))
           const info = rule ? infos?.get(deadlineKey(row.row_id, col.id)) : undefined
           // A "last done" date that hasn't happened yet asks whether it's the due date (R4)
-          const futureLastDone = !!rule && !!rawValue && storedIsLastDone && showsFutureLastDone(row.row_id, col.id, rawValue, engineRuleFrom(rule))
+          const futureLastDone = col.column_type !== 'summary' && !!rule && !!rawValue && storedIsLastDone && showsFutureLastDone(row.row_id, col.id, rawValue, engineRuleFrom(rule))
 
           return (
             <div
@@ -315,7 +310,7 @@ export function DeadlinePanel({
                 {result && (
                   <div className="mb-1" style={{ fontSize: 15 }}>
                     <div className={`font-medium ${urgencyClass}`}>
-                      {result.state === 'done' ? 'Done' : result.state === 'paused' ? 'Paused' : result.due && daysUntil !== null ? formatUrgency(daysUntil) : 'Nothing due yet'}
+                      {result.state === 'done' ? 'Done' : result.state === 'paused' ? 'Paused' : isUsedUp(result) ? 'Overdue' : result.due && daysUntil !== null ? formatUrgency(daysUntil) : 'Nothing due yet'}
                     </div>
                     <div className="text-sm text-slate-600 dark:text-slate-300">{result.detail || (rule?.kind === 'quota' ? 'Enter the start, end and how many are allowed' : '')}</div>
                     {rule && stepsFor(rule, col, rawValue).length > 0 && (
@@ -333,7 +328,7 @@ export function DeadlinePanel({
                   </div>
                 )}
 
-                {col.column_type === 'deadline' ? null : isEditing ? (
+                {col.column_type !== 'date' ? null : isEditing ? (
                   /* ── Edit mode: says which date this is, and what it makes the next due date (C-15) ── */
                   <div onClick={e => e.stopPropagation()}>
                   <label htmlFor={`deadline-edit-${col.id}`} className="block mb-1 text-base text-slate-700 dark:text-slate-200">
@@ -378,7 +373,8 @@ export function DeadlinePanel({
                     </button>
                   </div>
                   {storedIsLastDone && hasInterval(interval) && (() => {
-                    const next = editValue ? computeEffectiveDeadline(editValue, interval) : null
+                    const due = editValue && rule ? evaluateRuleForRow(rule, editValue, row, col.id).due : null
+                    const next = due ? ymdToDate(due) : null
                     return next ? (
                       <p className="mt-1 text-base text-slate-600 dark:text-slate-300" aria-live="polite">
                         Next due {shortDate(next)} (worked out from this date)

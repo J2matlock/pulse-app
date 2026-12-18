@@ -73,6 +73,19 @@ describe('completeDeadlines', () => {
     expect(mockInvoke).toHaveBeenCalledWith('deadlines:mark-done', 5, 9, { kind: 'renewed', newDate: '2027-01-01' }, null, null)
   })
 
+  it.each(['sequence', 'meter'] as const)('voids only the latest %s completion on each undo', async ruleKind => {
+    let id = 50
+    mockInvoke.mockImplementation((channel: string) => Promise.resolve(channel.endsWith('-done')
+      ? { ok: true, data: { previous: { 9: '2026-09-01' }, sysLogId: ++id } } : { ok: true, data: true }))
+    await completeDeadlines([{ ...item(7), ruleKind, reading: 45210, step: 0 }])
+    const replay = pushWithToast.mock.calls[0]![0]
+    expect(replay.sideEffects).toBeUndefined()
+    await replay.undo()
+    await replay.redo()
+    await replay.undo()
+    expect(mockInvoke.mock.calls.filter(c => c[0] === 'case-log:void').map(c => c[1])).toEqual([51, 52])
+  })
+
   it('Undo of a meter Done puts the date and readings back without new change notes', async () => {
     mockInvoke.mockImplementation((channel: string) => Promise.resolve(channel === 'deadlines:meter-done'
       ? { ok: true, data: { previous: { 9: '2026-09-01', 10: '40000' }, sysLogId: 61 } } : { ok: true, data: { sysLogId: null, previous: null } }))

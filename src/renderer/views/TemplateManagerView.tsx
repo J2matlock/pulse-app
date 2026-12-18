@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Download, Upload, FileText, Plus, Check } from 'lucide-react'
 import { IPC } from '../../shared/ipc-channels'
+import { safeFileName } from '../../shared/fileName'
 import type { ChecklistTemplate } from '../../shared/types'
 import { useGridStore } from '../stores/gridStore'
 import { safeInvoke } from '../utils/safeInvoke'
@@ -161,7 +162,7 @@ export default function TemplateManagerView(): React.ReactElement {
   async function doExport(gridId: number) {
     const saveRes = await safeInvoke(IPC.APP_SHOW_SAVE_DIALOG, {
       title: 'Save the layout file as',
-      defaultPath: `${grids.find(g => g.id === gridId)?.name ?? 'template'}.pulse`,
+      defaultPath: `${safeFileName(grids.find(g => g.id === gridId)?.name ?? '', 'template')}.pulse`,
       filters: [{ name: 'Pulse layout files', extensions: ['pulse'] }],
     })
 
@@ -253,7 +254,7 @@ export default function TemplateManagerView(): React.ReactElement {
   // Every template here is setup (a record's page still adds checklist templates in Everyday mode)
   if (everydayMode) {
     return (
-      <div className="flex flex-col h-full bg-white dark:bg-slate-900">
+      <div className="flex flex-col h-full overflow-y-auto bg-white dark:bg-slate-900">
         <div className="max-w-7xl w-full mx-auto px-6 pt-6 pb-4 space-y-4">
           <h1 className="text-2xl font-semibold text-slate-800 dark:text-slate-100">Templates</h1>
           <EverydayModeBanner />
@@ -263,21 +264,21 @@ export default function TemplateManagerView(): React.ReactElement {
   }
 
   return (
-    <div className="flex flex-col h-full bg-white dark:bg-slate-900">
+    <div className="flex flex-col h-full overflow-y-auto bg-white dark:bg-slate-900">
 
-      {/* Page header — fixed at top */}
-      <div className="flex-shrink-0 max-w-7xl w-full mx-auto px-6 pt-6 pb-4">
+      {/* Stacked sections scroll together, including the introduction. */}
+      <div className="flex-shrink-0 max-w-7xl w-full mx-auto px-4 pt-3 sm:px-6 sm:pt-6 pb-4">
         <h1 className="text-2xl font-semibold text-slate-800 dark:text-slate-100">Templates</h1>
         {/* One name per thing: layouts are whole-{list} setups, checklists are to-do lists (E-28) */}
         <PurposeLine className="mt-1">{f("Reuse {a list}'s columns and rules (layouts), or a standard to-do list for {a record}'s page (checklists).")}</PurposeLine>
       </div>
 
-      <div className="flex-1 min-h-0 max-w-7xl w-full mx-auto px-6 pb-8">
+      <div className="shrink-0 xl:flex-1 xl:min-h-0 max-w-7xl w-full mx-auto px-4 sm:px-6 pb-8">
         {/* Two sections side by side, told apart by space and their headings, not boxes (Q8) */}
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-8 h-full items-start" style={{ gridTemplateRows: '1fr' }}>
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-8 xl:h-full xl:grid-rows-1 items-start">
 
         {/* ── Caseload Templates (left) ──────────────────────────────────── */}
-        <section className="overflow-y-auto max-h-full">
+        <section className="min-w-0 wrap-anywhere xl:overflow-y-auto xl:max-h-full">
           <div className="flex items-center gap-3 mb-1">
             <FileText className="w-5 h-5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
             <h2 className="text-xl font-semibold text-slate-800 dark:text-slate-100">
@@ -371,7 +372,7 @@ export default function TemplateManagerView(): React.ReactElement {
 
         {checklistsOn && (<>
           {/* ── Checklist templates (right) ─────────────────────────────────── */}
-          <section className="overflow-y-auto max-h-full">
+          <section className="@container/checklists min-w-0 xl:overflow-y-auto xl:max-h-full">
             <div className="flex items-center justify-between gap-3 mb-1 flex-wrap">
               <div className="flex items-center gap-3 min-w-0">
                 <Check className="w-5 h-5 text-slate-500 dark:text-slate-400 flex-shrink-0" aria-hidden="true" />
@@ -379,7 +380,7 @@ export default function TemplateManagerView(): React.ReactElement {
                   Checklists
                 </h2>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={handleImportCLTemplate}
@@ -428,8 +429,8 @@ export default function TemplateManagerView(): React.ReactElement {
               />
             ) : (
               <div className="rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden">
-                <table className="w-full">
-                  <thead>
+                <table className="w-full @max-[460px]/checklists:block">
+                  <thead className="@max-[460px]/checklists:sr-only">
                     <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-700/50">
                       <th scope="col" className="px-4 py-3 text-left text-sm font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wide">
                         Name
@@ -445,7 +446,7 @@ export default function TemplateManagerView(): React.ReactElement {
                       </th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody className="@max-[460px]/checklists:block">
                     {clTemplates.map(t => (
                       <ChecklistTemplateRow
                         key={t.id}

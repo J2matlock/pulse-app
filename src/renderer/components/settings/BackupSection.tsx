@@ -1,17 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   RotateCcw, FolderOpen, Play, Upload, Download, CheckCircle, Loader2, HardDrive,
 } from 'lucide-react'
-import { useGridStore } from '../../stores/gridStore'
+import { isMod, keyOf } from '../../utils/keys'
 import { useUndoStore } from '../../stores/undoStore'
 import { IPC } from '../../../shared/ipc-channels'
 import { safeInvoke } from '../../utils/safeInvoke'
 import toast from 'react-hot-toast'
 import { ConfirmDialog } from '../shared/ConfirmDialog'
 import { Dialog } from '../ui/Dialog'
-import { useFocusTrap } from '../../hooks/useFocusTrap'
 import { LoadingOverlay } from '../shared/LoadingSpinner'
 import { parseDbTimestamp } from '../../../shared/dates'
+import { isPulseBackupPath } from '../../../shared/fileName'
+import { AUTO_BACKUP } from '../../../shared/help/behavior'
 import { MoveComputerWizard } from './MoveComputerWizard'
 import { MoreSettings } from './MoreSettings'
 import { RestoreFromBackupForm } from '../shared/RestoreFromBackupForm'
@@ -67,6 +68,58 @@ function formatBytes(n: number): string {
   return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`
 }
 
+// HashRouter and the global shortcuts also receive keys and mouse buttons
+// outside the dialog. Keep Settings mounted through the handoff to Restart.
+function useRestoreGuard(active: boolean, finished: boolean): void {
+  useLayoutEffect(() => {
+    if (!active) return
+    const panel = document.querySelector<HTMLElement>('[data-restore-active]')
+    if (!panel) return
+    const focusTarget = panel.querySelector<HTMLElement>('[data-restore-restart]') ?? panel
+    focusTarget.focus()
+    const url = window.location.href
+    const state = window.history.state
+    function stop(e: Event) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
+    function guardKey(e: KeyboardEvent) {
+      if (isMod(e) && !e.shiftKey && keyOf(e) === 'l') return // manual lock
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === 'Tab') return // handled by the dialog's focus trap
+        if (finished && e.target === focusTarget && (e.key === 'Enter' || e.key === ' ')) return
+      }
+      stop(e)
+    }
+    function guardPointer(e: MouseEvent) {
+      if (e.button === 3 || e.button === 4 || !(e.target instanceof Node && panel?.contains(e.target))) stop(e)
+    }
+    function guardFocus(e: FocusEvent) {
+      if (e.target instanceof Node && !panel?.contains(e.target)) focusTarget.focus()
+    }
+    function keepRoute(e: Event) {
+      stop(e)
+      if (window.location.href !== url) window.history.replaceState(state, '', url)
+    }
+    window.addEventListener('keydown', guardKey, true)
+    window.addEventListener('pointerdown', guardPointer, true)
+    window.addEventListener('click', guardPointer, true)
+    window.addEventListener('mouseup', guardPointer, true)
+    window.addEventListener('focusin', guardFocus, true)
+    window.addEventListener('popstate', keepRoute, true)
+    window.addEventListener('hashchange', keepRoute, true)
+    return () => {
+      window.removeEventListener('keydown', guardKey, true)
+      window.removeEventListener('pointerdown', guardPointer, true)
+      window.removeEventListener('click', guardPointer, true)
+      window.removeEventListener('mouseup', guardPointer, true)
+      window.removeEventListener('focusin', guardFocus, true)
+      window.removeEventListener('popstate', keepRoute, true)
+      window.removeEventListener('hashchange', keepRoute, true)
+    }
+  }, [active, finished])
+}
+
 interface BackupSectionProps {
   saveSetting: (key: string, value: string) => Promise<void>
   /** Jump to another Settings section (the move wizard links to Security) */
@@ -99,8 +152,16 @@ export function BackupSection({ saveSetting, onGoToSection }: BackupSectionProps
   const [dataDir, setDataDir] = useState<string | null>(null)
   const [backupPreview, setBackupPreview] = useState<BackupPreviewData | null>(null)
   const [previewLoading, setPreviewLoading] = useState(false)
-  const restoreResultTrapRef = useRef<HTMLDivElement>(null)
-  const restoreResultZ = useFocusTrap(restoreResultTrapRef, restoreResult != null)
+  const restoreActive = restoring || restoreResult != null
+  const restoreUnavailable = previewLoading || restoreActive || !!restoreTarget || !!otherPulsePath
+  const restoreTrigger = useRef<HTMLButtonElement | null>(null)
+  useRestoreGuard(restoreActive, restoreResult != null)
+  useEffect(() => {
+    if (!restoreUnavailable) {
+      restoreTrigger.current?.focus()
+      restoreTrigger.current = null
+    }
+  }, [restoreUnavailable])
 
   // Load backup info and settings on mount
   useEffect(() => {
@@ -151,6 +212,20 @@ export function BackupSection({ saveSetting, onGoToSection }: BackupSectionProps
     }
   }
 
+  // One picker or verification at a time. A late answer from another
+  // backup must never replace the confirmation or the restart dialog.
+  async function prepareRestore(trigger: HTMLButtonElement, entry?: AutoBackupEntry) {
+    if (restoreUnavailable) return
+    restoreTrigger.current = trigger
+    setPreviewLoading(true)
+    try {
+      if (entry) await initiateRestore(entry.path, new Date(entry.timestamp).toLocaleString())
+      else await handleLoadBackupFile()
+    } finally {
+      setPreviewLoading(false)
+    }
+  }
+
   async function initiateRestore(path: string, label: string) {
     const verifyRes = await safeInvoke(IPC.BACKUP_VERIFY, path)
     if (verifyRes.ok && !verifyRes.data.valid && verifyRes.data.otherPulse) {
@@ -158,32 +233,30 @@ export function BackupSection({ saveSetting, onGoToSection }: BackupSectionProps
       return
     }
     if (!verifyRes.ok || !verifyRes.data.valid) {
-      toast.error('Pulse can\'t open this file. It may be damaged, may not be a Pulse backup, or may have been made by an older Pulse on another computer (restore those on that computer).', { duration: 10000 })
+      const message = isPulseBackupPath(path) || /\.db$/i.test(path)
+        ? "Pulse can't open this file. It may be damaged, may not be a Pulse backup, or may have been made by an older Pulse on another computer (restore those on that computer)."
+        : "Pulse can't open this file. Choose the original .pulse-backup file without unzipping it, or an automatic .db backup from this computer."
+      toast.error(message, { duration: 10000 })
       return
     }
-    // Fetch preview info for the confirmation dialog
-    setPreviewLoading(true)
     setBackupPreview(null)
     const previewRes = await safeInvoke(IPC.BACKUP_PREVIEW, path)
     if (previewRes.ok) {
       setBackupPreview(previewRes.data)
     }
     // If preview fails, we still allow restore — just without preview info
-    setPreviewLoading(false)
     setRestoreTarget({ path, label })
   }
 
   async function executeRestore() {
-    if (!restoreTarget) return
+    if (!restoreTarget || restoring || restoreResult) return
     const target = restoreTarget
     setRestoreTarget(null)
     setRestoring(true)
     try {
-      const isPulseBak = target.path.endsWith('.pulse-backup')
-      const channel = isPulseBak ? IPC.BACKUP_RESTORE_FILE : IPC.BACKUP_RESTORE_AUTO
+      const channel = isPulseBackupPath(target.path) ? IPC.BACKUP_RESTORE_FILE : IPC.BACKUP_RESTORE_AUTO
       const res = await safeInvoke(channel, target.path)
       if (res.ok) {
-        void useGridStore.getState().loadGridList()
         useUndoStore.getState().clear()
         setRestoreResult({ safetyPath: res.data.safetyPath })
       } else {
@@ -191,10 +264,15 @@ export function BackupSection({ saveSetting, onGoToSection }: BackupSectionProps
         toast.error(friendlyError(res.error, 'Restore failed. Please try a different backup.'))
       }
     } catch {
-      toast.error("We couldn't restore that backup — your data wasn't changed; try again")
+      toast.error("Pulse couldn't finish the restore. Close and reopen Pulse to check your data.")
     } finally {
       setRestoring(false)
     }
+  }
+
+  async function restartAfterRestore() {
+    const result = await safeInvoke(IPC.APP_RELAUNCH)
+    if (!result.ok) toast.error("Pulse couldn't restart. Close and reopen Pulse to see your restored data.")
   }
 
   async function handleLoadBackupFile() {
@@ -313,9 +391,8 @@ export function BackupSection({ saveSetting, onGoToSection }: BackupSectionProps
       </div>
 
       <ExplainOptions topic="backup-how" />
-      {/* The three backup layers, said in plain text rather than a blue box (Q8) */}
       <p className="max-w-prose text-base text-slate-600 dark:text-slate-300">
-        Pulse protects your data with three backup layers: <strong>Auto-backup</strong> saves when you close the app, <strong>Scheduled backup</strong> runs on your chosen interval, and <strong>Back up now</strong> saves a copy wherever you choose.
+        Before a big change, use <strong>Back up now…</strong> to save a copy wherever you choose. For regular copies in another folder, set up <strong>Scheduled backups</strong>.
       </p>
 
       {/* Files live inside the database, so a big one makes every backup big */}
@@ -372,13 +449,16 @@ export function BackupSection({ saveSetting, onGoToSection }: BackupSectionProps
       <div className="space-y-3">
         <div>
           <p className="text-base font-medium text-slate-700 dark:text-slate-300">Auto-backups</p>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Automatically saves when you close the app. Keeps the latest copies plus one from each of the last 7 days and last 4 weeks.
+          <p className="max-w-prose text-base text-slate-600 dark:text-slate-300">
+            {AUTO_BACKUP}
+          </p>
+          <p className="max-w-prose text-base text-slate-600 dark:text-slate-300">
+            Pulse keeps the 5 newest copies, plus one from each of the last 7 days and 4 weeks that had a backup.
           </p>
         </div>
         {autoBackups.length === 0 ? (
           <EmptyState size="panel" icon={<HardDrive />} title="No auto-backups yet"
-            description="They appear here after you close and reopen the app." />
+            description="The first successful auto-backup will appear here." />
         ) : (
           <div
             className="border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden"
@@ -396,7 +476,8 @@ export function BackupSection({ saveSetting, onGoToSection }: BackupSectionProps
                   <p className="text-sm text-slate-500 dark:text-slate-400">{formatBytes(entry.sizeBytes)}</p>
                 </div>
                 <button
-                  onClick={() => void initiateRestore(entry.path, new Date(entry.timestamp).toLocaleString())}
+                  disabled={restoreUnavailable}
+                  onClick={event => void prepareRestore(event.currentTarget, entry)}
                   className="btn-secondary flex items-center gap-1.5 flex-shrink-0 text-base"
                   style={{ minHeight: 44 }}
                 >
@@ -408,21 +489,28 @@ export function BackupSection({ saveSetting, onGoToSection }: BackupSectionProps
           </div>
         )}
         <button
-          onClick={() => void handleLoadBackupFile()}
+          disabled={restoreUnavailable}
+          onClick={event => void prepareRestore(event.currentTarget)}
           className="btn-secondary flex items-center gap-1.5 text-base"
           style={{ minHeight: 44 }}
         >
           <Upload className="w-3.5 h-3.5" />
           Restore from file…
         </button>
+        {previewLoading && (
+          <div role="status" className="mt-2 flex items-center gap-2 text-base text-slate-600 dark:text-slate-300">
+            <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+            Checking backup…
+          </div>
+        )}
       </div>
 
       {/* Panel 2: Scheduled Backups */}
       <div className="space-y-3 pt-4 border-t border-slate-200 dark:border-slate-700">
         <div>
           <p className="text-base font-medium text-slate-700 dark:text-slate-300">Scheduled backups</p>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Runs automatically at your chosen interval. Copies your database to a location you choose. Last 10 copies kept.
+          <p className="max-w-prose text-base text-slate-600 dark:text-slate-300">
+            While Pulse is open and unlocked, it tries to save a copy on your schedule and keeps the newest 10. Choose a destination folder and open More settings to change how often it runs.
           </p>
         </div>
 
@@ -481,7 +569,7 @@ export function BackupSection({ saveSetting, onGoToSection }: BackupSectionProps
             </div>
 
             {/* Last run + Run now */}
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex max-sm:flex-wrap items-center justify-between gap-3">
               <p className="text-sm text-slate-500 dark:text-slate-400">
                 {scheduledConfig.lastRunISO
                   ? `Last run: ${new Date(scheduledConfig.lastRunISO).toLocaleString()}`
@@ -612,22 +700,18 @@ export function BackupSection({ saveSetting, onGoToSection }: BackupSectionProps
               )}
             </div>
           )}
-          {previewLoading && (
-            <div className="mb-4 flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              Loading backup details…
-            </div>
-          )}
         </ConfirmDialog>
       )}
 
       {/* Backup from another Pulse: unlock it with that Pulse's password or recovery key */}
       {otherPulsePath && (
         <Dialog open onClose={() => setOtherPulsePath(null)} title="This backup is from another Pulse" size="lg"
+          dismissible={!restoring} data-restore-active={restoring ? '' : undefined}
           description="It was made on another computer, or before Pulse was set up again here. Enter the password or recovery key it was made with to restore it. Your current data is saved as a safety copy first.">
             <RestoreFromBackupForm
               mode="replace"
               initialBackupPath={otherPulsePath}
+              onBusyChange={setRestoring}
               onCancel={() => setOtherPulsePath(null)}
               onRestored={info => {
                 setOtherPulsePath(null)
@@ -638,51 +722,31 @@ export function BackupSection({ saveSetting, onGoToSection }: BackupSectionProps
         </Dialog>
       )}
 
-      {/* Restoring overlay */}
-      {restoring && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center">
-          <div className="bg-white dark:bg-slate-800 rounded-xl p-8 shadow-2xl">
-            <LoadingOverlay label="Restoring backup…" />
-          </div>
-        </div>
+      {restoring && !otherPulsePath && (
+        <Dialog open dismissible={false} onClose={() => {}} data-restore-active="" title="Restoring your data">
+          <LoadingOverlay label="Restoring backup…" />
+        </Dialog>
       )}
 
-      {/* Restore success dialog */}
       {restoreResult && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center" style={{ zIndex: restoreResultZ }}>
-          <div ref={restoreResultTrapRef} className="bg-white dark:bg-slate-800 rounded-xl p-6 shadow-2xl max-w-md w-full mx-4 space-y-4">
-            <div className="flex items-center gap-3">
-              <CheckCircle className="w-6 h-6 text-green-500 flex-shrink-0" />
-              <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-100">Restore complete</h3>
-            </div>
-            <p className="text-sm text-slate-600 dark:text-slate-300">
-              Your data has been restored. A safety backup of your previous data was saved to:
-            </p>
-            <p className="text-sm font-mono bg-slate-100 dark:bg-slate-700 rounded-sm px-3 py-2 break-all text-slate-700 dark:text-slate-300">
+        <Dialog open dismissible={false} onClose={() => {}} data-restore-active="" title="Restore complete"
+          icon={<CheckCircle className="w-6 h-6 text-green-500 flex-shrink-0" aria-hidden="true" />}
+          footer={
+            <PrimaryButton data-restore-restart="" onClick={() => void restartAfterRestore()}>
+              Restart now
+            </PrimaryButton>
+          }>
+          <div className="space-y-4 text-base text-slate-600 dark:text-slate-300">
+            <p>Your data has been restored. A safety backup of your previous data was saved here.</p>
+            <p className="font-mono bg-slate-100 dark:bg-slate-700 rounded-sm px-3 py-2 break-all text-slate-700 dark:text-slate-300">
               {restoreResult.safetyPath}
             </p>
             {restoreResult.otherPulse && (
-              <p className="text-base text-slate-600 dark:text-slate-300">
-                That safety copy opens with your old password. From now on, unlock Pulse with the new password you just chose.
-              </p>
+              <p>That safety copy opens with your old password. From now on, unlock Pulse with the new password you just chose.</p>
             )}
-            <p className="text-base text-slate-600 dark:text-slate-300">
-              Pulse needs to restart to show the restored data.
-            </p>
-            <div className="flex gap-2 pt-1">
-              {/* The only choice: until a restart, the window still shows the old words, features and settings */}
-              <button
-                type="button"
-                onClick={() => void safeInvoke(IPC.APP_RELAUNCH)}
-                className="btn-primary flex-1"
-                style={{ minHeight: 44 }}
-                autoFocus
-              >
-                Restart now
-              </button>
-            </div>
+            <p>Pulse needs to restart to show the restored data.</p>
           </div>
-        </div>
+        </Dialog>
       )}
     </>
   )

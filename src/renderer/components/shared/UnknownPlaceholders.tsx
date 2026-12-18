@@ -3,10 +3,10 @@ import { AlertTriangle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { IPC } from '../../../shared/ipc-channels'
 import { safeInvoke } from '../../utils/safeInvoke'
+import { PROFILE_HOLES, type EmptyProfileField } from '../../../shared/letterReview'
 import { SecondaryButton } from '../ui/Button'
 
-/** Settings → Profile fields a document asked for that are blank (main's ResolveResult.empty) */
-export type EmptyProfileField = 'name' | 'title' | 'org' | 'phone' | 'email'
+export { PROFILE_HOLES, type EmptyProfileField }
 
 /** A placeholder that can't be filled in, with why (main's ResolveResult.problems: tables of linked records) */
 export interface PlaceholderProblem { placeholder: string; message: string }
@@ -29,11 +29,6 @@ const FIELD_SETTING_KEYS: Record<EmptyProfileField, string> = {
   phone: 'profile_phone',
   email: 'profile_email',
   title: 'profile_title',
-}
-
-/** The text main leaves where a blank profile field goes (main/placeholders.ts MY_FIELDS) */
-export const PROFILE_HOLES: Record<EmptyProfileField, string> = {
-  name: '[your name]', title: '[your title]', org: '[your organization]', phone: '[your phone]', email: '[your email]',
 }
 
 /** The profile details just saved put into a letter's holes, so whatever else was changed in it stays */

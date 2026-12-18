@@ -25,6 +25,7 @@ vi.mock('../../../src/renderer/stores/settingsStore', () => ({
 }))
 
 import { useAutoLock } from '../../../src/renderer/hooks/useAutoLock'
+import { IPC } from '../../../src/shared/ipc-channels'
 
 describe('useAutoLock', () => {
   beforeEach(() => {
@@ -130,14 +131,25 @@ describe('useAutoLock', () => {
 
     expect(mockLock).toHaveBeenCalled()
     expect(mockLockAfterIdle).not.toHaveBeenCalled()
-    expect(mockSetLocked).toHaveBeenCalledWith(true)
+    // The store handles masking the screen synchronously, before waiting
+    // for main to finish. A separate toggle could race with unlocking.
+    expect(mockSetLocked).not.toHaveBeenCalled()
   })
 
   it('Ctrl+L locks with Caps Lock on too (the key reads "L")', () => {
     renderHook(() => useAutoLock(false, true, 5))
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'L', ctrlKey: true }))
     expect(mockLock).toHaveBeenCalled()
-    expect(mockSetLocked).toHaveBeenCalledWith(true)
+    expect(mockSetLocked).not.toHaveBeenCalled()
+  })
+
+  it('hears the main lock event even during the first recovery key screen', () => {
+    passwordSetup = false
+    renderHook(() => useAutoLock(true, false, 5))
+    const listener = mockOn.mock.calls.find(([name]) => name === IPC.AUTH_FORCE_LOCK)?.[1]
+    expect(listener).toBeTypeOf('function')
+    listener()
+    expect(mockLock).toHaveBeenCalledExactlyOnceWith('forced')
   })
 
   it('Ctrl+Shift+L is not the lock shortcut', () => {

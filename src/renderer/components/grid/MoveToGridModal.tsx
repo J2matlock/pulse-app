@@ -1,14 +1,17 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { ArrowRightLeft, Copy, AlertCircle } from 'lucide-react'
 import { Dialog } from '../ui/Dialog'
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
+import toast from 'react-hot-toast'
+import { IPC_READ_ONLY, PASSING_ERRORS, TRANSFER_BATCH_SIZE } from '../../../shared/constants'
 import { IPC } from '../../../shared/ipc-channels'
 import type { Grid, Column } from '../../../shared/types'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { useUndoStore } from '../../stores/undoStore'
 import { useGridStore } from '../../stores/gridStore'
 import { rlog } from '../../utils/rendererLogger'
-import toast from 'react-hot-toast'
+import { currentSession } from '../../utils/workspaceSession'
+import { friendlyError } from '../../utils/friendlyError'
 import { useVocab } from '../../hooks/useVocab'
 import type { MovedAway, ContractChannel, IPCContract } from '../../../shared/ipc-contract'
 import { carryKind } from '../../../shared/columnCarry'
@@ -40,7 +43,7 @@ function FilesStayNote({ count, many }: { count: number; many: boolean }): React
 
 async function invoke<C extends ContractChannel>(channel: C, ...args: IPCContract[C]['args']): Promise<IPCContract[C]['return']> {
   const result = await safeInvoke(channel, ...args)
-  if (!result.ok) throw new Error(result.error)
+  if (!result.ok) throw new Error(result.error === IPC_READ_ONLY ? PASSING_ERRORS.cantSaveNow : result.error)
   return result.data
 }
 
@@ -155,30 +158,38 @@ export function MoveToGridModal({ rowId, sourceGridId, sourceColumns, onDone, on
   }, [sourceGridId])
 
   useEffect(() => {
-    if (targetGridId === null) { setTargetColumns([]); return }
+    setTargetColumns([])
+    if (targetGridId === null) return
+    let live = true
     // Hidden columns there still take the values
     void invoke(IPC.GRID_GET, targetGridId, false)
-      .then(r => setTargetColumns([...r.columns, ...(r.hiddenColumns ?? [])]))
+      .then(r => { if (live) setTargetColumns([...r.columns, ...(r.hiddenColumns ?? [])]) })
       .catch(() => {})
+    return () => { live = false }
   }, [targetGridId])
 
   // Links whose type doesn't connect the target list are removed by a move (W04 §8)
   const [lostLinks, setLostLinks] = useState<string[]>([])
   useEffect(() => {
-    if (targetGridId === null) { setLostLinks([]); return }
-    void safeInvoke(IPC.RECORD_LINKS_MOVE_CHECK, rowId, targetGridId).then(r => setLostLinks(r.ok ? r.data : []))
+    setLostLinks([])
+    if (targetGridId === null) return
+    let live = true
+    void safeInvoke(IPC.RECORD_LINKS_MOVE_CHECK, rowId, targetGridId).then(r => { if (live) setLostLinks(r.ok ? r.data : []) })
+    return () => { live = false }
   }, [rowId, targetGridId])
 
   async function handleConfirm() {
     if (!targetGridId) return
     setBusy(true)
     setError(null)
+    const current = currentSession()
     try {
       const targetGrid = grids.find(g => g.id === targetGridId)
       const targetName = targetGrid?.name ?? `another ${t('list')}`
       if (mode === 'move') {
         const moved = moveWithUndo(rowId, sourceGridId, targetGridId)
         await moved.first()
+        if (!current()) return
         useUndoStore.getState().pushWithToast({
           id: crypto.randomUUID(),
           description: `Moved ${t('record')} to ${targetName}`,
@@ -199,12 +210,13 @@ export function MoveToGridModal({ rowId, sourceGridId, sourceColumns, onDone, on
         })
       } else {
         const copyId = await invoke(IPC.ROW_COPY_TO_GRID, rowId, targetGridId)
+        if (!current()) return
         pushCopyUndo([copyId], `Copied ${t('record')} to ${targetName}`)
       }
       onDone()
     } catch (err) {
       rlog.error('MoveToGridModal', 'Move/copy failed', err)
-      setError("We couldn't finish the move — nothing was changed; try again")
+      setError(`We couldn't finish the ${mode} — nothing was changed. Try again.`)
       setBusy(false)
     }
   }
@@ -316,6 +328,9 @@ export function BulkMoveToGridModal({ rowIds, sourceGridId, sourceColumns, onDon
   const [error, setError] = useState<string | null>(null)
   const [targetColumns, setTargetColumns] = useState<Column[]>([])
   const files = useFilesOn(rowIds)
+  const stop = useRef(false)
+  const [progress, setProgress] = useState(0)
+  const large = rowIds.length > TRANSFER_BATCH_SIZE
 
   useEffect(() => {
     void invoke(IPC.GRID_GET_ALL).then(all => {
@@ -324,95 +339,102 @@ export function BulkMoveToGridModal({ rowIds, sourceGridId, sourceColumns, onDon
   }, [sourceGridId])
 
   useEffect(() => {
-    if (targetGridId === null) { setTargetColumns([]); return }
+    setTargetColumns([])
+    if (targetGridId === null) return
+    let live = true
     // Hidden columns there still take the values
     void invoke(IPC.GRID_GET, targetGridId, false)
-      .then(r => setTargetColumns([...r.columns, ...(r.hiddenColumns ?? [])]))
+      .then(r => { if (live) setTargetColumns([...r.columns, ...(r.hiddenColumns ?? [])]) })
       .catch(() => {})
+    return () => { live = false }
   }, [targetGridId])
 
   async function handleConfirm() {
     if (!targetGridId) return
     setBusy(true)
     setError(null)
-    const copyIds: number[] = []
-    const moves: Array<ReturnType<typeof moveWithUndo>> = []
+    const current = currentSession()
     const targetName = grids.find(g => g.id === targetGridId)?.name ?? `another ${t('list')}`
-    try {
-      try {
-        for (const rowId of rowIds) {
-          if (mode === 'move') {
-            const moved = moveWithUndo(rowId, sourceGridId, targetGridId)
-            await moved.first()
-            moves.push(moved)
-          } else {
-            copyIds.push(await invoke(IPC.ROW_COPY_TO_GRID, rowId, targetGridId))
-          }
-        }
-      } finally {
-        // Copies and moves made before a failure can still be undone
-        if (copyIds.length) {
-          pushCopyUndo(copyIds, `Copied ${copyIds.length} ${t('record', { count: copyIds.length })} to ${targetName}`)
-        }
-        if (moves.length) {
-          useUndoStore.getState().pushWithToast({
-            id: crypto.randomUUID(),
-            description: `Moved ${moves.length} ${t('record', { count: moves.length })} to ${targetName}`,
-            timestamp: Date.now(),
-            category: 'structural',
-            icon: 'arrow-right-left',
-            // Back with the links and priority the move removed
-            undo: async () => {
-              for (const moved of moves) await moved.back()
-              const gId = useGridStore.getState().activeGridId
-              if (gId) await useGridStore.getState().loadGrid(gId)
-            },
-            redo: async () => {
-              for (const moved of moves) await moved.again()
-              const gId = useGridStore.getState().activeGridId
-              if (gId) await useGridStore.getState().loadGrid(gId)
-            },
-          })
-        }
-      }
-      onDone()
-    } catch (err) {
-      rlog.error('MoveToGridModal', 'Bulk move/copy failed', err)
-      const done = mode === 'move' ? moves.length : copyIds.length
-      if (done === 0) {
-        setError(`We couldn't finish the ${mode} — nothing was changed; try again`)
-      } else {
-        // Some went: say how many truthfully, keep their Undo step, and close on the list as it now is
-        // (trying again from here would act on the ones that already went)
-        const rest = mode === 'move'
-          ? "the rest weren't moved. Undo moves back the ones that were."
-          : "the rest weren't copied. Undo removes the copies that were made."
-        toast.error(`${mode === 'move' ? 'Moved' : 'Copied'} ${done} of ${rowIds.length} ${t('record', { count: rowIds.length })} to ${targetName}, then something went wrong, so ${rest}`)
-        onDone()
-        return
-      }
-      setBusy(false)
+    const batches: Array<{ token: string; count: number }> = []
+    stop.current = false
+    let done = 0
+    let failure = ''
+    while (done < rowIds.length && !stop.current) {
+      const ids = rowIds.slice(done, done + TRANSFER_BATCH_SIZE)
+      const result = await safeInvoke(IPC.ROW_TRANSFER_MANY, mode, sourceGridId, targetGridId, ids)
+      if (!current()) return
+      if (!result.ok) { failure = friendlyError(result.error); break }
+      batches.push({ token: result.data, count: ids.length })
+      done += ids.length
+      setProgress(done)
     }
+    if (!done) {
+      setError(`We couldn't finish the ${mode} — nothing was changed. ${failure}`)
+      setBusy(false)
+      return
+    }
+    // Undo in reverse order. A link spanning two batches was removed by the
+    // first one, so the second has to return to its original list first.
+    let cursor = batches.length
+    const replay = async (direction: 'undo' | 'redo') => {
+      const back = direction === 'undo'
+      try {
+        while (current() && (back ? cursor > 0 : cursor < batches.length)) {
+          const part = batches[back ? cursor - 1 : cursor]!
+          if (back && cursor === batches.length && cursor > 1) {
+            await invoke(IPC.ROW_TRANSFER_REPLAY, part.token, direction, batches[0]!.token)
+          } else {
+            await invoke(IPC.ROW_TRANSFER_REPLAY, part.token, direction)
+          }
+          cursor += back ? -1 : 1
+        }
+      } catch (err) {
+        if (!cursor || cursor === batches.length) throw err
+        const active = batches.slice(0, cursor).reduce((n, b) => n + b.count, 0)
+        const completed = back ? done - active : active
+        throw new Error(`${completed} of ${done} changed. Try ${back ? 'Undo' : 'Redo'} again to continue.`, { cause: err })
+      } finally {
+        const grid = useGridStore.getState()
+        if (current() && grid.activeGridId) await grid.loadGrid(grid.activeGridId)
+      }
+    }
+    const verb = mode === 'move' ? 'Moved' : 'Copied'
+    if (done < rowIds.length) {
+      const reason = failure || 'Stopped as requested.'
+      toast(`${verb} ${done} of ${rowIds.length} to ${targetName}. ${reason} Undo reverses those ${done}.`, { duration: 8000 })
+    }
+    useUndoStore.getState().pushWithToast({
+      id: crypto.randomUUID(),
+      description: `${verb} ${done} ${t('record', { count: done })} to ${targetName}`,
+      timestamp: Date.now(),
+      category: 'structural',
+      icon: mode === 'move' ? 'arrow-right-left' : 'copy',
+      undo: () => replay('undo'),
+      redo: () => replay('redo'),
+    }, { evenWhileUndoing: true })
+    onDone()
   }
 
   return (
-    <Dialog open onClose={() => { if (!busy) onCancel() }} size="md"
+    <Dialog open dismissible={!busy} onClose={onCancel} size="md"
       title={<>Move / Copy {rowIds.length} {t('record', { count: rowIds.length })} to Another {t('list', { cap: true })}</>}
       footer={<>
-        <SecondaryButton onClick={onCancel} disabled={busy}>Cancel</SecondaryButton>
+        <SecondaryButton onClick={() => { if (busy) stop.current = true; else onCancel() }} disabled={busy && !large}>
+          {busy && large ? 'Stop after this group' : 'Cancel'}
+        </SecondaryButton>
         <PrimaryButton onClick={handleConfirm} disabled={!targetGridId || busy}>
           {busy ? `Processing ${rowIds.length}…` : mode === 'move' ? `Move ${rowIds.length}` : `Copy ${rowIds.length}`}
         </PrimaryButton>
       </>}>
       <div className="space-y-5">
         <div className="flex gap-3">
-          <button onClick={() => setMode('move')}
+          <button disabled={busy} onClick={() => setMode('move')}
             className={`flex-1 flex items-center gap-2 justify-center py-2.5 px-3 rounded-lg border-2 text-base font-medium transition-colors
               ${mode === 'move' ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300'
                 : 'border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-300'}`}>
             <ArrowRightLeft className="w-4 h-4" /> Move
           </button>
-          <button onClick={() => setMode('copy')}
+          <button disabled={busy} onClick={() => setMode('copy')}
             className={`flex-1 flex items-center gap-2 justify-center py-2.5 px-3 rounded-lg border-2 text-base font-medium transition-colors
               ${mode === 'copy' ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300'
                 : 'border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-300'}`}>
@@ -421,7 +443,7 @@ export function BulkMoveToGridModal({ rowIds, sourceGridId, sourceColumns, onDon
         </div>
 
         <p className="text-base text-slate-500 dark:text-slate-400">
-          {mode === 'move' ? `${t('record', { many: true, cap: true })} will be removed from this ${t('list')}.` : `The originals stay in this ${t('list')}.`}
+          {mode === 'move' ? `${t('record', { many: true, cap: true })} will be removed from this ${t('list')}. Any links that don't fit in the destination will be removed too.` : `The originals stay in this ${t('list')}.`}
         </p>
         {mode === 'copy' && files > 0 && <FilesStayNote count={files} many />}
 
@@ -430,7 +452,7 @@ export function BulkMoveToGridModal({ rowIds, sourceGridId, sourceColumns, onDon
           {grids.length === 0 ? (
             <p className="text-sm text-slate-500 dark:text-slate-400 italic">No other {t('list', { many: true })} available.</p>
           ) : (
-            <select id="bulk-move-dest-grid" className="input w-full" value={targetGridId ?? ''} onChange={e => setTargetGridId(e.target.value ? Number(e.target.value) : null)}>
+            <select disabled={busy} id="bulk-move-dest-grid" className="input w-full" value={targetGridId ?? ''} onChange={e => setTargetGridId(e.target.value ? Number(e.target.value) : null)}>
               <option value="">— select {t('list', { article: true })} —</option>
               {grids.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
             </select>
@@ -441,7 +463,10 @@ export function BulkMoveToGridModal({ rowIds, sourceGridId, sourceColumns, onDon
           <ColumnCarryPreview sourceColumns={sourceColumns} targetColumns={targetColumns} targetName={grids.find(g => g.id === targetGridId)?.name ?? ''} mode={mode} many />
         )}
 
-        {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+        {large && <p role="status" className="text-base">
+          {busy ? `${progress} of ${rowIds.length} finished.` : `Pulse saves groups of ${TRANSFER_BATCH_SIZE.toLocaleString('en-US')}. If you stop or lock Pulse, completed groups stay saved.`}
+        </p>}
+        {error && <p role="alert" className="text-base text-red-600 dark:text-red-400">{error}</p>}
       </div>
     </Dialog>
   )

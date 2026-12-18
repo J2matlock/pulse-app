@@ -47,6 +47,18 @@ beforeEach(() => {
 })
 
 describe('calendar events', () => {
+  it('clears a failed layer and offers a retry', async () => {
+    const usual = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) =>
+      channel === 'appointments:list' ? { ok: false, error: 'Failed' } : usual(channel, ...args))
+    await show()
+    invoke.mockImplementation(usual)
+    expect(screen.getByRole('alert').textContent).toMatch(/couldn't be loaded/)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await settle()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('put appointments first, in time order, and respect layers', () => {
     const by = eventsByDay(appointments as never, [{ kind: 'task', key: 't', date: today, title: 'X' }], new Set(['appointments', 'tasks']))
     expect(by.get(today)!.map(e => e.type === 'appointment' ? e.appt.title : e.item.title)).toEqual(['Intake', 'Session', 'X'])
@@ -55,6 +67,22 @@ describe('calendar events', () => {
 })
 
 describe('the calendar', () => {
+  it('moves keyboard focus with Today and keeps it in the calendar when opening a day', async () => {
+    await show()
+    const cell = document.querySelector<HTMLElement>(`[data-day="${today}"]`)!
+    cell.focus()
+    fireEvent.keyDown(cell, { key: 'ArrowRight' })
+    await settle()
+    expect(document.activeElement).not.toBe(cell)
+    fireEvent.keyDown(document.activeElement!, { key: 't' })
+    await settle()
+    expect(document.activeElement).toBe(document.querySelector(`[data-day="${today}"]`))
+    fireEvent.keyDown(document.activeElement!, { key: 'Enter' })
+    await settle()
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }))
+    expect(screen.getByRole('region', { name: 'Hours' })).toBeTruthy()
+  })
+
   it('shows today\'s events in the month, with "+N more" past three', async () => {
     await show()
     const cell = document.querySelector(`[data-day="${today}"]`) as HTMLElement

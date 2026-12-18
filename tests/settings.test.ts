@@ -161,7 +161,7 @@ vi.mock('../src/main/contacts', async () => {
 
 type IPCResult<T> = { ok: true; data: T } | { ok: false; error: string }
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 
 async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   const handler = handlers.get(channel)

@@ -128,6 +128,44 @@ describe('the column details kept for editing values', () => {
 })
 
 describe('updating an older workspace whose column was renamed', () => {
+  it.each([['Surname', 'Family'], ['Family', 'Last name']])('pairs the file column %s to %s without changing record names', (fileName, here) => {
+    oldWorkspace()
+    const family = Number(db().prepare("INSERT INTO columns (grid_id,name,column_type,position) VALUES (?,?,'text',99)").run(units(), here).lastInsertRowid)
+    const row = Number(db().prepare('INSERT INTO rows(grid_id, position) VALUES (?,1)').run(units()).lastInsertRowid)
+    setCellWithHistory(row, col('Unit')!.id, 'A1')
+    setCellWithHistory(row, family, 'Sample')
+    const before = allTables('data')
+    const next = loadStarter(V2)
+    next.lists![0]!.columns.push({ name: fileName, column_type: 'text', position: 99 })
+    next.reports!.push({ name: 'Families', list: 'units', config: { source: 'records', columns: [`col:${fileName}`], filters: [], groupBy: [], values: [] } })
+    const key = `column:units/${fileName.toLowerCase()}`
+    const pairs = { [key]: family }
+    const paired = planStarterUpdate(next, undefined, pairs)
+    expect(paired.pairs.find(p => p.item === key)?.chosen).toBe(family)
+    expect(item(paired, key)?.action).not.toBe('add')
+    const out = applyStarterUpdate(next, { take: [], pairs })
+    expect(col(fileName)).toBeUndefined()
+    expect(col(here)?.id).toBe(family)
+    expect(reportConfig('Families').columns).toEqual([`col:${family}`])
+    expect(allTables('data')).toEqual(before)
+    revertSetupChange(out.undoToken, 'undo')
+    expect(allTables('data')).toEqual(before)
+  })
+
+  it('does not redirect the template to a different column reusing a remembered name', () => {
+    applyStarter(V1, { lists: ['units'], applyWords: false, applyFeatures: true, sampleData: false })
+    const rent = renameTheOldWay()
+    const next = loadStarter(V2)
+    expect(() => planStarterUpdate(next)).not.toThrow()
+    db().prepare("INSERT INTO columns (grid_id,name,column_type,position) VALUES (?,'Paid through','date',99)").run(units())
+    const before = allTables('setup')
+    const reason = /Paid through.*Rent Due Date.*Rename the other column/
+    expect(() => planStarterUpdate(next)).toThrow(reason)
+    expect(() => applyStarterUpdate(next, { take: [] })).toThrow(reason)
+    expect(allTables('setup')).toEqual(before)
+    expect(col('Rent Due Date')?.id).toBe(rent)
+  })
+
   it('without a pairing would add a second column; the plan offers "This is the same as…" with a likely pair, never applied by itself', () => {
     oldWorkspace()
     const rent = renameTheOldWay()

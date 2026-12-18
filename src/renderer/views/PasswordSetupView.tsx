@@ -1,5 +1,6 @@
-import React, { useRef, useState } from 'react'
-import { usePlatform, cloudFolderAdvice, dataFolderWarningTitle } from '../utils/platformText'
+import React, { useEffect, useRef, useState } from 'react'
+import { cloudFolderAdvice, dataFolderWarningTitle } from '../utils/platformText'
+import { usePasswordVault } from '../hooks/usePasswordVault'
 import { KeyRound } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useSettingsStore } from '../stores/settingsStore'
@@ -10,7 +11,8 @@ import { ConfirmDialog } from '../components/shared/ConfirmDialog'
 import { RestoreFromBackupForm } from '../components/shared/RestoreFromBackupForm'
 import { PasswordStrength } from '../components/shared/PasswordStrength'
 import { FieldError, fieldErrorProps } from '../components/shared/FieldError'
-import { checkNewPassword } from '../../shared/passwordPolicy'
+import { isMod } from '../utils/keys'
+import { checkNewPassword, checkPasswordHint } from '../../shared/passwordPolicy'
 import { PRODUCT_NAME, TERMS_URL, PRIVACY_URL, type LicenseDoc } from '../../shared/constants'
 import { parseDbOpenFailure, dbOpenFailureText } from '../../shared/dbOpen'
 import { PulseMark } from '../components/ui/PulseMark'
@@ -33,7 +35,8 @@ export function PasswordSetupView(): React.ReactElement {
   const [step, setStep] = useState<SetupStep>('password')
   // Shown as a card on the next screen, not a passing toast (audit F-36)
   const [cloudWarning, setCloudWarning] = useState<string | null>(null)
-  const platform = usePlatform()
+  const vault = usePasswordVault()
+  const platform = vault?.platform ?? null
   const [generatedKey, setGeneratedKey] = useState('')
   const [showSkipConfirm, setShowSkipConfirm] = useState(false)
   // What's still missing, said on submit instead of a silently greyed-out button (audit F-25)
@@ -43,6 +46,7 @@ export function PasswordSetupView(): React.ReactElement {
   const [pwRejected, setPwRejected] = useState(false)
   const termsRef = useRef<HTMLInputElement>(null)
   const passwordRef = useRef<HTMLInputElement>(null)
+  const hintRef = useRef<HTMLInputElement>(null)
   const confirmRef = useRef<HTMLInputElement>(null)
   // The password just saved. The recovery-key step confirms with it, so it still works
   // after main's 10-minute no-password setup window has closed (R1-01)
@@ -52,6 +56,22 @@ export function PasswordSetupView(): React.ReactElement {
   const setPasswordSetup = useSettingsStore(s => s.setPasswordSetup)
   const setLocked = useSettingsStore(s => s.setLocked)
 
+  const lock = useSettingsStore(s => s.lock)
+  // Main has a live password during recovery setup. The usual keyboard
+  // shortcut takes over when the first-run screens close.
+  useEffect(() => {
+    if (step !== 'recovery-prompt' && step !== 'recovery-display') return
+    const onKey = (e: KeyboardEvent) => {
+      if (isMod(e) && !e.shiftKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault()
+        void lock('setup')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [step, lock])
+  useEffect(() => () => { savedPasswordRef.current = null }, [])
+
   const passwordsMatch = password === confirm
   // Which box the submit-time message is about, so that box points at it
   const passwordInvalid = pwRejected && !checkNewPassword(password).ok
@@ -59,6 +79,8 @@ export function PasswordSetupView(): React.ReactElement {
   const confirmMismatch = confirm.length > 0 && !passwordsMatch && 'Passwords do not match'
 
   function finishSetup() {
+    savedPasswordRef.current = null
+    setGeneratedKey('')
     setPasswordSetup(true)
     setLocked(false)
   }
@@ -71,6 +93,7 @@ export function PasswordSetupView(): React.ReactElement {
     const form = e.currentTarget as HTMLFormElement
     const boxValue = (id: string, fallback: string) => (form.querySelector<HTMLInputElement>(`#${id}`)?.value ?? fallback)
     const pwNow = boxValue('password-setup-password', password)
+    const hintNow = boxValue('password-setup-hint', hint)
     const confirmNow = boxValue('password-setup-confirm', confirm)
     if (pwNow !== password) setPassword(pwNow)
     if (confirmNow !== confirm) setConfirm(confirmNow)
@@ -89,19 +112,25 @@ export function PasswordSetupView(): React.ReactElement {
       else { setMissing('Tick the box to agree to the Terms of Use and Privacy Policy.'); termsRef.current?.focus() }
       return
     }
+    const hintProblem = checkPasswordHint(pwNow, hintNow)
+    if (hintProblem) {
+      setMissing(hintProblem)
+      hintRef.current?.focus()
+      return
+    }
     setMissing(null)
     setPwRejected(false)
 
     setIsSubmitting(true)
     try {
-      const result = await safeInvoke(IPC.AUTH_SETUP_PASSWORD, pwNow, hint)
+      const result = await safeInvoke(IPC.AUTH_SETUP_PASSWORD, pwNow, hintNow)
 
       if (!result.ok) {
         const openKind = parseDbOpenFailure(result.error)
         if (openKind) {
           // The password is set but the new data wouldn't open: the lock screen takes it from
           // here (sign in again; it says what's wrong and offers a restore) (F-031)
-          toast.error(dbOpenFailureText(openKind, PRODUCT_NAME), { duration: 12000 })
+          toast.error(dbOpenFailureText(openKind, PRODUCT_NAME), { duration: 12000, toasterId: 'locked' })
           setPasswordSetup(true)
           setLocked(true)
         } else {
@@ -113,6 +142,9 @@ export function PasswordSetupView(): React.ReactElement {
 
       if (result.data.cloudWarning) setCloudWarning(result.data.cloudWarning)
       savedPasswordRef.current = pwNow
+      setPassword('')
+      setConfirm('')
+      setHint('')
 
       // Move to recovery key prompt instead of immediately unlocking
       setStep('recovery-prompt')
@@ -124,8 +156,10 @@ export function PasswordSetupView(): React.ReactElement {
   }
 
   async function handleGenerateRecoveryKey() {
+    if (isSubmitting || !savedPasswordRef.current) return
+    setIsSubmitting(true)
     try {
-      const result = await safeInvoke(IPC.AUTH_GENERATE_RECOVERY_KEY, savedPasswordRef.current ?? undefined)
+      const result = await safeInvoke(IPC.AUTH_GENERATE_RECOVERY_KEY, savedPasswordRef.current)
       if (result.ok) {
         savedPasswordRef.current = null
         setGeneratedKey(result.data)
@@ -135,6 +169,8 @@ export function PasswordSetupView(): React.ReactElement {
       }
     } catch {
       toast.error("We couldn't make a recovery key — try again")
+    } finally {
+      setIsSubmitting(false)
     }
   }
 
@@ -192,15 +228,18 @@ export function PasswordSetupView(): React.ReactElement {
               <button
                 type="button"
                 onClick={handleGenerateRecoveryKey}
+                disabled={isSubmitting}
+                aria-busy={isSubmitting}
                 className="btn-primary w-full"
                 style={{ minHeight: 44 }}
               >
-                Show my recovery key
+                {isSubmitting ? 'Creating your recovery key…' : 'Show my recovery key'}
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowSkipConfirm(true)}
+                disabled={isSubmitting}
                 className="hit-44 w-full text-center text-slate-500 dark:text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 text-base py-2"
               >
                 I understand the risk — skip recovery key
@@ -267,7 +306,7 @@ export function PasswordSetupView(): React.ReactElement {
             Create your password
           </h2>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-3">
             <div>
               <label htmlFor="password-setup-password" className="block text-base font-medium text-slate-700 dark:text-slate-300 mb-1">
                 Password
@@ -328,13 +367,24 @@ export function PasswordSetupView(): React.ReactElement {
               </label>
               <input
                 id="password-setup-hint"
+                ref={hintRef}
+                aria-invalid={!!missing && !!checkPasswordHint(password, hint) || undefined}
+                aria-describedby={missing && checkPasswordHint(password, hint) ? 'password-setup-missing' : 'password-setup-vault'}
                 type="text"
                 className="input"
                 value={hint}
-                onChange={e => setHint(e.target.value)}
+                onChange={e => { setHint(e.target.value); setMissing(null) }}
                 placeholder="Something only you'd understand"
                 autoComplete="off"
               />
+              <p id="password-setup-vault" role="status" className="text-base text-slate-600 dark:text-slate-300">
+                {vault && !vault.available && (
+                  <span className="block mt-1">
+                    {vault.available === false ? 'The password vault is unavailable.' : "Pulse couldn't check the password vault."}{' '}
+                    Your data stays encrypted, but your hint may be saved as plain text.
+                  </span>
+                )}
+              </p>
             </div>
 
             <label className="flex items-start gap-3 cursor-pointer select-none">

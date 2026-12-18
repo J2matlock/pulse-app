@@ -11,6 +11,7 @@ import { rlog } from '../utils/rendererLogger'
 import toast from 'react-hot-toast'
 import { storeInvoke as invoke } from '../utils/safeInvoke'
 import { pulseEvents } from '../events'
+import { currentSession } from '../utils/workspaceSession'
 import { clearCellCoalescing } from './gridCellEditSlice'
 import type { GridState } from './gridTypes'
 import { motionReduced, ROW_LEAVE_MS, ROW_FLASH_MS } from '../utils/reducedMotion'
@@ -105,18 +106,28 @@ export const createRowSlice = (set: SetState, get: GetState) => ({
   sampleRows: {} as Record<number, number>,
   sampleKeepPrompt: null as number | null,
   answerSampleRow: async (rowId: number, answer: 'keep' | 'sample' | 'later') => {
+    const stillHere = currentSession()
+    try {
+      await invoke(IPC.SAMPLE_ROW_ANSWER, rowId, answer)
+    } catch (err) {
+      if (!stillHere()) return
+      rlog.warn('GridStore', 'Could not save the sample answer', err)
+      if (answer === 'later') {
+        if (get().sampleKeepPrompt === rowId) set({ sampleKeepPrompt: null })
+      } else {
+        toast.error("We couldn't save your choice. Try again, or press Escape to decide later.")
+      }
+      return
+    }
+    if (!stillHere()) return
+    // Keep the mark until Pulse has actually saved the choice.
     set(s => {
       const sampleRows = { ...s.sampleRows }
       if (answer === 'keep') delete sampleRows[rowId]
       else if (rowId in sampleRows) sampleRows[rowId] = answer === 'sample' ? 1 : 2
-      return { sampleRows, sampleKeepPrompt: null }
+      return { sampleRows, sampleKeepPrompt: s.sampleKeepPrompt === rowId ? null : s.sampleKeepPrompt }
     })
-    try {
-      await invoke(IPC.SAMPLE_ROW_ANSWER, rowId, answer)
-      if (answer === 'keep') pulseEvents.emit('sample-data:changed')
-    } catch (err) {
-      rlog.warn('GridStore', 'Could not save the sample answer', err)
-    }
+    if (answer === 'keep') pulseEvents.emit('sample-data:changed')
   },
   promptKeepSample: (rowId: number) => set({ sampleKeepPrompt: rowId }),
   selectedRowIds: new Set<number>(),

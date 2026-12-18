@@ -15,8 +15,8 @@ import {
   cameoAssignment,
   type PipAct,
 } from '../../../src/renderer/components/help/pip/acts'
-import { blinkAmount, composeFrame, newTimeline, type PipTimeline } from '../../../src/renderer/components/help/pip/compose'
-import { morphDurationMs, restEdges, restFrame, sampleMorph, springEase } from '../../../src/renderer/components/help/pip/engine'
+import { blinkAmount, composeFrame, enterMood, newTimeline, type PipTimeline } from '../../../src/renderer/components/help/pip/compose'
+import { bodyToWorld, morphDurationMs, restEdges, restFrame, sampleMorph, springEase } from '../../../src/renderer/components/help/pip/engine'
 import { POSES, POSE_KEYS, resolveTargetPose, type PoseKey } from '../../../src/renderer/components/help/pip/poses'
 import { POOL, type PipCtx, type PipFrame } from '../../../src/renderer/components/help/pip/types'
 
@@ -161,6 +161,84 @@ describe('composed frames', () => {
   function timeline(key: PoseKey, compact = false, angle = 0): PipTimeline {
     return newTimeline(key, resolveTargetPose(key, angle), 0, compact, angle)
   }
+
+  it('preserves the whole painted frame when a question interrupts any greeting, including a second quick edit', () => {
+    function displacement(a: PipFrame, b: PipFrame): number {
+      return Math.max(...a.nodes.map((n, i) => {
+        const [x, y] = bodyToWorld(a.body, n.x, n.y)
+        const m = b.nodes[i]!
+        const [u, v] = bodyToWorld(b.body, m.x, m.y)
+        return Math.hypot(u - x, v - y)
+      }))
+    }
+    for (const compact of [false, true]) {
+      for (const kind of BOOP_ACTS) {
+        const tl = timeline('idle', compact)
+        tl.pointer = { active: true, x: 0.8, y: -0.5 }
+        tl.act = { kind, startMs: 4000 - 500 * ACT_DURATIONS[kind] }
+        let at = 4000
+        for (const key of ['listening', 'puzzled'] as const) {
+          const before = composeFrame(tl, at)
+          enterMood(tl, key, POSES[key], at, before)
+          expect(tl.act).toBeNull()
+          expect(composeFrame(tl, at).frame).toEqual(before.frame)
+          const next = composeFrame(tl, at + 1000 / FPS).frame
+          expect(displacement(before.frame, next), kind).toBeLessThan(4)
+          at += 75
+        }
+        const settled = timeline('puzzled', compact)
+        settled.pointer = tl.pointer
+        settled.moodStartMs = at - 75
+        expect(composeFrame(tl, at + 1200).frame).toEqual(composeFrame(settled, at + 1200).frame)
+      }
+    }
+  })
+
+  it('keeps each arriving star on its original flight when typing starts during assembly', () => {
+    const tl = timeline('welcome')
+    tl.act = { kind: 'assemble', startMs: 0 }
+    const arriving = composeFrame(tl, 175)
+    enterMood(tl, 'listening', POSES.listening, 175, arriving)
+    expect(composeFrame(tl, 175).frame.nodes).toEqual(arriving.frame.nodes)
+    expect(tl.act).toEqual({ kind: 'assemble', startMs: 0 })
+  })
+
+  it('juggles three separate balls and carries each catch on a hand before tossing again', () => {
+    for (const compact of [false, true]) {
+      const tl = timeline('idle', compact)
+      tl.act = { kind: 'juggle', startMs: 4000 }
+      let catches = 0
+      for (let tick = 2; tick < FPS * ACT_DURATIONS.juggle - 2; tick++) {
+        const { frame } = composeFrame(tl, 4000 + tick * 1000 / FPS)
+        const balls = frame.particles.filter(p => p.r === 3.6)
+        const hands = frame.particles.filter(p => p.width === 3.1)
+        expect(balls).toHaveLength(3)
+        expect(hands).toHaveLength(2)
+        for (const [i, ball] of balls.entries()) {
+          const other = balls[(i + 1) % 3]!
+          expect(Math.hypot(ball.x - other.x, ball.y - other.y)).toBeGreaterThan(ball.r + other.r + 2)
+          if (ball.y < 54) continue
+          const hand = hands.find(h => Math.abs((h.x + h.tx!) / 2 - ball.x) < 0.01)
+          expect(hand?.y).toBeCloseTo(ball.y + 5)
+          catches++
+        }
+      }
+      expect(catches).toBeGreaterThan(FPS / 2)
+    }
+  })
+
+  it('keeps the pendulum and both fireflies inside the round SVG clip through their outward swings', () => {
+    for (const kind of ['pendulum', 'fireflies'] as const) {
+      const tl = timeline('idle', true)
+      tl.act = { kind, startMs: 4000 }
+      for (let tick = 4; tick < FPS * ACT_DURATIONS[kind] - 4; tick++) {
+        const { frame } = composeFrame(tl, 4000 + tick * 1000 / FPS)
+        const bodies = frame.particles.filter(p => p.r === (kind === 'pendulum' ? 5.4 : 2.8))
+        expect(bodies).toHaveLength(kind === 'pendulum' ? 1 : 2)
+        for (const p of bodies) expect(Math.hypot(p.x - 48, p.y - 48) + p.r).toBeLessThan(46.5)
+      }
+    }
+  })
 
   it('no mood loop produces NaN or leaves its pools, over several seconds', () => {
     for (const key of POSE_KEYS) {

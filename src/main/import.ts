@@ -5,6 +5,7 @@
  * Uses exceljs for Excel parsing (replaces xlsx/SheetJS which has unpatched CVEs).
  */
 
+import { createHash } from 'node:crypto'
 import { statSync } from 'fs'
 import { readFile } from 'fs/promises'
 import { TextDecoder } from 'util'
@@ -29,10 +30,10 @@ import { hasDisplayFormat, isLastNameColumnName, refreshDisplayNames } from './d
 import { assignAutoNumbers, bumpAutoNumbersPastValues } from './auto-number'
 import { addLink, createLinkedRecord, getLinkType, otherGridOf } from './links'
 import { holdsOne, linkColumnSpecs, type LinkChange, type LinkDirection } from '../shared/links'
-import { LIVE_ROW, NOT_TRASHED_ROW, notTrashedRow } from '../shared/liveRecords'
+import { LIVE_ROW, NOT_TRASHED_ROW, liveGrid, notTrashedRow } from '../shared/liveRecords'
 import { columnTraits } from '../shared/columnTraits'
 import { MAX_STAGES, stageConfigOf } from '../shared/stages'
-import { rememberImport, type ImportUndoRecord } from './import-undo'
+import { clearImportUndo, MAX_IMPORT_COLUMNS, MAX_IMPORT_ROWS, rememberImport, type ImportUndoRecord } from './import-undo'
 import type { ColumnMapping, ImportOptions, ImportResult } from '../shared/ipc-contract'
 import { trashColumn } from './list-trash'
 
@@ -62,6 +63,7 @@ export interface DetectedColumn {
 }
 
 export interface ImportPreview {
+  previewId: string
   /** Sheet names (Excel only) */
   sheets: string[]
   /** Selected sheet index */
@@ -269,7 +271,7 @@ export function extractMergedRanges(ws: ExcelJS.Worksheet): MergedCellInfo[] {
     const endCol = colLetterToIndex(match[3]!)
     const endRow = parseInt(match[4]!, 10) - 1
     // Add entry for each row in the merge
-    for (let r = row; r <= endRow; r++) {
+    for (let r = row; r <= endRow && r < MAX_RAW_ROWS; r++) {
       result.push({ row: r, startCol, endCol, anchorRow: row })
     }
   }
@@ -445,7 +447,7 @@ export function buildTable(rawRows: string[][], headerIdx: number, mergedRanges?
     if (m.row <= headerIdx) continue
     const value = rawRows[m.anchorRow]?.[m.startCol] ?? ''
     if (!value) continue
-    for (let c = m.startCol; c <= m.endCol; c++) {
+    for (let c = m.startCol; c <= m.endCol && c < MAX_IMPORT_COLUMNS; c++) {
       if (rows[m.row] && !rows[m.row]![c]?.trim()) rows[m.row]![c] = value
     }
   }
@@ -491,8 +493,8 @@ export function buildTable(rawRows: string[][], headerIdx: number, mergedRanges?
 const TOTAL_VALUE_RE = /^[-(]?[$€£]?\s?[\d,]+(\.\d+)?%?\)?$/
 
 /**
- * The last data row when it's a "Total" line (its first filled cell starts
- * with "total" and every other filled cell is a number), or null. It adds up
+ * The last data row when it's a "Total" line (its first filled cell
+ * is a totals label and every other filled cell is a number), or null. It adds up
  * the rows above, so it isn't a record.
  */
 export function totalsRowLabel(rows: string[][]): string | null {
@@ -500,7 +502,7 @@ export function totalsRowLabel(rows: string[][]): string | null {
   if (!last || rows.length < 2) return null
   const filled = last.map(c => c.trim()).filter(Boolean)
   const first = filled[0]
-  if (!first || !/^(grand\s+)?totals?\b/i.test(first)) return null
+  if (!first || !/^(grand\s+)?totals?\s*[:.\-–—]?$/i.test(first)) return null
   return filled.slice(1).every(v => TOTAL_VALUE_RE.test(v)) ? first : null
 }
 
@@ -630,10 +632,10 @@ export function cutToLength(text: string, max: number): string {
   return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max)
 }
 
-/** Maximum number of data rows to import (excludes header) */
-const MAX_IMPORT_ROWS = 50_000
-/** Raw rows read from a file: the data rows plus room for titles above the headers */
-const MAX_RAW_ROWS = MAX_IMPORT_ROWS + 20
+/** The wizard accepts headings up to row 100. Read one extra to distinguish
+ * a trailing Total from an additional record. The data cap is applied below. */
+const MAX_RAW_ROWS = MAX_IMPORT_ROWS + 100 + 1
+const TOO_WIDE = 'Pulse brings in up to 200 columns at a time. Split the file into narrower sheets and try again.'
 /**
  * Files read as delimited text. Papa finds the delimiter, so .tsv and Excel's
  * "Unicode Text" (.txt: tab-separated UTF-16 with a byte order mark) read like a CSV (Q-081)
@@ -641,10 +643,6 @@ const MAX_RAW_ROWS = MAX_IMPORT_ROWS + 20
 const TEXT_IMPORT_EXTENSIONS = new Set(['csv', 'tsv', 'txt'])
 /** An .xlsx is a zip; more than this unpacked is refused before reading (Q-043) */
 const MAX_XLSX_UNPACKED_BYTES = 500 * 1024 * 1024
-
-function rowCapWarning(): string {
-  return `This file has more than ${MAX_IMPORT_ROWS.toLocaleString('en-US')} rows. Pulse brings in up to ${MAX_IMPORT_ROWS.toLocaleString('en-US')} at a time, so rows after row ${MAX_RAW_ROWS.toLocaleString('en-US')} weren't read. Split the file and import the rest separately.`
-}
 
 /**
  * A CSV file's bytes as text. A byte order mark settles it (UTF-8 or UTF-16);
@@ -713,6 +711,13 @@ function parseCsvText(text: string, delimiter?: string): { rows: string[][]; tru
         }
         return
       }
+      // Ignore blank trailing separators, but never silently lose a value.
+      if (result.data.length > MAX_IMPORT_COLUMNS) {
+        for (let c = MAX_IMPORT_COLUMNS; c < result.data.length; c++) {
+          if (result.data[c]!.trim()) throw new ImportFileError(TOO_WIDE)
+        }
+        result.data.length = MAX_IMPORT_COLUMNS
+      }
       // Undo the export's formula guard ('=1+1 back to =1+1) so Pulse files round-trip (AUDIT-037)
       rows.push(result.data.map(unguardCsvFormula))
       rowStart = result.meta.cursor
@@ -727,7 +732,20 @@ function parseCsvText(text: string, delimiter?: string): { rows: string[][]; tru
 
 // Cache parsed file data between preview and execute to avoid re-parsing
 /** `sheet` is the sheet the rows came from, so going back and choosing another sheet re-reads it */
-let _parsedCache: { filePath: string; mtime: number; sheet: string; rawRows: string[][]; sheets: string[]; sheetRowCounts?: Record<string, number>; mergedRanges?: MergedCellInfo[]; warnings: string[]; hiddenRawRows: Set<number>; hiddenCols: number[] } | null = null
+interface RawImport {
+  filePath: string
+  digest: string
+  sheet: string
+  rawRows: string[][]
+  sheets: string[]
+  sheetRowCounts?: Record<string, number>
+  mergedRanges?: MergedCellInfo[]
+  warnings: string[]
+  hiddenRawRows: Set<number>
+  hiddenCols: number[]
+  truncated: boolean
+}
+let _parsedCache: RawImport | null = null
 let _parsedCacheTimer: ReturnType<typeof setTimeout> | null = null
 let _importInProgress = false // prevents concurrent executeImport calls
 const IMPORT_CACHE_TTL_MS = 5 * 60 * 1000 // 5 minutes
@@ -803,6 +821,7 @@ function excelReadWarnings(notes: ExcelReadNotes): string[] {
 }
 
 interface ParseResult {
+  previewId: string
   headers: string[]
   allRows: string[][]
   sheets: string[]
@@ -820,28 +839,69 @@ interface ParseResult {
   hiddenCols: number[]
 }
 
-async function getCachedOrParse(filePath: string, sheetName?: string, headerRowIndex?: number): Promise<ParseResult> {
-  const mtime = statSync(filePath).mtimeMs
+/** On lock or restore discard both the saved rows and any read still in flight. */
+let importSession = 0
+export function closeImportSession(): void {
+  importSession++
+  clearImportCache()
+  clearImportUndo()
+}
 
-  // Derive from cache if available
-  const cacheHit = !!_parsedCache && _parsedCache.filePath === filePath && _parsedCache.mtime === mtime
-    && (sheetName ? _parsedCache.sheet === sheetName : _parsedCache.sheet === (_parsedCache.sheets[0] ?? ''))
-  if (!_importInProgress && _parsedCache && cacheHit) {
-    const rawRows = _parsedCache.rawRows
-    const mergedRanges = _parsedCache.mergedRanges
-    const clampedIdx = headerRowIndex != null ? Math.min(headerRowIndex, Math.max(rawRows.length - 2, 0)) : undefined
-    const detection = clampedIdx != null
-      ? { headerRowIndex: clampedIdx, confidence: 'high' as const, reason: 'user override' }
-      : detectHeaderRow(rawRows, mergedRanges)
-    const { table: { headers, allRows, hiddenRows, rowNumbers }, warning: totals } = withoutTotalsRow(buildTable(rawRows, detection.headerRowIndex, mergedRanges, _parsedCache.hiddenRawRows))
-    return {
-      headers, allRows, hiddenRows, rowNumbers, hiddenCols: _parsedCache.hiddenCols.filter(c => c < headers.length),
-      sheets: _parsedCache.sheets, sheetRowCounts: _parsedCache.sheetRowCounts, rawRows, mergedRanges, warnings: totals ? [..._parsedCache.warnings, totals] : _parsedCache.warnings,
-      detectedHeaderRow: detection.headerRowIndex, headerDetectionConfidence: detection.confidence,
+function checkImportSession(session: number): void {
+  if (session !== importSession) throw new ImportFileError('Pulse closed the file. Choose it again to start a new import.')
+}
+
+function tableFromRaw(raw: RawImport, headerRowIndex?: number): ParseResult {
+  const { rawRows, mergedRanges, hiddenRawRows, hiddenCols, sheets, sheetRowCounts, truncated } = raw
+  const clampedIdx = headerRowIndex != null ? Math.min(headerRowIndex, Math.max(rawRows.length - 2, 0)) : undefined
+  const detection = clampedIdx != null
+    ? { headerRowIndex: clampedIdx, confidence: 'high' as const, reason: 'user override' }
+    : detectHeaderRow(rawRows, mergedRanges)
+  const built = buildTable(rawRows, detection.headerRowIndex, mergedRanges, hiddenRawRows)
+  // A cut-off line is not the bottom of the sheet. Only examine a true last line.
+  const { table, warning } = truncated ? { table: built, warning: null } : withoutTotalsRow(built)
+  const warnings = [...raw.warnings]
+  if (warning) warnings.push(warning)
+  if (truncated || table.allRows.length > MAX_IMPORT_ROWS) {
+    const n = Math.min(MAX_IMPORT_ROWS, table.allRows.length)
+    const last = table.rowNumbers[n - 1] ?? rawRows.length
+    warnings.push(`Pulse brings in up to ${MAX_IMPORT_ROWS.toLocaleString('en-US')} rows at a time. Rows after row ${last.toLocaleString('en-US')} weren't included. Split the file and import the rest separately.`)
+    table.allRows.length = table.hiddenRows.length = table.rowNumbers.length = n
+  }
+  return {
+    // Bind the chosen sheet and heading to the exact bytes that were parsed.
+    previewId: createHash('sha256').update(JSON.stringify([importSession, raw.digest, raw.sheet, detection.headerRowIndex])).digest('hex'),
+    ...table, hiddenCols: hiddenCols.filter(c => c < table.headers.length),
+    sheets, sheetRowCounts, rawRows, mergedRanges, warnings,
+    detectedHeaderRow: detection.headerRowIndex, headerDetectionConfidence: detection.confidence,
+  }
+}
+
+async function getCachedOrParse(filePath: string, sheetName?: string, headerRowIndex?: number, sheetIndex = 0): Promise<ParseResult> {
+  const session = importSession
+  const ext = filePath.split('.').pop()?.toLowerCase() ?? ''
+  const text = TEXT_IMPORT_EXTENSIONS.has(ext)
+  const checkSize = (size: number) => {
+    if (size > MAX_IMPORT_FILE_SIZE) {
+      throw new Error(`File is too large (${Math.round(size / 1024 / 1024)} MB). Maximum size is 100 MB.`)
+    }
+    if (!text && size > 50 * 1024 * 1024) {
+      throw new Error(`Excel file is too large (${Math.round(size / 1024 / 1024)} MB). Maximum size is 50 MB.`)
     }
   }
+  checkSize(statSync(filePath).size)
+  // A sync program can replace the file without changing its time or length.
+  // Read once, including for Excel's unpacked-size check and parsing.
+  const bytes = await readFile(filePath)
+  checkImportSession(session)
+  checkSize(bytes.length)
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  if (_parsedCache && _parsedCache.filePath === filePath && _parsedCache.digest === digest
+    && _parsedCache.sheet === (sheetName || _parsedCache.sheets[sheetIndex] || '')) {
+    return tableFromRaw(_parsedCache, headerRowIndex)
+  }
 
-  const ext = filePath.split('.').pop()?.toLowerCase() ?? ''
+  let truncated = false
   let rawRows: string[][] = []
   let sheets: string[] = []
   let sheetRowCounts: Record<string, number> | undefined
@@ -851,10 +911,10 @@ async function getCachedOrParse(filePath: string, sheetName?: string, headerRowI
   const hiddenRawRows = new Set<number>()
   const hiddenCols: number[] = []
 
-  if (TEXT_IMPORT_EXTENSIONS.has(ext)) {
+  if (text) {
     // The whole file is decoded before parsing: decoding read-stream chunks one by one
     // broke a character split across two chunks, and Excel's "CSV" isn't UTF-8
-    const decoded = decodeCsvBytes(await readFile(filePath))
+    const decoded = decodeCsvBytes(bytes)
     if (decoded.encoding === 'windows-1252') {
       parseWarnings.push('This file wasn\'t saved in the usual text format, so Pulse converted it. Check that accented letters (like é or ñ) look right.')
     }
@@ -865,75 +925,68 @@ async function getCachedOrParse(filePath: string, sheetName?: string, headerRowI
     const delimiter = ext === 'tsv' || (ext === 'txt' && firstLine.includes('\t')) ? '\t' : undefined
     const parsed = parseCsvText(decoded.text, delimiter)
     rawRows = parsed.rows
-    if (parsed.truncated) parseWarnings.push(rowCapWarning())
+    truncated = parsed.truncated
     sheets = ['Sheet1']
     parsedSheet = 'Sheet1'
   } else {
-    // M11: Reject Excel files over 50 MB to prevent excessive memory usage
-    const fileSize = statSync(filePath).size
-    if (fileSize > 50 * 1024 * 1024) {
-      throw new Error(`Excel file is too large (${Math.round(fileSize / 1024 / 1024)} MB). Maximum size is 50 MB.`)
-    }
     // exceljs unpacks the whole workbook into memory: the 50 MB above is the packed
     // size, so a small file that unpacks to gigabytes would crash Pulse (Q-043)
-    const unpacked = await zipUncompressedSize(filePath)
+    const unpacked = await zipUncompressedSize(bytes)
+    checkImportSession(session)
     if (unpacked !== null && unpacked > MAX_XLSX_UNPACKED_BYTES) {
       throw new ImportFileError('This Excel file is too big to import: it unpacks to more than 500 MB. Save just the sheet you need as a CSV file (or split it into smaller files), then import that.')
     }
     const wb = new ExcelJS.Workbook()
-    await wb.xlsx.readFile(filePath)
+    // ExcelJS accepts an ArrayBuffer. Exclude any unrelated bytes from a pooled allocation.
+    await wb.xlsx.load(bytes.byteOffset === 0 && bytes.length === bytes.buffer.byteLength
+      ? bytes.buffer : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length))
+    checkImportSession(session)
     // Skip hidden/veryHidden lookup sheets unless every sheet in the workbook is hidden
     const visibleWorksheets = wb.worksheets.filter(s => (s.state ?? 'visible') === 'visible')
     const candidateWorksheets = visibleWorksheets.length > 0 ? visibleWorksheets : wb.worksheets
     sheets = candidateWorksheets.map(s => s.name)
     sheetRowCounts = Object.fromEntries(candidateWorksheets.map(s => [s.name, Math.max(0, s.actualRowCount || s.rowCount)]))
-    const targetSheetName = sheetName || sheets[0]
-    const ws = candidateWorksheets.find(s => s.name === targetSheetName) || wb.worksheets.find(s => s.name === targetSheetName) || candidateWorksheets[0]
+    const targetSheetName = sheetName || sheets[sheetIndex]
+    const ws = candidateWorksheets.find(s => s.name === targetSheetName)
+    if ((sheetName || sheetIndex > 0) && !ws) throw new ImportFileError("We couldn't find the selected sheet. Choose the file and sheet again.")
     parsedSheet = ws?.name ?? ''
 
     if (ws && ws.rowCount > 0) {
       mergedRanges = extractMergedRanges(ws)
-      const colCount = ws.columnCount
+      const colCount = Math.min(ws.columnCount, MAX_IMPORT_COLUMNS)
       const maxRow = Math.min(ws.rowCount, MAX_RAW_ROWS)
-      if (ws.rowCount > MAX_RAW_ROWS) parseWarnings.push(rowCapWarning())
+      truncated = ws.rowCount > MAX_RAW_ROWS
       const notes: ExcelReadNotes = { errors: 0, noResult: 0 }
       const date1904 = wb.properties?.date1904 === true
       for (let c = 1; c <= colCount; c++) if (ws.getColumn(c).hidden) hiddenCols.push(c - 1)
       for (let r = 1; r <= maxRow; r++) {
         const row = ws.getRow(r)
         if (row.hidden) hiddenRawRows.add(r - 1)
-        const rowData: string[] = []
-        for (let c = 1; c <= colCount; c++) {
-          const cell = row.getCell(c)
-          rowData.push(unguardCsvFormula(excelValueToString(cell.value, cell.numFmt ?? '', notes, date1904)))
-        }
+        // getCell creates missing cells. Walk only the occupied cells so a
+        // single style at the far edge cannot expand every row to that width.
+        const rowData = Array<string>(colCount).fill('')
+        row.eachCell((cell, c) => {
+          if (c > MAX_IMPORT_COLUMNS) {
+            if (cell.master === cell && String(cell.value ?? '').trim()) throw new ImportFileError(TOO_WIDE)
+            return
+          }
+          rowData[c - 1] = unguardCsvFormula(excelValueToString(cell.value, cell.numFmt ?? '', notes, date1904))
+        })
         rawRows.push(rowData)
       }
       parseWarnings.push(...excelReadWarnings(notes))
     }
   }
 
-  // Detect or use provided header row index
-  const clampedIdx = headerRowIndex != null ? Math.min(headerRowIndex, Math.max(rawRows.length - 2, 0)) : undefined
-  const detection = clampedIdx != null
-    ? { headerRowIndex: clampedIdx, confidence: 'high' as const, reason: 'user override' }
-    : detectHeaderRow(rawRows, mergedRanges)
-
-  const { table: { headers, allRows, hiddenRows, rowNumbers }, warning: totals } = withoutTotalsRow(buildTable(rawRows, detection.headerRowIndex, mergedRanges, hiddenRawRows))
-
-  // Only cache if row count is within the size limit to avoid unbounded memory use
+  const raw = { filePath, digest, sheet: parsedSheet, rawRows, sheets, sheetRowCounts, mergedRanges, warnings: parseWarnings, hiddenRawRows, hiddenCols, truncated }
+  const parsed = tableFromRaw(raw, headerRowIndex)
   if (rawRows.length <= MAX_CACHE_ROWS) {
-    _parsedCache = { filePath, mtime, sheet: parsedSheet, rawRows, sheets, sheetRowCounts, mergedRanges, warnings: parseWarnings, hiddenRawRows, hiddenCols }
+    _parsedCache = raw
     resetImportCacheTTL()
   } else {
     clearImportCache()
   }
-
-  return {
-    headers, allRows, hiddenRows, rowNumbers, hiddenCols: hiddenCols.filter(c => c < headers.length),
-    sheets, sheetRowCounts, rawRows, mergedRanges, warnings: totals ? [...parseWarnings, totals] : parseWarnings,
-    detectedHeaderRow: detection.headerRowIndex, headerDetectionConfidence: detection.confidence,
-  }
+  return parsed
 }
 
 export function clearImportCache(): void {
@@ -949,16 +1002,7 @@ function resetImportCacheTTL(): void {
   _parsedCacheTimer = setTimeout(() => clearImportCache(), IMPORT_CACHE_TTL_MS)
 }
 
-/**
- * `sheetNameOverride` picks the sheet by name (the import itself passes the
- * sheet the user chose, so types and name flipping come from that sheet).
- */
-export async function parseImportFile(filePath: string, sheetIndex = 0, headerRowIndex?: number, sheetNameOverride?: string): Promise<ImportPreview> {
-  const fileSize = statSync(filePath).size
-  if (fileSize > MAX_IMPORT_FILE_SIZE) {
-    throw new Error(`File is too large (${Math.round(fileSize / 1024 / 1024)} MB). Maximum size is 100 MB.`)
-  }
-
+function importExtension(filePath: string): string {
   const ext = filePath.split('.').pop()?.toLowerCase() ?? ''
 
   // ExcelJS reads only .xlsx; .xls and .ods failed with a raw zip error
@@ -969,24 +1013,31 @@ export async function parseImportFile(filePath: string, sheetIndex = 0, headerRo
     throw new Error(`Pulse can't read .${ext} files. Save it as a .csv or .xlsx file, then try again.`)
   }
 
+  return ext
+}
+
+export async function parseImportFile(filePath: string, sheetIndex = 0, headerRowIndex?: number, sheetNameOverride?: string): Promise<ImportPreview> {
+  const session = importSession
+  const ext = importExtension(filePath)
   logger.info('import', 'Parsing import file', { format: ext })
 
-  // For Excel with non-default sheet index, we need the sheet name
+  // Select the sheet before reading any rows. A wide or invalid first sheet
+  // shouldn't prevent a person from choosing a different one.
   const isText = TEXT_IMPORT_EXTENSIONS.has(ext)
-  let sheetName: string | undefined = isText ? undefined : sheetNameOverride
-  if (!isText && !sheetName && sheetIndex > 0) {
-    // Pre-parse to get sheet names for selecting the target sheet
-    const preParsed = await getCachedOrParse(filePath, undefined, headerRowIndex)
-    sheetName = preParsed.sheets[sheetIndex] || preParsed.sheets[0]
-  }
+  const sheetName = isText ? undefined : sheetNameOverride
+  const cached = await getCachedOrParse(filePath, sheetName, headerRowIndex, isText ? 0 : sheetIndex)
+  checkImportSession(session)
+  return previewFromTable(cached, sheetName || cached.sheets[sheetIndex])
+}
 
-  const cached = await getCachedOrParse(filePath, sheetName, headerRowIndex)
+function previewFromTable(cached: ParseResult, sheetName?: string): ImportPreview {
   const headers = cached.headers
   const dataRows = cached.allRows
   const sheets = cached.sheets
   const rawRows = cached.rawRows
-  if (sheetName) sheetIndex = Math.max(0, sheets.indexOf(sheetName))
+  const sheetIndex = sheetName ? Math.max(0, sheets.indexOf(sheetName)) : 0
   const hiddenInfo = {
+    previewId: cached.previewId,
     hiddenRowCount: cached.hiddenRows.filter(Boolean).length,
     hiddenColumns: cached.hiddenCols.map(c => headers[c] ?? `Column ${c + 1}`),
   }
@@ -1177,7 +1228,7 @@ export function autoMatchColumns(
 
 const IMPORT_CHUNK_SIZE = 50
 
-export async function executeImport(options: ImportOptions, preview: ImportPreview, onProgress?: (imported: number, total: number) => void): Promise<ImportResult> {
+export async function executeImport(options: ImportOptions, suppliedPreview?: ImportPreview, onProgress?: (imported: number, total: number) => void): Promise<ImportResult> {
   const { gridId, filePath, sheetName, columnMappings, duplicateStrategy, duplicateColumnId, cleanData } = options
   const warnings: string[] = []
   /** The file line being saved, to name it if saving fails */
@@ -1186,17 +1237,46 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
 
   // Prevent concurrent imports — the cache and DB state are not safe for parallel access
   if (_importInProgress) throw new Error('An import is already in progress')
-  _importInProgress = true
+  const db = getDb()
+  const session = importSession
+  const ext = importExtension(filePath)
   const importStart = Date.now()
-  const ext = filePath.split('.').pop()?.toLowerCase() ?? ''
-  logger.info('import', 'Starting import', { format: ext, rowCount: preview.rows.length })
+  _importInProgress = true
   try {
+    // Read once for detection and execution. Another sign-in can have identical
+    // list and column IDs, so checking that the list still exists isn't enough.
     const cached = await getCachedOrParse(filePath, sheetName, options.headerRowIndex)
+    checkImportSession(session)
+    if (db !== getDb()) throw new ImportFileError('Pulse closed the file. Choose it again to start a new import.')
+    if (!db.prepare(`SELECT id FROM grids WHERE id = ? AND ${liveGrid('')}`).get(gridId)) throw new ImportFileError('That destination is no longer available. Choose where to import again.')
+    const expected = options.previewId ?? suppliedPreview?.previewId
+    if (expected !== undefined && expected !== cached.previewId) {
+      throw new ImportFileError('The spreadsheet or the selected headings changed after the preview. Nothing was imported. Choose the file again and check the columns.')
+    }
+    const preview = suppliedPreview ?? previewFromTable(cached, sheetName)
+    logger.info('import', 'Starting import', { format: ext, rowCount: cached.allRows.length })
     warnings.push(...cached.warnings)
-    // Fetched after reading the file: Pulse may have locked meanwhile
-    const db = getDb()
-    const liveGrid = db.prepare('SELECT id FROM grids WHERE id = ? AND is_active = 1').get(gridId)
-    if (!liveGrid) throw new Error('List not found')
+    const sources = new Set<number>()
+    const targets = new Set<number>()
+    const validSource = (index: number) => Number.isInteger(index) && index >= 0 && index < cached.headers.length
+    if (columnMappings.length > MAX_IMPORT_COLUMNS || !columnMappings.some(m => m.action !== 'skip')) {
+      throw new ImportFileError('Choose between 1 and 200 columns to import.')
+    }
+    for (const m of columnMappings) {
+      if (!validSource(m.sourceIndex) || sources.has(m.sourceIndex)) {
+        throw new ImportFileError('The columns no longer match the file. Choose the file again and check the headings.')
+      }
+      sources.add(m.sourceIndex)
+      if (typeof m.action === 'number') {
+        if (targets.has(m.action)) throw new ImportFileError('Two columns are going into the same place. Match them to different columns or leave one out.')
+        targets.add(m.action)
+      }
+    }
+    const parts = options.combineNames
+    if (parts && (!validSource(parts.firstIndex) || !validSource(parts.lastIndex) || parts.firstIndex === parts.lastIndex
+      || !columnMappings.some(m => m.sourceIndex === parts.firstIndex && m.action !== 'skip'))) {
+      throw new ImportFileError('Choose the first and last name columns again.')
+    }
     // One transaction for the whole import (columns, rows, names, numbers): a failure
     // anywhere rolls all of it back. Nested db.transaction() calls become savepoints.
     db.exec('BEGIN')
@@ -1221,7 +1301,11 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
   // --- Column creation + name column reassignment (small, fast — single transaction) ---
   let setAsideName: ImportUndoRecord['nameColumn'] = undefined
   const setupColumns = () => {
-    const existingGridCols = db.prepare('SELECT id, name, is_name_column FROM columns WHERE grid_id = ?').all(gridId) as Array<{ id: number; name: string; is_name_column: number }>
+    const existingGridCols = db.prepare('SELECT id, name, column_type, is_name_column FROM columns WHERE grid_id = ?').all(gridId) as Array<Pick<Column, 'id' | 'name' | 'column_type' | 'is_name_column'>>
+    const importable = new Map(existingGridCols.filter(c => canImportInto(c.column_type)).map(c => [c.id, c]))
+    for (const id of targets) {
+      if (!importable.has(id)) throw new ImportFileError('A column you chose is no longer available for import. Match the columns again.')
+    }
     const existingNameCol = existingGridCols.find(c => c.is_name_column === 1)
     const willMapExistingName = existingNameCol
       ? columnMappings.some(m => m.action === existingNameCol.id)
@@ -1243,13 +1327,14 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
         const detected = preview.detectedColumns[mapping.sourceIndex]
         const colType = mapping.newType || detected?.detectedType || 'text'
         if (!isValidColumnType(colType) || colType === 'link' || !canImportInto(colType)) {
-          throw new Error(`Invalid column type: ${colType}`)
+          throw new ImportFileError('Choose a different type for the new column.')
         }
         const baseName = (mapping.newName || headers[mapping.sourceIndex] || `Column ${mapping.sourceIndex + 1}`).trim() || `Column ${mapping.sourceIndex + 1}`
         let colName = baseName
         for (let n = 2; usedColNames.has(colName.toLowerCase()); n++) {
           colName = `${baseName} ${n}`
         }
+        if (colName.length > 200) throw new ImportFileError('Shorten the new column name to 200 characters or fewer.')
         usedColNames.add(colName.toLowerCase())
 
         const startConfig = colType === 'auto_number' ? JSON.stringify(DEFAULT_AUTO_NUMBER)
@@ -1264,10 +1349,8 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
         createdColumnIds.push(newColId)
         colMap.set(mapping.sourceIndex, { columnId: newColId, type: colType, name: colName, created: true })
       } else {
-        // Existing column. One Pulse works out itself can't take imported values.
-        const col = db.prepare('SELECT column_type, name FROM columns WHERE id = ? AND grid_id = ?').get(mapping.action as number, gridId) as { column_type: string; name: string } | undefined
-        if (!col || !canImportInto(col.column_type)) continue
-        colMap.set(mapping.sourceIndex, { columnId: mapping.action as number, type: col.column_type, name: col.name, created: false })
+        const col = importable.get(mapping.action)!
+        colMap.set(mapping.sourceIndex, { columnId: col.id, type: col.column_type, name: col.name, created: false })
       }
     }
 
@@ -1532,7 +1615,7 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
         if (info.type !== 'link') continue
         const cfg = linkColumnSpecs([{ id: info.columnId, column_type: 'link', config: (db.prepare('SELECT config FROM columns WHERE id = ?').get(info.columnId) as { config: string | null } | undefined)?.config ?? null }])[0]
         const type = cfg ? getLinkType(cfg.typeId) : undefined
-        if (!cfg || !type) continue
+        if (!cfg || !type) throw new ImportFileError('A link column is no longer available. Match the columns again.')
         const otherGridId = otherGridOf(type, cfg.direction)
         const byName = new Map<string, number>()
         for (const r of db.prepare(`SELECT id, display_name FROM rows WHERE grid_id = ? AND ${notTrashedRow('')} AND COALESCE(display_name, '') != '' ORDER BY (id IN (SELECT row_id FROM sample_rows)) ASC, is_active DESC, id`).all(otherGridId) as Array<{ id: number; display_name: string }>) {
@@ -1565,6 +1648,9 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
         const key = name.toLowerCase()
         let target = lc.byName.get(key)
         if (target === undefined && options.createMissingLinks) {
+          if (createdLinkedRowIds.length >= MAX_IMPORT_ROWS) {
+            throw new ImportFileError('Nothing was imported. This would add more than 50,000 linked entries. Split the file into smaller parts and try again.')
+          }
           const made = createLinkedRecord(lc.typeId, lc.direction, rowId, name, { quiet: true })
           target = made.rowId
           replacing(srcIdx, made.change)
@@ -1794,7 +1880,7 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
   currentRow = null
   db.exec('COMMIT')
   began = false
-  rememberImport({ gridId, newRowIds, createdColumnIds, createdLinkedRowIds, configs: changedConfigs, ...(displayFormatChange ? { displayFormat: displayFormatChange } : {}),
+  if (newRowIds.length || createdColumnIds.length || createdLinkedRowIds.length) rememberImport({ gridId, newRowIds, createdColumnIds, createdLinkedRowIds, configs: changedConfigs, ...(displayFormatChange ? { displayFormat: displayFormatChange } : {}),
     ...(replacedLinks.length ? { replacedLinks } : {}), ...(setAsideName ? { nameColumn: setAsideName } : {}) })
 
   for (const colId of new Set([...createdColumnIds, ...updatedConfigColIds])) {
@@ -1845,14 +1931,13 @@ export async function executeImport(options: ImportOptions, preview: ImportPrevi
     logger.error('import', 'Import failed', { error: err instanceof Error ? err.message : String(err), row: currentRow === null ? undefined : currentRow })
     if (began) {
       try {
-        const db = getDb()
         if (db.inTransaction) db.exec('ROLLBACK')
       } catch (rollbackErr) {
         logger.warn('import', 'Rollback after failed import', { error: rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr) })
       }
     }
     // The SQLite text is in the log; the person sees which row to check
-    if (currentRow !== null) {
+    if (currentRow !== null && !(err instanceof ImportFileError)) {
       throw new ImportFileError(`Nothing was imported, because row ${currentRow} couldn't be saved. Check that row in the file, then try again.`)
     }
     throw err

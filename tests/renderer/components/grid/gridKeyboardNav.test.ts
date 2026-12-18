@@ -26,6 +26,20 @@ function deps(columns: Column[]): KeyboardNavDeps & { updateCell: ReturnType<typ
 const key = (k: string, mods: Partial<KeyboardEvent> = {}) => ({ key: k, preventDefault: vi.fn(), ctrlKey: false, metaKey: false, shiftKey: false, ...mods }) as unknown as React.KeyboardEvent
 
 describe('grid keys', () => {
+  it.each([true, false])('only pastes a clipboard reply into the session that requested it (locked %s)', async locked => {
+    const d = deps([col(1, 'currency')])
+    const readText = vi.fn().mockResolvedValue('$1,200.50')
+    vi.stubGlobal('navigator', { clipboard: { readText } })
+    try {
+      handleCellKeyDown(key('v', { ctrlKey: true }), 7, 1, d)
+      expect(readText).toHaveBeenCalledTimes(1)
+      if (locked) pulseEvents.emit('app:locking')
+      await Promise.resolve()
+      if (locked) expect(d.updateCell).not.toHaveBeenCalled()
+      else expect(d.updateCell).toHaveBeenCalledWith(7, 1, '1200.50')
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('Shift+Space and Ctrl+Space tick or untick the record; Space alone ticks a checkbox cell (AUDIT-057)', () => {
     const d = deps([col(1, 'checkbox')])
     let selected = new Set<number>()

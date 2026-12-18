@@ -3,6 +3,10 @@ import { Sparkles } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { IPC } from '../../../shared/ipc-channels'
+import type { IPCContract } from '../../../shared/ipc-contract'
+import { useBusyAction } from '../../hooks/useBusyAction'
+import { currentSession } from '../../utils/workspaceSession'
+import { friendlyError } from '../../utils/friendlyError'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { pulseEvents } from '../../events'
 import { useGridStore } from '../../stores/gridStore'
@@ -12,7 +16,7 @@ import { useTaskStore } from '../../stores/taskStore'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Tooltip } from './Tooltip'
 import { useEverydayMode } from '../../stores/everydayModeStore'
-import { useVocab } from '../../hooks/useVocab'
+import { useVocab, type UseVocab } from '../../hooks/useVocab'
 import { wordNow } from '../../utils/vocab'
 import { useFocusTrap } from '../../hooks/useFocusTrap'
 import { hasLayerAbove } from '../../components/ui/layerStack'
@@ -48,7 +52,8 @@ export function SamplePill({ compact = false }: { compact?: boolean }): React.Re
 export function SampleKeepPrompt(): React.ReactElement | null {
   const { t } = useVocab()
   const rowId = useGridStore(s => s.sampleKeepPrompt)
-  const answer = useGridStore(s => s.answerSampleRow)
+  const saveAnswer = useGridStore(s => s.answerSampleRow)
+  const [answer, { busy }] = useBusyAction(saveAnswer)
   const ref = useRef<HTMLDivElement>(null)
   // On the layer stack: its own Escape below acts only with nothing open above it, and the stack
   // hands it Escape (onEscape) when focus is outside it (layerStack.ts)
@@ -68,11 +73,11 @@ export function SampleKeepPrompt(): React.ReactElement | null {
         className="w-full max-w-md rounded-xl bg-white dark:bg-slate-800 shadow-xl border border-slate-200 dark:border-slate-700 p-6 space-y-4">
         <h2 id="sample-keep-title" className="text-xl font-semibold text-slate-900 dark:text-slate-100">Keep this as a real {t('record')}?</h2>
         <p id="sample-keep-text" className="text-base text-slate-700 dark:text-slate-200">
-          You changed a made-up sample {t('record')}. If it's real now, we'll take off its Sample mark and keep it when the samples are removed.
+          You changed a made-up sample {t('record')}. Choose "Yes, keep it" to remove the Sample mark. If you keep it as a sample, removing samples can move it to the Trash even after you edit it.
         </p>
         <div className="flex flex-wrap justify-end gap-2">
-          <button type="button" className="btn-secondary" onClick={() => void answer(rowId, 'sample')}>No, it's just a sample</button>
-          <button type="button" className="btn-primary" onClick={() => void answer(rowId, 'keep')}>Yes, keep it</button>
+          <button type="button" className="btn-secondary" disabled={busy} aria-busy={busy} onClick={() => void answer(rowId, 'sample')}>No, it's just a sample</button>
+          <button type="button" className="btn-primary" disabled={busy} aria-busy={busy} onClick={() => void answer(rowId, 'keep')}>Yes, keep it</button>
         </div>
       </div>
     </div>
@@ -90,11 +95,11 @@ export function sampleDataChanged(): void {
 }
 
 /** Remove sample data (keeping anything the user made their own) and point the grid at real data again. */
-export async function removeSampleData(): Promise<boolean> {
-  const status = await safeInvoke(IPC.SAMPLE_DATA_STATUS)
-  const sampleGridId = status.ok ? status.data.gridId : null
-  const res = await safeInvoke(IPC.SAMPLE_DATA_REMOVE)
-  if (!res.ok) { toast.error("We couldn't remove the sample data. Nothing was changed — try again"); return false }
+export async function removeSampleData({ token, gridId: sampleGridId }: Preview): Promise<boolean> {
+  const stillHere = currentSession()
+  const res = await safeInvoke(IPC.SAMPLE_DATA_REMOVE, token)
+  if (!stillHere()) return false
+  if (!res.ok) { toast.error(friendlyError(res.error, "We couldn't remove the sample data. Check what will be removed and try again.")); return false }
   // Undo steps may point at sample entries that are gone now (L-16)
   useUndoStore.getState().clear()
   const activeGridId = useGridStore.getState().activeGridId
@@ -106,6 +111,7 @@ export async function removeSampleData(): Promise<boolean> {
     void useGridStore.getState().loadGrid(activeGridId)
   }
   await useGridStore.getState().loadGridList()
+  if (!stillHere()) return false
   sampleDataChanged()
   // Nothing left after the samples: offer setup again, so the next step is clear (audit 5.9)
   if (useGridStore.getState().grids.length === 0) pulseEvents.emit('setup:open', { step: 'start' })
@@ -117,7 +123,7 @@ export async function removeSampleData(): Promise<boolean> {
   return true
 }
 
-interface Preview { remove: number; keep: number; ownInSampleList: number }
+type Preview = IPCContract['sample-data:preview']['return']
 
 /**
  * "Remove sample data?" — says exactly what goes (to the Trash) and what stays,
@@ -126,32 +132,52 @@ interface Preview { remove: number; keep: number; ownInSampleList: number }
  */
 export function RemoveSampleDataDialog({ open, onClose }: { open: boolean; onClose: () => void }): React.ReactElement | null {
   const { t } = useVocab(null)
-  const [preview, setPreview] = useState<Preview | null>(null)
+  const [preview, setPreview] = useState<Preview | 'failed' | null>(null)
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     if (!open) { setPreview(null); return }
     let live = true
-    void safeInvoke(IPC.SAMPLE_DATA_PREVIEW).then(r => { if (live) setPreview(r.ok ? r.data : { remove: 0, keep: 0, ownInSampleList: 0 }) })
+    const stillHere = currentSession()
+    void safeInvoke(IPC.SAMPLE_DATA_PREVIEW).then(r => {
+      if (live && stillHere()) setPreview(r.ok && r.data?.token ? r.data : 'failed')
+    })
     return () => { live = false }
-  }, [open])
+  }, [open, attempt])
   if (!open || !preview) return null
-  const records = (n: number) => t('record', { count: n })
-  const lines = [
-    preview.remove > 0
-      ? `Only the ${preview.remove} untouched made-up ${records(preview.remove)} will move to the Trash (recoverable for 30 days). Any ${t('record', { many: true })} you added or edited yourself stay safe and untouched.`
-      : `There are no untouched sample ${t('record', { many: true })} left to remove.`,
-  ]
-  if (preview.keep > 0) lines.push(`${preview.keep} sample ${records(preview.keep)} you changed or added to will stay, as real ${t('record', { many: true })}.`)
-  if (preview.ownInSampleList > 0) lines.push(`The ${preview.ownInSampleList} ${records(preview.ownInSampleList)} you added to the sample ${t('list')} will stay, and the ${t('list')} gets a plain name.`)
+  const failed = preview === 'failed'
   return (
     <ConfirmDialog
       open
-      title="Remove sample data?"
-      message={lines.join(' ')}
-      confirmLabel="Remove sample data"
-      onConfirm={async () => { onClose(); await removeSampleData() }}
+      key={failed ? 'retry' : preview.token}
+      title={failed ? "We couldn't check the sample data" : 'Remove sample data?'}
+      message={failed ? 'Nothing was removed. Try again to see what would move to the Trash.' : removalSummary(preview, t)}
+      confirmLabel={failed ? 'Try again' : 'Remove sample data'}
+      destructive={!failed}
+      onConfirm={async () => {
+        if (failed) {
+          setPreview(null)
+          setAttempt(n => n + 1)
+          return
+        }
+        onClose()
+        await removeSampleData(preview)
+      }}
       onCancel={onClose}
     />
   )
+}
+
+function removalSummary(preview: Preview, t: UseVocab['t']): string {
+  const records = (n: number) => t('record', { count: n })
+  const lines = [
+    preview.remove > 0
+      ? `${preview.remove} sample ${records(preview.remove)} will move to the Trash. This can include edited samples if you chose "No, it's just a sample". You can restore them for up to 30 days.`
+      : `There are no sample ${t('record', { many: true })} left to remove.`,
+  ]
+  if (preview.keep > 0) lines.push(`${preview.keep} sample ${records(preview.keep)} you changed, added to or moved will stay and lose the Sample mark.`)
+  if (preview.ownInSampleList > 0) lines.push(`The ${preview.ownInSampleList} ${records(preview.ownInSampleList)} you added to the sample ${t('list')} will stay, and the ${t('list')} gets a plain name.`)
+  lines.push('Removing sample data also clears your Undo history.')
+  return lines.join(' ')
 }
 
 export interface SampleDataStatus { gridId: number | null; sampleRows: number }
@@ -182,9 +208,12 @@ export function useSampleDataStatus(): SampleDataStatus | null {
   const grids = useGridStore(s => s.grids)
   const shownRows = useGridStore(s => s.rows.length)
 
+  const request = useRef(0)
   const refresh = useCallback(async () => {
+    const id = ++request.current
+    const stillHere = currentSession()
     const res = await safeInvoke(IPC.SAMPLE_DATA_STATUS)
-    setStatus(res.ok ? res.data : null)
+    if (id === request.current && stillHere() && res.ok) setStatus(res.data)
   }, [])
 
   useEffect(() => pulseEvents.on('sample-data:changed', () => { void refresh() }), [refresh])
@@ -247,10 +276,13 @@ export function SampleDataBanner(): React.ReactElement | null {
   return (
     <>
     <SampleKeepPrompt />
-    <div role="status" className="flex items-center gap-3 px-4 py-2 border-b border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/30 text-amber-900 dark:text-amber-100">
+    <div role="status" className="flex shrink-0 items-center gap-3 px-4 py-2 @max-[630px]/work:px-2 @max-[630px]/work:gap-2 border-b border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/30 text-amber-900 dark:text-amber-100">
       <Sparkles className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
       {/* One line on a laptop screen: every wrapped line takes room from the list below */}
-      <span className="text-base flex-1 min-w-0"
+      <span className="hidden @max-[630px]/work:inline text-base flex-1" aria-hidden="true">
+        {sampleList ? <>Sample {t('list')}</> : 'Made-up samples'}
+      </span>
+      <span className="text-base flex-1 min-w-0 @max-[630px]/work:sr-only"
         title={sampleList
           ? `Your real ${t('record', { many: true })} go in their own ${t('list')}.`
           : `Add your own ${t('record', { many: true })} any time; remove the samples when you're done exploring.`}>

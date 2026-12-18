@@ -13,26 +13,14 @@ const path = require('path')
 
 const ROOT = path.resolve(__dirname, '..')
 
-const TOKEN_MAP = {
-  '{list:many}': 'lists',
-  '{list}': 'list',
-  '{a list}': 'a list',
-  '{record:many}': 'records',
-  '{a record}': 'a record',
-  '{record}': 'record',
-  '{Activity:many}': 'Notes',
-  '{activity:many}': 'notes',
-  '{a activity}': 'a note',
-  '{activity}': 'note',
-  '{appointment:many}': 'appointments',
-  '{contact:many}': 'contacts',
-}
+// Use the actual release entries and the same neutral terms as a new workspace.
+// Parsing JSX by line or keeping a second dictionary can omit notes or break a release.
+const tsRequire = require('tsx/cjs/api').require
+const { RELEASES } = tsRequire('../src/renderer/components/shared/WhatsNewModal.tsx', __filename)
+const { fillVocab, GENERIC_VOCAB } = tsRequire('../src/shared/vocab.ts', __filename)
 
 function replaceVocabTokens(text) {
-  let out = text
-  for (const [token, replacement] of Object.entries(TOKEN_MAP)) {
-    out = out.split(token).join(replacement)
-  }
+  const out = fillVocab(text, GENERIC_VOCAB)
   const leftover = out.match(/\{[^{}]+\}/)
   if (leftover) {
     throw new Error(`Unmapped vocab token in WhatsNewModal item: ${leftover[0]} (${text})`)
@@ -50,38 +38,21 @@ function parseOutArg(argv) {
   return path.join(ROOT, 'dist', 'latest.json')
 }
 
-function main() {
+function releaseManifest() {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
   const version = String(pkg.version || '').trim()
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
     throw new Error(`Invalid package.json version: ${version}`)
   }
 
-  const modalSrc = fs.readFileSync(
-    path.join(ROOT, 'src', 'renderer', 'components', 'shared', 'WhatsNewModal.tsx'),
-    'utf8',
-  )
-  const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const entryMatch = modalSrc.match(
-    new RegExp(`version:\\s*['"]${escaped}['"][\\s\\S]*?items:\\s*\\[([\\s\\S]*?)\\n\\s*\\]`),
-  )
-  if (!entryMatch) {
-    throw new Error(`Could not find WhatsNewModal release entry for version ${version}`)
+  const entry = RELEASES.find(r => r.version === version)
+  if (!entry?.items.length) {
+    throw new Error(`Could not find WhatsNewModal release notes for version ${version}`)
   }
-
-  const items = []
-  const itemRe = /^\s*'((?:\\'|[^'])*)'\s*,?\s*$/gm
-  let m
-  while ((m = itemRe.exec(entryMatch[1])) !== null) {
-    const raw = m[1].replace(/\\'/g, "'")
-    items.push(`- ${replaceVocabTokens(raw)}`)
-  }
-  if (items.length === 0) {
-    throw new Error(`No items parsed from WhatsNewModal for version ${version}`)
-  }
+  const items = entry.items.map(item => `- ${replaceVocabTokens(item)}`)
 
   const releaseBase = `https://github.com/J2matlock/pulse-releases/releases/download/v${version}`
-  const manifest = {
+  return {
     version,
     downloadUrl: `${releaseBase}/PULSE.exe`,
     downloads: {
@@ -90,11 +61,19 @@ function main() {
     },
     releaseNotes: items.join('\n'),
   }
-
-  const outPath = parseOutArg(process.argv.slice(2))
-  fs.mkdirSync(path.dirname(outPath), { recursive: true })
-  fs.writeFileSync(outPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8')
-  console.log(`Wrote ${outPath} (version=${version}, ${items.length} release note items).`)
 }
 
-main()
+function manifestText(manifest) {
+  return JSON.stringify(manifest, null, 2) + '\n'
+}
+
+function main() {
+  const manifest = releaseManifest()
+  const outPath = parseOutArg(process.argv.slice(2))
+  fs.mkdirSync(path.dirname(outPath), { recursive: true })
+  fs.writeFileSync(outPath, manifestText(manifest), 'utf8')
+  console.log(`Wrote ${outPath} (version=${manifest.version}).`)
+}
+
+if (require.main === module) main()
+module.exports = { releaseManifest, manifestText }

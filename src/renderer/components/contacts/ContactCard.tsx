@@ -59,9 +59,10 @@ export const ContactCard = React.memo(function ContactCard({ provider, isSelecte
         </button>
 
         {/* Name */}
-        <div className="font-semibold text-slate-900 dark:text-white pr-8 truncate" style={{ fontSize: 16 }}>
-          {p.name}
-        </div>
+        <button type="button" data-open-contact={p.id}
+          className="block max-w-[calc(100%-2.5rem)] hit-44 font-semibold text-left text-slate-900 dark:text-white rounded-lg focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500" style={{ fontSize: 16 }}>
+          <span className="block truncate">{p.name}</span>
+        </button>
         {p.org_name && p.org_name !== p.name && (
           <div className="text-sm text-slate-500 dark:text-slate-400 truncate">{p.org_name}</div>
         )}
@@ -70,7 +71,7 @@ export const ContactCard = React.memo(function ContactCard({ provider, isSelecte
         <div className="flex items-center gap-2 mt-2 flex-wrap">
           {p.category_name && (
             <span
-              className="px-2 py-0.5 rounded-sm text-sm font-medium"
+              className="px-2 py-0.5 rounded-sm text-sm font-medium wrap-anywhere"
               style={{
                 backgroundColor: (p.category_color || '#64748b') + '20',
                 color: p.category_color || '#64748b',

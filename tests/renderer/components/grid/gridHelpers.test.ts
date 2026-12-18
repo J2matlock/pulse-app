@@ -10,6 +10,15 @@ import { GENERIC_VOCAB, HUMAN_SERVICES_VOCAB } from '../../../../src/shared/voca
 const col = (column_type: string, config = '{}', name = 'Col') => ({ id: 1, grid_id: 1, name, column_type, config, is_visible: 1 } as unknown as Column)
 
 describe('checkPaste', () => {
+  it.each(['currency', 'number'])('checks %s grouping before removing the separators', type => {
+    expect(checkPaste('$1,200.50', col(type))).toEqual({ value: '1200.50' })
+    expect(checkPaste('1 200.50', col(type))).toEqual({ value: '1200.50' })
+    expect(checkPaste('1.25e2', col(type))).toEqual({ value: '1.25e2' })
+    for (const bad of ['12,50', '1,,23', '1e999', '0x11', '$', '1$5', '1 2']) {
+      expect(checkPaste(bad, col(type))).toEqual({ error: expect.stringMatching(/12.50/) })
+    }
+  })
+
   it('stores pasted dates as YYYY-MM-DD, and refuses dates without a year', () => {
     expect(checkPaste('10/6/2026', col('date'))).toEqual({ value: '2026-10-06' })
     expect(checkPaste('Feb 19, 2026\n', col('date'))).toEqual({ value: '2026-02-19' })

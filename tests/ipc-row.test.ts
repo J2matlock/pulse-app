@@ -59,7 +59,7 @@ vi.mock('../src/main/database', async () => {
   }
 })
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 
 async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
   const handler = handlers.get(channel)
@@ -791,6 +791,14 @@ describe('IPC Row — ROW_REORDER', () => {
 })
 
 describe('IPC Row — ROW_UPDATE', () => {
+  it('refuses star values outside the two stored states', async () => {
+    const { rowIds } = seedGrid(testDb.db, { rowCount: 1, columnCount: 1 })
+    for (const is_starred of [2, -1, null, '1']) {
+      expect(await invoke(IPC.ROW_UPDATE, rowIds[0], { is_starred })).toMatchObject({ ok: false })
+    }
+    expect(testDb.db.prepare('SELECT is_starred FROM rows WHERE id = ?').get(rowIds[0])).toEqual({ is_starred: 0 })
+  })
+
   it('updates star status', async () => {
     const { rowIds } = seedGrid(testDb.db, { rowCount: 1, columnCount: 1 })
     const result = await invoke(IPC.ROW_UPDATE, rowIds[0], { is_starred: 1 }) as any
@@ -1319,5 +1327,106 @@ describe('IPC Row — ROW_SEARCH_ELSEWHERE (persona study R3)', () => {
     expect((await search(1, '')).ok).toBe(false)
     expect((await search(1, 'x'.repeat(201))).ok).toBe(false)
     expect((await search(-1, 'berg')).ok).toBe(false)
+  })
+})
+
+describe('Atomic transfers between lists', () => {
+  const transfer = async (...args: unknown[]) => await invoke(IPC.ROW_TRANSFER_MANY, ...args) as { ok: boolean; data: string; error?: string }
+  const replay = async (token: string, direction: 'undo' | 'redo') => await invoke(IPC.ROW_TRANSFER_REPLAY, token, direction) as { ok: boolean; error?: string }
+
+  it('restores original text after a conversion, without discarding subsequent edits', async () => {
+    const db = testDb.db
+    const src = seedGrid(db, { rowCount: 1, columnCount: 1 })
+    const tgt = seedGrid(db, { rowCount: 0, columnCount: 1 })
+    db.prepare("UPDATE columns SET name = 'Code', column_type = 'text' WHERE id = ?").run(src.columnIds[0])
+    db.prepare("UPDATE columns SET name = 'Code', column_type = 'number' WHERE id = ?").run(tgt.columnIds[0])
+    db.prepare("INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, '00123')").run(src.rowIds[0], src.columnIds[0])
+    const read = () => db.prepare('SELECT value FROM cells WHERE row_id = ?').pluck().get(src.rowIds[0])
+    const moved = await transfer('move', src.gridId, tgt.gridId, src.rowIds)
+    expect(moved.ok, moved.error).toBe(true)
+    for (let i = 0; i < 2; i++) {
+      expect(read()).toBe('123')
+      expect((await replay(moved.data, 'undo')).ok).toBe(true)
+      expect(read()).toBe('00123')
+      expect((await replay(moved.data, 'redo')).ok).toBe(true)
+    }
+    db.prepare("UPDATE cells SET value = '456' WHERE row_id = ?").run(src.rowIds[0])
+    expect((await replay(moved.data, 'undo')).ok).toBe(true)
+    expect(read()).toBe('456')
+  })
+
+  it.each([false, true])('restores self-list links through retries and repeated cycles (separate groups %s)', async separate => {
+    const db = testDb.db
+    const src = seedGrid(db, { rowCount: 2 })
+    const tgt = seedGrid(db, { rowCount: 0 })
+    const typeId = db.prepare("INSERT INTO link_types (from_grid_id, to_grid_id, label_forward, label_backward, cardinality) VALUES (?, ?, 'Parent', 'Children', 'many_to_one')").run(src.gridId, src.gridId).lastInsertRowid
+    db.prepare('INSERT INTO record_links (link_type_id, from_row_id, to_row_id) VALUES (?, ?, ?)').run(typeId, ...src.rowIds)
+    const links = () => db.prepare('SELECT from_row_id, to_row_id FROM record_links').all()
+    const original = links()
+    const grids = () => db.prepare('SELECT grid_id FROM rows ORDER BY id').all().map(r => (r as { grid_id: number }).grid_id)
+    const tokens: string[] = []
+    for (const group of separate ? src.rowIds.map(id => [id]) : [src.rowIds]) {
+      const moved = await transfer('move', src.gridId, tgt.gridId, group)
+      expect(moved.ok, moved.error).toBe(true)
+      tokens.push(moved.data)
+    }
+    db.exec(`CREATE TEMP TRIGGER stop_move BEFORE UPDATE OF grid_id ON rows WHEN old.id = ${src.rowIds[1]} BEGIN SELECT RAISE(ABORT, 'busy'); END`)
+    expect((await replay(tokens.at(-1)!, 'undo')).ok).toBe(false)
+    db.exec('DROP TRIGGER stop_move')
+    for (let i = 0; i < 2; ++i) {
+      expect(grids()).toEqual([tgt.gridId, tgt.gridId])
+      expect(links()).toEqual([])
+      for (const token of [...tokens].reverse()) expect((await replay(token, 'undo')).ok).toBe(true)
+      expect(grids()).toEqual([src.gridId, src.gridId])
+      expect(links()).toEqual(original)
+      for (const token of tokens) expect((await replay(token, 'redo')).ok).toBe(true)
+    }
+  })
+
+  it('checks the oldest group before undoing the newest one', async () => {
+    const db = testDb.db
+    const src = seedGrid(db, { rowCount: 2 })
+    const tgt = seedGrid(db, { rowCount: 0 })
+    const first = await transfer('move', src.gridId, tgt.gridId, [src.rowIds[0]])
+    const last = await transfer('move', src.gridId, tgt.gridId, [src.rowIds[1]])
+    const undo = (oldest: string) => invoke(IPC.ROW_TRANSFER_REPLAY, last.data, 'undo', oldest)
+    expect(await undo('a'.repeat(36))).toMatchObject({ ok: false, error: expect.stringContaining('Check both lists') })
+    expect(db.prepare('SELECT COUNT(*) AS n FROM rows WHERE grid_id = ?').get(tgt.gridId)).toEqual({ n: 2 })
+    expect(await undo(first.data)).toMatchObject({ ok: true })
+    expect((await replay(first.data, 'undo')).ok).toBe(true)
+  })
+
+  it('rejects duplicate, stale or foreign selections, malformed tokens, and read-only requests', async () => {
+    const db = testDb.db
+    const src = seedGrid(db, { rowCount: 2 })
+    const tgt = seedGrid(db, { rowCount: 1 })
+    for (const ids of [[], [0], [src.rowIds[0], src.rowIds[0]], [...src.rowIds, ...tgt.rowIds], [src.rowIds[0], 9999]]) {
+      expect((await transfer('copy', src.gridId, tgt.gridId, ids)).ok).toBe(false)
+    }
+    expect((await replay('invalid', 'undo')).ok).toBe(false)
+    const { registerReadOnlyChecker } = await import('../src/main/ipc/ipc-utils')
+    registerReadOnlyChecker(() => true)
+    try { expect((await transfer('move', src.gridId, tgt.gridId, src.rowIds)).ok).toBe(false) }
+    finally { registerReadOnlyChecker(null) }
+    expect(db.prepare('SELECT COUNT(*) AS n FROM rows WHERE grid_id = ?').get(tgt.gridId)).toEqual({ n: 1 })
+  })
+
+  it('rolls back an interrupted copy and restores exactly the successful copies', async () => {
+    const db = testDb.db
+    const src = seedGrid(db, { rowCount: 2 })
+    const tgt = seedGrid(db, { rowCount: 0 })
+    const copies = () => db.prepare('SELECT id FROM rows WHERE grid_id = ? AND deleted_at IS NULL ORDER BY id').all(tgt.gridId)
+    db.exec("CREATE TEMP TRIGGER stop_copy BEFORE INSERT ON rows WHEN new.position = 1 BEGIN SELECT RAISE(ABORT, 'busy'); END")
+    expect((await transfer('copy', src.gridId, tgt.gridId, src.rowIds)).ok).toBe(false)
+    expect(copies()).toEqual([])
+    db.exec('DROP TRIGGER stop_copy')
+    const copied = await transfer('copy', src.gridId, tgt.gridId, src.rowIds)
+    expect(copied.ok, copied.error).toBe(true)
+    const ids = copies()
+    expect(ids).toHaveLength(2)
+    expect((await replay(copied.data, 'undo')).ok).toBe(true)
+    expect(copies()).toEqual([])
+    expect((await replay(copied.data, 'redo')).ok).toBe(true)
+    expect(copies()).toEqual(ids)
   })
 })

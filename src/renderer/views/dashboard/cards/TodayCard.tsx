@@ -42,7 +42,7 @@ export function TodayCard(): React.ReactElement | null {
 
   return (
     <section aria-labelledby="today-card-title" className="mb-6 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4 space-y-2">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <h2 id="today-card-title" className="flex-1 text-lg font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2">
           <CalendarClock className="w-5 h-5" aria-hidden="true" />Today
         </h2>
@@ -57,10 +57,10 @@ export function TodayCard(): React.ReactElement | null {
             {pending.map(a => (
               <li key={a.id} className="flex flex-wrap items-center gap-2 py-2" style={{ minHeight: 44 }}>
                 <span className="w-28 text-base tabular-nums text-slate-700 dark:text-slate-200">{formatDue(a.start_at.slice(0, 10))}</span>
-                <span className="flex-1 min-w-0 text-base text-slate-800 dark:text-slate-100">
+                <span className="flex-[1_1_14rem] min-w-0 text-base text-slate-800 dark:text-slate-100">
                   {a.title}
                   {a.record_name && (
-                    <> · <button type="button" className="text-blue-700 dark:text-blue-300 hover:underline" onClick={() => navigate(`/profile/${a.row_id}?gridId=${a.grid_id}`)}>{a.record_name}</button></>
+                    <> · <button type="button" className="hit-44 max-w-full text-left text-blue-700 dark:text-blue-300 hover:underline" onClick={() => navigate(`/profile/${a.row_id}?gridId=${a.grid_id}`)}>{a.record_name}</button></>
                   )}
                 </span>
                 <AppointmentActions appointment={a} compact />
@@ -74,11 +74,11 @@ export function TodayCard(): React.ReactElement | null {
         {(appts ?? []).map(a => (
           <li key={a.id} className="flex flex-wrap items-center gap-2 py-2" style={{ minHeight: 44 }}>
             <span className="w-20 text-base tabular-nums text-slate-600 dark:text-slate-300">{formatTime(a.start_at, clock)}</span>
-            <span className={`flex-1 min-w-0 text-base ${a.status === 'scheduled' ? 'text-slate-800 dark:text-slate-100' : a.status === 'done' ? 'text-slate-600 dark:text-slate-300' : 'text-slate-500 dark:text-slate-400 line-through'}`}>
+            <span className={`flex-[1_1_14rem] min-w-0 text-base ${a.status === 'scheduled' ? 'text-slate-800 dark:text-slate-100' : a.status === 'done' ? 'text-slate-600 dark:text-slate-300' : 'text-slate-500 dark:text-slate-400 line-through'}`}>
               {a.status === 'done' && '✓ '}
               {a.title}
               {a.record_name && (
-                <> · <button type="button" className="text-blue-700 dark:text-blue-300 hover:underline" onClick={() => navigate(`/profile/${a.row_id}?gridId=${a.grid_id}`)}>{a.record_name}</button></>
+                <> · <button type="button" className="hit-44 max-w-full text-left text-blue-700 dark:text-blue-300 hover:underline" onClick={() => navigate(`/profile/${a.row_id}?gridId=${a.grid_id}`)}>{a.record_name}</button></>
               )}
             </span>
             <AppointmentActions appointment={a} compact />

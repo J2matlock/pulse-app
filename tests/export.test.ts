@@ -191,6 +191,14 @@ describe('CSV Formula Injection Prevention', () => {
     expect(unguardCsvFormula("''=1")).toBe("'=1")
   })
 
+  it('guards space-prefixed formulas and long runs of typed apostrophes without recursion', () => {
+    for (const value of ['  =1+1', 'plain\r  +1', 'plain\n\t@x', "'".repeat(25_000) + '=1']) {
+      expect(sanitizeCsvFormula(value)).toBe("'" + value)
+      expect(unguardCsvFormula(sanitizeCsvFormula(value))).toBe(value)
+    }
+    expect(sanitizeCsvFormula("'".repeat(25_000))).toBe("'".repeat(25_000))
+  })
+
   it('round-trips every value exactly', () => {
     const values = ['=1+1', '+1 555 0100', '-', '-12', '@home', '\tTabbed', '\rx', "'Til", "'=1", "''=1", 'safe\n=evil',
       "'", "''", 'Test Person', '', '123 Main St', "O'Brien"]

@@ -2,6 +2,7 @@ import { isWorkedOutType, workedOutText } from '../../../shared/workedOut'
 import type { Column, GridRow } from '../../../shared/types'
 import { isNotTypedColumnType } from '../../../shared/types'
 import { parseDate, looksLikeBirthColumn } from '../../../shared/parseDate'
+import { numberInputOk } from '../../../shared/numbers'
 import { toYmd } from '../../../shared/ymd'
 import { columnOptionLabels } from '../../../shared/stages'
 import { cellText, deadlineText } from '../../../shared/cellText'
@@ -36,7 +37,7 @@ export function formatCellForClipboard(column: Column, value: string | null, row
 // ── Paste validation helper ───────────────────────────────────────────────────
 
 export function validateForColumnType(value: string, column: Column): string | null {
-  // Deadlines, numbers and worked-out columns change through their own actions, never by paste (G-15)
+  // Deadlines, auto numbers and worked-out columns change through their own actions, never by paste (G-15)
   if (isNotTypedColumnType(column.column_type)) return null
   const trimmed = value.trim()
   if (!trimmed) return trimmed // allow clearing
@@ -49,9 +50,8 @@ export function validateForColumnType(value: string, column: Column): string | n
       return toYmd(parseDate(trimmed, useSettingsStore.getState().dateFormat === 'eu' ? 'dmy' : 'mdy', { birth: looksLikeBirthColumn(column.name) }))
     case 'number':
     case 'currency': {
-      // Strip currency symbols for currency type
-      const cleaned = trimmed.replace(/[$,]/g, '')
-      return isNaN(Number(cleaned)) ? null : cleaned
+      // Check grouping before removing it. “12,50” is not 1,250.
+      return numberInputOk(trimmed) ? trimmed.replace(/[$,\s]/g, '') : null
     }
     case 'checkbox': {
       const lower = trimmed.toLowerCase()
@@ -89,6 +89,7 @@ export function checkPaste(text: string, column: Column): { value: string } | { 
   }
   const value = validateForColumnType(body, column)
   if (value === null) {
+    if (column.column_type === 'number' || column.column_type === 'currency') return { error: `"${column.name}" needs a number. Use a period for decimals, like 12.50.` }
     if (column.column_type === 'date') return { error: `"${body.trim()}" isn't a full date. Try a form like 10/6/2026.` }
     if (column.column_type === 'dropdown' || column.column_type === 'status') return { error: `"${body.trim()}" isn't one of the choices in "${column.name}".` }
     return { error: `"${body.trim()}" doesn't fit the "${column.name}" column.` }

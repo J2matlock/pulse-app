@@ -94,6 +94,9 @@ const mockRestoreOnNewInstall = vi.fn(async (_opts: unknown) => ({ schemaVersion
 const mockLockBackup = vi.fn()
 const mockCopyBeforeClosing = vi.fn()
 const mockRestoreDone = vi.fn(async () => {})
+const mockWhileRestoring = vi.fn((run: () => Promise<unknown>) => run())
+const mockRecoverMissing = vi.fn(() => false)
+const mockSpareKeyMatches = vi.fn(() => false)
 const mockPutBack = vi.fn((_hexKey: string) => false)
 vi.mock('../src/main/backup', () => ({
   setDatabaseBridge: () => {},
@@ -104,10 +107,15 @@ vi.mock('../src/main/backup', () => ({
   copyBeforeClosingIfSet: async (ms: number) => mockCopyBeforeClosing(ms),
   LOCK_COPY_MS: 5000,
   restoreDone: () => mockRestoreDone(),
+  whileRestoring: (run: () => Promise<unknown>) => mockWhileRestoring(run),
+  recoverMissingDatabase: () => mockRecoverMissing(),
   putBackDatabaseARestoreMovedAside: (hexKey: string) => mockPutBack(hexKey),
 }))
 vi.mock('../src/main/auth', () => ({
   areCredentialsUnreadable: () => mockCredentialsUnreadable(),
+  workspaceCreationPending: () => false,
+  hasPendingKeySwitch: () => false,
+  spareKeyMatches: () => mockSpareKeyMatches(),
   isPasswordSetup: (...args: unknown[]) => mockIsPasswordSetup(...args),
   isUnlocked: () => !dbClosed,
   setupPassword: (...args: unknown[]) => mockSetupPassword(...args),
@@ -147,7 +155,7 @@ vi.mock('../src/main/index', () => ({
   stopScheduledBackup: () => {},
 }))
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 
 async function invoke(channel: string, ...args: unknown[]): Promise<any> {
   const handler = handlers.get(channel)
@@ -168,6 +176,22 @@ beforeEach(() => {
 afterEach(() => { cleanupTestDb(testDb) })
 
 // ── Tests ────────────────────────────────────────────────────────────────────
+
+it('rejects sign-in changes during a restore but lets a lock through', async () => {
+  const { wrapHandler, ok } = await import('../src/main/ipc/ipc-utils')
+  const finish = Promise.withResolvers<void>()
+  const restore = wrapHandler('test', async () => { await finish.promise; return ok(true) }, IPC.BACKUP_RESTORE_OTHER)()
+  try {
+    expect((await invoke(IPC.AUTH_CHANGE_PASSWORD, 'correct', 'New-password-123', '', { reencrypt: true })).ok).toBe(false)
+    expect(mockReencrypt).not.toHaveBeenCalled()
+    expect((await invoke(IPC.AUTH_LOCK, 'idle')).ok).toBe(true)
+    await new Promise<void>(resolve => setImmediate(resolve))
+  } finally {
+    finish.resolve()
+    await restore
+  }
+  expect((await invoke(IPC.AUTH_VERIFY_PASSWORD, 'correct-password')).ok).toBe(true)
+})
 
 describe('AUTH_IS_SETUP', () => {
   it('returns boolean', async () => {
@@ -202,6 +226,17 @@ describe('AUTH_SETUP_PASSWORD', () => {
     const r = await invoke(IPC.AUTH_SETUP_PASSWORD, 'validpass123', 'my hint') as any
     expect(r.ok).toBe(false)
     expect(r.error).toMatch(/already set up/)
+  })
+
+  it('sends existing data without a sign-in to restore and refuses a new key', async () => {
+    mockCredentialsUnreadable.mockReturnValue(true)
+    try {
+      expect(await invoke(IPC.AUTH_IS_SETUP)).toMatchObject({ ok: true, data: true })
+      const r = await invoke(IPC.AUTH_SETUP_PASSWORD, 'validpass123', 'my hint')
+      expect(r.ok).toBe(false)
+      expect(r.error).toContain('Restore from a backup')
+      expect(mockSetupPassword).not.toHaveBeenCalled()
+    } finally { mockCredentialsUnreadable.mockReturnValue(false) }
   })
 
   it('sets up password and returns cloudWarning', async () => {
@@ -550,6 +585,18 @@ describe('AUTH_RESTORE_FROM_BACKUP', () => {
     mockRestoreOnNewInstall.mockClear()
   })
 
+  it('refuses to replace a read-only workspace from the lock screen', async () => {
+    const { registerReadOnlyChecker } = await import('../src/main/ipc/ipc-utils')
+    mockIsPasswordSetup.mockReturnValue(false)
+    registerReadOnlyChecker(() => true)
+    try {
+      const r = await invoke(IPC.AUTH_RESTORE_FROM_BACKUP, '/tmp/pulse-test-auth/x.pulse-backup', 'old-pass', 'new-password-123', '')
+      expect(r.ok).toBe(false)
+      expect(r.error).toMatch(/read.only/i)
+      expect(mockRestoreOnNewInstall).not.toHaveBeenCalled()
+    } finally { registerReadOnlyChecker(null) }
+  })
+
   it('refuses when this computer already has working credentials', async () => {
     mockIsPasswordSetup.mockReturnValue(true)
     mockCredentialsUnreadable.mockReturnValue(false)
@@ -569,8 +616,10 @@ describe('AUTH_RESTORE_FROM_BACKUP', () => {
   it('translates a wrong secret into a human message', async () => {
     mockIsPasswordSetup.mockReturnValue(true)
     mockCredentialsUnreadable.mockReturnValue(true)
+    mockWhileRestoring.mockClear()
     mockRestoreOnNewInstall.mockRejectedValueOnce(new Error('Incorrect password or recovery key'))
     const r = await invoke(IPC.AUTH_RESTORE_FROM_BACKUP, '/tmp/pulse-test-auth/x.pulse-backup', 'nope', 'new-password', '')
+    expect(mockWhileRestoring).toHaveBeenCalledOnce()
     expect(r.ok).toBe(false)
     expect(r.error).toMatch(/doesn't match this backup/)
   })
@@ -590,12 +639,64 @@ describe('right password, but the data could not be opened (AUDIT-003)', () => {
     ['newer', new DatabaseOpenError('newer', 'This database was created by a newer version of Pulse')],
     ['migration', new DatabaseOpenError('migration', 'Migration to version 48 failed: no such column: x')],
     ['unreadable', new DatabaseOpenError('unreadable', 'Incorrect password or database is corrupt')],
-    ['unreadable', Object.assign(new Error('unable to open database file'), { code: 'SQLITE_CANTOPEN' })],
+    ['storage', Object.assign(new Error('unable to open database file'), { code: 'SQLITE_CANTOPEN' })],
   ])('returns DB_OPEN_FAILED:%s instead of a misleading message, and locks again', async (kind, err) => {
     mockOpenDatabase.mockImplementationOnce(() => { throw err })
     const r = await invoke(IPC.AUTH_VERIFY_PASSWORD, 'correct-password')
     expect(r).toEqual({ ok: false, error: `DB_OPEN_FAILED:${kind}` })
     expect(mockLockApp).toHaveBeenCalled()
+  })
+
+  it.each(['safety-copy', 'credential-write', 'newer', 'busy', 'full', 'read-only', 'storage'] as const)('does not replace readable data on a %s failure', async kind => {
+    mockOpenDatabase.mockImplementationOnce(() => { throw new DatabaseOpenError(kind, 'Existing data') })
+    const result = await invoke(IPC.AUTH_VERIFY_PASSWORD, 'correct-password')
+    expect(result).toEqual({ ok: false, error: 'DB_OPEN_FAILED:' + kind })
+    expect(mockPutBack).not.toHaveBeenCalled()
+    const other = await invoke(IPC.AUTH_RESTORE_FROM_BACKUP, '/tmp/pulse-test-auth/x.pulse-backup', 'old-pass', 'new-password-123', '')
+    expect(other.ok).toBe(false)
+    expect(mockRestoreOnNewInstall).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [{ code: 'ENOSPC' }, 'full'], [{ code: 'EDQUOT' }, 'full'], [{ code: 'UNKNOWN', errno: -122 }, 'full'],
+    [{ code: 'EBUSY' }, 'busy'], [{ code: 'EACCES' }, 'read-only'], [{ code: 'EPERM' }, 'read-only'],
+    [{ code: 'EROFS' }, 'read-only'], [{ code: 'EIO' }, 'storage'], [{ code: 'ENODEV' }, 'storage'],
+  ] as const)('refuses replacement when the folder check fails with %j, even after an earlier damaged file', async (failure, kind) => {
+    mockOpenDatabase.mockImplementationOnce(() => { throw new DatabaseOpenError('unreadable', 'damaged') })
+    await invoke(IPC.AUTH_VERIFY_PASSWORD, 'correct-password')
+    mockPutBack.mockClear()
+    mockOpenDatabase.mockClear()
+    mockRecoverMissing.mockImplementationOnce(() => { throw Object.assign(new Error('folder check failed'), failure) })
+    expect(await invoke(IPC.AUTH_VERIFY_RECOVERY_KEY, 'VALID-KEY')).toEqual({ ok: false, error: 'DB_OPEN_FAILED:' + kind })
+    expect(mockOpenDatabase).not.toHaveBeenCalled()
+    expect(mockPutBack).not.toHaveBeenCalled()
+    const other = await invoke(IPC.AUTH_RESTORE_FROM_BACKUP, '/tmp/pulse-test-auth/x.pulse-backup', 'old-pass', 'new-password-123', '')
+    expect(other.ok).toBe(false)
+    expect(mockRestoreOnNewInstall).not.toHaveBeenCalled()
+  })
+
+  it('stops on a storage error while checking a moved file', async () => {
+    mockOpenDatabase.mockImplementationOnce(() => { throw new DatabaseOpenError('unreadable', 'wrong key') })
+    mockPutBack.mockImplementationOnce(() => { throw Object.assign(new Error('read failed'), { code: 'SQLITE_IOERR_READ' }) })
+    expect(await invoke(IPC.AUTH_VERIFY_PASSWORD, 'correct-password')).toEqual({ ok: false, error: 'DB_OPEN_FAILED:storage' })
+    expect(mockOpenDatabase).toHaveBeenCalledTimes(1)
+    expect(mockLockApp).toHaveBeenCalled()
+  })
+
+  it('repairs an interrupted restore with no live file before SQLite could create an empty one', async () => {
+    mockRecoverMissing.mockReturnValueOnce(true)
+    expect((await invoke(IPC.AUTH_VERIFY_PASSWORD, 'correct-password')).ok).toBe(true)
+    expect(mockRecoverMissing).toHaveBeenCalledBefore(mockOpenDatabase)
+    expect(mockOpenDatabase).toHaveBeenCalledTimes(1)
+    expect(mockPutBack).not.toHaveBeenCalled()
+  })
+
+  it('tries the next viable key on the live database before considering an older one', async () => {
+    mockOpenDatabase.mockImplementationOnce(() => { throw new DatabaseOpenError('unreadable', 'wrong key') })
+    mockSpareKeyMatches.mockReturnValueOnce(true)
+    // This suite runs one key at a time. key-switch.test.ts covers the retry itself.
+    expect(await invoke(IPC.AUTH_VERIFY_PASSWORD, 'correct-password')).toEqual({ ok: false, error: 'DB_OPEN_FAILED:unreadable' })
+    expect(mockPutBack).not.toHaveBeenCalled()
   })
 
   it('a restore cut short before its sign-in was written: the data from before it goes back and opens', async () => {

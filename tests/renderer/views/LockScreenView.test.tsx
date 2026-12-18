@@ -254,6 +254,7 @@ describe('LockScreenView', () => {
 
     render(<LockScreenView />)
     const btn = await screen.findByRole('button', { name: 'Restore from a backup' })
+    expect(screen.getByText(/sign-in may be missing, damaged or tied to another computer account/).textContent).toContain('Keep a copy of the whole data folder')
     fireEvent.click(btn)
     expect(await screen.findByText(/Choose a .pulse-backup file/)).toBeTruthy()
   })
@@ -360,11 +361,68 @@ describe('LockScreenView', () => {
       return await screen.findByRole('heading', { name: /couldn't open your data/ })
     }
 
-    it('says the password was right and the data is safe, and offers a restore', async () => {
+    it('explains a missing or empty data file and lets the user reconnect or restore', async () => {
+      failOpenWith('missing')
+      await unlock()
+      expect(screen.getByRole('alert').textContent).toMatch(/drive is connected.*whole data folder.*No new workspace/)
+      expect(screen.getByRole('button', { name: 'Restore from a backup' })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+      expect(screen.getByPlaceholderText('Password')).toBeTruthy()
+    })
+
+    it('keeps a working database when a full drive prevents saving sign-in details', async () => {
+      failOpenWith('credential-write')
+      await unlock()
+      expect(screen.getByRole('alert').textContent).toMatch(/save your sign-in.*free space/)
+      expect(screen.queryByRole('button', { name: 'Restore from a backup' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+    })
+
+    it('helps a paused upgrade retry without offering to replace readable work', async () => {
+      failOpenWith('safety-copy')
+      await unlock()
+      expect(screen.getByRole('alert').textContent).toMatch(/safety copy.*hasn't started.*free space.*save files/)
+      expect(screen.queryByRole('button', { name: 'Restore from a backup' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+      expect(screen.getByPlaceholderText('Password')).toBeTruthy()
+    })
+
+    it.each([
+      ['busy', /close any other copies.*wait a moment/i],
+      ['full', /free up space.*keep your whole data folder/i],
+      ['read-only', /permission.*drive and folder allow changes/i],
+      ['storage', /drive is connected.*open and save files/i],
+    ] as const)('gives a specific next step for a %s problem and only offers a retry', async (kind, advice) => {
+      failOpenWith(kind)
+      await unlock()
+      expect(screen.getByRole('alert').textContent).toMatch(advice)
+      expect(screen.queryByRole('button', { name: 'Restore from a backup' })).toBeNull()
+      expect(mockSetLocked).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+      const input = screen.getByPlaceholderText('Password')
+      expect(input.getAttribute('value')).toBe('')
+      await waitFor(() => expect(document.activeElement).toBe(input))
+    })
+
+    it('retries with a fresh recovery key field when that was the way in', async () => {
+      failOpenWith('busy', 'auth:verify-recovery-key')
+      render(<LockScreenView />)
+      await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('auth:has-recovery-key'))
+      fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' }))
+      const key = screen.getByLabelText('Recovery key')
+      fireEvent.change(key, { target: { value: 'ABCD1234EFGH5678IJKL9012MNOP' } })
+      fireEvent.submit(key.closest('form')!)
+      fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+      const input = screen.getByLabelText('Recovery key')
+      expect(input.getAttribute('value')).toBe('')
+      await waitFor(() => expect(document.activeElement).toBe(input))
+    })
+
+    it('says the password was right, explains what to keep and offers a restore', async () => {
       failOpenWith('migration')
       const heading = await unlock()
       expect(heading.textContent).toMatch(/Your password is right/)
-      expect(screen.getByRole('alert').textContent).toMatch(/your data is safe/)
+      expect(screen.getByRole('alert').textContent).toMatch(/Keep your data folder, including the backups/)
       expect(screen.queryByText(/Incorrect password|corrupt|database|migration/i)).toBeNull()
       expect(mockSetLocked).not.toHaveBeenCalled()
 

@@ -184,6 +184,7 @@ describe('GridView', () => {
     refreshRowsMock.mockClear()
     act(() => { pulseEvents.emit('day:changed', { date: '2026-10-12' }) })
     expect(refreshRowsMock).toHaveBeenCalledTimes(1)
+    expect(refreshRowsMock).toHaveBeenCalledWith({ dayChanged: true })
   })
 
   it('with no lists at all, offers the setup starting points (audit 2.1)', async () => {
@@ -198,6 +199,11 @@ describe('GridView', () => {
     fireEvent.click(screen.getByRole('button', { name: /Start blank/ }))
     fireEvent.click(screen.getByRole('button', { name: /Open a template file…/ }))
     expect(steps).toEqual(['sheet-name', 'blank', 'template-file'])
+    const { useHelpStore } = await import('../../../src/renderer/stores/helpStore')
+    useHelpStore.setState({ query: 'an old question' })
+    fireEvent.click(screen.getByRole('button', { name: /Build your own setup/ }))
+    await flushEffects()
+    expect(useHelpStore.getState()).toMatchObject({ open: true, query: '' })
     expect(screen.queryByText(/example/i)).toBeNull()
     off()
   })

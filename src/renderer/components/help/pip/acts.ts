@@ -10,7 +10,6 @@ import {
   clamp,
   cloneFrame,
   easeInCubic,
-  easeInOutCubic,
   easeOutCubic,
   hash01,
   lerp,
@@ -19,102 +18,15 @@ import {
   springEase,
 } from './engine'
 import { addBurst, addDot, addGlint, addPulse, addRing, addStreak } from './particles'
-import { AMBER, BLUE, CYAN, GREEN, ROSE, VIEW_CENTER, WHITE, type FrameEdge, type PipCtx, type PipFrame, type PipPose } from './types'
+import { AMBER, BLUE, CYAN, ROSE, VIEW_CENTER, WHITE, type ActFn, type PipCtx, type PipFrame, type PipPose } from './types'
 
-export const PIP_ACTS = [
-  'assemble',
-  'supernova',
-  'shootingStar',
-  'heartbeat',
-  'whirl',
-  'wink',
-  'nod',
-  'shake',
-  'hop',
-  'sparkleCascade',
-  'heart',
-  'star',
-  'tick',
-  'glance',
-  'ringPulse',
-  'dizzy',
-] as const
-export type PipAct = (typeof PIP_ACTS)[number]
+import { CONSTELLATIONS } from './constellations'
+import { GESTURES } from './gestures'
+import { LIGHT_PLAY } from './lightPlay'
+import { ACT_DURATIONS, PIP_ACTS, type PipAct } from './repertoire'
 
-/** What a click plays, in turn: the showiest first, a small one now and then for rhythm */
-export const BOOP_ACTS = [
-  'supernova',
-  'heart',
-  'whirl',
-  'heartbeat',
-  'hop',
-  'sparkleCascade',
-  'star',
-  'shootingStar',
-  'tick',
-  'wink',
-] as const satisfies readonly PipAct[]
-export type BoopAct = (typeof BOOP_ACTS)[number] | 'dizzy'
-
-/** What Pip says with each click act */
-export const BOOP_QUIPS: Record<BoopAct, string> = {
-  supernova: 'Boom! A little starlight, just for you.',
-  heart: 'Thanks for stopping by!',
-  whirl: 'Wheee! Point me at anything you want to build!',
-  heartbeat: "That's the pulse in Pulse.",
-  hop: 'Boing! Press F1 any time to find me.',
-  sparkleCascade: '100% offline: what you type here never leaves this computer.',
-  star: "You're doing great.",
-  shootingStar: 'Make a wish, then ask me how to do it.',
-  tick: 'Press the guide button on any topic and I will point right to the real control!',
-  wink: 'Psst: I work without the internet.',
-  dizzy: 'Whoa, the stars are spinning! Give me a second.',
-}
-
-/** Small things Pip does on its own now and then */
-export const FIDGET_ACTS = ['glance', 'wink', 'shootingStar', 'ringPulse'] as const satisfies readonly PipAct[]
-
-/** Seconds each act lasts; the big ones stay at or under 1.6 s */
-export const ACT_DURATIONS: Record<PipAct, number> = {
-  assemble: 0.9,
-  supernova: 1.55,
-  shootingStar: 1.3,
-  heartbeat: 1.5,
-  whirl: 1.25,
-  wink: 0.85,
-  nod: 0.9,
-  shake: 0.85,
-  hop: 1.1,
-  sparkleCascade: 1.5,
-  heart: 1.6,
-  star: 1.6,
-  tick: 1.4,
-  glance: 1.1,
-  ringPulse: 1.3,
-  dizzy: 1.6,
-}
-
-/** Acts that move the eyes themselves (blinking and pointer-following wait) */
-export const ACT_OWNS_EYES: Record<PipAct, boolean> = {
-  assemble: true,
-  supernova: true,
-  shootingStar: true,
-  heartbeat: false,
-  whirl: false,
-  wink: true,
-  nod: false,
-  shake: false,
-  hop: false,
-  sparkleCascade: false,
-  heart: true,
-  star: true,
-  tick: true,
-  glance: true,
-  ringPulse: false,
-  dizzy: true,
-}
-
-type ActFn = (f: PipFrame, t: number, p: number, ctx: PipCtx) => void
+export { ACT_DURATIONS, ACT_OWNS_EYES, BOOP_ACTS, BOOP_QUIPS, FIDGET_ACTS, PIP_ACTS, type PipAct, type BoopAct } from './repertoire'
+export { cameoAssignment } from './constellations'
 
 const TAU = Math.PI * 2
 const C = VIEW_CENTER
@@ -173,16 +85,19 @@ const assemble: ActFn = (f, t, _p, ctx) => {
       n.r = 0
       return
     }
-    const e = springEase(q, 0.5)
-    const at = (k: number): [number, number] => [sx + (n.x - sx) * k, sy + (n.y - sy) * k]
+    const e = springEase(q, 0.64)
+    const at = (k: number): [number, number] => {
+      const arc = Math.sin(k * Math.PI) * 0.18
+      return [sx + (n.x - sx) * k - (n.y - sy) * arc, sy + (n.y - sy) * k + (n.x - sx) * arc]
+    }
     const [x, y] = at(e)
     if (q < 1) {
-      const [tx, ty] = at(springEase(Math.max(0, q - 0.3), 0.5))
-      addStreak(f, tx, ty, x, y, { width: Math.max(0.8, n.r * 0.8), color: mixColor(WHITE, n.color, 0.4), opacity: 0.9 * (1 - q * 0.6), local: true })
+      const [tx, ty] = at(springEase(Math.max(0, q - 0.23), 0.64))
+      addStreak(f, tx, ty, x, y, { width: Math.max(0.8, n.r * 0.8), color: mixColor(WHITE, n.color, 0.4), opacity: 0.95 * bump(q, 0, 1), local: true })
     }
     n.x = x
     n.y = y
-    n.r *= 1 + 0.55 * bump(q, 0.9, 1.5)
+    n.r *= smoothstep(0, 0.2, q) * (1 + 0.38 * bump(q, 0.64, 1.48))
   })
   // Lines draw only once both their stars have landed
   const count = f.edges.length
@@ -204,8 +119,8 @@ const supernova: ActFn = (f, t, _p, ctx) => {
   if (t < 0.12) s = 1 + 0.08 * easeOutCubic(t / 0.12)
   else if (t < 0.42) s = lerp(1.08, 0.04, easeInCubic((t - 0.12) / 0.3))
   else if (t < BURST) s = 0.04
-  else s = 0.04 + 0.96 * springEase((t - BURST) / (1.55 - BURST), 0.3)
-  const tremble = t > 0.4 && t < BURST ? 0.6 * Math.sin(t * 110) : 0
+  else s = 0.04 + 0.96 * springEase((t - BURST) / (1.55 - BURST), 0.48)
+  const tremble = 0.52 * Math.sin(t * 56) * bump(t, 0.4, BURST)
   scaleAboutCenter(f, s, C + tremble, C)
   const collapsed = clamp((1 - s) / 0.9)
   for (const n of f.nodes) {
@@ -215,7 +130,7 @@ const supernova: ActFn = (f, t, _p, ctx) => {
   for (const e of f.edges) e.weight *= clamp((s - 0.1) / 0.4)
   // The core gathers light while everything falls in
   const core = t < BURST ? smoothstep(0.2, BURST, t) : 1 - smoothstep(BURST, BURST + 0.1, t)
-  if (core > 0) addDot(f, C, C, { r: 1.5 + 4 * core + 0.8 * Math.sin(t * 40) * core, color: WHITE, opacity: core, local: true })
+  if (core > 0) addDot(f, C, C, { r: 1.5 + 4 * core + 0.5 * Math.sin(t * 24) * core, color: WHITE, opacity: core, local: true })
   const age = t - BURST
   if (age >= 0) {
     addBurst(f, {
@@ -258,16 +173,17 @@ const shootingStar: ActFn = (f, t, _p, ctx) => {
   ]
   const [hx, hy] = at(q)
   const env = bump(t, 0, 1.3)
+  const lit = smoothstep(0, 0.09, q) * (1 - smoothstep(0.91, 1, q))
   if (q > 0 && q < 1) {
     // The tail bends along the path: a faint long stretch, then a bright short one
     const [ux, uy] = at(Math.max(0, q - 0.3))
     const [vx, vy] = at(Math.max(0, q - 0.12))
-    addStreak(f, ux, uy, vx, vy, { width: 1.2, color: CYAN, opacity: 0.45 })
-    addStreak(f, vx, vy, hx, hy, { r: 2.4, width: 2, color: WHITE, opacity: 0.95 })
+    addStreak(f, ux, uy, vx, vy, { width: 1.2, color: CYAN, opacity: 0.45 * lit })
+    addStreak(f, vx, vy, hx, hy, { r: 2.4, width: 2, color: WHITE, opacity: 0.95 * lit })
     const dots = ctx.compact ? 2 : 4
     for (let k = 1; k <= dots; k += 1) {
       const [x, y] = at(Math.max(0, q - 0.06 * k))
-      addDot(f, x, y + Math.sin(k * 2 + t * 30) * 0.8, { r: 1.6 - k * 0.25, color: k % 2 ? CYAN : AMBER, opacity: 0.8 - k * 0.15 })
+      addDot(f, x, y + Math.sin(k * 2 + t * 30) * 0.8, { r: 1.6 - k * 0.25, color: k % 2 ? CYAN : AMBER, opacity: (0.8 - k * 0.15) * lit })
     }
   }
   // Glitter dropped from the tail drifts down and winks out
@@ -292,7 +208,7 @@ const shootingStar: ActFn = (f, t, _p, ctx) => {
   if (eyes.length === 0) f.body.tx += 2 * (q - 0.5) * env
   for (const n of f.nodes) {
     const [wx, wy] = bodyToWorld(f.body, n.x, n.y)
-    const near = clamp(1 - Math.hypot(wx - hx, wy - hy) / 14) * (q > 0 && q < 1 ? 1 : 0)
+    const near = clamp(1 - Math.hypot(wx - hx, wy - hy) / 14) * lit
     n.r *= 1 + 0.45 * near
     n.color = mixColor(n.color, WHITE, 0.6 * near)
   }
@@ -314,7 +230,7 @@ const ECG_WIDTH = 40
 const ECG_AMP = 11
 const TRACE_AMP = 19
 /** How far the front travels: far enough that the trace has left the backdrop by the end */
-const FRONT_SPAN = 152
+const FRONT_SPAN = 160
 /** Where the waveform turns (u along one beat), then a flat run behind it */
 const TRACE_KEYS = [0, 0.05, 0.115, 0.18, 0.24, 0.265, 0.29, 0.33, 0.37, 0.405, 0.44, 0.55, 0.65, 0.75, 1, 1.4]
 const TRACE_KEYS_COMPACT = [0, 0.24, 0.29, 0.33, 0.37, 0.405, 0.44, 0.65, 1, 1.4]
@@ -361,33 +277,34 @@ const heartbeat: ActFn = (f, _t, p, ctx) => {
 // ── whirl: a wind-up, a full spin with light trails, and a springy stop ──────
 
 function whirlAngle(t: number): number {
-  if (t <= 0) return 0
-  if (t < 0.2) return -24 * easeOutCubic(t / 0.2)
-  return -24 + 384 * springEase((t - 0.2) / 1.05, 0.45)
+  // A short counter-turn, a single sweep and a small damped overshoot.
+  return -23 * smoothstep(0, 0.21, t) + 395 * smoothstep(0.19, 0.93, t)
+    - 14 * smoothstep(0.92, 1.11, t) + 2 * smoothstep(1.11, 1.25, t)
 }
 
 const whirl: ActFn = (f, t, p, ctx) => {
   const theta = whirlAngle(t)
-  const s = 1 - 0.1 * bump(p, 0.15, 0.85)
+  const s = 1 - 0.12 * bump(p, 0.15, 0.85)
   f.body.sx *= s
   f.body.sy *= s
   const base = { ...f.body }
   f.body.rot += theta
-  const lag = theta - whirlAngle(t - 0.09)
-  if (Math.abs(lag) < 2) return
-  const ghosts = 1
-  f.nodes.forEach((n, i) => {
-    if (ctx.compact && i % 2) return
-    const [hx, hy] = bodyToWorld(f.body, n.x, n.y)
-    for (let g = 1; g <= ghosts; g += 1) {
-      const [tx, ty] = bodyToWorld({ ...base, rot: base.rot + theta - lag * g }, n.x, n.y)
-      addStreak(f, tx, ty, hx, hy, {
-        width: Math.max(0.9, n.r * (1.2 - g * 0.35)),
-        color: n.color,
-        opacity: clamp(Math.abs(lag) / 40) * (0.7 - g * 0.25),
-      })
+  const speed = clamp(Math.abs(theta - whirlAngle(t - 0.05)) / 31)
+  if (speed < 0.04) return
+  const count = ctx.compact ? 2 : 4
+  // A chain of diminishing arcs follows the outer stars.
+  for (const i of ctx.rest.ambient.slice(0, ctx.compact ? 9 : 10)) {
+    const n = f.nodes[i]!
+    let [hx, hy] = bodyToWorld(f.body, n.x, n.y)
+    for (let j = 0; j < count; j++) {
+      const a = whirlAngle(t - 0.105 * (j + 1) / count)
+      const [tx, ty] = bodyToWorld({ ...base, rot: base.rot + a }, n.x, n.y)
+      const tail = 1 - j / count
+      addStreak(f, tx, ty, hx, hy, { width: 0.8 + n.r * tail, color: n.color, opacity: 0.72 * tail * speed })
+      hx = tx
+      hy = ty
     }
-  })
+  }
 }
 
 // ── wink ────────────────────────────────────────────────────────────────────
@@ -430,7 +347,7 @@ const wink: ActFn = (f, t, _p, ctx) => {
 // ── nod and shake ───────────────────────────────────────────────────────────
 
 const nod: ActFn = (f, _t, p) => {
-  const dip = Math.sin(TAU * p) ** 2 * (1 - p * 0.4)
+  const dip = bump(p, 0.04, 0.53) ** 2 + 0.53 * bump(p, 0.48, 0.95) ** 2
   f.body.ty += 4.2 * dip
   f.body.sy *= 1 - 0.05 * dip
   f.body.rot += 2 * Math.sin(TAU * p) * (1 - p)
@@ -438,8 +355,8 @@ const nod: ActFn = (f, _t, p) => {
 }
 
 const shake: ActFn = (f, _t, p, ctx) => {
-  const decay = (1 - p) ** 1.4
-  const w = TAU * 3.5 * p
+  const decay = smoothstep(0, 0.12, p) * (1 - p) ** 1.4
+  const w = TAU * 2.5 * p
   f.body.tx += 4.5 * Math.sin(w) * decay
   f.body.rot += 5 * Math.sin(w - 0.6) * decay
   // The outer stars swing behind, like loose hair
@@ -452,49 +369,29 @@ const shake: ActFn = (f, _t, p, ctx) => {
 // ── hop: squash, stretch, a hang in the air, and a landing that kicks up dust
 
 const hop: ActFn = (f, t, p, ctx) => {
-  f.body.px = C
-  f.body.py = 82
-  let ty = 0
-  let sy = 1
-  let sx = 1
-  if (p < 0.17) {
-    const a = easeOutCubic(p / 0.17)
-    sy = 1 - 0.17 * a
-    sx = 1 + 0.12 * a
-  } else if (p < 0.45) {
-    const q = (p - 0.17) / 0.28
-    ty = -11 * easeOutCubic(q)
-    sy = lerp(1.15, 1, q)
-    sx = lerp(0.9, 1, q)
-  } else if (p < 0.7) {
-    const q = (p - 0.45) / 0.25
-    ty = -11 * (1 - easeInCubic(q))
-    sy = lerp(1, 1.1, q)
-    sx = lerp(1, 0.93, q)
-  } else if (p < 0.84) {
-    const q = (p - 0.7) / 0.14
-    sy = lerp(1.1, 1, smoothstep(0, 0.3, q)) - 0.17 * Math.sin(Math.PI * q)
-    sx = lerp(0.93, 1, smoothstep(0, 0.3, q)) + 0.13 * Math.sin(Math.PI * q)
-  } else {
-    const q = (p - 0.84) / 0.16
-    sy = 1 + 0.045 * Math.sin(TAU * q) * (1 - q)
-    sx = 1 - 0.03 * Math.sin(TAU * q) * (1 - q)
-  }
-  f.body.ty += ty
-  f.body.sy *= sy
-  f.body.sx *= sx
-  // Outer stars trail the jump a little
-  const vel = p > 0.17 && p < 0.7 ? Math.sin(Math.PI * ((p - 0.17) / 0.53)) : 0
+  // Scale about the feet without changing the current pose's pivot.
+  // Continuous curves keep both the takeoff and the first landing frame
+  // in place. The outer points trail velocity through the apex.
+  const q = clamp((p - 0.19) / 0.51)
+  const ty = -12 * (4 * q * (1 - q))
+  const crouch = bump(p, 0, 0.21) ** 2
+  const extend = bump(p, 0.13, 0.4) ** 2
+  const land = bump(p, 0.65, 0.86) ** 2
+  const settle = bump(p, 0.81, 1) ** 2
+  const stretch = -0.17 * crouch + 0.1 * extend - 0.15 * land + 0.04 * settle
+  f.body.ty += ty - (82 - f.body.py) * stretch
+  f.body.sy *= 1 + stretch
+  f.body.sx /= 1 + stretch * 0.86
   for (const i of ctx.rest.ambient) {
     const n = f.nodes[i]
-    if (n) n.y += 2.4 * vel * (p < 0.45 ? 1 : -1)
+    if (n) n.y += 2.4 * Math.sin(TAU * q) - 1.2 * land
   }
   const apex = bump(p, 0.33, 0.6)
   if (apex > 0) addGlint(f, C + 14, 14 + ty * 0.6, 3.5 * apex, { color: AMBER, opacity: apex, spin: t * 180 })
   // Dust puffs out sideways on landing
   const age = t - 0.7 * 1.1
-  if (age > 0 && age < 0.4) {
-    const k = age / 0.4
+  if (age > 0 && age < 0.33) {
+    const k = age / 0.33
     const puffs = ctx.compact ? 2 : 3
     for (let j = 0; j < puffs; j += 1) {
       for (const side of [-1, 1]) {
@@ -510,7 +407,7 @@ const hop: ActFn = (f, t, p, ctx) => {
 const sparkleCascade: ActFn = (f, t, p, ctx) => {
   const count = ctx.compact ? 6 : 13
   for (let j = 0; j < count; j += 1) {
-    const born = j * 0.065
+    const born = j * 0.48 / (count - 1)
     const age = t - born
     if (age <= 0 || age > 1) continue
     const x = 14 + hash01(j * 3.7) * 68 + Math.sin(age * 6 + j) * 3
@@ -536,211 +433,6 @@ const sparkleCascade: ActFn = (f, t, p, ctx) => {
     if (a && b) e.glow = Math.max(e.glow, Math.min(lit(a.y), lit(b.y)) * 1.2)
   }
   f.aura.warm = Math.max(f.aura.warm, 0.35 * bump(p, 0, 1))
-}
-
-// ── cameos: the 16 stars form a shape, hold it, and relax back ──────────────
-
-interface CameoShape {
-  points: readonly (readonly [number, number])[]
-  edges: readonly (readonly [number, number])[]
-  color: string
-}
-
-function ringEdges(n: number, closed: boolean): [number, number][] {
-  const out: [number, number][] = []
-  for (let k = 0; k < n - 1; k += 1) out.push([k, k + 1])
-  if (closed) out.push([n - 1, 0])
-  return out
-}
-
-function heartShape(): CameoShape {
-  const points: [number, number][] = []
-  for (let k = 0; k < 16; k += 1) {
-    const a = (TAU * k) / 16
-    const x = 16 * Math.sin(a) ** 3
-    const y = -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a))
-    points.push([C + x * 1.7, 47 + y * 1.55])
-  }
-  return { points, edges: ringEdges(16, true), color: ROSE }
-}
-
-function starShape(): CameoShape {
-  const points: [number, number][] = []
-  for (let k = 0; k < 10; k += 1) {
-    const a = -Math.PI / 2 + (Math.PI * k) / 5
-    const r = k % 2 ? 13 : 32
-    points.push([C + Math.cos(a) * r, 50 + Math.sin(a) * r])
-  }
-  for (let k = 0; k < 5; k += 1) {
-    const a = -Math.PI / 2 + (TAU * k) / 5 + Math.PI / 5
-    points.push([C + Math.cos(a) * 6, 50 + Math.sin(a) * 6])
-  }
-  points.push([C, 50])
-  return { points, edges: ringEdges(10, true), color: AMBER }
-}
-
-function tickShape(): CameoShape {
-  const [ax, ay, bx, by, cx, cy] = [24, 50, 41, 67, 73, 29]
-  const first = Math.hypot(bx - ax, by - ay)
-  const second = Math.hypot(cx - bx, cy - by)
-  const points: [number, number][] = []
-  for (let k = 0; k < 16; k += 1) {
-    const d = ((first + second) * k) / 15
-    if (d <= first) {
-      const w = d / first
-      points.push([lerp(ax, bx, w), lerp(ay, by, w)])
-    } else {
-      const w = (d - first) / second
-      points.push([lerp(bx, cx, w), lerp(by, cy, w)])
-    }
-  }
-  return { points, edges: ringEdges(16, false), color: GREEN }
-}
-
-const SHAPES = { heart: heartShape(), star: starShape(), tick: tickShape() } as const
-type ShapeName = keyof typeof SHAPES
-
-/**
- * Which star takes which point of the shape: points far from the middle pick
- * first, each the nearest star still free, so nobody crosses the whole figure.
- * Worked out from the resting pose, so it never changes partway through.
- */
-const assignCache = new WeakMap<PipPose, Map<ShapeName, number[]>>()
-export function cameoAssignment(rest: PipPose, name: ShapeName): number[] {
-  let byShape = assignCache.get(rest)
-  if (!byShape) {
-    byShape = new Map()
-    assignCache.set(rest, byShape)
-  }
-  const hit = byShape.get(name)
-  if (hit) return hit
-  const shape = SHAPES[name]
-  const order = shape.points
-    .map((pt, k) => ({ k, d: Math.hypot(pt[0] - C, pt[1] - C) }))
-    .sort((a, b) => b.d - a.d)
-  const free = new Set(rest.nodes.map((_, i) => i))
-  const out: number[] = new Array<number>(shape.points.length).fill(0)
-  for (const { k } of order) {
-    const pt = shape.points[k]
-    if (!pt) continue
-    let best = -1
-    let bestD = Infinity
-    for (const i of free) {
-      const n = rest.nodes[i]
-      if (!n) continue
-      const d = Math.hypot(n.x - pt[0], n.y - pt[1])
-      if (d < bestD) {
-        bestD = d
-        best = i
-      }
-    }
-    if (best >= 0) {
-      out[k] = best
-      free.delete(best)
-    }
-  }
-  byShape.set(name, out)
-  return out
-}
-
-/** Ease out past the target and back, ending exactly on it with no speed */
-function backOut(p: number, s = 1.9): number {
-  const c = clamp(p) - 1
-  return 1 + (s + 1) * c * c * c + s * c * c
-}
-
-interface CameoOpts {
-  /** Moves a shape point while it is held (spin, beat) */
-  move?: (x: number, y: number, hold: number) => [number, number]
-}
-
-function cameo(f: PipFrame, p: number, ctx: PipCtx, name: ShapeName, o: CameoOpts = {}): number {
-  const shape = SHAPES[name]
-  const asg = cameoAssignment(ctx.rest, name)
-  const IN = 0.36
-  const OUT = 0.7
-  const e = p < IN ? backOut(p / IN) : p < OUT ? 1 : 1 - springEase((p - OUT) / (1 - OUT), 0.5)
-  const ec = clamp(e)
-  const hold = clamp((p - IN) / (OUT - IN))
-  shape.points.forEach((pt, k) => {
-    const n = f.nodes[asg[k] ?? 0]
-    if (!n) return
-    const [px, py] = o.move ? o.move(pt[0], pt[1], hold) : [pt[0], pt[1]]
-    n.x += (px - n.x) * e
-    n.y += (py - n.y) * e
-    n.r = lerp(n.r, 2.4, ec)
-    n.color = mixColor(n.color, shape.color, ec)
-    n.opacity = lerp(n.opacity, 1, ec)
-  })
-  for (const edge of f.edges) edge.weight *= 1 - ec
-  const extra: FrameEdge[] = []
-  shape.edges.forEach(([a, b], k) => {
-    const draw = p < IN ? easeOutCubic((p - 0.1 - (0.24 * k) / shape.edges.length) / 0.1) : 1
-    if (draw <= 0 || ec <= 0.02) return
-    extra.push({
-      key: `cameo-${name}-${k}`,
-      from: asg[a] ?? 0,
-      to: asg[b] ?? 0,
-      weight: 0.95 * ec,
-      draw,
-      anchorFrom: true,
-      glow: 0.5 * bump(hold, 0, 1),
-    })
-  })
-  f.edges.push(...extra)
-  return hold
-}
-
-const heart: ActFn = (f, _t, p, ctx) => {
-  const hold = cameo(f, p, ctx, 'heart', {
-    move: (x, y, h) => {
-      const beat = 1 + 0.09 * bump(h, 0.05, 0.35) + 0.06 * bump(h, 0.4, 0.65)
-      return [C + (x - C) * beat, 47 + (y - 47) * beat]
-    },
-  })
-  f.aura.warm = Math.max(f.aura.warm, 0.4 * bump(p, 0, 1))
-  // Little rose sparks float up from the top of the heart while it beats
-  const n = ctx.compact ? 2 : 4
-  for (let j = 0; j < n; j += 1) {
-    const age = hold - j * 0.18
-    if (age <= 0 || age > 0.6) continue
-    const k = age / 0.6
-    addDot(f, C + (j % 2 ? 10 : -10) + Math.sin(k * 8 + j) * 2, 28 - 20 * k, { r: 1.5, color: ROSE, opacity: 1 - k })
-  }
-}
-
-const star: ActFn = (f, t, p, ctx) => {
-  const hold = cameo(f, p, ctx, 'star', {
-    move: (x, y, h) => {
-      const spin = 72 * easeInOutCubic(h)
-      const rad = (spin * Math.PI) / 180
-      const dx = x - C
-      const dy = y - 50
-      return [C + dx * Math.cos(rad) - dy * Math.sin(rad), 50 + dx * Math.sin(rad) + dy * Math.cos(rad)]
-    },
-  })
-  f.aura.warm = Math.max(f.aura.warm, 0.6 * bump(p, 0, 1))
-  const asg = cameoAssignment(ctx.rest, 'star')
-  const g = bump(hold, 0.3, 1)
-  if (g > 0) {
-    for (let k = 0; k < 10; k += 2) {
-      if (ctx.compact && k % 4) continue
-      const n = f.nodes[asg[k] ?? 0]
-      if (n) addGlint(f, n.x, n.y, 3.6 * g, { color: WHITE, opacity: g, local: true, spin: t * 90 })
-    }
-  }
-}
-
-const tick: ActFn = (f, t, p, ctx) => {
-  const hold = cameo(f, p, ctx, 'tick')
-  const asg = cameoAssignment(ctx.rest, 'tick')
-  // Light runs along the tick as it is drawn, then the end glints
-  const q = (p - 0.1) / 0.4
-  if (q > 0 && q < 1) addPulse(f, asg, q, { color: WHITE, trail: 4, spread: 0.2, size: 1.9 })
-  const end = f.nodes[asg[asg.length - 1] ?? 0]
-  const g = bump(hold, 0.05, 0.8)
-  if (end && g > 0) addGlint(f, end.x + 3, end.y - 3, 6 * g, { color: WHITE, opacity: g, local: true, spin: t * 120 })
-  f.body.ty -= 2.5 * bump(p, 0.3, 0.55)
 }
 
 // ── small fidgets ───────────────────────────────────────────────────────────
@@ -781,13 +473,13 @@ export function outerRing(rest: PipPose): number[] {
 const ringPulse: ActFn = (f, _t, p, ctx) => {
   const ring = outerRing(ctx.rest)
   if (ring.length < 3) return
-  const s = easeInOutCubic(p)
+  const s = smoothstep(0, 1, p)
   addPulse(f, ring, s, { trail: ctx.compact ? 3 : 6, spread: 0.1, size: 1.6 })
   const at = s * (ring.length - 1)
   ring.forEach((i, k) => {
     const n = f.nodes[i]
     if (!n) return
-    const pop = clamp(1 - Math.abs(at - k) / 0.9)
+    const pop = clamp(1 - Math.abs(at - k) / 0.9) * bump(p, 0, 1)
     n.r *= 1 + 0.6 * pop
     n.color = mixColor(n.color, WHITE, 0.6 * pop)
   })
@@ -796,15 +488,15 @@ const ringPulse: ActFn = (f, _t, p, ctx) => {
 // ── dizzy: too many clicks ──────────────────────────────────────────────────
 
 const dizzy: ActFn = (f, t, p, ctx) => {
-  const decay = (1 - p) ** 1.2
+  const decay = smoothstep(0, 0.1, p) * (1 - p) ** 1.2
   f.body.rot += 22 * Math.sin(TAU * 2.2 * p) * decay
   f.body.tx += 3 * Math.sin(TAU * 1.1 * p) * decay
   f.nodes.forEach((n, i) => {
-    n.x += 1.3 * Math.sin(9 * t + i) * (1 - p)
-    n.y += 1.3 * Math.cos(8 * t + i * 1.7) * (1 - p)
+    n.x += 1.3 * Math.sin(9 * t + i) * decay
+    n.y += 1.3 * Math.cos(8 * t + i * 1.7) * decay
   })
   // Eyes roll round and round
-  const env = 1 - smoothstep(0.75, 1, p)
+  const env = smoothstep(0, 0.12, p) * (1 - smoothstep(0.75, 1, p))
   eyesOf(ctx).forEach((i, k) => {
     const n = f.nodes[i]
     if (!n) return
@@ -817,7 +509,7 @@ const dizzy: ActFn = (f, t, p, ctx) => {
     const a = 5.5 * t + (TAU * k) / stars
     const x = C + Math.cos(a) * 16
     const y = 19 + Math.sin(a) * 4.5
-    const front = Math.sin(a) > 0 ? 1 : 0.55
+    const front = 0.77 + Math.sin(a) * 0.23
     addGlint(f, x, y, (ctx.compact ? 4 : 3.4) * front, { color: AMBER, opacity: env * front, spin: a * 57 })
   }
 }
@@ -833,9 +525,9 @@ const ACT_FNS: Record<PipAct, ActFn> = {
   shake,
   hop,
   sparkleCascade,
-  heart,
-  star,
-  tick,
+  ...CONSTELLATIONS,
+  ...GESTURES,
+  ...LIGHT_PLAY,
   glance,
   ringPulse,
   dizzy,

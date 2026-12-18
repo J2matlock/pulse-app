@@ -30,18 +30,21 @@ export async function copyText(text: string): Promise<boolean> {
   return false
 }
 
-/** Simple boolean variant — `copied` is true for 2s after a copy. */
+/** `copied` is true for 2s. Callers recording a copy use the result of this
+ * attempt, since the previous success may still be showing. */
 export function useCopyFeedback() {
   const [copied, setCopied] = useState(false)
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
 
   useEffect(() => () => { clearTimeout(timerRef.current) }, [])
 
-  const copyToClipboard = useCallback(async (text: string) => {
-    if (!await copyText(text)) return
-    setCopied(true)
+  const copyToClipboard = useCallback(async (text: string): Promise<boolean> => {
+    const success = await copyText(text)
     clearTimeout(timerRef.current)
+    if (!success) { setCopied(false); return false }
+    setCopied(true)
     timerRef.current = setTimeout(() => setCopied(false), COPY_FEEDBACK_MS)
+    return true
   }, [])
 
   const resetCopied = useCallback(() => {

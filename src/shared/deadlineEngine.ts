@@ -355,8 +355,6 @@ export function formatDue(ymd: string): string {
   return DUE_FORMAT.format(ymdToDate(ymd))
 }
 
-const URGENCY: Record<DeadlineState, number> = { none: 0, done: 0, paused: 0, ok: 1, soon: 2, due: 3, overdue: 4 }
-
 /** Overdue while its date hasn't come: a used-up quota ("All 12 used"). Show the label, not a day count. */
 export function isUsedUp(res: { state?: DeadlineState; daysUntil: number | null }): boolean {
   return res.state === 'overdue' && res.daysUntil !== null && res.daysUntil >= 0
@@ -377,6 +375,11 @@ function result(due: string, today: string, detail: string, extra: Partial<Deadl
 
 function calendarOf(ctx: RecordContext): WorkCalendar {
   return { holidays: ctx.holidays ?? new Set(), weekend: ctx.weekend ?? DEFAULT_WEEKEND }
+}
+
+function workingDate(day: string, rule: EngineRule, ctx: RecordContext): string {
+  if (!rule.businessDays) return day
+  return rule.rollForward ? rollForwardToBusinessDay(day, calendarOf(ctx)) : rollBackToBusinessDay(day, calendarOf(ctx))
 }
 
 /** Apply an offset (months, then days, then working days) forwards or backwards. */
@@ -552,6 +555,15 @@ function evaluateCalendar(rule: EngineRule, ctx: RecordContext): DeadlineResult 
   if (months.length === 0) return NONE
   const doneOn = toYmd(ctx.columnDate)
   const sorted = [...new Set(months)].sort((a, b) => a - b)
+  // The last scheduled date that falls on or before a given day after days off.
+  // A Friday completion covers Sunday when rolling back, but a Saturday
+  // deadline moved to Monday is still ahead of us on Sunday.
+  const through = (day: string): string => {
+    if (!rule.businessDays) return day
+    return rule.rollForward
+      ? rollBackToBusinessDay(day, calendarOf(ctx))
+      : addDays(rollForwardToBusinessDay(addDays(day, 1), calendarOf(ctx)), -1)
+  }
   // Done a little early counts for that date: irrigation started Apr 22 covers
   // "by Apr 30", an estimate paid Apr 10 covers Apr 15. The grace is the lead
   // time (while it was already showing), or with no lead time half the gap
@@ -564,7 +576,8 @@ function evaluateCalendar(rule: EngineRule, ctx: RecordContext): DeadlineResult 
   // early one of the next: April's estimate paid May 20 doesn't cover June
   const owedStart = owedFrom(ctx, anniversaryOf)
   if (doneOn && early > 0 && ctx.previousDone !== undefined) {
-    const owed = occurrenceOnOrBefore(sorted, day, doneOn)
+    const scheduled = occurrenceOnOrBefore(sorted, day, through(doneOn))
+    const owed = scheduled && workingDate(scheduled, rule, ctx)
     const prev = toYmd(ctx.previousDone)
     // Done for the first time: the date before it was owed only if it came after the record
     // was added (and the rule made); dues paid early in a member's first year cover this year's
@@ -572,19 +585,20 @@ function evaluateCalendar(rule: EngineRule, ctx: RecordContext): DeadlineResult 
     if (owed && owed < doneOn && wasOwed) early = 0
   }
   // Strictly after the last time it was done (plus that grace); never done: on or after today
-  const after = doneOn ? addDaysYmd(doneOn, early) : null
-  const from = doneOn ?? ctx.today
-  const startYear = Number(from.slice(0, 4))
+  const after = through(doneOn ? addDaysYmd(doneOn, early) : addDaysYmd(ctx.today, -1))
+  // The first anniversary comes a year after the start, never on the start itself.
+  const cutoff = anniversaryOf && anniversaryOf > after ? anniversaryOf : after
+  const startYear = Number(cutoff.slice(0, 4))
   let due: string | null = null
   // Never done, and a date has passed since it could first be owed: that one, until it's marked done
   if (!doneOn && owedStart !== null && owedStart < ctx.today) {
-    const missed = occurrenceOnOrBefore(sorted, day, addDaysYmd(ctx.today, -1))
-    if (missed && missed >= owedStart) due = missed
+    const missed = occurrenceOnOrBefore(sorted, day, after)
+    if (missed && (!anniversaryOf || missed > anniversaryOf) && workingDate(missed, rule, ctx) >= owedStart) due = missed
   }
   for (let y = startYear; y <= startYear + 2 && !due; y++) {
     for (const m of sorted) {
       const candidate = dayIn(y, m, day)
-      if (after ? candidate > after : candidate >= from) { due = candidate; break }
+      if (candidate > cutoff) { due = candidate; break }
     }
   }
   if (!due) return NONE
@@ -594,10 +608,11 @@ function evaluateCalendar(rule: EngineRule, ctx: RecordContext): DeadlineResult 
     : day === 'last' ? `last day of ${sorted.map(m => MONTH_NAMES[m - 1]).join(', ')}`
     : `${sorted.map(m => MONTH_NAMES[m - 1]).join(', ')} ${day}`
   const detail = `Due ${formatDue(due)} (${when}${doneOn ? `; last done ${formatDue(doneOn)}` : due < ctx.today ? '; not marked done' : ''})`
-  const res = result(due, ctx.today, detail)
-  // Not shown until the lead time, unless it's already late
-  if (cfg.lead !== undefined && res.daysUntil !== null && res.daysUntil > cfg.lead) return { ...NONE, detail: `Next: ${formatDue(due)}`, upcoming: due }
-  return res
+  if (cfg.lead !== undefined) {
+    const upcoming = workingDate(due, rule, ctx)
+    if (daysBetween(ctx.today, upcoming) > cfg.lead) return { ...NONE, detail: `Next: ${formatDue(upcoming)}`, upcoming }
+  }
+  return result(due, ctx.today, detail)
 }
 
 /** The latest date in these months (day `day`) on or before `ymd`. */
@@ -938,7 +953,13 @@ export function applyExtension(res: DeadlineResult, ext: { newDue: string; reaso
   const moved = result(ext.newDue, today, `Extended to ${formatDue(ext.newDue)} (was ${formatDue(res.due)}): ${ext.reason}`, { label: res.label, step: res.step, ...(res.missing ? { missing: true as const } : {}), ...(res.missingColumnId !== undefined ? { missingColumnId: res.missingColumnId } : {}) })
   // A used-up quota still needs action now: a later end date doesn't give back visits.
   // Something missing does get the time: that's what extending it is for
-  if (isUsedUp(res) && !res.missing) return { ...moved, state: 'overdue', daysUntil: Math.min(moved.daysUntil ?? 0, 0), extended: { from: res.due, reason: ext.reason } }
+  if (res.progress) {
+    moved.progress = res.progress
+    if (res.progress.used >= res.progress.limit) {
+      moved.state = 'overdue'
+      moved.daysUntil = Math.min(moved.daysUntil ?? 0, 0)
+    }
+  }
   return { ...moved, extended: { from: res.due, reason: ext.reason } }
 }
 
@@ -1058,15 +1079,14 @@ export function lastDoneInFuture(storedYmd: string | null | undefined, rule: Pic
 function evaluateHeld(rule: EngineRule, ctx: RecordContext): DeadlineResult {
   const res = evaluateKind(rule, ctx)
   if (ctx.extension) return applyExtension(res, ctx.extension, ctx.today)
-  // "Count business days only": a due date on a day off moves to the working day before.
-  // Only the date moves: the step, label and anything else the kind worked out stay,
-  // and a state the kind already made more urgent (a used-up quota) is kept
+  // A forward roll can make a nominally late date upcoming again. Quotas
+  // have their own end date and warnings, independent of the work week.
   if (rule.businessDays && res.due && res.state !== 'done' && rule.kind !== 'quota') {
-    const rolled = rule.rollForward ? rollForwardToBusinessDay(res.due, calendarOf(ctx)) : rollBackToBusinessDay(res.due, calendarOf(ctx))
+    const rolled = workingDate(res.due, rule, ctx)
     if (rolled !== res.due) {
       const daysUntil = daysBetween(ctx.today, rolled)
-      const rolledState = stateFor(daysUntil)
-      const state = URGENCY[res.state] > URGENCY[rolledState] ? res.state : rolledState
+      const missing = rule.kind === 'missing' ? rule.config as MissingConfig | null : missingWhenEmptyOf(rule)?.config
+      const state = res.missing && !missing?.allowDays && daysUntil === 0 ? 'overdue' : stateFor(daysUntil)
       return { ...res, due: rolled, daysUntil, state, detail: `Due ${formatDue(rolled)}, the working day ${rule.rollForward ? 'after' : 'before'} ${formatDue(res.due)} · ${res.detail}` }
     }
   }

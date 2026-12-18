@@ -6,6 +6,7 @@
  */
 import type { GuideNeed, GuideTarget, HelpPlace, NamedTarget } from '../../../shared/help/types'
 import { useEffect, useState } from 'react'
+import { currentSession } from '../../utils/workspaceSession'
 import { useGridStore } from '../../stores/gridStore'
 import { useFormStore } from '../../stores/formStore'
 import { useHelpStore } from '../../stores/helpStore'
@@ -102,6 +103,7 @@ function wantVariants(label: string, fill: (text: string) => string = t => t): s
   const want = normLabel(label)
   if (!want) return []
   if (want === 'add column') return ['add column', 'add a column']
+  if (want === 'choose a folder') return [want, 'change folder']
 
   const stageWord = normLabel(fill('{stage}'))
   const stageLabels = new Set(['use as the stage', 'stage settings', 'use as the status', 'status settings'])
@@ -252,9 +254,16 @@ function findLabelInScope(rawLabel: string, scope: ParentNode, fill: (text: stri
 export function findTarget(target: GuideTarget, fill: (text: string) => string = t => t, root: ParentNode = document, ctx?: ResolveContext): HTMLElement | null {
   if ('tour' in target) return first(root.querySelectorAll(`[data-tour="${cssEscape(target.tour)}"]`))
   if ('css' in target) {
+    // Selection, star and menu cells also have role="gridcell". Only
+    // a data cell in a visible link column can open a link picker.
+    if (ctx?.topicNeeds?.includes('link') && target.css.includes('[data-col-id]')) {
+      const link = useGridStore.getState().columns.find(c => c.column_type === 'link')
+      return link ? first(root.querySelectorAll(`[role="gridcell"][data-col-id="${link.id}"]`)) : null
+    }
     try { return first(root.querySelectorAll(target.css)) } catch { return null }
   }
   if ('label' in target) {
+    if (target.template) return namedControl(root, target.template, target.label)
     // A dialog or menu that is open is where the step is: look there first
     const open = root === document ? openLayers() : []
     for (const layer of open) {
@@ -272,7 +281,19 @@ export function findTarget(target: GuideTarget, fill: (text: string) => string =
  */
 export function resolveGuideTarget(target: GuideTarget, fill: (text: string) => string = t => t, root: ParentNode = document, ctx?: ResolveContext): ResolveResult {
   const direct = findTarget(target, fill, root, ctx)
-  if (direct) return { el: direct }
+  if (direct || ('label' in target && target.template)) return { el: direct }
+
+  // Only a configured second place has a test button. The manual and
+  // scheduled backup controls on this same page cannot test that copy.
+  if ('label' in target && normLabel(target.label) === 'test my backup') {
+    const panel = root.querySelector('[data-testid="second-place"]')
+    const choose = panel && byName('Choose a folder…', panel)
+    if (choose) return { el: choose, hint: 'First choose a second place for backups. Pulse will try to save a copy there now. Check that the copy succeeded before testing it.' }
+  }
+  // Never highlight the button that would undo what the person asked for.
+  if ('label' in target && normLabel(target.label) === 'show on dashboard' && byName('Take off the dashboard', root)) {
+    return { el: first(root.querySelectorAll('#report-preview')), hint: 'This report is already on the dashboard. Choose “Done” to leave it there.' }
+  }
 
   // 1. Folded GridToolbar buttons move inside the "More" menu on mid/narrow windows
   const foldedLabel = foldedToolbarLabel(target, fill)
@@ -429,7 +450,7 @@ function byName(label: string, root: ParentNode = document, within?: string, clo
 
   const groups = within ? [within] : [CONTROL_NAMED, OTHER_NAMED]
   const lists = groups.map(sel =>
-    Array.from(root.querySelectorAll(sel)).filter(el => isShown(el, closedContainer)),
+    Array.from(root.querySelectorAll(sel)).filter(el => !el.matches('[data-help-list], [data-help-report], [data-help-form], [data-help-letter], [data-help-checklist]') && isShown(el, closedContainer)),
   )
 
   // The same name can be on the page and in a dialog over it: the one that can be seen wins
@@ -452,10 +473,35 @@ function byName(label: string, root: ParentNode = document, within?: string, clo
   return null
 }
 
+// Names from a workspace can also be command labels. Keep them out of
+// both the command matcher and CSS selectors, and restrict forms by list.
+function namedControl(root: ParentNode, kind: 'report' | 'form' | 'list' | 'letter' | 'checklist' | 'column', name: string, closedContainer?: boolean | Element, gridId?: number): HTMLElement | null {
+  const attr = `data-help-${kind}`
+  const want = name.trim().toLowerCase()
+  const candidates = Array.from(root.querySelectorAll<HTMLElement>(`[${attr}]`))
+  return uncoveredFirst(candidates, el => el.getAttribute(attr)?.trim().toLowerCase() === want
+    && (gridId == null || el.dataset.helpGrid === String(gridId)) && isShown(el, closedContainer)) ?? null
+}
+
 /** The open workspace's list called this (case does not matter), if there is one */
 export function gridNamed(name: string): { id: number; name: string } | undefined {
   const want = name.trim().toLowerCase()
   return useGridStore.getState().grids.find(g => g.name.trim().toLowerCase() === want)
+}
+
+/** A form question can have its own wording, different from the column. */
+function questionInDialog(list: string, column: string): HTMLElement | null {
+  if (typeof document === 'undefined') return null
+  for (const dlg of openModalDialogs()) {
+    const field = namedControl(dlg, 'column', column, undefined, gridNamed(list)?.id)
+    if (field) return field.querySelector<HTMLElement>('input, select, textarea, [contenteditable="true"]') ?? field
+    // A Save/Cancel command in a dialog must never stand in for a field.
+    if (!dlg.querySelector('[data-help-column]')) {
+      const control = byName(column, dlg, 'input, select, textarea, label')
+      if (control) return control
+    }
+  }
+  return null
 }
 
 /**
@@ -463,28 +509,35 @@ export function gridNamed(name: string): { id: number; name: string } | undefine
  * opens the list first (prepareNamed); this only looks.
  */
 export function findNamed(target: NamedTarget, root: ParentNode = document, closedContainer?: boolean | Element): HTMLElement | null {
-  if ('report' in target) return byName(target.report, root, 'h2, h3, h4, button, a[href], [role="button"]', closedContainer)
+  if ('report' in target) return namedControl(root, 'report', target.report, closedContainer)
+  const grid = gridNamed(target.list)
+  const store = useGridStore.getState()
+  const switching = grid && (store.isLoading || store.activeGridId !== grid.id)
   if (target.column !== undefined) {
     if (root === document && !closedContainer) {
-      for (const dlg of openModalDialogs()) {
-        const inDlg = byName(target.column, dlg)
-        if (inDlg) return inDlg
-      }
+      const inDlg = questionInDialog(target.list, target.column)
+      if (inDlg) return inDlg
     }
-    return byName(target.column, root, '[role="columnheader"]', closedContainer)
+    if (switching) return null
+    const want = target.column.trim().toLowerCase()
+    const column = useGridStore.getState().columns.find(c => c.name.trim().toLowerCase() === want)
+    if (!column) return null
+    const heading = first(root.querySelectorAll(`[data-column-id="${column.id}"]`), closedContainer)
+    return heading?.closest<HTMLElement>('[role="columnheader"]') ?? heading
   }
   if (target.stage !== undefined) {
+    if (switching) return null
     const want = target.stage.trim().toLowerCase()
-    const lane = Array.from(root.querySelectorAll('section[role="listitem"]')).find(el => isShown(el, closedContainer) && (el.getAttribute('aria-label') ?? '').trim().toLowerCase() === want)
-    return lane instanceof HTMLElement ? lane : null
+    // The accessible label includes a changing count ("Ready, 3"). Use
+    // the lane key so punctuation and numbers in a stage name stay intact.
+    const lanes = Array.from(root.querySelectorAll<HTMLElement>('section[data-lane-key]'))
+    return lanes.find(el => isShown(el, closedContainer) && el.dataset.laneKey?.trim().toLowerCase() === want) ?? null
   }
   if (target.form !== undefined) {
-    const menuItem = byName(target.form, root, '[role="menuitem"]', closedContainer)
-    if (menuItem) return menuItem
+    const form = namedControl(root, 'form', target.form, closedContainer, gridNamed(target.list)?.id)
+    if (form) return form
     const onProfile = typeof window !== 'undefined' && window.location.hash.startsWith('#/profile/')
     if (onProfile || closedContainer) {
-      const formBtn = byName(target.form, root, 'button, [role="button"]', closedContainer)
-      if (formBtn && !formBtn.closest('[data-tour="sidebar"]')) return formBtn
       const wantFrom = `from ${target.list.trim().toLowerCase()}`
       for (const sec of Array.from(root.querySelectorAll('section'))) {
         const matchesList = Array.from(sec.querySelectorAll('span')).some(sp => sp.textContent?.trim().toLowerCase() === wantFrom)
@@ -496,9 +549,9 @@ export function findNamed(target: NamedTarget, root: ParentNode = document, clos
     }
     return byName('Use a form', root, undefined, closedContainer)
   }
-  if (target.firstRecord) return first(root.querySelectorAll('[data-tour="profile-icon"]'), closedContainer)
+  if (target.firstRecord) return switching ? null : first(root.querySelectorAll('[data-tour="profile-icon"]'), closedContainer)
   const sidebar = root.querySelector('[data-tour="sidebar"]') ?? root
-  return byName(target.list, sidebar, 'a[href], button', closedContainer)
+  return namedControl(sidebar, 'list', target.list, closedContainer)
 }
 
 /** What a named target needs first, said plainly when it can't be had; null when it's there */
@@ -509,8 +562,10 @@ export function namedProblem(target: NamedTarget): string | null {
   const s = useGridStore.getState()
   if (s.activeGridId !== grid.id || s.isLoading) return null
   if (target.column !== undefined) {
-    if (typeof document !== 'undefined' && openModalDialogs().some(dlg => byName(target.column!, dlg) !== null)) return null
-    if (!s.columns.some(c => c.name.trim().toLowerCase() === target.column!.trim().toLowerCase())) {
+    if (questionInDialog(target.list, target.column)) return null
+    const matches = (c: { name: string }) => c.name.trim().toLowerCase() === target.column!.trim().toLowerCase()
+    if (s.hiddenColumns.some(matches)) return `"${target.column}" is hidden on ${grid.name}. Show the column to find it here.`
+    if (!s.columns.some(matches)) {
       return `${grid.name} has no column called "${target.column}" any more.`
     }
   }
@@ -519,9 +574,9 @@ export function namedProblem(target: NamedTarget): string | null {
 }
 
 /** Opens the list a named target is on (navigation only), so the target can be found */
-export function prepareNamed(target: NamedTarget): void {
+export function prepareNamed(target: NamedTarget, isCancelled?: () => boolean): void {
   if ('report' in target) {
-    if (!window.location.hash.startsWith('#/reports')) window.location.hash = '#/reports'
+    if (window.location.hash !== '#/reports') window.location.hash = '#/reports'
     return
   }
   // On a record page with { list, form }, stay on #/profile/ rather than yanking back to #/grid
@@ -529,7 +584,7 @@ export function prepareNamed(target: NamedTarget): void {
     return
   }
   // If a modal dialog already has the named column, stay in the dialog rather than navigating away
-  if (target.column !== undefined && typeof document !== 'undefined' && openModalDialogs().some(dlg => byName(target.column!, dlg) !== null)) {
+  if (target.column !== undefined && questionInDialog(target.list, target.column)) {
     return
   }
   // Bare { list }: from #/profile/, navigate back to #/grid for that list; elsewhere the sidebar shows every list
@@ -551,15 +606,20 @@ export function prepareNamed(target: NamedTarget): void {
       ? 'table'
       : null
   const store = useGridStore.getState()
-  if (store.activeGridId !== grid.id) {
-    void Promise.resolve(store.loadGrid(grid.id)).then(() => {
-      if (desiredViewMode && useGridStore.getState().activeGridId === grid.id && useGridStore.getState().viewMode !== desiredViewMode) {
-        useGridStore.getState().setViewMode(desiredViewMode)
-      }
-    })
-  } else if (desiredViewMode && store.viewMode !== desiredViewMode) {
-    store.setViewMode(desiredViewMode)
+  const active = currentSession()
+  const selectView = () => {
+    const loaded = useGridStore.getState()
+    if (active() && !isCancelled?.() && desiredViewMode && !loaded.isLoading && loaded.activeGridId === grid.id &&
+        loaded.loadedGridId === grid.id && loaded.viewMode !== desiredViewMode) loaded.setViewMode(desiredViewMode)
   }
+  if (store.activeGridId !== grid.id) {
+    void store.loadGrid(grid.id).then(selectView)
+  } else if (store.isLoading && desiredViewMode) {
+    // A list can bring its own vocabulary. React then restarts the step
+    // while the same read is in flight. Its saved view will overwrite any
+    // choice we make now, so let the current step choose after that read.
+    void waitForGridLoad(grid.id, active, isCancelled).then(selectView)
+  } else selectView()
   const path = window.location.hash.split('?')[0] ?? ''
   if (path !== '#/grid' && !path.startsWith('#/grid/')) window.location.hash = '#/grid'
 }
@@ -662,40 +722,48 @@ export function bestGridForTopic(
   return best
 }
 
+function waitForGridLoad(gridId: number, active: () => boolean, isCancelled?: () => boolean): Promise<void> {
+  return new Promise<void>(resolve => {
+    const finish = () => {
+      clearTimeout(timer)
+      unsubscribe()
+      resolve()
+    }
+    const check = () => {
+      const s = useGridStore.getState()
+      if (!s.isLoading || s.activeGridId !== gridId || !active() || isCancelled?.()) finish()
+    }
+    const unsubscribe = useGridStore.subscribe(check)
+    const timer = setTimeout(finish, 5000)
+    check()
+  })
+}
+
 /** Load preferredGridId if rows are empty, wait briefly for rows, and navigate to its first record's page */
 export async function ensureFirstRecordOpen(preferredGridId?: number, isCancelled?: () => boolean): Promise<boolean> {
-  if (typeof window !== 'undefined' && window.location.hash.startsWith('#/profile/')) return true
   const gs = useGridStore.getState()
+  const start = typeof window === 'undefined' ? '' : window.location.hash
+  if (start.startsWith('#/profile/') && (preferredGridId == null || preferredGridId === gs.loadedGridId)) return true
+  const active = currentSession()
   const targetGridId = preferredGridId ?? gs.activeGridId ?? gs.grids?.[0]?.id ?? null
 
-  if (targetGridId != null && (gs.activeGridId !== targetGridId || (gs.rows.length === 0 && !gs.isLoading && gs.loadedGridId !== targetGridId))) {
-    try { await Promise.resolve(gs.loadGrid(targetGridId)) } catch { /* ignore */ }
+  if (targetGridId == null) return false
+  if (gs.activeGridId !== targetGridId || (!gs.isLoading && gs.loadedGridId !== targetGridId)) {
+    try { await gs.loadGrid(targetGridId) } catch { return false }
   }
-  if (isCancelled?.()) return false
+  if (!active() || isCancelled?.()) return false
 
-  if (useGridStore.getState().isLoading && useGridStore.getState().rows.length === 0) {
-    await new Promise<void>(resolve => {
-      let done = false
-      const finish = () => {
-        if (done) return
-        done = true
-        clearTimeout(timer)
-        unsub()
-        resolve()
-      }
-      const unsub = useGridStore.subscribe(state => {
-        if (!state.isLoading || state.rows.length > 0 || isCancelled?.()) finish()
-      })
-      const timer = setTimeout(finish, 2000)
-      const cur = useGridStore.getState()
-      if (!cur.isLoading || cur.rows.length > 0 || isCancelled?.()) finish()
-    })
-  }
-  if (isCancelled?.()) return false
+  // A list switch can leave rows of the previous list in the store during
+  // the read. Never open one of those, even if the requested read fails.
+  if (useGridStore.getState().isLoading) await waitForGridLoad(targetGridId, active, isCancelled)
+  const loaded = useGridStore.getState()
+  if (!active() || isCancelled?.() || loaded.isLoading || loaded.activeGridId !== targetGridId || loaded.loadedGridId !== targetGridId) return false
 
-  const firstRow = useGridStore.getState().rows[0]
+  const firstRow = loaded.rows[0]
   if (!firstRow) return false
-  if (typeof window !== 'undefined' && !window.location.hash.startsWith('#/profile/')) {
+  if (typeof window !== 'undefined') {
+    // Keep any destination the person chose while this read was pending.
+    if (window.location.hash !== start) return true
     window.location.hash = `#/profile/${firstRow.row_id}`
   }
   return true

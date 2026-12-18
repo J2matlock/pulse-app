@@ -10,6 +10,7 @@ const ks = vi.hoisted(() => ({
   available: true,
   // decryptString fails, as it does when the data folder came from another computer or account
   broken: false,
+  corruptNew: false,
   data: new Map<string, unknown>(),
 }))
 
@@ -22,7 +23,7 @@ vi.mock('electron', async () => {
     app: { isPackaged: false, getPath: () => tmpdir() },
     safeStorage: {
       isEncryptionAvailable: () => ks.available,
-      encryptString: (s: string) => xor(Buffer.from(s, 'utf8')),
+      encryptString: (s: string) => xor(Buffer.from(ks.corruptNew ? 'damaged' : s, 'utf8')),
       decryptString: (b: Buffer) => {
         if (ks.broken) throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptString.')
         return xor(b).toString('utf8')
@@ -39,6 +40,10 @@ vi.mock('electron-store', () => ({
     set(k: string | Record<string, unknown>, v?: unknown) {
       if (typeof k === 'object') for (const [key, val] of Object.entries(k)) ks.data.set(key, val)
       else ks.data.set(k, v)
+    }
+    get store() { return Object.fromEntries(ks.data) }
+    set store(v: Record<string, unknown>) {
+      this.clear(); this.set(v)
     }
     has(k: string) { return ks.data.has(k) }
     delete(k: string) { ks.data.delete(k) }
@@ -78,6 +83,7 @@ beforeEach(() => {
   ks.data.clear()
   ks.available = true
   ks.broken = false
+  ks.corruptNew = false
 })
 
 describe('auth with the OS keychain available', () => {
@@ -96,6 +102,26 @@ describe('auth with the OS keychain available', () => {
     await verifyAndUnlock(PWD)
     expect(getDbKey().toString('hex')).toBe(key)
     await expect(verifyAndUnlock('Wrong-Password-123')).rejects.toThrow('Incorrect password')
+  })
+
+  it('will not create credentials the vault cannot read back', async () => {
+    ks.broken = true
+    await expect(setupPassword(PWD, '', DB_PATH)).rejects.toThrow(/vault/)
+    expect(isPasswordSetup()).toBe(false)
+    expect(ks.data.size).toBe(0)
+  })
+
+  it('leaves the current password and key usable when the vault returns corrupt bytes', async () => {
+    await setupPassword(PWD, 'test hint', DB_PATH)
+    const before = new Map(ks.data)
+    const key = getDbKey().toString('hex')
+    ks.corruptNew = true
+    await expect(changePassword(PWD, 'Changed-Test-Pass-2', 'new hint')).rejects.toThrow(/vault/)
+    expect(ks.data).toEqual(before)
+    lockApp()
+    ks.corruptNew = false
+    await verifyAndUnlock(PWD)
+    expect(getDbKey().toString('hex')).toBe(key)
   })
 
   it('a recovery key and a password change work through the keychain too', async () => {

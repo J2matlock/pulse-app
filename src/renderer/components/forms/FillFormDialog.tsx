@@ -4,13 +4,14 @@
  * a record, or updates one (prefilled). One undo step puts it back.
  */
 import { workedOutText } from '../../../shared/workedOut'
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ClipboardPen, Plus, Printer, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { IPC } from '../../../shared/ipc-channels'
 import type { Column, GridRow } from '../../../shared/types'
-import { alsoList, alsoPhrase, movePhrase, clearPhrase, startPhrase, formNumberOk, NOT_FILLABLE, formShowsOnly, type Form, type FormBackLink } from '../../../shared/forms'
+import { alsoList, alsoPhrase, movePhrase, clearPhrase, startPhrase, formNumberOk, NOT_FILLABLE, formShowsOnly, type Form, type FormField, type FormBackLink } from '../../../shared/forms'
 import { startingValue } from '../../../shared/columnDefault'
+import { cellText } from '../../../shared/cellText'
 import { localDateString } from '../../../shared/dates'
 import { whenQuestions, whenText } from './FormWhenSettings'
 import { parseLinkValue, type LinkChip, type LinkedRecord } from '../../../shared/links'
@@ -24,7 +25,9 @@ import { useLinkStore } from '../../stores/linkStore'
 import { ConfirmDialog } from '../shared/ConfirmDialog'
 import { SecondaryButton } from '../ui/Button'
 import { friendlyError } from '../../utils/friendlyError'
+import { motionReduced } from '../../utils/reducedMotion'
 import { linkColumnInfo } from '../../utils/linkColumns'
+import { currentSession } from '../../utils/workspaceSession'
 import { refreshAfterForm } from '../../utils/formRefresh'
 import type { FormPreset } from '../../utils/formPreset'
 import { tagText } from '../../../shared/tagValue'
@@ -32,6 +35,7 @@ import { isRequiredColumn } from '../../../shared/requiredFields'
 import { useSnippetBox } from '../../hooks/useSnippetBox'
 
 type Value = string | number[]
+type AnswerProps = { id: string; 'aria-describedby'?: string; 'aria-required'?: boolean }
 
 const optionsOf = (c: Column): string[] => {
   try {
@@ -45,10 +49,11 @@ const requiredByColumn = (c: Column) => isRequiredColumn(c)
 interface NewLinkedRecord { gridId: number; name: string }
 
 /** Picking linked records on a form; nothing is saved until the form is */
-function LinkField({ id, column, value, onChange, onPendingTextChange, onNew }: {
-  id: string
+function LinkField({ control, column, value, onChange, onPendingTextChange, onNew, fullAmount }: {
+  control: AnswerProps
   column: Column
   value: LinkChip[]
+  fullAmount: boolean
   onChange: (v: LinkChip[]) => void
   onPendingTextChange?: (text: string) => void
   /** Keeps a new record to make on save; answers its chip */
@@ -62,52 +67,77 @@ function LinkField({ id, column, value, onChange, onPendingTextChange, onNew }: 
   const { t } = useVocab(targetGridId)
   const [q, setQ] = useState('')
   const [focused, setFocused] = useState(false)
-  const [results, setResults] = useState<LinkedRecord[]>([])
   const boxRef = useRef<HTMLDivElement>(null)
-  const single = type ? (cfg.direction === 'backward' ? type.cardinality === 'one_to_one' : type.cardinality !== 'many_to_many') : true
+  const searchRef = useRef<HTMLInputElement>(null)
+  const chipRef = useRef<HTMLButtonElement>(null)
+  const restoreFocus = useRef(false)
+  const single = fullAmount || !type || (cfg.direction === 'backward' ? type.cardinality === 'one_to_one' : type.cardinality !== 'many_to_many')
 
+  // A different query must retire the old buttons in the same render, before
+  // the debounce or a slow response can leave the wrong choice on screen.
+  const search = useMemo(() => focused && cfg.link_type_id
+    ? { linkTypeId: cfg.link_type_id, direction: cfg.direction ?? 'forward', q }
+    : null, [focused, cfg.link_type_id, cfg.direction, q])
+  const [response, setResponse] = useState<{ search: typeof search; rows: LinkedRecord[] | null }>()
   useEffect(() => {
-    const linkTypeId = cfg.link_type_id
-    if (!linkTypeId || (!focused && !q.trim())) { setResults([]); return }
+    if (!search) return
     let cancelled = false
     const timer = setTimeout(() => {
-      void safeInvoke(IPC.RECORD_LINK_SEARCH, linkTypeId, cfg.direction ?? 'forward', q).then(r => {
-        if (!cancelled) setResults(r.ok ? r.data.slice(0, 8) : [])
+      void safeInvoke(IPC.RECORD_LINK_SEARCH, search.linkTypeId, search.direction, search.q).then(r => {
+        if (!cancelled) setResponse({ search, rows: r.ok ? r.data.slice(0, 8) : null })
       })
-    }, focused && q === '' ? 0 : 150)
+    }, search.q === '' ? 0 : 150)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [q, focused, cfg.link_type_id, cfg.direction])
+  }, [search])
 
   const trimmed = q.trim()
-  const filtered = results.filter(r => !value.some(v => v.rowId === r.row_id))
-  const canCreate = Boolean(type && trimmed.length > 0 && !results.some(r => r.display_name.trim().toLowerCase() === trimmed.toLowerCase()))
+  const results = response?.search === search ? response.rows : undefined
+  const filtered = (results ?? []).filter(r => (!fullAmount || r.is_active) && !value.some(v => v.rowId === r.row_id))
+  const canCreate = !fullAmount && Boolean(results && type && trimmed && !results.some(r => r.display_name.trim().toLowerCase() === trimmed.toLowerCase()))
 
-  // Made when the form is saved (and taken away by its Undo), so Cancel leaves no stray record behind
-  function createRecord() {
-    if (!type || targetGridId === null || !trimmed) return
-    const chip = onNew({ gridId: targetGridId, name: trimmed })
+  // Selection replaces the search box for a single link. Keep Tab at this
+  // question without taking focus when the form opens with a preset.
+  useLayoutEffect(() => {
+    if (!restoreFocus.current) return
+    restoreFocus.current = false
+    ;(searchRef.current ?? chipRef.current)?.focus()
+  }, [value])
+
+  function select(chip: LinkChip) {
+    restoreFocus.current = true
     onChange(single ? [chip] : [...value, chip])
     setQ('')
     onPendingTextChange?.('')
     if (single) setFocused(false)
   }
 
-  const showDropdown = focused && (filtered.length > 0 || trimmed.length > 0)
+  // Made when the form is saved (and taken away by its Undo), so Cancel leaves no stray record behind
+  function createRecord() {
+    if (!canCreate || targetGridId === null) return
+    select(onNew({ gridId: targetGridId, name: trimmed }))
+  }
+
+  const showDropdown = search && (filtered.length > 0 || trimmed.length > 0 || results === null)
 
   return (
     <div ref={boxRef} onBlur={e => { if (!boxRef.current?.contains(e.relatedTarget as Node)) setFocused(false) }}>
       {value.length > 0 && (
         <ul className="flex flex-wrap gap-1 mb-1">
           {value.map(c => (
-            <li key={c.rowId} className="flex items-center gap-1 pl-2.5 rounded-full bg-blue-50 dark:bg-blue-900/30 text-base text-blue-800 dark:text-blue-200">
+            <li key={c.rowId} className="flex min-w-0 max-w-full items-center pl-2.5 rounded-full bg-blue-50 dark:bg-blue-900/30 text-base text-blue-800 dark:text-blue-200">
               {c.name}
-              <button type="button" aria-label={`Remove ${c.name}`} onClick={() => onChange(value.filter(x => x.rowId !== c.rowId))} className="hit-44 p-1.5 rounded-full"><X className="w-3.5 h-3.5" /></button>
+              <button type="button" ref={single ? chipRef : undefined} aria-label={`Remove ${c.name}`} aria-describedby={control['aria-describedby']}
+                onClick={() => {
+                  restoreFocus.current = true
+                  onChange(value.filter(x => x.rowId !== c.rowId))
+                }}
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full"><X className="w-4 h-4" /></button>
             </li>
           ))}
         </ul>
       )}
       {(!single || value.length === 0) && (
-        <input id={id} type="search" className="input w-full" value={q}
+        <input {...control} ref={searchRef} type="search" className="input min-w-0 w-full" value={q}
           onFocus={() => setFocused(true)}
           onChange={e => {
             const next = e.target.value
@@ -122,22 +152,19 @@ function LinkField({ id, column, value, onChange, onPendingTextChange, onNew }: 
           {filtered.map(r => (
             <li key={r.row_id}>
               <button type="button" className="w-full text-left px-3 text-base hover:bg-slate-50 dark:hover:bg-slate-700" style={{ minHeight: 44 }}
-                onClick={() => {
-                  onChange(single ? [{ rowId: r.row_id, name: r.display_name }] : [...value, { rowId: r.row_id, name: r.display_name }])
-                  setQ('')
-                  onPendingTextChange?.('')
-                  if (single) setFocused(false)
-                }}>
+                onClick={() => select({ rowId: r.row_id, name: r.display_name })}>
                 {r.display_name || '(unnamed)'}
               </button>
             </li>
           ))}
-          {trimmed.length > 0 && filtered.length === 0 && (
-            <li className="text-base text-slate-500 dark:text-slate-400 px-3 py-2">Nothing matches that name.</li>
+          {filtered.length === 0 && (
+            <li className="text-base text-slate-600 dark:text-slate-300 px-3 py-2">
+              <span role="status">{results === undefined ? 'Searching…' : results === null ? 'Pulse couldn\'t search. Try typing the name again.' : 'Nothing matches that name.'}</span>
+            </li>
           )}
           {canCreate && (
             <li className="p-2">
-              <SecondaryButton size="compact" className="w-full justify-start" icon={<Plus className="w-4 h-4" />}
+              <SecondaryButton className="w-full min-w-0 justify-start text-left" icon={<Plus className="w-4 h-4" />}
                 onClick={createRecord}>
                 New {t('record')}: “{trimmed}”
               </SecondaryButton>
@@ -149,23 +176,6 @@ function LinkField({ id, column, value, onChange, onPendingTextChange, onNew }: 
   )
 }
 
-/** Makes a record typed into a link field, named; its id, or what went wrong */
-async function makeNamedRecord({ gridId, name }: NewLinkedRecord): Promise<number | string> {
-  const rowRes = await safeInvoke(IPC.ROW_CREATE, gridId)
-  if (!rowRes.ok) return rowRes.error
-  const rowId = Number(rowRes.data)
-  const gridRes = await safeInvoke(IPC.GRID_GET, gridId, false)
-  const allCols = gridRes.ok && gridRes.data ? [...gridRes.data.columns, ...(gridRes.data.hiddenColumns ?? [])] : []
-  const nameCol = allCols.find(c => c.is_name_column === 1) ?? allCols.find(c => c.column_type === 'text') ?? allCols[0]
-  const cellRes = nameCol ? await safeInvoke(IPC.CELL_UPDATE, rowId, nameCol.id, name) : { ok: false as const, error: gridRes.ok ? '' : gridRes.error }
-  if (!cellRes.ok) {
-    // Nothing is in it yet, so it goes for good rather than to the Trash
-    await safeInvoke(IPC.ROW_DISCARD_IF_EMPTY, rowId)
-    return cellRes.error
-  }
-  return rowId
-}
-
 /**
  * What the form will also do, in words: under each question, where its answer
  * also goes (and where it starts from); and for the whole form, the records it
@@ -173,7 +183,7 @@ async function makeNamedRecord({ gridId, name }: NewLinkedRecord): Promise<numbe
  * the phrases can name the real columns. Moves and emptying that only happen
  * when the form adds a record aren't mentioned when it changes one.
  */
-function useAlsoPhrases(form: Form, colById: Map<number, Column>, adding: boolean): { field: (fieldIndex: number) => string[]; form: string[] } {
+function useAlsoPhrases(form: Form, colById: Map<number, Column>, adding: boolean) {
   const tFor = useVocabByList()
   const types = useLinkStore(s => s.types)
   const loaded = useLinkStore(s => s.isLoaded)
@@ -225,7 +235,7 @@ function useAlsoPhrases(form: Form, colById: Map<number, Column>, adding: boolea
     })
     const info = infoOf(f.start?.linkColumnId)
     const source = info ? otherColumns[info.otherGridId]?.find(c => c.id === f.start!.columnId) : undefined
-    if (info && source) out.push(startPhrase(source.name, tFor(info.otherGridId)('record')))
+    if (info && source) out.push(startPhrase(source.name, tFor(info.otherGridId)('record'), adding && f.start?.fullAmount))
     return out
   }
   const whole: string[] = []
@@ -254,12 +264,21 @@ function useAlsoPhrases(form: Form, colById: Map<number, Column>, adding: boolea
     const names = (cols ?? []).filter(x => c.columnIds.includes(x.id)).map(x => x.name)
     if (info && names.length) whole.push(`${clearPhrase(names, tFor(info.otherGridId)('record'), { when })}${first}`)
   }
-  // Which updates stay true afterwards (form-carry.ts in main) and which don't
-  const hows = form.fields.flatMap(f => (f.kind === 'column' ? alsoList(f).map(a => a.how) : []))
-  if (hows.some(h => h === 'add' || h === 'subtract')) whole.push(`Amounts added on or taken off are kept in step: if the amount here is changed, this ${ownWord} is moved to the Trash or linked to another, they are corrected.`)
-  if (hows.includes('later')) whole.push(`Dates moved on go back to what they were if this ${ownWord} is moved to the Trash (unless they have changed since), and forward again if it is restored.`)
-  if (hows.includes('copy')) whole.push(`Answers copied are not changed back if this ${ownWord} changes later.`)
-  return { field, form: whole }
+  // Keep the limits on this save visible. Only background on later changes
+  // belongs in the disclosure (form-carry.ts and carryAnswers in main).
+  const updates = form.fields.flatMap(f => (f.kind === 'column' ? alsoList(f) : []))
+  const hows = updates.map(a => a.how)
+  const amounts = updates.filter(a => a.how === 'add' || a.how === 'subtract')
+  if (hows.includes('subtract')) whole.push("The balance stops at zero. Extra money won't cover later charges")
+  if (amounts.some(a => a.when)) whole.push('Changing an “Only when” answer later can apply or reverse a new amount')
+  const later: string[] = []
+  if (amounts.length) {
+    const link = amounts.some(a => a.linkColumnId !== undefined) ? ', change the link' : ''
+    later.push(`Pulse adjusts the totals for new amounts if you edit the amount${link} or move this ${ownWord} to the Trash.`)
+  }
+  if (hows.includes('later')) later.push(`If this ${ownWord} moved a date forward, moving it to the Trash puts the old date back unless it has changed since. Restoring it can move the date forward again.`)
+  if (hows.includes('copy')) later.push(`Moving this ${ownWord} to the Trash leaves copied answers in place. Saving a changed answer through this form can replace the copy.`)
+  return { field, form: whole, later }
 }
 
 /**
@@ -277,12 +296,12 @@ function formDefault(c: Column): string | null {
 }
 
 /** A written answer with the "/" snippet menu, as in a note */
-function SnippetAnswer({ id, value, onChange, name, multiline = false }: {
-  id: string; value: string; onChange: (v: string) => void; name?: string; multiline?: boolean
+function SnippetAnswer({ control, value, onChange, name, multiline = false }: {
+  control: AnswerProps; value: string; onChange: (v: string) => void; name?: string; multiline?: boolean
 }): React.ReactElement {
   const snippet = useSnippetBox({ value, setValue: onChange, name })
   const box = {
-    id, value, ...snippet.boxProps,
+    ...control, value, ...snippet.boxProps,
     onChange: (e: React.ChangeEvent<HTMLTextAreaElement | HTMLInputElement>) => { onChange(e.target.value); snippet.onChange(e) },
     onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => { snippet.onKeyDown(e) },
   }
@@ -319,6 +338,7 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
       if (f.kind !== 'column') continue
       const col = colById.get(f.columnId)
       if (!row) {
+        if (f.start?.fullAmount) continue
         const start = col ? formDefault(col) : null
         if (start !== null) out[f.columnId] = start
         continue
@@ -338,6 +358,9 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
   })
   // Questions that start from a linked record: filled in while still empty (or still what was filled in), never over what was typed
   const startable = form.fields.some(f => f.kind === 'column' && f.start)
+  const fullLinks = new Set(form.fields.flatMap(f => !row && f.kind === 'column' && f.start?.fullAmount ? [f.start.linkColumnId] : []))
+  // Never display or submit the preceding choice's amount during a lookup.
+  const [fullAmounts, setFullAmounts] = useState<{ key: string; values: Record<number, string> }>()
   const startedRef = useRef<Record<number, string>>({})
   const linkKey = JSON.stringify(Object.fromEntries(Object.entries(links).map(([k, v]) => [k, v.filter(x => x.rowId > 0).map(x => x.rowId)])))
   useEffect(() => {
@@ -346,13 +369,15 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
     const picked = JSON.parse(linkKey) as Record<string, number[]>
     const back: FormBackLink | null = !row && preset?.back ? { typeId: preset.back.typeId, direction: preset.back.direction, rowId: preset.back.rowId } : null
     void safeInvoke(IPC.FORM_START_VALUES, form.id, row?.row_id ?? null, picked, back).then(r => {
-      if (!live || !r.ok) return
+      if (!live) return
+      if (!r.ok) { setFullAmounts(undefined); return }
       const before = startedRef.current
       startedRef.current = r.data
+      if (!row && form.fields.some(f => f.kind === 'column' && f.start?.fullAmount)) setFullAmounts({ key: linkKey, values: r.data })
       const fill = (s: Record<number, string>) => {
         const next = { ...s }
         for (const f of form.fields) {
-          if (f.kind !== 'column' || !f.start) continue
+          if (f.kind !== 'column' || !f.start || (!row && f.start.fullAmount)) continue
           const now = s[f.columnId] ?? ''
           if (now !== '' && now !== before[f.columnId]) continue
           const v = r.data[f.columnId]
@@ -368,6 +393,34 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
     })
     return () => { live = false }
   }, [startable, linkKey, form.id, form.fields, row, preset, colById])
+  const fullValue = (id: number) => fullAmounts?.key === linkKey ? fullAmounts.values[id] : undefined
+  // Confirm the same value we submit next to Add, even on a short screen.
+  // A new link invalidates both displays together until its lookup finishes.
+  const amounts = row || form.fullAmountProblem ? [] : form.fields.flatMap(f => {
+    if (f.kind !== 'column' || !f.start?.fullAmount) return []
+    const column = colById.get(f.columnId)
+    const value = fullValue(f.columnId)
+    if (!column || !value) return []
+    const picked = links[f.start.linkColumnId]
+    const name = picked ? picked[0]?.name : preset?.back?.name
+    return [{ id: column.id, label: f.label || column.name, name, amount: cellText('currency', value) }]
+  })
+  const saveDescription = [
+    amounts.length && 'form-amounts',
+    phrases.form.length && 'form-save-effects',
+  ].filter(Boolean).join(' ') || undefined
+  function fullHint(linkId: number): string {
+    if (form.fullAmountProblem) return form.fullAmountProblem
+    const name = colById.get(linkId)?.name
+    if (!name) return 'Open the form again to check the full amount.'
+    if (!links[linkId] && !preset?.back) return `Open this form from the linked "${name}" page to use the full amount.`
+    if (links[linkId]?.length === 1 || (!links[linkId] && preset?.back)) {
+      return fullAmounts?.key === linkKey
+        ? `Check that "${name}" is active and has an amount greater than zero with at most two decimal places.`
+        : 'Pulse needs to check the full amount. Try again in a moment.'
+    }
+    return `Choose one active "${name}" with an amount greater than zero.`
+  }
   const [notes, setNotes] = useState<Record<number, string>>({})
   // Fills {name} in a snippet typed into an answer
   const recordName = row?.display_name ?? undefined
@@ -381,12 +434,18 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
   const [errors, setErrors] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
   const errorRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const alert = errorRef.current
+    if (!alert || hasLayerAbove(trapRef.current)) return
+    alert.focus({ preventScroll: true })
+    alert.scrollIntoView?.({ behavior: motionReduced() ? 'instant' : 'smooth', block: 'start' })
+  }, [errors])
 
   // A stray click outside or Escape must not throw away a filled-in form (1.37)
   const [initialAnswers, setInitialAnswers] = useState(() => JSON.stringify([values, links]))
-  const changed = JSON.stringify([values, links]) !== initialAnswers || Object.values(notes).some(v => v.trim() !== '')
+  const changed = JSON.stringify([values, links]) !== initialAnswers || Object.values(notes).some(v => v.trim() !== '') || Object.values(pendingLinkText).some(v => v.trim() !== '')
   const [askDiscard, setAskDiscard] = useState(false)
-  const requestClose = () => { if (changed) setAskDiscard(true); else onClose() }
+  const requestClose = () => { if (saving) return; if (changed) setAskDiscard(true); else onClose() }
   const requestCloseRef = useRef(requestClose)
   requestCloseRef.current = requestClose
   const askDiscardRef = useRef(askDiscard)
@@ -404,6 +463,12 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  // The read-only amount is kept separate so changing the link invalidates
+  // it immediately. Required-field checks and the save must see the same value.
+  function answer(f: Extract<FormField, { kind: 'column' }>): string {
+    return (!row && f.start?.fullAmount ? fullValue(f.columnId) : values[f.columnId]) ?? ''
+  }
+
   function missing(skipCols?: Set<number>): string[] {
     const out: string[] = []
     form.fields.forEach((f, i) => {
@@ -412,8 +477,9 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
       const c = colById.get(f.columnId)
       // A fixed answer is always saved, so it's never missing
       if (!c || skipCols?.has(c.id) || formShowsOnly(c.column_type) || f.fixed !== undefined || !(f.required ?? requiredByColumn(c))) return
+      const value = answer(f)
       const empty = c.column_type === 'link' ? (links[f.columnId] ?? []).length === 0
-        : c.column_type === 'checkbox' ? values[f.columnId] !== 'true' : !(values[f.columnId] ?? '').trim()
+        : c.column_type === 'checkbox' ? value !== 'true' && value !== '1' : !value.trim()
       if (empty) out.push(f.label || c.name)
     })
     return out
@@ -426,58 +492,55 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
   /** Saves the answers; true when they were saved (the dialog stays open). */
   async function save(): Promise<boolean> {
     const pendingErrors: string[] = []
+    if (!row && form.fullAmountProblem) pendingErrors.push(form.fullAmountProblem)
     const pendingCols = new Set<number>()
     for (const f of form.fields) {
       if (f.kind !== 'column') continue
       const c = colById.get(f.columnId)
+      if (!row && f.start?.fullAmount && !fullValue(f.columnId)) {
+        pendingCols.add(f.columnId)
+        if (!form.fullAmountProblem) pendingErrors.push(fullHint(f.start.linkColumnId))
+      }
       if (!c || c.column_type !== 'link' || formShowsOnly(c.column_type) || f.fixed !== undefined) continue
-      if ((links[c.id] ?? []).length === 0 && (pendingLinkText[c.id] ?? '').trim() !== '') {
+      if ((pendingLinkText[c.id] ?? '').trim() !== '') {
         pendingCols.add(c.id)
-        pendingErrors.push(`Pick ${f.label || c.name} from the list, or add it as new.`)
+        pendingErrors.push(fullLinks.has(c.id) ? `Pick ${f.label || c.name} from the list.` : `Pick ${f.label || c.name} from the list, or add it as new.`)
       }
     }
     const m = missing(pendingCols)
     if (m.length || pendingErrors.length) {
       setErrors([...pendingErrors, ...(m.length ? [`Please fill in: ${m.join(', ')}.`] : [])])
-      setTimeout(() => { errorRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); errorRef.current?.focus() }, 0)
       return false
     }
     const noteAnswers = Object.fromEntries(Object.entries(notes).filter(([, v]) => v.trim()))
     // A form with no question for the link back to the starting record still links the new record to
     // it, in the same save, so an answer it passes on reaches that record too
     const back: FormBackLink | null = !row && preset?.back ? { typeId: preset.back.typeId, direction: preset.back.direction, rowId: preset.back.rowId } : null
-    const showError = (message: string) => {
-      setErrors([message])
-      setTimeout(() => { errorRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); errorRef.current?.focus() }, 0)
-    }
+    const current = currentSession()
     setSaving(true)
-    // Records typed in as new are made now, and go to the Trash again if the form isn't saved
-    const made: number[] = []
-    const putBack = async () => { for (const id of made) await safeInvoke(IPC.ROW_DELETE, id) }
     try {
-      const realId = new Map<number, number>()
+      // Only chips still on the form are created, in the same transaction as the answers.
       const wanted = new Set(Object.values(links).flat().map(x => x.rowId).filter(id => id < 0))
-      for (const tempId of wanted) {
-        const record = newRecords.current.get(tempId)
-        if (!record) continue
-        const madeId = await makeNamedRecord(record)
-        if (typeof madeId === 'string') { await putBack(); showError(friendlyError(madeId, `We couldn't add “${record.name}” — try again`)); return false }
-        made.push(madeId)
-        realId.set(tempId, madeId)
-      }
+      const newLinks = [...wanted].map(tempId => ({ tempId, ...newRecords.current.get(tempId)! }))
       const payload: Record<string, Value | null> = {}
       for (const f of form.fields) {
         if (f.kind !== 'column') continue
         const c = colById.get(f.columnId)
         // A fixed answer isn't asked: main saves it whatever is sent
         if (!c || formShowsOnly(c.column_type) || f.fixed !== undefined) continue
-        if (c.column_type === 'link') payload[f.columnId] = (links[f.columnId] ?? []).map(x => realId.get(x.rowId) ?? x.rowId)
-        else if (row || (values[f.columnId] ?? '') !== '') payload[f.columnId] = values[f.columnId] ?? ''
+        if (c.column_type === 'link') payload[f.columnId] = (links[f.columnId] ?? []).map(x => x.rowId)
+        else {
+          const value = answer(f)
+          if (row || value !== '') payload[f.columnId] = value
+        }
       }
-      const res = await safeInvoke(IPC.FORM_SUBMIT, form.id, row?.row_id ?? null, payload, noteAnswers, back)
-      if (!res.ok) { await putBack(); showError(friendlyError(res.error, "We couldn't save this form — try again")); return false }
+      const res = newLinks.length
+        ? await safeInvoke(IPC.FORM_SUBMIT, form.id, row?.row_id ?? null, payload, noteAnswers, back, newLinks)
+        : await safeInvoke(IPC.FORM_SUBMIT, form.id, row?.row_id ?? null, payload, noteAnswers, back)
+      if (!current()) return false
+      if (!res.ok) { setErrors([friendlyError(res.error, "We couldn't save this form — try again")]); return false }
       let change = res.data
-      const refresh = () => refreshAfterForm(form.grid_id, change)
+      const refresh = () => current() ? refreshAfterForm(form.grid_id, change) : Promise.resolve()
       useUndoStore.getState().pushWithToast({
         id: crypto.randomUUID(), timestamp: Date.now(), category: 'logged', icon: 'clipboard',
         description: change.created ? `Added with "${form.name}"` : `Updated with "${form.name}"`,
@@ -485,15 +548,15 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
         // So are records typed in as new: they go to the Trash with it and come back with it
         undo: async () => {
           await mustInvoke(IPC.FORM_UNDO, change)
-          for (const id of made) await mustInvoke(IPC.ROW_DELETE, id)
           await refresh()
         },
         redo: async () => {
-          for (const id of made) await mustInvoke(IPC.ROW_RESTORE_DELETED, id)
           // A record this form made comes back from the Trash, with anything added to it since
-          if (change.created) {
+          // An update that emptied a carried cell must restore the same reset for later Redo steps.
+          if (change.created || change.linkedToken || change.carryResetToken) {
             const restored = await mustInvoke(IPC.FORM_REDO, change)
             // The redone change: a linked record moved again, so the next undo takes that move back
+            if (!current()) return
             if (restored.data) { if (typeof restored.data === 'object') change = restored.data; await refresh(); return }
           }
           const again = await mustInvoke(IPC.FORM_SUBMIT, form.id, row?.row_id ?? null, payload, noteAnswers, back)
@@ -502,6 +565,7 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
         },
       })
       await refresh()
+      if (!current()) return false
       toast.success(change.created ? `Added ${t('record', { article: true })}` : 'Saved')
       onDone?.(change.rowId)
       return true
@@ -519,32 +583,32 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
     if (res.data) { toast.success('Saved the PDF'); noteUnencryptedExport() }
   }
 
-  const input = (id: string, c: Column, offer?: string[]) => {
+  const input = (control: AnswerProps, c: Column, offer?: string[]) => {
     const v = values[c.id] ?? ''
     const set = (nv: string) => setValues(s => ({ ...s, [c.id]: nv }))
     switch (c.column_type) {
       // A Deadline column's answer is the day it was done
-      case 'date': case 'deadline': return <input id={id} type="date" className="input w-auto" value={v} onChange={e => set(e.target.value)} />
-      case 'number': case 'currency': return <input id={id} type="text" inputMode="decimal" className="input w-48" value={v} onChange={e => set(e.target.value)} />
-      case 'checkbox': return <input id={id} type="checkbox" className="w-6 h-6" checked={v === 'true' || v === '1'} onChange={e => set(e.target.checked ? 'true' : 'false')} />
+      case 'date': case 'deadline': return <input {...control} type="date" className="input w-auto max-w-full" value={v} onChange={e => set(e.target.value)} />
+      case 'number': case 'currency': return <input {...control} type="text" inputMode="decimal" className="input w-48 max-w-full" value={v} onChange={e => set(e.target.value)} />
+      case 'checkbox': return <input {...control} type="checkbox" className="w-6 h-6 shrink-0" checked={v === 'true' || v === '1'} onChange={e => set(e.target.checked ? 'true' : 'false')} />
       case 'dropdown': case 'status': return (
-        <select id={id} className="input w-full" value={v} onChange={e => set(e.target.value)}>
+        <select {...control} className="input w-full" value={v} onChange={e => set(e.target.value)}>
           <option value="">—</option>
           {/* Only what the form offers, and what the record already has */}
           {optionsOf(c).filter(o => !offer || offer.includes(o) || o === v).map(o => <option key={o} value={o}>{o}</option>)}
         </select>
       )
-      case 'notes': return <SnippetAnswer id={id} multiline value={v} name={recordName} onChange={set} />
-      case 'address': return <textarea id={id} className="input w-full" rows={3} value={v} onChange={e => set(e.target.value)} />
-      case 'phone': return <input id={id} type="tel" className="input w-full" value={v} onChange={e => set(e.target.value)} />
-      case 'email': return <input id={id} type="email" className="input w-full" value={v} onChange={e => set(e.target.value)} />
-      case 'url': return <input id={id} type="url" className="input w-full" value={v} onChange={e => set(e.target.value)} />
-      case 'tag': return <input id={id} type="text" className="input w-full" value={v} onChange={e => set(e.target.value)} placeholder="Separate tags with commas" />
-      case 'link': return <LinkField id={id} column={c} value={links[c.id] ?? []} onNew={addNewRecord}
+      case 'notes': return <SnippetAnswer control={control} multiline value={v} name={recordName} onChange={set} />
+      case 'address': return <textarea {...control} className="input w-full" rows={3} value={v} onChange={e => set(e.target.value)} />
+      case 'phone': return <input {...control} type="tel" className="input w-full" value={v} onChange={e => set(e.target.value)} />
+      case 'email': return <input {...control} type="email" className="input w-full" value={v} onChange={e => set(e.target.value)} />
+      case 'url': return <input {...control} type="url" className="input w-full" value={v} onChange={e => set(e.target.value)} />
+      case 'tag': return <input {...control} type="text" className="input w-full" value={v} onChange={e => set(e.target.value)} placeholder="Separate tags with commas" />
+      case 'link': return <LinkField control={control} column={c} value={links[c.id] ?? []} onNew={addNewRecord} fullAmount={fullLinks.has(c.id)}
         onChange={nv => setLinks(s => ({ ...s, [c.id]: nv }))}
         onPendingTextChange={text => setPendingLinkText(s => ({ ...s, [c.id]: text }))} />
-      case 'text': return <SnippetAnswer id={id} value={v} name={recordName} onChange={set} />
-      default: return <input id={id} type="text" className="input w-full" value={v} onChange={e => set(e.target.value)} />
+      case 'text': return <SnippetAnswer control={control} value={v} name={recordName} onChange={set} />
+      default: return <input {...control} type="text" className="input w-full" value={v} onChange={e => set(e.target.value)} />
     }
   }
 
@@ -552,26 +616,26 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
     <>
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 p-4" style={{ zIndex: z }} data-dialog-backdrop="" onClick={() => { if (!hasLayerAbove(trapRef.current)) requestClose() }}>
       <div ref={trapRef} role="dialog" aria-modal="true" aria-labelledby="fill-form-title" onClick={e => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl bg-white dark:bg-slate-800 shadow-xl border border-slate-200 dark:border-slate-700 p-6 space-y-4">
-        <div className="flex items-center justify-between">
+        className="w-full max-w-3xl max-h-[90vh] overflow-y-auto [overflow-wrap:anywhere] rounded-xl bg-white dark:bg-slate-800 shadow-xl border border-slate-200 dark:border-slate-700 p-4 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="fill-form-title" className="text-xl font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <ClipboardPen className="w-5 h-5" aria-hidden="true" />{form.name}
           </h2>
-          <div className="flex items-center gap-1">
-            <button type="button" className="btn-compact-secondary" disabled={saving} onClick={() => void print()} title={row ? (changed ? 'Save your answers, then print them for signing' : 'Print with the saved answers, for signing') : 'A blank to fill on paper'}>
+          <div className="flex items-center gap-1 ml-auto">
+            <button type="button" className="btn-secondary" disabled={saving} onClick={() => void print()} aria-describedby={row && changed ? saveDescription : undefined} title={row ? (changed ? 'Save your answers, then print them for signing' : 'Print with the saved answers, for signing') : 'A blank to fill on paper'}>
               <Printer className="w-4 h-4" />{row ? (changed ? 'Save and print' : 'Print filled') : 'Print blank'}
             </button>
-            <button type="button" aria-label="Close" onClick={requestClose}
-              className="hit-44 p-1.5 rounded-sm hover:bg-slate-100 dark:hover:bg-slate-700 focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500"><X className="w-5 h-5 text-slate-500" /></button>
+            <button type="button" aria-label="Close" disabled={saving} onClick={requestClose}
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-sm hover:bg-slate-100 dark:hover:bg-slate-700 focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500"><X className="w-5 h-5 text-slate-600 dark:text-slate-300" /></button>
           </div>
         </div>
         {form.intro && <p className="text-base text-slate-600 dark:text-slate-300 whitespace-pre-wrap">{form.intro}</p>}
         {errors.length > 0 && (
-          <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-lg border-2 border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/20 px-3 py-2 text-base text-red-800 dark:text-red-200 focus:outline-hidden focus:ring-3 focus:ring-red-400">
+          <div ref={errorRef} tabIndex={-1} role="alert" className="scroll-mt-3 rounded-lg border-2 border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/20 px-3 py-2 text-base text-red-800 dark:text-red-200 focus:outline-hidden focus:ring-3 focus:ring-red-400">
             {errors.map(e => <p key={e}>{e}</p>)}
           </div>
         )}
-        <div className="grid grid-cols-2 gap-x-4 gap-y-4">
+        <fieldset disabled={saving} className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-4">
           {form.fields.map((f, i) => {
             if (f.kind === 'section') return (
               <div key={i} className="col-span-2 pt-2 border-t-2 border-slate-200 dark:border-slate-700">
@@ -582,9 +646,9 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
             const id = `form-field-${i}`
             if (f.kind === 'note') return (
               <div key={i} className="col-span-2">
-                <label htmlFor={id} className="block text-base font-semibold text-slate-800 dark:text-slate-100 mb-1">{f.label}{f.required && <span className="text-red-600" aria-label="required"> *</span>}</label>
-                {f.help && <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">{f.help}</p>}
-                <SnippetAnswer id={id} multiline value={notes[i] ?? ''} name={recordName} onChange={v => setNotes(s => ({ ...s, [i]: v }))} />
+                <label htmlFor={id} className="block text-base font-semibold text-slate-800 dark:text-slate-100 mb-1">{f.label}{f.required && <span className="text-red-600 dark:text-red-400" aria-label="required"> *</span>}</label>
+                {f.help && <p id={`${id}-help`} className="text-base text-slate-600 dark:text-slate-300 mb-1">{f.help}</p>}
+                <SnippetAnswer control={{ id, 'aria-required': f.required, 'aria-describedby': f.help ? `${id}-help` : undefined }} multiline value={notes[i] ?? ''} name={recordName} onChange={v => setNotes(s => ({ ...s, [i]: v }))} />
               </div>
             )
             const c = colById.get(f.columnId)
@@ -592,33 +656,60 @@ export function FillFormDialog({ form, columns, row, preset, onClose, onDone }: 
             if (!c || f.fixed !== undefined) return null
             // Worked out by Pulse: shown as it stands now, never typed into
             if (formShowsOnly(c.column_type)) return (
-              <div key={i} className={f.width === 'half' ? 'col-span-2 sm:col-span-1' : 'col-span-2'} data-testid="form-worked-out">
+              <div key={i} className={f.width === 'half' ? 'col-span-2 sm:col-span-1' : 'col-span-2'} data-testid="form-worked-out" data-help-column={c.name} data-help-grid={form.grid_id}>
                 <p id={id} className="block text-base font-semibold text-slate-800 dark:text-slate-100 mb-1">{f.label || c.name}</p>
                 <p aria-labelledby={id} className="text-base tabular-nums text-slate-800 dark:text-slate-100">{(row ? workedOutText(c, row[`col_${c.id}`] as string | null) : '') || '—'}</p>
-                <p className="text-sm text-slate-500 dark:text-slate-400">{f.help || (row ? 'Worked out by Pulse.' : 'Worked out by Pulse once this is saved.')}</p>
+                <p className="text-base text-slate-600 dark:text-slate-300">{f.help || (row ? 'Worked out by Pulse.' : 'Worked out by Pulse once this is saved.')}</p>
               </div>
             )
-            const required = f.required ?? requiredByColumn(c)
+            const full = !row && f.start?.fullAmount ? f.start : undefined
+            const required = !!full || fullLinks.has(c.id) || (f.required ?? requiredByColumn(c))
+            const help = f.help || c.description?.trim()
+            const effects = phrases.field(i)
+            const control: AnswerProps = {
+              id, 'aria-required': required,
+              'aria-describedby': [help && `${id}-help`, full && `${id}-start`, effects.length && `${id}-effects`].filter(Boolean).join(' ') || undefined,
+            }
+            const checkbox = c.column_type === 'checkbox'
             return (
-              <div key={i} className={f.width === 'half' ? 'col-span-2 sm:col-span-1' : 'col-span-2'}>
-                <label htmlFor={id} className="block text-base font-semibold text-slate-800 dark:text-slate-100 mb-1">{f.label || c.name}{required && <span className="text-red-600" aria-label="required"> *</span>}</label>
+              <div key={i} className={f.width === 'half' ? 'col-span-2 sm:col-span-1' : 'col-span-2'} data-help-column={c.name} data-help-grid={form.grid_id}>
+                <label htmlFor={id} className={`text-base font-semibold text-slate-800 dark:text-slate-100 ${checkbox ? 'flex items-center gap-2 min-h-[44px] cursor-pointer' : 'block mb-1'}`}>
+                  {checkbox && input(control, c)}
+                  {f.label || c.name}{required && <span className="text-red-600 dark:text-red-400" aria-label="required"> *</span>}
+                </label>
                 {/* The question's own help, or else what the column is for */}
-                {(f.help || c.description?.trim()) && <p className="text-sm text-slate-500 dark:text-slate-400 mb-1" data-testid="form-field-help">{f.help || c.description}</p>}
-                {input(id, c, f.offer)}
-                {phrases.field(i).map(text => <p key={text} className="text-base text-slate-600 dark:text-slate-300 mt-1">{text}</p>)}
+                {help && <p id={`${id}-help`} className="text-base text-slate-600 dark:text-slate-300 mb-1" data-testid="form-field-help">{help}</p>}
+                {full ? <input {...control} className="input w-48 max-w-full" readOnly value={cellText('currency', fullValue(c.id) ?? null)} /> : !checkbox && input(control, c, f.offer)}
+                {full && <p id={`${id}-start`} role="status" className="text-base text-slate-600 dark:text-slate-300 mt-1">
+                  {fullValue(c.id) ? 'Pulse checks this amount again before saving.' : fullHint(full.linkColumnId)}
+                </p>}
+                {effects.length > 0 && <div id={`${id}-effects`} className="text-base text-slate-600 dark:text-slate-300 mt-1 space-y-1">
+                  {effects.map(text => <p key={text}>{text}</p>)}
+                </div>}
               </div>
             )
           })}
-        </div>
+        </fieldset>
         {/* What saving also does to this record and the linked ones (a move that happens only when adding isn't mentioned when changing one) */}
         {phrases.form.length > 0 && (
-          <div data-testid="form-move-text" className="text-base text-slate-600 dark:text-slate-300">
-            {phrases.form.map(text => <p key={text}>{text}.</p>)}
+          <div id="form-save-effects" data-testid="form-move-text" className="space-y-1 border-l-4 border-blue-500 pl-3 text-base text-slate-800 dark:text-slate-100">
+            {phrases.form.map(text => <p key={text}>{text}{/[.!?]$/.test(text) ? '' : '.'}</p>)}
           </div>
         )}
-        <div className="flex justify-end gap-2">
-          <button type="button" className="btn-secondary" onClick={requestClose}>Cancel</button>
-          <button type="button" className="btn-primary" disabled={saving} onClick={() => void submit()}>{row ? 'Save' : `Add ${t('record')}`}</button>
+        {phrases.later.length > 0 && (
+          <details className="text-base text-slate-700 dark:text-slate-200">
+            <summary className="min-h-[44px] py-3 cursor-pointer font-semibold text-blue-700 dark:text-blue-300">How later edits and the Trash work</summary>
+            {phrases.later.map(text => <p key={text} className="mb-1">{text}</p>)}
+          </details>
+        )}
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {fullLinks.size > 0 && (
+            <div id="form-amounts" className="mr-auto min-w-0 text-base text-slate-900 dark:text-slate-100" role="status" aria-atomic="true">
+              {amounts.map(a => <p key={a.id} data-testid="form-full-amount">{a.label}{a.name && ` · ${a.name}`} <strong className="text-xl tabular-nums">{a.amount}</strong></p>)}
+            </div>
+          )}
+          <button type="button" className="btn-secondary" disabled={saving} onClick={requestClose}>Cancel</button>
+          <button type="button" className="btn-primary" disabled={saving} aria-describedby={saveDescription} onClick={() => void submit()}>{row ? 'Save' : `Add ${t('record')}`}</button>
         </div>
       </div>
     </div>

@@ -79,10 +79,10 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
       set({ selectedProviderId: null, selectedProvider: null, interactions: [], clientLinks: [] })
       return
     }
-    set({ selectedProviderId: id })
+    if (get().selectedProviderId !== id) set({ selectedProviderId: id, selectedProvider: null, interactions: [], clientLinks: [] })
     try {
       const data = await storeInvoke(IPC.CONTACTS_GET_ONE, id)
-      set({ selectedProvider: data })
+      if (get().selectedProviderId === id) set({ selectedProvider: data })
     } catch (err) { rlog.error('contactsStore', 'selectProvider failed', err) }
   },
 

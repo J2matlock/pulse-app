@@ -42,7 +42,7 @@ import { IPC } from '../src/shared/ipc-channels'
 import { DIRECT_DRIVE_BACKUP, DIRECT_DRIVE_OFF_MESSAGE } from '../src/shared/directDriveBackup'
 import { registerCloudBackupHandlers } from '../src/main/ipc/ipc-cloud-backup'
 
-const event = { senderFrame: { parent: null } }
+const event = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 const call = (channel: string, ...args: unknown[]) => handlers.get(channel)!(event, ...args)
 
 describe('a build without direct Google Drive backup', () => {

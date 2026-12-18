@@ -12,7 +12,7 @@
  * animation done ≤ 200 ms; palette results ≤ 50 ms after a key; scroll p95
  * frame ≤ 16.7 ms with < 5 % of frames over 25 ms.
  */
-import { test, type Page } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { rmSync } from 'fs'
 import {
   PERF, RECORD_COUNTS, CPU_RATES, skipUnlessPerf, seedWorkspace, openSeeded, closeApp, ipc, waitQuiet, throttleCpu,
@@ -94,17 +94,24 @@ for (const records of RECORD_COUNTS) {
         await page.evaluate(() => { window.location.hash = '#/grid' })
         await page.waitForSelector(ROWS)
         await waitQuiet(page, 500)
+        // Undo reloads the list. Its old index 0 belongs to another record
+        // until the read finishes, particularly with 5,000 records.
+        const firstCell = page.locator(`${ROWS}[data-row-index="0"] [data-row-id]`).first()
+        const rowId = await firstCell.getAttribute('data-row-id')
+        if (!rowId) throw new Error('The first record has no id')
+        const record = page.locator(`${ROWS}:has([data-row-id="${rowId}"])`)
+        const name = (await firstCell.innerText()).trim()
         const addColumn: Timing[] = [], trash: Timing[] = [], palette: Timing[] = [], pdf: Timing[] = [], settings: Timing[] = []
         for (let i = 0; i < RUNS; i++) {
           addColumn.push(await measure(page, { kind: 'click', selector: 'button', text: 'Add column' }, { ready: DIALOG, anim: true }))
           await closeDialog(page)
-          await page.locator('[role="row"][data-row-index="0"] [data-testid="row-menu-button"]').click()
+          await record.getByTestId('row-menu-button').click()
           await page.waitForSelector('[role="menu"]')
           // No confirmation since Q4: the record goes at once and the Undo toast shows; its Undo brings it back
           trash.push(await measure(page, { kind: 'click', selector: '[role="menu"] button, [role="menuitem"]', text: 'Move to the Trash' }, { ready: UNDO_TOAST, anim: true }))
           await page.locator(UNDO_TOAST).getByRole('button', { name: 'Undo' }).click()
           await page.waitForSelector(UNDO_TOAST, { state: 'detached' })
-          await page.waitForSelector('[role="row"][data-row-index="0"]')
+          await record.waitFor()
           palette.push(await measure(page, { kind: 'key', key: 'k', ctrl: true }, { ready: '[role="dialog"][aria-label="Command palette"]', anim: true }))
           await closeDialog(page)
         }
@@ -113,14 +120,20 @@ for (const records of RECORD_COUNTS) {
         addTimings(spec, 'Ctrl+K palette', records, cpu, palette, fields)
 
         // A record's page: Print or save ▾ → Save as PDF…
-        await page.locator('[role="row"][data-row-index="0"] [role="gridcell"][aria-colindex="2"] button').click()
-        await page.waitForSelector('main h1')
+        await record.locator('[role="gridcell"][aria-colindex="2"] button').click()
+        await page.waitForFunction(id => location.hash === `#/profile/${id}`, rowId)
+        await page.getByRole('heading', { level: 1, name, exact: true }).waitFor()
         await waitQuiet(page, 500)
         for (let i = 0; i < RUNS; i++) {
           await page.getByRole('button', { name: /print or save/i }).first().click()
           await page.waitForSelector('[role="menu"]')
           pdf.push(await measure(page, { kind: 'click', selector: '[role="menuitem"]', text: 'Save as PDF' }, { ready: DIALOG, anim: true }))
-          await closeDialog(page)
+          // Escape on a profile with no dialog also navigates away. Use the
+          // dialog's own control so a failed open can't affect the next run.
+          const dialog = page.getByRole('dialog', { name: /print or save/i })
+          await dialog.getByRole('button', { name: 'Cancel' }).click()
+          await dialog.waitFor({ state: 'detached' })
+          await waitQuiet(page, 400)
         }
         addTimings(spec, 'Record page → Save as PDF…', records, cpu, pdf, fields)
 
@@ -206,6 +219,11 @@ for (const records of RECORD_COUNTS) {
           add(spec, `frames over 16.7 ms (motion ${motion})`, records, cpu, runs.map(r => r.over16), '%')
           add(spec, `frames over 25 ms (motion ${motion})`, records, cpu, runs.map(r => r.over25), '%')
         })
+        // The first buffered row may be several records off screen. The
+        // list's one Tab stop must be visible without scrolling back to it.
+        const stop = page.locator(ROWS + ' [data-row-id][data-col-id][tabindex="0"]')
+        await expect(stop).toHaveCount(1)
+        await expect(stop).toBeInViewport({ ratio: 0.95 })
         if (motion === 'reduced') await ipc(page, 'settings:update', 'reduced_motion', 'false')
         await closeApp(ctx)
         ctx = undefined

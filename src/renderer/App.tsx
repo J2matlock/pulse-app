@@ -1,6 +1,7 @@
 import React, { lazy, Suspense } from 'react'
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { useSettingsStore } from './stores/settingsStore'
+import { pulseEvents } from './events'
 import { useShallow } from 'zustand/react/shallow'
 import { ImportPreviewModal } from './components/shared/ImportPreviewModal'
 import { PasswordSetupView } from './views/PasswordSetupView'
@@ -57,6 +58,7 @@ import { useModalManager } from './hooks/useModalManager'
 import { usePulseFileImport } from './hooks/usePulseFileImport'
 import { useRepeatClickGuard } from './hooks/useRepeatClickGuard'
 import { ApplyStarterDialog } from './components/starters/ApplyStarterDialog'
+import { PrimaryButton } from './components/ui/Button'
 
 // Global error boundary for unhandled promise rejections
 if (!window.__pulseUnhandledRejectionRegistered) {
@@ -71,6 +73,10 @@ if (!window.__pulseUnhandledRejectionRegistered) {
 }
 
 export default function App(): React.ReactElement {
+  // A restore can save a new sign-in while the lock screen is mounted.
+  // Read it afresh on lock and discard any old form values.
+  const [lockCycle, newLockScreen] = React.useReducer((cycle: number) => cycle + 1, 0)
+  React.useEffect(() => pulseEvents.on('app:locked', newLockScreen), [])
   const { isLocked: storeLocked, isPasswordSetup: storePasswordSetup, theme, autoLockMinutes, focusModeOpen, uiScale, gridDensity, sidebarWidth, rowStriping, gridLines, reducedMotion, highContrast } = useSettingsStore(useShallow(s => ({
     isLocked: s.isLocked,
     isPasswordSetup: s.isPasswordSetup,
@@ -94,6 +100,7 @@ export default function App(): React.ReactElement {
   // Auth gating: manages unlock flow and onboarding
   const {
     authState,
+    retryCheck,
     setupStart,
     completeOnboarding,
   } = useAuthGating()
@@ -110,14 +117,7 @@ export default function App(): React.ReactElement {
   const guiding = useHelpStore(s => !!s.guide)
 
   // .pulse file import listener
-  const isLocked = authState === 'locked' || authState === 'checking' || authState === 'needs-setup'
-  const isPasswordSetup = authState !== 'needs-setup' && authState !== 'checking'
-  const showOnboarding = authState === 'onboarding'
-  const { pendingPulseFile, pendingWorkspaceFile, pulseFileGrids, clearImport } = usePulseFileImport(
-    isLocked,
-    isPasswordSetup,
-    showOnboarding,
-  )
+  const { pendingPulseFile, pendingWorkspaceFile, pulseFileGrids, clearImport } = usePulseFileImport(authState)
 
   // Extracted hooks
   // App shortcuts only once the app is open; zoom whenever the database is open
@@ -135,10 +135,22 @@ export default function App(): React.ReactElement {
   // The second click of a double-click doesn't undo the first (persona study R3)
   useRepeatClickGuard()
 
-  if (authState === 'checking') {
+  if (authState === 'setup-error') {
+    return (
+      <main className="flex h-screen items-center-safe justify-center-safe overflow-auto bg-slate-50 p-6 dark:bg-slate-900">
+        <div className="max-w-md space-y-4 text-center text-base text-slate-800 dark:text-slate-100">
+          <h1 className="text-xl font-semibold">Pulse couldn't check your sign-in</h1>
+          <p role="alert">Your data is still closed. Try again, or close Pulse and reopen it.</p>
+          <PrimaryButton autoFocus onClick={retryCheck}>Try again</PrimaryButton>
+        </div>
+      </main>
+    )
+  }
+
+  if (authState === 'checking' || authState === 'locking') {
     return (
       <div className="flex h-screen items-center justify-center bg-slate-50 dark:bg-slate-900">
-        <div className="text-slate-500 text-base">Loading…</div>
+        <div role="status" className="text-slate-700 dark:text-slate-200 text-base">{authState === 'locking' ? 'Locking…' : 'Loading…'}</div>
       </div>
     )
   }
@@ -162,8 +174,8 @@ export default function App(): React.ReactElement {
     return (
       <AppMotionConfig>
         <ErrorBoundary>
-          <LockScreenView />
-          <ToastHost />
+          <LockScreenView key={lockCycle} />
+          <ToastHost locked />
         </ErrorBoundary>
       </AppMotionConfig>
     )

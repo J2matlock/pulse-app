@@ -25,7 +25,7 @@ export function setCellWithHistory(rowId: number, columnId: number, value: strin
     db.prepare("INSERT INTO cell_history (cell_id, row_id, column_id, old_value, new_value, changed_at) VALUES (?, ?, ?, ?, ?, datetime('now'))")
       .run(cellId, rowId, columnId, existing?.value ?? null, value)
     // An amount a form added on or took off elsewhere follows the edit (form-carry.ts)
-    carryChanged([rowId], { kind: 'edit', columnId })
+    carryChanged([rowId], { kind: 'edit', columnId, previous: existing?.value ?? null })
   }
   return existing?.value ?? null
 }
@@ -107,6 +107,6 @@ export function writeCellEdit(rowId: number, columnId: number, gridId: number, v
     const logResult = cachedStmt('syslog_insert', `INSERT INTO case_log (row_id, content, log_type, created_at, updated_at) VALUES (?, ?, 'system', datetime('now'), datetime('now'))`).run(rowId, content)
     sysLogId = logResult.lastInsertRowid as number
   }
-  if (previous !== value) carryChanged([rowId], { kind: 'edit', columnId })
+  if (previous !== value) carryChanged([rowId], { kind: 'edit', columnId, previous })
   return { previous, sysLogId }
 }

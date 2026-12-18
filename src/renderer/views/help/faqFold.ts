@@ -80,6 +80,7 @@ export const FAQ_TOPIC: Record<string, string> = {
   'sec-recovery-key': 'sec-recovery',
   'sec-change-password': 'sec-password',
   'sec-encrypted': 'sec-encrypted',
+  'sec-vault': 'sec-checkup',
   'tips-shortcuts': 'key-shortcuts',
   'tips-palette': 'key-palette',
   'tips-undo': 'key-undo',

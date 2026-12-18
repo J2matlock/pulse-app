@@ -6,6 +6,13 @@ import { friendlyError, DEFAULT_ERROR } from '../../src/renderer/utils/friendlyE
 
 describe('friendlyError', () => {
   it('passes through messages written for people', () => {
+    for (const message of [
+      'Pulse locked before the change finished. Sign in and try again.',
+      "Pulse couldn't save a copy of your current data that you can open after the restore. Nothing was replaced. Lock Pulse, sign in again and retry.",
+      'Choose a hint that leaves your password a secret.',
+      'Pulse locked while you were signing in. Please try again.',
+      'Your data changed while Pulse was saving a copy. Nothing was replaced. Please try the restore again.',
+    ]) expect(friendlyError(message)).toBe(message)
     expect(friendlyError('That record is no longer available.')).toBe('That record is no longer available.')
     expect(friendlyError("There's already a tag called that.")).toBe("There's already a tag called that.")
     expect(friendlyError('Minutes must be a whole number up to 1,440.')).toBe('Minutes must be a whole number up to 1,440.')
@@ -57,6 +64,13 @@ describe('friendlyError', () => {
  * one fails here, not in front of someone retrying the same thing (UX review F-05).
  */
 const MUST_SHOW: string[] = [
+  'Pulse closed your data. Choose the vCard file again.',
+  'Pulse closed your data. Choose the backup again.',
+  "Pulse couldn't reopen your data. Sign in again to try opening it.",
+  'Choose the spreadsheet again and check its columns before importing.',
+  'Pulse closed your data. Some files may have been saved. Start the export again.',
+  'Pulse closed the file. Choose it again to start a new import.',
+  'Check the column matches. Choose up to 200 columns and keep each new name to 200 characters or fewer.',
   'That vCard file is bigger than 10 MB. Split it into smaller files and try again.',
   'Give the detail a name (up to 200 characters).',
   'That letter is too long to save as a PDF. Keep it under 500,000 characters.',
@@ -69,9 +83,12 @@ const MUST_SHOW: string[] = [
   "That backup file isn't there any more. Choose another.",
   "That backup couldn't be opened. It may be damaged, or made by a different copy of Pulse.",
   'Passwords can be up to 1,024 characters.',
+  'Pulse locked before it could erase your data. Nothing was erased.',
+  'Pulse is still working on your sign-in or data. Wait for it to finish, then try again.',
   'Enter your password (up to 1,024 characters).',
   'Enter the recovery key (up to 512 characters).',
   'A password is already set up. Unlock Pulse, then change it in Settings → Security.',
+  'Pulse found existing data without its sign-in. Keep the data folder and choose "Restore from a backup".',
   "Points can't be below 0.",
   "Give the ${word('priority')} a short form (1 to 4 letters).",
   'Those color rules are too big to save. Remove some and try again.',
@@ -105,6 +122,8 @@ const MUST_SHOW: string[] = [
  */
 const PLAIN = new Set<string>([
   ...MUST_SHOW,
+  'That task no longer exists.',
+  'That history entry no longer exists.',
   'READ_ONLY', // friendlyError turns it into its own sentence
   "That link can't be opened from here. Pulse only opens its own https pages.", // F-035
   // "Backup saved to … · Show" (persona study #19)
@@ -168,6 +187,8 @@ const PLAIN = new Set<string>([
   'Some of those dates could not be read.',
   "That ${word('activity')} is too long (max 100,000 characters).",
   "That ${word('activity')} is already there.",
+  "That ${word('activity')} is no longer available.",
+  "That Undo step expired. Check both ${word('list', { many: true })} and move ${word('record', { many: true })} back or remove extra copies.",
   'That draft is too long to keep. Save it, or shorten it.',
   "${word('activity', { many: true, cap: true })} older than ${CASE_NOTE_DELETE_WINDOW_MINUTES} minutes can't be deleted. Void it instead: it's kept but hidden.",
   "That ${word('contact')} no longer exists.",
@@ -190,6 +211,7 @@ const PLAIN = new Set<string>([
   "That reminder setting isn't valid.",
   'That report is no longer available.',
   "That ${word('record')} is no longer available.",
+  '"${meta.name}" needs a number. Use a period for decimals, like 12.50.',
   '"${meta.name}" needs a full date between ${MIN_YEAR} and ${MAX_YEAR}. Pick one from the calendar and try again.',
   "That setting isn't valid.",
   "That isn't a version number Pulse knows.",
@@ -204,13 +226,16 @@ const PLAIN = new Set<string>([
   'Up to ${MAX_HOLIDAYS} days off can be saved.',
   'Use "Link to another ${word(\'list\', {}, gridId)}" to add a link column.',
   "We couldn't add that template. Please try again.",
+  'Open the template file again.',
   "We couldn't find that ${word('record')} or ${word('list')}.",
   "We couldn't find that ${word('record')}.",
   "We couldn't find that ${word('record', {}, gridId)}. It may have been moved to the Trash.",
   "We couldn't find that ${word('list', {}, gridId)}. It may have been moved to the Trash.",
   "We couldn't find the license file in this copy of Pulse.",
   "We couldn't open the license file. Your computer may not have an app for text files.",
-  "We couldn't remove the sample data. Nothing was changed; please try again.",
+  "We couldn't remove the sample data. Nothing changed. Please try again.",
+  "The sample data changed. Check what will be removed and try again.",
+  "Check the sample data again before removing it.",
   "We couldn't save that answer.",
   "We couldn't save that change — the ${word('record')} or column no longer exists. Reopen the ${word('list')} and try again.",
   "We couldn't save your place in setup.",
@@ -218,6 +243,9 @@ const PLAIN = new Set<string>([
   "We couldn't update your setup. Please try again.",
   "Pulse couldn't make a backup first, so your setup wasn't changed. ${describeBackupError(err)}",
   // A second place for backups (6d)
+  "That change can't be replayed any more.",
+  'Check the new names and keep each one to 500 characters or fewer.',
+  'Type a name first.',
   'Choose a second place for backups first.',
   "The backup plan couldn't be saved. Try again, or choose a different folder.",
   'Enter your password or recovery key (up to 1,024 characters).',

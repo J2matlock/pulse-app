@@ -45,16 +45,15 @@ export function updateText(platform: Platform | null): UpdateText {
   switch (platform) {
     case 'win32':
       return {
-        banner: 'Download it, close Pulse, and open the new Pulse file in place of the old one. Your data stays where it is.',
+        banner: 'Back up first. Download and verify the new Pulse file before replacing the old one.',
         steps: [
-          'Click "Download update" above. The new Pulse file goes to your Downloads folder.',
-          'Close Pulse.',
-          'Move the new file to where you keep Pulse, replacing the old one.',
+          'Back up your work. Click "Download update" above and save the new file.',
           WINDOWS_BUILD_SIGNED
-            ? 'Open the new file. Windows builds are Authenticode-signed by BARINGASOFT LLC.'
-            : 'Open the new file. Pulse is not signed with a paid Microsoft certificate, so if Windows says "Windows protected your PC", click More info, then Run anyway.',
+            ? 'Verify the source and checksum against SHA256SUMS.txt. Check that the file is Authenticode-signed by BARINGASOFT LLC.'
+            : 'This build is unsigned. Verify the source and checksum against SHA256SUMS.txt. If SmartScreen says “Windows protected your PC”, stop and ask for help.',
+          'Once verified, close Pulse. Replace just the old PULSE.exe and open the new one.',
         ],
-        dataNote: 'Your data is kept in the PulseData folder next to Pulse, and updating never touches it. A backup before updating is still a good idea.',
+        dataNote: 'Keep the PulseData folder next to PULSE.exe. It holds your work. Leave it in place when you replace the program.',
       }
     case 'darwin':
       return {
@@ -65,18 +64,19 @@ export function updateText(platform: Platform | null): UpdateText {
           'Drag Pulse into your Applications folder, and choose Replace.',
           'Open Pulse from Applications.',
         ],
-        dataNote: 'Your data is kept in its own folder on this Mac, apart from the app, and updating never touches it. A backup before updating is still a good idea.',
+        dataNote: 'Your data is kept in its own folder on this Mac, apart from the app. Make a backup before updating.',
       }
     case 'linux':
       return {
-        banner: 'Download the new AppImage, close Pulse, and open the new one instead. Your data stays where it is.',
+        banner: 'Back up first. Download and verify the new AppImage before opening it.',
         steps: [
-          'Click "Download update" above. The new .AppImage file goes to your Downloads folder.',
+          'Back up your work. Click "Download update" above and save the new .AppImage file.',
+          'Verify the source and checksum against SHA256SUMS.txt before opening it.',
           'Close Pulse.',
           'Put the new file where you keep Pulse, and allow it to run as a program (right-click, Properties, Permissions).',
           'Open the new file. You can delete the old one.',
         ],
-        dataNote: 'Your data is kept in its own folder on this computer, apart from the app, and updating never touches it. A backup before updating is still a good idea.',
+        dataNote: 'Your data is kept in its own folder on this computer, apart from the app. Keep a backup while you check the new version.',
       }
     default:
       return {
@@ -86,7 +86,7 @@ export function updateText(platform: Platform | null): UpdateText {
           'Close Pulse.',
           'Open the new version in place of the old one.',
         ],
-        dataNote: 'Your data is kept apart from the app, and updating never touches it. A backup before updating is still a good idea.',
+        dataNote: 'Your data is kept apart from the app. Make a backup before updating.',
       }
   }
 }

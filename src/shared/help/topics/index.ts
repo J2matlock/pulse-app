@@ -82,7 +82,7 @@ export const HELP_PATHS: readonly HelpPath[] = [
     id: 'path-paperwork',
     title: 'Forms, letters and reports',
     intro: 'A form to add and update, one that changes and moves this {record} or a linked one too, a letter filled in from the {record}, and the reports you look at, counted by your own year.',
-    topics: ['form-make', 'form-also', 'form-also-self', 'form-start', 'form-fix-limit', 'form-move', 'form-move-self', 'form-only-when', 'form-clear', 'letter-template', 'letter-linked', 'letter-batch', 'report-new', 'set-year-start', 'report-pin', 'dash-customize'],
+    topics: ['form-make', 'form-also', 'form-also-self', 'form-start', 'form-fix-limit', 'form-move', 'form-move-self', 'form-only-when', 'form-clear', 'letter-template', 'letter-linked', 'letter-make', 'letter-batch', 'report-new', 'set-year-start', 'report-pin', 'dash-customize'],
   },
   {
     id: 'path-notes',

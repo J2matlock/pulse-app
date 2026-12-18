@@ -3,7 +3,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import React from 'react'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 const mockInvoke = vi.fn()
@@ -119,6 +119,37 @@ describe('updating a setup from a newer template file', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Undo the update' }))
     await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith(IPC.STARTER_UPDATE_UNDO, result.undoToken))
     expect(await screen.findByRole('heading', { name: 'Update undone' })).toBeTruthy()
+    expect(useUndoStore.getState().undoStack).toHaveLength(0)
+    expect(useUndoStore.getState().redoStack).toHaveLength(1)
+    expect(useUndoStore.getState().toast).toBeNull()
+    await act(async () => { await useUndoStore.getState().redo() })
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.STARTER_UPDATE_REDO, result.undoToken)
+    expect(screen.getByRole('heading', { name: 'Your setup is updated' })).toBeTruthy()
+  })
+
+  it('does not repeat a toast Undo in progress or undo a newer change', async () => {
+    let finish!: (r: unknown) => void
+    const pending = new Promise(resolve => { finish = resolve })
+    const base = mockInvoke.getMockImplementation()!
+    mockInvoke.mockImplementation((channel: string, ...args: unknown[]) => channel === IPC.STARTER_UPDATE_UNDO ? pending : base(channel, ...args))
+    renderDialog()
+    fireEvent.click(await screen.findByRole('button', { name: 'Update this setup…' }))
+    await screen.findByTestId('update-plan')
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }))
+    const undo = await screen.findByRole('button', { name: 'Undo the update' }) as HTMLButtonElement
+    act(() => { void useUndoStore.getState().undoFromToast() })
+    expect(undo.disabled).toBe(true)
+    fireEvent.click(undo)
+    expect(mockInvoke.mock.calls.filter(c => c[0] === IPC.STARTER_UPDATE_UNDO)).toHaveLength(1)
+    await act(async () => { finish({ ok: false, error: 'Please try again.' }) })
+    expect(undo.disabled).toBe(false)
+    expect(screen.queryByRole('heading', { name: 'Update undone' })).toBeNull()
+    const newer = vi.fn()
+    act(() => { useUndoStore.getState().push({ ...useUndoStore.getState().undoStack[0]!, id: 'newer', undo: newer }) })
+    expect(undo.disabled).toBe(true)
+    fireEvent.click(undo)
+    expect(newer).not.toHaveBeenCalled()
+    expect(mockInvoke.mock.calls.filter(c => c[0] === IPC.STARTER_UPDATE_UNDO)).toHaveLength(1)
   })
 
   it('a setup from before Pulse kept track says it matched by name, list by list', async () => {
@@ -130,6 +161,37 @@ describe('updating a setup from a newer template file', () => {
     expect((await screen.findByTestId('update-by-name')).textContent).toMatch(/matched your lists and columns by their names/)
     expect(screen.getByText('Matched to your list with this name.')).toBeTruthy()
     expect(screen.getByText('Version 2 of “Puppet workshop”.')).toBeTruthy()
+    const update = screen.getByRole('button', { name: 'Update' }) as HTMLButtonElement
+    expect(update.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('checkbox', { name: /I checked the matches/ }))
+    expect(update.disabled).toBe(false)
+  })
+
+  it('checks a change to the workspace name and terms separately for adding and updating', async () => {
+    const review = { token: '1'.repeat(64), currentName: 'North Stage', currentTerms: 'Existing terms' }
+    const next = { ...summary, madeFor: 'South Stage', terms: 'New terms' }
+    mockInvoke.mockImplementation((channel: string) => {
+      if (channel === IPC.STARTER_PREVIEW) return Promise.resolve({ ok: true, data: { ...preview('update'), review, summary: next } })
+      if (channel === IPC.STARTER_UPDATE_PLAN) return Promise.resolve({ ok: true, data: { ...plan(), review: { ...review, token: '2'.repeat(64) } } })
+      if (channel === IPC.STARTER_UPDATE_APPLY) return Promise.resolve({ ok: true, data: result })
+      return Promise.resolve({ ok: true, data: [] })
+    })
+    render(<MemoryRouter><ApplyStarterDialog mode="add" initial={{ source, summary: next }} onClose={() => {}} /></MemoryRouter>)
+    const add = await screen.findByRole('button', { name: 'Add as new lists' }) as HTMLButtonElement
+    expect(add.disabled).toBe(true)
+    expect(screen.getByText('North Stage')).toBeTruthy()
+    expect(screen.getByText('Existing terms')).toBeTruthy()
+    fireEvent.click(screen.getByRole('checkbox', { name: /I checked the name/ }))
+    expect(add.disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Update this setup…' }))
+    const check = await screen.findByRole('checkbox', { name: /I checked the name/ })
+    const update = screen.getByRole('button', { name: 'Update' }) as HTMLButtonElement
+    expect(update.disabled).toBe(true)
+    fireEvent.click(check)
+    expect(update.disabled).toBe(false)
+    fireEvent.click(update)
+    await screen.findByTestId('update-done')
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.STARTER_UPDATE_APPLY, source, expect.objectContaining({ reviewed: '2'.repeat(64) }))
   })
 
   it('says why when the update fails, and stays on the plan', async () => {

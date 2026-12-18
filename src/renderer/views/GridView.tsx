@@ -119,7 +119,7 @@ export default function GridView(): React.ReactElement {
   }, [gridListLoaded, loadGridList])
 
   // Deadline colors and days-until are worked out against today: redraw at midnight
-  useEffect(() => pulseEvents.on('day:changed', () => { void useGridStore.getState().refreshRows() }), [])
+  useEffect(() => pulseEvents.on('day:changed', () => { void useGridStore.getState().refreshRows({ dayChanged: true }) }), [])
 
   // Coming back to a list that's already loaded: read its records again, so ones restored
   // from the Trash or reactivated on the Dashboard show (R2). Quietly, keeping the selection.
@@ -161,7 +161,7 @@ export default function GridView(): React.ReactElement {
             speech="Brand-new workspace? Pick one of these three starts, or open Build it yourself and I'll walk you through step by step!"
           />
           <div>
-            <SecondaryButton onClick={() => useHelpStore.getState().ask()}>
+            <SecondaryButton onClick={() => useHelpStore.getState().ask('')}>
               Build your own setup, step by step
             </SecondaryButton>
           </div>
@@ -188,8 +188,8 @@ export default function GridView(): React.ReactElement {
   // No grid selected — show helpful empty state
   if (gridListLoaded && !activeGridId) {
     return (
-      <div className="flex flex-col h-full overflow-hidden">
-        <div className="flex-1 flex items-center justify-center">
+      <div className="flex flex-col h-full overflow-auto">
+        <div className="flex-1 flex items-center-safe justify-center-safe">
           <EmptyState
             icon={
               <svg className="w-12 h-12" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
@@ -205,12 +205,14 @@ export default function GridView(): React.ReactElement {
   }
 
   return (
-    <div className="flex flex-col h-full overflow-hidden">
+    <div className="flex flex-col h-full overflow-y-auto">
       {/* The page's heading for screen readers; the toolbar shows the name visually (audit A06-10) */}
       <h1 className="sr-only">{grids.find(g => g.id === activeGridId)?.name ?? t('list', { cap: true })}</h1>
       <GridToolbar />
       <FilterBar />
-      <div className="flex-1 overflow-hidden relative">
+      {/* Leave room for rows even with several filters, banners or wrapped
+          controls. The toolbar and footer can scroll past the list. */}
+      <div className="flex-1 min-h-[min(65vh,16rem)] overflow-hidden relative">
         {findReplaceOpen && <GridFindReplaceHost onClose={closeFindReplace} />}
         {showBoard ? <BoardView /> : <DataGrid />}
         <DeadlineCardHost />

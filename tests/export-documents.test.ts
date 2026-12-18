@@ -45,6 +45,18 @@ describe('a list in the Trash (Q-082)', () => {
 })
 
 describe('batch documents', () => {
+  it('keeps all 16 lines of a full postcard and reports an overflow on the last recipient', () => {
+    const target = { gridId: g.gridId }
+    const content = 'Next visit\n'.repeat(15) + 'Bring this card.\n\n{{field:Address}}'
+    t.db.prepare('UPDATE letter_templates SET content = ? WHERE id = ?').run(content, template)
+    const cards = buildBatchPdf(template, target, 'postcard')
+    expect(cards.pdf.getNumberOfPages()).toBe(2)
+    expect(cards.pdf.output().match(/Bring this card\./g)).toHaveLength(4)
+    t.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(g.rowIds[3], g.columnIds[1], 'Last Avenue')
+    expect(() => buildBatchPdf(template, target, 'postcard')).toThrow(/postcard 4 won't fit.*Choose Letter/)
+    expect(buildBatchPdf(template, target, 'letter').pdf.output()).toContain('Last Avenue')
+  })
+
   it('one page per record as letters, two per sheet as postcards, with unknown placeholders listed once', () => {
     const letters = buildBatchPdf(template, { gridId: g.gridId }, 'letter')
     expect(letters.count).toBe(4)
@@ -71,6 +83,14 @@ describe('batch documents', () => {
 })
 
 describe('address labels', () => {
+  it('requires a larger label instead of dropping the postal code', () => {
+    const address = 'Cedar House\nSouth wing\nSuite 600\n17 Main St\nTown 12345'
+    t.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(g.rowIds[0], g.columnIds[1], address)
+    const labels = (size: 'avery-5160' | 'avery-5163') => buildLabelsPdf({ gridId: g.gridId }, g.columnIds[1]!, size)
+    expect(() => labels('avery-5160')).toThrow(/label 1 won't fit.*Avery 5163/)
+    expect(labels('avery-5163').pdf.output()).toContain('Town 12345')
+  })
+
   it('match Avery 5160 and 5163 sheets', () => {
     const l5160 = labelPositions('avery-5160')
     expect(l5160).toHaveLength(30)
@@ -89,5 +109,27 @@ describe('address labels', () => {
     const res = buildLabelsPdf({ gridId: g.gridId }, g.columnIds[1]!, 'avery-5163')
     expect(res).toMatchObject({ count: 1, skipped: 3 })
     expect(() => buildLabelsPdf({ gridId: g.gridId, rowIds: [g.rowIds[2]!] }, g.columnIds[1]!, 'avery-5160')).toThrow(/address/)
+  })
+})
+
+describe('batch consent', () => {
+  it('checks even the last document and ties consent to the actual text, audience and page', () => {
+    const target = { gridId: g.gridId }
+    const make = () => buildBatchPdf(template, target, 'letter')
+    const edit = t.db.prepare('UPDATE letter_templates SET content = ? WHERE id = ?')
+    edit.run('Dear {{name}}\n{{if field:Address}}Check [time]', template)
+    expect(make().review).toBeUndefined()
+    t.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(g.rowIds[3], g.columnIds[1], '3 Avenue')
+    const first = make().review!
+    expect(first).toMatchObject({ count: 1, total: 4 })
+    expect(make().review).toEqual(first)
+    expect(buildBatchPdf(template, target, 'postcard').review!.token).not.toBe(first.token)
+    expect(buildBatchPdf(template, { ...target, rowIds: [g.rowIds[3]!] }, 'letter').review!.token).not.toBe(first.token)
+    edit.run('Dear {{name}}\n{{if field:Address}}Check [time] and [place]', template)
+    expect(make().review!.token).not.toBe(first.token)
+    edit.run('Dear {{name}}, from {{my_name}}', template)
+    expect(make().review).toMatchObject({ count: 4, total: 4 })
+    edit.run('Dear {{name}}, {{unknown}}', template)
+    expect(make().review).toMatchObject({ count: 4, total: 4 })
   })
 })

@@ -9,6 +9,7 @@
  * own storage: that is written to disk unencrypted, and drafts are case notes.
  * The copy in memory is dropped when the app locks and read back on unlock.
  */
+import toast from 'react-hot-toast'
 import { useSyncExternalStore } from 'react'
 import { IPC } from '../../shared/ipc-channels'
 import { isEmptyNoteDraft, noteDraftSchema, type NoteDraft } from '../../shared/noteDraft'
@@ -22,6 +23,8 @@ export const DRAFT_WRITE_DELAY_MS = 600
 const drafts = new Map<number, NoteDraft>()
 /** Drafts waiting to be written (an empty one deletes the stored draft) */
 const pending = new Map<number, NoteDraft>()
+const writing = new Map<number, NoteDraft>()
+const retry = new Map<number, ReturnType<typeof setTimeout>>()
 /** Records that may have a draft stored: only these need an empty draft written to delete it */
 const stored = new Set<number>()
 /** Reads in flight, so two callers share one */
@@ -63,15 +66,21 @@ export function setNoteDraft(rowId: number, draft: NoteDraft): void {
 }
 
 /** The note was saved: its draft goes now, not after the delay, so a crash can't bring it back */
-export function discardNoteDraft(rowId: number): void {
+export function discardNoteDraft(rowId: number, alreadyDeleted = false): void {
+  cancelRetry(rowId)
+  loading.delete(rowId)
+  writing.delete(rowId)
   const had = drafts.delete(rowId)
   pending.delete(rowId)
   stored.delete(rowId)
-  void safeInvoke(IPC.NOTE_DRAFT_PUT, rowId, { content: '', fieldValues: [], followUp: '', minutes: '', miles: '', extra: {} })
+  if (!alreadyDeleted) write(rowId, { content: '', fieldValues: [], followUp: '', minutes: '', miles: '', extra: {} })
   if (had) changed()
 }
 
 function schedule(rowId: number, draft: NoteDraft): void {
+  loading.delete(rowId)
+  writing.delete(rowId)
+  cancelRetry(rowId)
   pending.set(rowId, draft)
   if (timer) clearTimeout(timer)
   timer = setTimeout(flushNoteDrafts, DRAFT_WRITE_DELAY_MS)
@@ -83,9 +92,39 @@ export function flushNoteDrafts(): void {
   const toWrite = [...pending]
   pending.clear()
   for (const [rowId, draft] of toWrite) {
-    if (isEmptyNoteDraft(draft)) stored.delete(rowId)
-    void safeInvoke(IPC.NOTE_DRAFT_PUT, rowId, draft)
+    cancelRetry(rowId)
+    write(rowId, draft)
   }
+}
+
+function cancelRetry(rowId: number): void {
+  clearTimeout(retry.get(rowId))
+  retry.delete(rowId)
+}
+
+function write(rowId: number, draft: NoteDraft, retryOnce = true): void {
+  writing.set(rowId, draft)
+  void safeInvoke(IPC.NOTE_DRAFT_PUT, rowId, draft).then(res => {
+    if (writing.get(rowId) !== draft) return // new typing, sent, or locked
+    writing.delete(rowId)
+    if (res.ok && res.data !== false) {
+      if (isEmptyNoteDraft(draft)) stored.delete(rowId)
+      return
+    }
+    // Keep it for the next flush (including lock) even if a second attempt fails.
+    pending.set(rowId, draft)
+    if (retryOnce) {
+      retry.set(rowId, setTimeout(() => {
+        retry.delete(rowId)
+        pending.delete(rowId)
+        write(rowId, draft, false)
+      }, 2000))
+    } else {
+      toast.error(isEmptyNoteDraft(draft)
+        ? "We couldn't clear the saved draft. It may appear again when you reopen Pulse."
+        : "Your draft hasn't been saved. Save your work before locking or closing Pulse.", { id: 'draft-write' })
+    }
+  })
 }
 
 /**
@@ -96,9 +135,11 @@ export function flushNoteDrafts(): void {
 export function loadNoteDraft(rowId: number): Promise<NoteDraft | undefined> {
   const known = drafts.get(rowId)
   if (known) return Promise.resolve(known)
+  if (pending.has(rowId) || writing.has(rowId)) return Promise.resolve(undefined)
   const inFlight = loading.get(rowId)
   if (inFlight) return inFlight
   const p = safeInvoke(IPC.NOTE_DRAFT_GET, rowId).then(res => {
+    if (loading.get(rowId) !== p) return undefined
     loading.delete(rowId)
     if (!res.ok || drafts.has(rowId) || pending.has(rowId)) return undefined
     const parsed = noteDraftSchema.safeParse(res.data)
@@ -127,6 +168,8 @@ function subscribe(listener: () => void): () => void {
 /** Forget every draft in memory (the stored ones stay); for a lock, and tests */
 export function clearAllNoteDrafts(): void {
   if (timer) { clearTimeout(timer); timer = null }
+  for (const rowId of retry.keys()) cancelRetry(rowId)
+  writing.clear()
   drafts.clear()
   pending.clear()
   stored.clear()

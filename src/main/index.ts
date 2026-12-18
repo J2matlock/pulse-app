@@ -6,6 +6,7 @@ import { isKnownContactValue } from './contact-links'
 import { app, shell, BrowserWindow, dialog, session, protocol, net, clipboard, powerMonitor, Menu, screen, nativeTheme } from 'electron'
 import { buildMacMenuTemplate } from './app-menu'
 import { configureSpellchecker, spellcheckAllowed } from './spellcheck'
+import { prepareOfflineStartup } from './offline-network'
 import { windowStateToSave, restorableWindowState, windowBackground, type SavedWindowState } from './window-state'
 import { join, normalize, resolve, sep } from 'path'
 import { pathToFileURL } from 'url'
@@ -20,14 +21,14 @@ import { initTray, isTrayMode, closeToTray, refreshTray, afterTrayLock } from '.
 import { prefs } from './prefs'
 import { applyLoginItem, startedHidden } from './login-item'
 import { wipeOpenedFiles } from './attachment-files'
-import { extractPulseFileFromArgv, handleFileOpen, hasStalePulseFileTypeRegistration, registerPulseFileType } from './file-association'
-import { checkSafeStorageAvailability, getDbKey, lockApp } from './auth'
+import { extractPulseFileFromArgv, getPendingImport, handleFileOpen, hasStalePulseFileTypeRegistration, registerPulseFileType } from './file-association'
+import { getDbKey, lockApp } from './auth'
 import { PRODUCT_NAME, normalizeAutoLockMinutes } from '../shared/constants'
 import { startupFailureText } from '../shared/dbOpen'
-import { clearImportCache } from './import'
+import { clearImportCache, closeImportSession } from './import'
 import { logger, formatForwardedLogData } from './logger'
 import { IPC } from '../shared/ipc-channels'
-import { secureWrap, logNonFatal, ok, fail } from './ipc/ipc-utils'
+import { secureWrap, logNonFatal, ok, fail, clearUserChosenPaths, isTrustedSenderUrl } from './ipc/ipc-utils'
 import { hardenWebContents, SECURE_WEB_PREFERENCES } from './web-contents-guard'
 
 process.on('unhandledRejection', (reason) => {
@@ -41,18 +42,8 @@ process.on('uncaughtException', (error) => {
   app.exit(1)
 })
 
-// Linux display compatibility:
-// - ozone-platform-hint=auto: enables native Wayland support (Electron defaults to X11)
-// - disable-gpu-sandbox: prevents GPU process launch failures on some Wayland compositors
-if (process.platform === 'linux') {
-  app.commandLine.appendSwitch('ozone-platform-hint', 'auto')
-  // Only disable GPU sandbox on Wayland — X11 doesn't need it
-  if (process.env.XDG_SESSION_TYPE === 'wayland' || process.env.WAYLAND_DISPLAY) {
-    app.commandLine.appendSwitch('disable-gpu-sandbox')
-  }
-}
-
 const isDev = !app.isPackaged
+prepareOfflineStartup(app.commandLine)
 
 // Register custom app:// protocol as privileged (security checklist #18).
 // Must be called before app.whenReady(). Replaces file:// for renderer loading.
@@ -72,6 +63,10 @@ export function stopScheduledBackup(): void {
 
 /** Called on every unlock */
 export function startScheduledBackup(): void {
+  if (isQuitting) return
+  // The one-shot timer may already have fired while the lock screen was
+  // waiting. A restore can also show advice before renderer activity begins.
+  resetAutoLockTimer()
   stopScheduledBackup()
   refreshTray()
   // The scheduled backup first (its new file is copied to the second place too), then the second place & cloud daily copies
@@ -215,19 +210,23 @@ app.on('web-contents-created', (_event, contents) => hardenWebContents(contents)
 // ── Window state persistence ─────────────────────────────────────────────────
 
 function getWindowState(): SavedWindowState {
-  const saved = prefs().get('windowState', { width: 1280, height: 800, maximized: false }) as SavedWindowState
   try {
-    return restorableWindowState(saved, screen.getAllDisplays().map(d => d.workArea))
+    return restorableWindowState(prefs().get('windowState'), screen.getAllDisplays().map(d => d.workArea))
   } catch (err) {
     logNonFatal('app', 'check saved window position', err)
-    return { width: saved.width, height: saved.height, maximized: saved.maximized }
+    return { width: 1280, height: 800, maximized: false }
   }
 }
 
 function saveWindowState(win: BrowserWindow) {
   if (win.isDestroyed()) return
-  // Normal bounds, so a maximized window's "un-maximized" size isn't the whole screen
-  prefs().set('windowState', windowStateToSave(win.getNormalBounds(), win.isMaximized()))
+  // Resize runs from a timer, outside IPC. An unwritable preference file
+  // must never terminate Pulse or interrupt the flush of unsaved edits.
+  try {
+    prefs().set('windowState', windowStateToSave(win.getNormalBounds(), win.isMaximized()))
+  } catch (err) {
+    logNonFatal('app', 'save window size and position', err)
+  }
 }
 
 function createWindow(): void {
@@ -260,15 +259,17 @@ function createWindow(): void {
   if (winState.maximized) mainWindow.maximize()
 
   // Debounce window state saves so resize/move don't hammer disk
+  const winToSave = mainWindow
   let saveTimer: ReturnType<typeof setTimeout>
   const scheduleSave = () => {
     clearTimeout(saveTimer)
-    saveTimer = setTimeout(() => saveWindowState(mainWindow!), 500)
+    saveTimer = setTimeout(() => saveWindowState(winToSave), 500)
   }
   mainWindow.on('resize', scheduleSave)
   mainWindow.on('move', scheduleSave)
   mainWindow.on('close', (e) => {
-    clearTimeout(saveTimer); saveWindowState(mainWindow!)
+    clearTimeout(saveTimer)
+    saveWindowState(winToSave)
     // Background mode (W11 §3): closing locks and hides instead of quitting
     if (!isQuitting && !sessionEnding && isTrayMode()) {
       e.preventDefault()
@@ -325,8 +326,9 @@ function createWindow(): void {
     })
   }
 
-  if (isDev && process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  const devUrl = process.env['ELECTRON_RENDERER_URL']
+  if (isDev && devUrl && isTrustedSenderUrl(devUrl)) {
+    mainWindow.loadURL(devUrl)
     mainWindow.webContents.openDevTools()
   } else {
     // Use custom app:// protocol instead of file:// (security checklist #18)
@@ -350,13 +352,14 @@ app.whenReady().then(async () => {
     return
   }
 
-  checkSafeStorageAvailability()
   registerIpcHandlers()
   // Every new scheduled backup and "Back up now…" is copied to the second place too (6d)
   startSecondPlaceCopies()
   // A copy under way when the database closes is abandoned, never finished with the key kept (L1)
   registerCloseHook(noteDatabaseClosed)
   registerCloseHook(noteCloudBackupDbClosed)
+  registerCloseHook(closeImportSession)
+  registerCloseHook(() => clearUserChosenPaths(getPendingImport()))
 
   // Main-process auto-lock: renderer sends activity pings to reset the timer
   // Every handler answers { ok, … }, so safeInvoke never sees undefined (Q-055)
@@ -475,8 +478,7 @@ app.whenReady().then(async () => {
   // Google Drive downloads and uploads cut short: full encrypted copies, none kept
   try { wipeCloudBackupTemp() } catch (err) { logNonFatal('app', 'wipe cloud backup temp files', err) }
 
-  // Scheduled backup timer (check every 15 minutes)
-  startScheduledBackup()
+  // Scheduled backups start only after unlock has refreshed the portable data path.
   // Desktop reminders: checked every minute, only while unlocked
   startReminders()
 
@@ -490,10 +492,11 @@ app.whenReady().then(async () => {
 let isQuitting = false
 let sessionEnding = false
 app.on('before-quit', async (event) => {
+  // A second Quit must also wait for the first one's restore and backup.
+  event.preventDefault()
   if (isQuitting) return
   isQuitting = true
   logger.info('app', 'Shutting down')
-  event.preventDefault()
   try { clipboard.clear() } catch { /* best effort */ }
   stopScheduledBackup()
   stopReminders()

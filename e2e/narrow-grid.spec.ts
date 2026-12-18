@@ -1,0 +1,67 @@
+import { join } from 'node:path'
+import { expect, test } from '@playwright/test'
+import { applyTemplateInSetup, cleanup, launchApp, setupPassword, startSetup } from './helpers'
+
+test('lists, menus and linked answers work at the smallest window with double-size text', async () => {
+  test.setTimeout(120_000)
+  const ctx = await launchApp()
+  const { window: page, electronApp } = ctx
+  try {
+    await setupPassword(page, 'Example bike share 937')
+    if (!await startSetup(page)) throw new Error('Expected a fresh workspace')
+    await applyTemplateInSetup(electronApp, page, join(__dirname, '..', 'tests', 'fixtures', 'templates', 'forms-second-round.pulse'))
+    await page.getByRole('button', { name: 'Remind me later' }).click({ timeout: 2000 }).catch(() => {})
+    await page.locator('[data-help-list="Bikes"]').click()
+    const grid = page.getByRole('grid')
+    const first = grid.locator('[data-row-index="0"] [data-row-id][data-col-id]').first()
+    await expect(first).toBeVisible()
+    await electronApp.evaluate(({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows()[0]!
+      w.unmaximize()
+      w.setSize(900, 600)
+      w.webContents.setZoomFactor(2)
+    })
+    const views = page.getByRole('button', { name: /Views & filters/ })
+    await expect(views).toBeVisible()
+    await expect.poll(() => grid.evaluate(el => el.clientHeight)).toBeGreaterThan(130)
+    await first.scrollIntoViewIfNeeded()
+    await expect(first).toBeInViewport({ ratio: 0.8 })
+    await views.press('Enter')
+    await expect(page.getByRole('button', { name: 'Board', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Saved views', exact: true }).scrollIntoViewIfNeeded()
+    await views.press('Enter')
+    await expect(views).toHaveAttribute('aria-expanded', 'false')
+    const more = page.getByRole('button', { name: 'More', exact: true })
+    await more.click()
+    const menu = page.getByRole('menu', { name: 'More' })
+    await expect(menu).toBeInViewport({ ratio: 0.95 })
+    await page.keyboard.press('End')
+    await expect(menu.getByRole('menuitem').last()).toBeInViewport({ ratio: 0.9 })
+    await page.keyboard.press('Escape')
+    await expect(more).toBeFocused()
+
+    await page.locator('[data-help-list="Trips"]').click()
+    await page.getByRole('button', { name: 'Use a form' }).click()
+    await page.getByRole('menuitem', { name: 'Return a bike' }).click()
+    const form = page.getByRole('dialog', { name: 'Return a bike' })
+    const search = form.getByRole('searchbox').first()
+    await search.fill('Red')
+    const old = form.getByRole('button', { name: 'Red 2', exact: true })
+    await expect(old).toBeVisible()
+    await search.fill('Blue')
+    await expect(old).toHaveCount(0)
+    await form.getByRole('button', { name: 'Blue 1', exact: true }).press('Enter')
+    const remove = form.getByRole('button', { name: 'Remove Blue 1' })
+    await expect(remove).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(form.getByLabel('Rate')).toBeFocused()
+    await expect(form.getByLabel('Rate')).toHaveValue('11')
+    await remove.click()
+    await expect(search).toBeFocused()
+    await expect(search).toBeInViewport()
+    await form.getByRole('button', { name: /^Add / }).click()
+    await expect(form.getByRole('alert').first()).toBeInViewport()
+  } finally {
+    await cleanup(ctx)
+  }
+})

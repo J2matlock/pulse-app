@@ -34,7 +34,7 @@ function AutoUpdateCheckToggle(): React.ReactElement {
   return (
     <ToggleRow
       label="Check for updates automatically when Pulse opens"
-      description={`Reads the latest version number from our release page. Nothing about you or your ${t('record', { many: true })} is sent.`}
+      description={`Pulse asks GitHub for the latest version. GitHub sees your IP address. The check sends none of your ${t('record', { many: true })}.`}
       checked={enabled}
       onChange={next => void toggle(next)}
     />
@@ -177,7 +177,7 @@ export function AboutSection(): React.ReactElement {
 
       <Section title="Your data">
         <div className="max-w-prose space-y-2 text-base text-slate-600 dark:text-slate-300">
-          <p>Your data stays on your computer. Nothing goes to the internet, nothing is reported back, and no account is needed.</p>
+          <p>Pulse keeps your workspace on this computer. You can work offline without an account. If you save a backup in a synced folder, your sync app can upload the encrypted copy.</p>
           <p>Built by a care coordinator, for anyone who keeps track of people or things with deadlines.</p>
         </div>
       </Section>

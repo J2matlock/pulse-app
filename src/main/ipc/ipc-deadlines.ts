@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { IPC } from '../../shared/ipc-channels'
 import { ok, fail, validId, notifyCaseLogChanged } from './ipc-utils'
 import { handlersFor, idArg, textArg } from './ipc-define'
+import { gridForRead, gridUnavailable } from './grid-read'
 import { loadDeadlines, loadGridDeadlineContext } from '../deadlines'
 import { RULE_KINDS, type RuleKind } from '../../shared/deadlineEngine'
 import { DeadlineActionError, markMeterDone, markStepDone, undoStep, reanchorProgress, markDone, undoMarkDone, type DoneChoice, extendDeadline, revokeExtension, setExtensionActive } from '../deadline-actions'
@@ -41,7 +42,7 @@ export function registerDeadlineHandlers(): void {
     }))
   })
 
-  define(IPC.GRID_DEADLINE_CONTEXT, [idArg()], (gridId) => ok(loadGridDeadlineContext(gridId)))
+  define(IPC.GRID_DEADLINE_CONTEXT, [idArg()], (gridId) => gridForRead(gridId) ? ok(loadGridDeadlineContext(gridId)) : gridUnavailable())
 
   define(IPC.DEADLINE_EXTEND, [
     idArg(), idArg(),

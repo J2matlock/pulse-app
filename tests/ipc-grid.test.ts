@@ -60,7 +60,7 @@ vi.mock('../src/main/ipc/ipc-cell', () => ({
   invalidateColumnCache: () => {},
 }))
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 
 async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
   const handler = handlers.get(channel)
@@ -180,6 +180,13 @@ describe('GRID_GET', () => {
 // ── GRID_GET_FULL ────────────────────────────────────────────────────────────
 
 describe('GRID_GET_FULL', () => {
+  it('only includes archived records for a boolean flag', async () => {
+    const { gridId } = seedGrid(testDb.db, { rowCount: 1 })
+    for (const channel of [IPC.GRID_GET, IPC.GRID_GET_FULL]) {
+      expect(await invoke(channel, gridId, 'false')).toMatchObject({ ok: false })
+    }
+  })
+
   it('returns extended data including cellFormats, rowTagsMap, savedViews', async () => {
     const { gridId } = seedGrid(testDb.db, { columnCount: 2, rowCount: 2 })
     const result = await invoke(IPC.GRID_GET_FULL, gridId) as { ok: true; data: Record<string, unknown> }
@@ -256,6 +263,30 @@ describe('GRID_CREATE', () => {
 // ── GRID_UPDATE ──────────────────────────────────────────────────────────────
 
 describe('GRID_UPDATE', () => {
+  it('checks each field before applying any part of an update', async () => {
+    const { gridId } = seedGrid(testDb.db, { name: 'Team' })
+    for (const patch of [
+      { name: 5 }, { description: false }, { sort_config: [] }, { column_order: {} },
+      { frozen_columns: -1 }, { frozen_columns: 0.5 }, { frozen_columns: 2 ** 60 },
+      { row_height: 'tall' }, { show_gridlines: '0' }, { show_row_numbers: 2 }, { show_alternating_rows: true },
+    ]) {
+      expect(await invoke(IPC.GRID_UPDATE, gridId, { name: 'Changed', ...patch })).toMatchObject({ ok: false })
+    }
+    expect(testDb.db.prepare('SELECT name FROM grids WHERE id = ?').pluck().get(gridId)).toBe('Team')
+  })
+
+  it('accepts stored settings, display flags and cleared optional fields', async () => {
+    const { gridId } = seedGrid(testDb.db)
+    const settings = {
+      description: null, frozen_columns: 0, sort_config: null, column_order: '[]',
+      show_gridlines: 0, show_row_numbers: 1, show_alternating_rows: 1,
+    }
+    for (const row_height of ['compact', 'comfortable', 'spacious']) {
+      expect(await invoke(IPC.GRID_UPDATE, gridId, { ...settings, row_height })).toMatchObject({ ok: true })
+      expect(testDb.db.prepare('SELECT * FROM grids WHERE id = ?').get(gridId)).toMatchObject({ ...settings, row_height })
+    }
+  })
+
   it('updates grid name', async () => {
     const { gridId } = seedGrid(testDb.db)
     const result = await invoke(IPC.GRID_UPDATE, gridId, { name: 'Updated Name' }) as { ok: boolean }

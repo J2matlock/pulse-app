@@ -6,7 +6,8 @@ import { textLength } from '../../shared/textLength'
 import { z } from 'zod'
 import { IPC } from '../../shared/ipc-channels'
 import { ok, fail, buildSafeSetClause, validId, logNonFatal } from './ipc-utils'
-import { handlersFor, idArg, idListArg, textArg } from './ipc-define'
+import { handlersFor, idArg, idListArg, schemaArg, textArg } from './ipc-define'
+import { gridForRead, gridUnavailable } from './grid-read'
 import { getDb, buildGridQuery, cachedStmt, invalidateGridStmtCache } from '../database'
 import { gridWorkedOut, workedOutKey } from '../worked-out'
 import { linkColumnSpecs, linkSpecKey } from '../../shared/links'
@@ -33,6 +34,21 @@ import { descriptionSchema, defaultSchema, defaultProblem } from '../../shared/c
 // ── IPC payload size limits ────────────────────────────────────────────────
 const MAX_REORDER_GRIDS = 500
 const MAX_REORDER_COLUMNS = 500
+
+// Keep the SQL allowlist and the accepted update fields together. Old lists
+// can have null serialized settings. Filters live in the window or saved_filters.
+const gridText = z.string().check(textLength({ max: 500_000 }))
+const gridUpdates = z.object({
+  name: gridText,
+  description: gridText.nullable(),
+  sort_config: gridText.nullable(),
+  column_order: gridText.nullable(),
+  frozen_columns: z.number().int().nonnegative(),
+  row_height: z.enum(['compact', 'comfortable', 'spacious']),
+  show_gridlines: z.literal([0, 1]),
+  show_row_numbers: z.literal([0, 1]),
+  show_alternating_rows: z.literal([0, 1]),
+}).partial()
 
 /**
  * Resolves visible/hidden columns for a grid and builds the pivot query result.
@@ -101,9 +117,9 @@ export function registerGridHandlers(): void {
     return ok(grids)
   })
 
-  define(IPC.GRID_GET, [idArg(), z.custom<boolean | undefined>()], (gridId, showArchived = false) => {
-    const grid = cachedStmt('grid_by_id', 'SELECT * FROM grids WHERE id = ?').get(gridId) as Grid | undefined
-    if (!grid) return fail(`That ${word('list')} no longer exists. It may have been deleted.`)
+  define(IPC.GRID_GET, [idArg(), z.boolean('Invalid request').optional()], (gridId, showArchived = false) => {
+    const grid = gridForRead(gridId)
+    if (!grid) return gridUnavailable()
 
     const { columns, hiddenColumns, rows, acuityLevels } = resolveGridColumns(gridId, showArchived)
     const sampleRows: Record<number, number> = {}
@@ -113,9 +129,9 @@ export function registerGridHandlers(): void {
     return ok({ grid, columns, hiddenColumns, rows, acuityLevels, sampleRows })
   })
 
-  define(IPC.GRID_GET_FULL, [idArg(), z.custom<boolean | undefined>()], (gridId, showArchived = false) => {
-    const grid = cachedStmt('grid_by_id', 'SELECT * FROM grids WHERE id = ?').get(gridId) as import('../../shared/types').Grid | undefined
-    if (!grid) return fail(`That ${word('list')} no longer exists. It may have been deleted.`)
+  define(IPC.GRID_GET_FULL, [idArg(), z.boolean('Invalid request').optional()], (gridId, showArchived = false) => {
+    const grid = gridForRead(gridId)
+    if (!grid) return gridUnavailable()
 
     const { columns, hiddenColumns, rows, acuityLevels } = resolveGridColumns(gridId, showArchived)
 
@@ -186,18 +202,8 @@ export function registerGridHandlers(): void {
     return ok(doCreate())
   }, { write: true })
 
-  define(IPC.GRID_UPDATE, [idArg(), z.custom<Partial<Grid>>()], (gridId, updates) => {
-    if (!updates || typeof updates !== 'object' || Array.isArray(updates)) return fail('Invalid payload')
-    // grids.filter_config is left as it is: nothing reads it (a list's filter on screen lives in the window,
-    // saved ones in saved_filters), so it isn't written either
-    const stringFields = ['sort_config', 'column_order', 'name', 'description'] as const
-    for (const field of stringFields) {
-      const val = (updates as Record<string, unknown>)[field]
-      if (val !== undefined && typeof val === 'string' && val.length > 500_000) return fail(`${field} value too large`)
-    }
-    const allowed = ['name', 'description', 'sort_config',
-      'column_order', 'frozen_columns', 'row_height', 'show_gridlines', 'show_row_numbers', 'show_alternating_rows'] as const
-    const result = buildSafeSetClause(updates as Record<string, unknown>, allowed, ["updated_at = datetime('now')"])
+  define(IPC.GRID_UPDATE, [idArg(), schemaArg(gridUpdates, 'Invalid payload')], (gridId, updates) => {
+    const result = buildSafeSetClause(updates, Object.keys(gridUpdates.shape), ["updated_at = datetime('now')"])
     if (!result) return fail('No valid fields to update')
 
     const db = getDb()
@@ -338,7 +344,7 @@ export function registerGridHandlers(): void {
   define(IPC.COLUMN_BATCH_UPDATE_VISIBILITY, [
     z.array(z.custom<{ columnId: number; isVisible: 0 | 1 }>(), 'Invalid visibility payload').min(1, 'Invalid visibility payload').max(500, 'Invalid visibility payload'),
   ], (updates) => {
-    if (!updates.every(u => Number.isInteger(u.columnId) && u.columnId > 0 && (u.isVisible === 0 || u.isVisible === 1))) {
+    if (!updates.every(u => validId(u?.columnId) && (u.isVisible === 0 || u.isVisible === 1))) {
       return fail('Invalid visibility entry — each must have integer columnId and isVisible 0|1')
     }
     const db = getDb()
@@ -362,7 +368,7 @@ export function registerGridHandlers(): void {
   define(IPC.COLUMN_BATCH_UPDATE_WIDTHS, [
     z.array(z.custom<{ columnId: number; width: number }>(), 'Invalid width update payload').min(1, 'Invalid width update payload').max(500, 'Invalid width update payload'),
   ], (updates) => {
-    if (!updates.every(u => Number.isInteger(u.columnId) && u.columnId > 0 && typeof u.width === 'number' && u.width > 0)) {
+    if (!updates.every(u => validId(u?.columnId) && typeof u.width === 'number' && u.width > 0)) {
       return fail('Invalid width entry — each must have integer columnId and positive width')
     }
     if (updates.some(u => u.width > 2000)) {
@@ -450,7 +456,8 @@ export function registerGridHandlers(): void {
   define(IPC.COLUMN_WORKED_OUT_SOURCES, [idArg()], (gridId) => ok(workedOutSources(gridId)))
 
   // The summaries and calculations alone, in one query, after an edit changed something they use
-  define(IPC.GRID_WORKED_OUT_VALUES, [idArg(), z.custom<boolean | undefined>()], (gridId, showArchived = false) => {
+  define(IPC.GRID_WORKED_OUT_VALUES, [idArg(), z.boolean('Invalid request').optional()], (gridId, showArchived = false) => {
+    if (!gridForRead(gridId)) return gridUnavailable()
     const db = getDb()
     const cols = db.prepare('SELECT id, grid_id, name, column_type, config FROM columns WHERE grid_id = ?').all(gridId) as Array<{ id: number; grid_id: number; name: string; column_type: string; config: string | null }>
     const workedOut = gridWorkedOut(db, cols, gridId)

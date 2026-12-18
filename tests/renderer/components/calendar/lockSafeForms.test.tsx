@@ -50,6 +50,25 @@ function fillAppointment() {
 }
 
 describe('the appointment form survives a lock', () => {
+  it('keeps a typed name pending until a match is chosen or the search is cleared', async () => {
+    const first = render(<MemoryRouter><AppointmentDialog start="2026-10-20T09:00" onClose={vi.fn()} /></MemoryRouter>)
+    await settle()
+    fireEvent.change(screen.getByLabelText('What'), { target: { value: 'Home visit' } })
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Odette' } })
+    lock()
+    first.unmount()
+    unlock()
+    render(<MemoryRouter><AppointmentDialogHost /></MemoryRouter>)
+    await settle()
+    const search = screen.getByRole('searchbox') as HTMLInputElement
+    expect(search.value).toBe('Odette')
+    expect(document.getElementById(search.getAttribute('aria-describedby')!)?.textContent).toContain('Choose a name')
+    const schedule = screen.getByRole('button', { name: 'Schedule' }) as HTMLButtonElement
+    expect(schedule.disabled).toBe(true)
+    fireEvent.change(search, { target: { value: '' } })
+    expect(schedule.disabled).toBe(false)
+  })
+
   it('opens again on unlock with every field, and says so', async () => {
     const odette = { rowId: 7, gridId: 2, name: 'Odette Guidry' }
     const first = render(<MemoryRouter><AppointmentDialog start="2026-10-20T09:00" record={odette} onClose={vi.fn()} /></MemoryRouter>)

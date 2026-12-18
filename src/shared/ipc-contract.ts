@@ -11,6 +11,7 @@
  * untyped fallback overload and skip these types; see audit A08-2.
  */
 
+import type { BatchLetterReview } from './letterReview'
 import type {
   Grid, Column, GridRow, AcuityLevel, CellFormat,
   AlertRule, AlertRuleUse, DeletedAlertRule, ChecklistItem, ChecklistTemplate, UrgentChecklistItem,
@@ -334,6 +335,8 @@ export interface ColumnMapping {
 }
 
 export interface ImportOptions {
+  /** Required at the IPC boundary. Internal imports can instead supply the parsed preview. */
+  previewId?: string
   gridId: number
   /** File path to import */
   filePath: string
@@ -389,6 +392,7 @@ export interface ImportResult {
 
 /** import:file-preview — what Pulse found in a spreadsheet before importing it */
 export interface ImportFilePreview {
+  previewId: string
   /** Sheet names (Excel only) */
   sheets: string[]
   activeSheet: number
@@ -505,6 +509,8 @@ export interface IPCContract {
   'row:get-deleted':         { args: [];                                                                                   return: DeletedRow[] }
   'row:count-deleted':       { args: [];                                                                                   return: number }
   'row:get':                 { args: [gridId: number, rowId: number];                                                      return: GridRow }
+  'row:transfer-many':       { args: [mode: 'move' | 'copy', source: number, target: number, rowIds: number[]];                 return: string }
+  'row:transfer-replay':     { args: [token: string, direction: 'undo' | 'redo', oldest?: string]; return: boolean }
   'row:move-to-grid':        { args: [rowId: number, targetGridId: number, putBack?: Omit<MovedAway, 'rowId'>];            return: MovedAway }
   'row:copy-to-grid':        { args: [rowId: number, targetGridId: number];                                                return: number }
   'row:get-manual-contacts': { args: [rowId: number];                                                                      return: ManualContact[] }
@@ -558,16 +564,16 @@ export interface IPCContract {
   'case-log:get':                 { args: [rowId: number, includeSystem?: boolean, includeVoided?: boolean, limit?: number, offset?: number, opts?: CaseLogQuery]; return: CaseLogEntry[] }
   'case-log:count':               { args: [rowId: number, includeSystem?: boolean, includeVoided?: boolean, opts?: CaseLogQuery]; return: number }
   'case-log:counts':              { args: [rowId: number, includeSystem?: boolean, includeVoided?: boolean, opts?: CaseLogQuery]; return: CaseLogCounts }
-  'case-log:create':              { args: [rowId: number, content: string, logType: string, followUpDate: string | null, measures?: { minutes?: number | null; miles?: number | null; extra?: Record<string, number | null> | null }, occurredOn?: string | null]; return: CreatedCaseLogEntry }
+  'case-log:create':              { args: [rowId: number, content: string, logType: string, followUpDate: string | null, measures?: { minutes?: number | null; miles?: number | null; extra?: Record<string, number | null> | null }, occurredOn?: string | null, clearDraft?: boolean]; return: CreatedCaseLogEntry }
   'case-log:update':              { args: [id: number, content: string];                     return: true }
-  'case-log:delete':              { args: [id: number];                                      return: true }
+  'case-log:delete':              { args: [id: number, voidIfExpired?: boolean]; return: { reverted_dates: NoteDateRevert[]; voided?: boolean } }
   'case-log:toggle-pin':          { args: [id: number, pinned: boolean];                     return: true }
   'case-log:complete-followup':   { args: [id: number];                                      return: { sysLogId: number | null } }
   'case-log:uncomplete-followup': { args: [id: number];                                      return: true }
-  'case-log:void':                { args: [id: number, reason: string];                      return: true }
+  'case-log:void':                { args: [id: number, reason: string]; return: { reverted_dates: NoteDateRevert[] } }
   'case-log:get-edits':           { args: [id: number];                                      return: Array<{ content: string; replaced_at: string }> }
-  'case-log:unvoid':              { args: [id: number, opts?: { logRestore?: boolean }]; return: true }
-  'case-log:restore':             { args: [entry: CaseLogEntry];                  return: true }
+  'case-log:unvoid':              { args: [id: number, opts?: { logRestore?: boolean; undoOnly?: boolean }]; return: { updated_dates: NoteDateUpdate[] } }
+  'case-log:restore':             { args: [entry: CaseLogEntry]; return: { updated_dates: NoteDateUpdate[] } }
 
   // ── Scrap Notes ─────────────────────────────────────────────────────────
   'scrap-note:get':     { args: [rowId: number];                    return: ScrapNote | null }
@@ -596,7 +602,7 @@ export interface IPCContract {
   'task:get-all':     { args: [gridId?: number];                                                                                                    return: CaseloadTask[] }
   'task:create':      { args: [task: Omit<CaseloadTask, 'id' | 'created_at' | 'updated_at'>];                                                      return: CaseloadTask }
   /** `silent`: undo/redo put values back as they were (a due date put back keeps the rule's day of the month) */
-  'task:update':      { args: [id: number, updates: Partial<CaseloadTask>, opts?: { silent?: boolean }];                                            return: true }
+  'task:update':      { args: [id: number, updates: Partial<CaseloadTask>, opts?: { silent?: boolean }];                                            return: Partial<CaseloadTask> }
   /** `token` puts the task back, with its completion history, through task:restore-kept */
   'task:delete':      { args: [id: number];                                                                                                          return: { token: string | null } }
   'task:delete-many': { args: [ids: number[]];                                                                                                       return: { token: string | null } }
@@ -666,12 +672,12 @@ export interface IPCContract {
   'onboarding:setup-grid': { args: [setup: Record<string, unknown>]; return: { gridId: number; colIdByName: Record<string, number> } }
   'onboarding:date-rules': { args: [gridId: number, answers: DateRuleAnswer[]]; return: number }
   'sample-data:status':    { args: [];                               return: { gridId: number | null; sampleRows: number } }
-  'sample-data:preview':   { args: [];                               return: { remove: number; keep: number; ownInSampleList: number } }
+  'sample-data:preview':   { args: [];                               return: { token: string; gridId: number | null; remove: number; keep: number; ownInSampleList: number } }
   'sample-data:answer':    { args: [rowId: number, answer: 'keep' | 'sample' | 'later']; return: true }
-  'sample-data:remove':    { args: [];                               return: { removed: number; kept: number; keptListName: string | null } }
+  'sample-data:remove':    { args: [token: string];                               return: { removed: number; kept: number; keptListName: string | null } }
 
   // ── App Utilities ───────────────────────────────────────────────────────
-  'app:get-info':           { args: [];                                   return: AppInfo }
+  'app:get-info':           { args: [include?: 'password-vault'];          return: AppInfo }
   'app:open-external':      { args: [url: string];                        return: true }
   'app:open-license':       { args: [which: LicenseDoc];                  return: true }
   'app:show-file-dialog':   { args: [options: Record<string, unknown>];   return: OpenDialogResult }
@@ -705,7 +711,7 @@ export interface IPCContract {
   'export:supervisor-report': { args: [options: Record<string, unknown>];  return: true }
   'export:pdf-contact':       { args: [providerId: number];               return: string | null }
   'export:pdf-directory':     { args: [filterParams: ContactFilterParams]; return: string | null }
-  'import:file':              { args: [options: ImportOptions];  return: ImportResult }
+  'import:file':              { args: [options: ImportOptions & { previewId: string }];  return: ImportResult }
   'import:file-preview':      { args: [filePath: string, sheetIndex?: number, headerRowIndex?: number]; return: ImportFilePreview }
   'import:detect-columns':    { args: [gridId: number, headers: string[], types?: Array<{ index: number; detectedType: string }>]; return: ColumnMapping[] }
 
@@ -745,8 +751,8 @@ export interface IPCContract {
   'search:clients-cross-grid': { args: [search: string, offset?: number, excludeGridId?: number]; return: CrossGridSearchResult[] }
 
   // ── File Association ────────────────────────────────────────────────────
-  'file-assoc:get-pending':   { args: [];                   return: { filePath: string; preview: unknown; workspace?: { source: StarterRef; summary: StarterSummary } } | null }
-  'file-assoc:clear-pending': { args: [];                   return: true }
+  'file-assoc:get-pending':   { args: [];                   return: { requestId: string; filePath: string; preview: unknown; workspace?: { source: StarterRef; summary: StarterSummary } } | null }
+  'file-assoc:clear-pending': { args: [requestId: string];  return: boolean }
   'file-assoc:open-dropped':  { args: [filePath: string];   return: { staged: true; dbOpen: boolean } }
   'file-assoc:register':      { args: [register?: boolean]; return: true }
   'file-assoc:is-registered': { args: [];                   return: boolean }
@@ -770,7 +776,7 @@ export interface IPCContract {
   'contacts:unlink-client':             { args: [linkId: number, silent?: boolean];                                                     return: { sysLogId: number | null } }
   'contacts:add-interaction':           { args: [providerId: number, contactType: string, content: string, createdAt?: string];         return: ProviderInteraction }
   'contacts:update-interaction':        { args: [id: number, data: { content?: string; contact_type?: string }];                        return: true }
-  'contacts:delete-interaction':        { args: [id: number];                                                                           return: true }
+  'contacts:delete-interaction':        { args: [id: number];                                                                           return: { token: string } }
   'contacts:get-interactions':          { args: [providerId: number];                                                                   return: ProviderInteraction[] }
   'contacts:mark-availability-checked': { args: [providerId: number];                                                                   return: true }
   'contacts:get-custom-fields':         { args: [categoryId: number];                                                                   return: ProviderCustomField[] }
@@ -806,7 +812,7 @@ export interface IPCContract {
 
   // ── Documents and other exports ─────────────────────────────────────────
   'letter-template:placeholder-fields': { args: [gridId: number];                                                     return: PlaceholderFieldGroup[] }
-  'documents:batch':        { args: [templateId: number, target: DocTarget, page: 'letter' | 'postcard'];               return: { filePath: string; count: number; unknown: string[] } | null }
+  'documents:batch':        { args: [templateId: number, target: DocTarget, page: 'letter' | 'postcard', reviewed?: string]; return: { filePath: string; count: number; unknown: string[] } | { review: BatchLetterReview } | null }
   'documents:labels':       { args: [target: DocTarget, addressColumnId: number, layout: 'avery-5160' | 'avery-5163']; return: { filePath: string; count: number; skipped: number } | null }
   'dashboard:recent-activity': { args: [];                                                                             return: RecentActivityItem[] }
   'export:audit-report':    { args: [scope: AuditScope];                                       return: { filePath: string; clients: number; events: number } | null }
@@ -849,6 +855,7 @@ export interface IPCContract {
   'links:type-count':     { args: [id: number];                                                return: number }
   'links:get':            { args: [rowId: number];                                             return: RowLinks[] }
   'links:add':            { args: [typeId: number, fromRowId: number, toRowId: number, opts?: { silent?: boolean }]; return: LinkChange }
+  'links:replay':         { args: [token: string, direction: 'undo' | 'redo']; return: boolean }
   'links:remove':         { args: [typeId: number, fromRowId: number, toRowId: number, opts?: { silent?: boolean }]; return: LinkChange }
   'links:search':         { args: [typeId: number, direction: LinkDirection, query: string];   return: LinkedRecord[] }
   'links:create-record':  { args: [typeId: number, direction: LinkDirection, rowId: number, name: string, opts?: { silent?: boolean }]; return: { rowId: number; change: LinkChange } }
@@ -871,7 +878,7 @@ export interface IPCContract {
   'appointments:create':          { args: [input: ApptInput, rule?: SeriesRule | null];        return: ApptChange }
   'appointments:update':          { args: [id: number, patch: ApptPatch, scope?: EditScope, rule?: SeriesRule | null]; return: ApptChange }
   'appointments:delete':          { args: [id: number, scope?: EditScope];                     return: ApptChange }
-  'appointments:restore':         { args: [snapshot: ApptSnapshot];                            return: void }
+  'appointments:restore':         { args: [snapshot: ApptSnapshot];                            return: ApptSnapshot }
   'appointments:set-status':      { args: [id: number, status: ApptStatus, opts?: ApptStatusOptions]; return: ApptStatusChange }
   'appointments:upcoming-count':  { args: [rowIds: number[]];                                  return: number }
   'appointments:cancel-upcoming': { args: [rowIds: number[]];                                  return: ApptChange }
@@ -883,7 +890,7 @@ export interface IPCContract {
   'forms:list':    { args: [gridId: number];                                                   return: Form[] }
   'forms:save':    { args: [input: FormInput];                                                 return: Form }
   'forms:delete':  { args: [id: number];                                                       return: LibraryDeleteResult }
-  'forms:submit':  { args: [formId: number, rowId: number | null, values: FormValues, noteAnswers?: Record<string, string>, back?: FormBackLink | null]; return: FormChange }
+  'forms:submit':  { args: [formId: number, rowId: number | null, values: FormValues, noteAnswers?: Record<string, string>, back?: FormBackLink | null, newLinks?: { tempId: number; gridId: number; name: string }[]]; return: FormChange }
   'forms:undo':    { args: [change: FormChange];                                               return: void }
   /** false: nothing could be put back; otherwise the change as redone (a linked record moved again) */
   'forms:redo':    { args: [change: FormChange];                                               return: FormChange | false }

@@ -4,6 +4,7 @@
  */
 import { z } from 'zod'
 import { textLength } from './textLength'
+import { numberInputOk } from './numbers'
 import { columnTypesWhere, columnTraits } from './columnTraits'
 import { unhandledCase } from './assertNever'
 import { stageConfigOf, type StageMoveResult } from './stages'
@@ -99,6 +100,8 @@ export const formStartSchema = z.object({
   linkColumnId: z.number().int().positive(),
   /** A column on the other list: stored, or worked out (summary, calculated) */
   columnId: z.number().int().positive(),
+  /** On add, require the entire positive amount from one linked currency column. */
+  fullAmount: z.literal(true).optional(),
 }).strict()
 export type FormStart = z.infer<typeof formStartSchema>
 
@@ -166,8 +169,8 @@ export function alsoPhrase(how: AlsoHow, targetColumnName: string, recordWord: s
   }
 }
 
-/** What a question's starting value says: "Starts from Monthly rent on the linked unit; it can be changed" */
-export function startPhrase(sourceColumnName: string, recordWord: string): string {
+export function startPhrase(sourceColumnName: string, recordWord: string, fullAmount = false): string {
+  if (fullAmount) return `Uses the full amount from ${sourceColumnName} on one linked ${recordWord}. It must be greater than zero.`
   return `Starts from ${sourceColumnName} on the linked ${recordWord}; it can be changed`
 }
 
@@ -192,7 +195,7 @@ export const formFieldSchema = z.discriminatedUnion('kind', [
     required: z.boolean().optional(),
     width: z.enum(['full', 'half']).optional(),
     also: alsoListSchema.optional(),
-    /** Starts from a column on the linked record (a value the person can change) */
+    /** Starts from a column on the linked record. Editable unless fullAmount applies. */
     start: formStartSchema.optional(),
     /** A dropdown or status question: always this answer, not shown */
     fixed: z.string().trim().check(textLength({ min: 1, max: 200 })).optional(),
@@ -271,9 +274,11 @@ export const FORM_USED_PREFIX = 'form_used:'
  * when the record is edited, moved to the Trash or linked elsewhere
  */
 export const FORM_CARRY_PREFIX = 'form_carry:'
+/** Last explicit form clear per column of a record. */
+export const FORM_CARRY_RESET_PREFIX = 'form_carry_reset:'
 
 /** Settings rows that belong to forms, never listed with the settings */
-export const FORM_SETTING_PREFIXES = [FORM_MOVE_PREFIX, FORM_CLEAR_PREFIX, FORM_USED_PREFIX, FORM_CARRY_PREFIX] as const
+export const FORM_SETTING_PREFIXES = [FORM_MOVE_PREFIX, FORM_CLEAR_PREFIX, FORM_USED_PREFIX, FORM_CARRY_PREFIX, FORM_CARRY_RESET_PREFIX] as const
 
 const articled = (w: string) => `${/^[aeiou]/i.test(w) ? 'an' : 'a'} ${w}`
 
@@ -349,6 +354,8 @@ export interface Form {
   updated_at: string
   /** Fields whose column no longer exists, dropped when the form was read */
   dropped?: number
+  /** A required amount lost its question or source. Adding must stop until the form is repaired. */
+  fullAmountProblem?: string
   /** Moves a record to a stage on saving (each left out when its link, stage or condition is gone) */
   moves?: FormMove[]
   /** Empties columns on a linked record or this one on saving (each left out when its link, every column or its condition is gone) */
@@ -365,6 +372,9 @@ export function formShowsOnly(columnType: string): boolean {
 
 /** What a form submit changed, so one undo step can put it back */
 export interface FormChange {
+  /** Main keeps the exact linked records this submit created for Undo and Redo. */
+  linkedToken?: string
+  linkedGridIds?: number[]
   rowId: number
   /** The record was made by this submit */
   created: boolean
@@ -379,7 +389,9 @@ export interface FormChange {
    * after, so undo and redo can put them back, and the change note written
    * when the column keeps a history of changes (voided on undo)
    */
-  carried: Array<{ rowId: number; columnId: number; previous: string | null; next: string | null; noteId?: number | null }>
+  carried: Array<{ rowId: number; columnId: number; previous: string | null; next: string | null; noteId?: number | null; reset?: string }>
+  /** Main keeps reset markers for explicitly emptied cells and any linked records' changed carry memos. */
+  carryResetToken?: string
   /**
    * Links this submit took away because a new link took the place on a side
    * that holds one record (a "New borrower" form from a book replaces the book's
@@ -426,5 +438,5 @@ export type FormBackLink = z.infer<typeof formBackLinkSchema>
  * saving would refuse.
  */
 export function formNumberOk(text: string): boolean {
-  return /^-?[\d,]*\.?\d+$/.test(text.trim().replace(/^\$/, ''))
+  return numberInputOk(text)
 }

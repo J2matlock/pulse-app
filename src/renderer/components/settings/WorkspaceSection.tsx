@@ -45,7 +45,7 @@ export function WorkspaceSection(): React.ReactElement {
       const r = await safeInvoke(IPC.WORKSPACE_EXPORT_TEMPLATE)
       if (!r.ok) toast.error(friendlyError(r.error))
       else if (r.data) {
-        toast.success(`Saved your setup as a template file. Only ${t('list', { many: true })}, columns and rules are in it, no ${t('record', { many: true })} or ${t('activity', { many: true })}.`)
+        toast.success(`Saved your setup without your ${t('record', { many: true })} or ${t('activity', { many: true })}. Anyone with the file can read the setup. Check it before sharing.`)
         // What a template file has no place for, so nobody is surprised on the other computer
         if (r.data.leftOut.length) toast(`Not in the file:\n${r.data.leftOut.join('\n')}`, { duration: 15000 })
       }
@@ -94,12 +94,12 @@ export function WorkspaceSection(): React.ReactElement {
       <section className="space-y-2 pt-6 border-t border-slate-200 dark:border-slate-700" aria-labelledby="add-from-file">
         <h2 id="add-from-file" className="text-xl font-semibold text-slate-800 dark:text-slate-100">Add {t('list', { many: true })} from a template file</h2>
         <p className="text-base text-slate-600 dark:text-slate-300">
-          A setup someone made for you, with its {t('list', { many: true })}, columns and deadline rules. The file ends in .pulse. Nothing you already have is changed.
+          Open a .pulse file to preview its {t('list', { many: true })}, columns and deadline rules. Check the words, features, “Made for” name and license terms. They can affect the whole workspace.
         </p>
         {madeFor && <p className="text-base text-slate-700 dark:text-slate-200" data-testid="workspace-made-for">This setup was made for {madeFor}</p>}
         {sources.map(src => <p key={src.id} className="text-base text-slate-700 dark:text-slate-200" data-testid="workspace-template-version">{describeSource(src)}</p>)}
         <p className="text-base text-slate-600 dark:text-slate-300">
-          Got a newer version of the template your setup came from? Open it here and choose "Update this setup": it adds what's new and keeps everything you entered.
+          Got a newer version of your template? Choose "Update this setup…" to review the changes. Your entries stay in place. Updated rules can change calculated deadlines.
         </p>
         <button type="button" className="btn-secondary inline-flex items-center gap-2" disabled={templateFile.busy} onClick={() => void templateFile.open()}>
           <FolderOpen className="w-4 h-4" aria-hidden="true" />
@@ -114,7 +114,7 @@ export function WorkspaceSection(): React.ReactElement {
             <h2 id="share-setup" className="text-xl font-semibold text-slate-800 dark:text-slate-100">Share my whole setup</h2>
             <p className="text-base text-slate-600 dark:text-slate-300">
               Save your {t('list', { many: true })}, columns, choices, deadline rules, checklists, forms, letters, saved reports, help notes and words as a template file a coworker can open.
-              It never includes {t('record', { many: true })}, {t('activity', { many: true })} or anything about you, but anything typed into the setup itself goes with it, such as a name in a letter, a help note or a dropdown choice.
+              It leaves out your {t('record', { many: true })} and {t('activity', { many: true })}. Anyone with the file can read the setup, including any “Made for” name and license terms. Check letters, help notes and dropdown choices for private details before sharing.
               {madeFor && ` It still says it was made for ${madeFor}.`}
             </p>
             <div className="flex flex-wrap gap-2">

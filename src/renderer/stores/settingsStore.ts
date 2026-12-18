@@ -25,6 +25,8 @@ export function localeClockFormat(): '12h' | '24h' {
 
 interface SettingsState {
   isLocked: boolean
+  /** Keep sign-in out of reach while main finishes the outgoing session. */
+  lockPending: boolean
   isPasswordSetup: boolean
   theme: Theme
   autoLockMinutes: number
@@ -50,8 +52,8 @@ interface SettingsState {
   setPasswordSetup: (setup: boolean) => void
   setTheme: (theme: Theme) => void
   setAutoLockMinutes: (minutes: number) => void
-  /** 'idle': the inactivity lock, at once (no copy to the second place first) */
-  lock: (how?: 'idle') => Promise<void>
+  /** A forced lock has already closed the database. Setup can lock after saving the password. */
+  lock: (how?: 'idle' | 'forced' | 'setup') => Promise<void>
   /** The inactivity timer's lock: the same, and the lock screen says why */
   lockAfterIdle: () => Promise<void>
   setFocusModeOpen: (open: boolean) => void
@@ -96,6 +98,7 @@ function writeCachedTheme(theme: Theme): void {
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   isLocked: true,
+  lockPending: false,
   isPasswordSetup: false,
   // Follows the computer's light/dark choice until a theme is saved; a new install used to open
   // dark whatever the computer was set to, which looked broken next to Excel and Outlook (UX-A-02).
@@ -117,7 +120,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   dateFormat: 'us',
   lockedAfterIdleMinutes: null,
 
-  setLocked: (locked) => set({ isLocked: locked }),
+  setLocked: (locked) => { if (locked || !get().lockPending) set({ isLocked: locked }) },
   setPasswordSetup: (setup) => set({ isPasswordSetup: setup }),
   setTheme: (theme) => { writeCachedTheme(theme); set({ theme }) },
   setAutoLockMinutes: (minutes) => set({ autoLockMinutes: minutes }),
@@ -170,26 +173,33 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     })
   },
 
-  lockAfterIdle: async () => {
-    const minutes = get().autoLockMinutes
-    await get().lock('idle')
-    set({ lockedAfterIdleMinutes: minutes })
-  },
+  lockAfterIdle: () => get().lock('idle'),
 
   lock: async (how) => {
-    // Pending saves (an open cell, the scratch pad) go out before the lock
-    // closes the database; IPC keeps them ahead of AUTH_LOCK
-    flushPendingEdits()
+    if (get().lockPending) return
+    // Main already asked us to flush before a forced close. Sending edits or
+    // another lock now could reach a different session.
+    const forced = how === 'forced'
+    if (!forced) flushPendingEdits()
+    set({
+      isLocked: true,
+      lockPending: !forced,
+      isPasswordSetup: forced || how === 'setup' || get().isPasswordSetup,
+      focusModeOpen: false,
+      recoverySession: false,
+      lockedAfterIdleMinutes: how === 'idle' ? get().autoLockMinutes : null,
+    })
+    useUndoStore.getState().clear()
+    pulseEvents.emit('app:locked')
+    if (forced) return
     try {
       // 'idle': main locks at once, without waiting on a copy to the second place
       await (how === 'idle' ? storeInvoke(IPC.AUTH_LOCK, 'idle') : storeInvoke(IPC.AUTH_LOCK))
     } catch (err) {
       rlog.error('SettingsStore', 'Lock IPC failed', err)
       // Lock UI even if IPC fails
+    } finally {
+      set({ lockPending: false })
     }
-    useUndoStore.getState().clear()
-    set({ isLocked: true, focusModeOpen: false, recoverySession: false, lockedAfterIdleMinutes: null })
-    // Locked means no record data left in the window's memory (A24-11)
-    pulseEvents.emit('app:locked')
   }
 }))

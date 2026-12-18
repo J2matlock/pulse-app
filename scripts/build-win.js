@@ -17,7 +17,7 @@
  *   7. Clean up staging dir
  *
  * Free and open source under GPL-3.0-only. Releases ship unsigned by default
- * alongside SHA256SUMS.txt (Windows SmartScreen may show "More info → Run anyway"
+ * alongside SHA256SUMS.txt (Windows SmartScreen may show an unknown-publisher warning
  * on first launch); pass --sign (or set PULSE_SIGN=1) only if Azure signing is configured.
  * The build stops unless that matches WINDOWS_BUILD_SIGNED in src/shared/buildSigning.ts,
  * which decides what the app and the public documents say about signing.
@@ -28,9 +28,10 @@
 const { execSync } = require('child_process')
 const fs = require('fs')
 const path = require('path')
-const { updateSha256Sums: updateReleaseSums, windowsSigningMismatch } = require('./release-sums')
+const { windowsSigningMismatch } = require('./release-sums')
+const { finishPlatform } = require('./release-build')
 const { writeStagingPackage, STAGING_INSTALL_CMD, assertStagedDepsMatchLock } = require('./staging-deps')
-const { numericWindowsVersion } = require('./win-version')
+const { numericWindowsVersion, windowsPayloadHash } = require('./win-version')
 
 const ROOT = path.resolve(__dirname, '..')
 const STAGING = path.join(ROOT, '.build-staging')
@@ -61,12 +62,6 @@ function dirSizeBytes(dir) {
 
 function formatDirSizeMb(dir) {
   return `${(dirSizeBytes(dir) / 1024 / 1024).toFixed(1)} MB`
-}
-
-function updateSha256Sums(filePath, filename) {
-  const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version
-  const hex = updateReleaseSums({ dist: DIST, version, filePath, filename })
-  console.log(`[build-win] SHA-256 (${filename}): ${hex}`)
 }
 
 function validateSigningSetup() {
@@ -116,15 +111,6 @@ if (fs.existsSync(STAGING)) {
   console.log('[build-win] Cleaning prior staging dir...')
   fs.rmSync(STAGING, { recursive: true, force: true })
 }
-// Remove stale exe files from dist/ (keeps non-exe files like yaml/yml)
-if (fs.existsSync(DIST)) {
-  const staleExes = fs.readdirSync(DIST).filter(f => f.endsWith('.exe'))
-  for (const f of staleExes) {
-    fs.unlinkSync(path.join(DIST, f))
-    console.log(`[build-win] Removed stale: ${f}`)
-  }
-}
-
 // ---------- step 1: electron-vite build ----------
 console.log('\n=== Step 1: electron-vite build ===')
 run('npx electron-vite build')
@@ -209,7 +195,7 @@ if (fs.existsSync(fusesSource)) {
 const electronVersion = require('electron/package.json').version
 // Run from the staging dir: electron-builder 26.17+ refuses hook paths (afterPack) outside the working directory
 const builderCli = path.join(ROOT, 'node_modules', 'electron-builder', 'cli.js')
-run(`node "${builderCli}" --win --dir --project "${STAGING}" -c.electronVersion=${electronVersion}`, { cwd: STAGING })
+run(`node "${builderCli}" --win --x64 --dir --project "${STAGING}" -c.electronVersion=${electronVersion}`, { cwd: STAGING })
 
 // ---------- step 5: verify win-unpacked ----------
 console.log('\n=== Step 5: Verify win-unpacked ===')
@@ -311,17 +297,18 @@ for (const [name, value] of Object.entries(launcherDetails)) {
 }
 const defines = [
   `/DAppVersion=${pkg.version}`,
+  `/DPayloadHash=${windowsPayloadHash(winUnpacked)}`,
   `/DAppNumericVersion=${numericWindowsVersion(pkg.version)}`,
   ...Object.entries(launcherDetails).map(([name, value]) => `/D${name}="${value}"`),
   `/DSourcePath="${winPath(winUnpacked)}"`,
-  `/DOutputDir="${winPath(DIST)}"`,
+  `/DOutputDir="${winPath(stagingDist)}"`,
   `/DIconPath="${winPath(path.join(ROOT, 'build', 'icon.ico'))}"`,
 ].join(' ')
 
 run(`${isccCmd} ${defines} "${winPath(issScript)}"`)
 
 // Verify PULSE.exe was created
-const launcherExe = path.join(DIST, 'PULSE.exe')
+const launcherExe = path.join(stagingDist, 'PULSE.exe')
 if (!fs.existsSync(launcherExe)) {
   console.error('[build-win] ERROR: PULSE.exe was not created!')
   process.exit(1)
@@ -331,15 +318,10 @@ console.log(`[build-win] Launcher created: PULSE.exe (${(launcherSize / 1024 / 1
 
 if (SIGN_ENABLED) {
   console.log('\n=== Step 6b: Sign PULSE.exe launcher ===')
-  try {
-    run(`node "${path.join(ROOT, 'scripts', 'sign-exe.js')}" "${launcherExe}"`)
-  } catch (err) {
-    try { fs.unlinkSync(launcherExe) } catch {}
-    throw err
-  }
+  run(`node "${path.join(ROOT, 'scripts', 'sign-exe.js')}" "${launcherExe}"`)
 }
 
-updateSha256Sums(launcherExe, 'PULSE.exe')
+finishPlatform(stagingDist, DIST, pkg.version, 'win')
 
 // ---------- step 7: cleanup + restore ----------
 console.log('\n=== Step 7: Cleanup ===')
@@ -347,12 +329,4 @@ fs.rmSync(STAGING, { recursive: true, force: true })
 console.log('[build-win] Staging directory removed')
 
 console.log('\n=== Build complete! ===')
-// List output
-if (fs.existsSync(DIST)) {
-  const artifacts = fs.readdirSync(DIST).filter(f => f.endsWith('.exe') && !f.startsWith('win-'))
-  for (const a of artifacts) {
-    const size = fs.statSync(path.join(DIST, a)).size
-    console.log(`  ${a} (${(size / 1024 / 1024).toFixed(1)} MB)`)
-  }
-  console.log('\n  Users download PULSE.exe — first launch extracts, subsequent launches are instant.')
-}
+console.log('  PULSE.exe was built.')

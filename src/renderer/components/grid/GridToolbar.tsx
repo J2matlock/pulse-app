@@ -24,7 +24,7 @@ import { AcuityConfigPanel } from './AcuityConfigPanel'
 import { SavedViewsDropdown } from './SavedViewsDropdown'
 import { ColumnSelectDialog } from '../shared/ColumnSelectDialog'
 import { dropdownVariants } from '../../utils/animations'
-import { useMenuKeys, type MenuKeysOptions } from '../../hooks/useMenuKeys'
+import { useMenuKeys } from '../../hooks/useMenuKeys'
 import { useVocab } from '../../hooks/useVocab'
 import { useFeature } from '../../hooks/useFeature'
 import { LinkSetupDialog } from '../links/LinkSetupDialog'
@@ -46,14 +46,13 @@ import { safeInvoke } from '../../utils/safeInvoke'
 import { IPC } from '../../../shared/ipc-channels'
 
 /** A toolbar pop-up's ref (kept in view at the window's edge) and its keyboard model (AUDIT-044) */
-function useToolbarPopup(open: boolean, close: () => void, options?: MenuKeysOptions & { edgeAware?: boolean }) {
+function useToolbarPopup(open: boolean, close: () => void) {
   const ref = useRef<HTMLDivElement | null>(null)
-  const edgeAware = options?.edgeAware ?? true
   const setRef = useCallback((el: HTMLDivElement | null) => {
     ref.current = el
-    if (edgeAware) edgeAwareRefCallback(el)
-  }, [edgeAware])
-  const onKeyDown = useMenuKeys(ref, open, close, options)
+    edgeAwareRefCallback(el)
+  }, [])
+  const onKeyDown = useMenuKeys(ref, open, close)
   return { ref: setRef, onKeyDown }
 }
 
@@ -64,9 +63,11 @@ function useToolbarPopup(open: boolean, close: () => void, options?: MenuKeysOpt
  * - wide: everything on the row, the list settings button with its name;
  * - mid (a 1366 laptop): Show, Reports and the list settings go under More;
  * - narrow (that laptop at 125% scaling, or a 1100px window): Add column goes under More too.
+ * - compact (a small window at high zoom): put view choices behind one disclosure.
  */
-export type ToolbarTier = 'wide' | 'mid' | 'narrow'
+export type ToolbarTier = 'wide' | 'mid' | 'narrow' | 'compact'
 export function toolbarTierFor(width: number): ToolbarTier {
+  if (width > 0 && width < 700) return 'compact'
   return width >= 1400 ? 'wide' : width >= 960 ? 'mid' : 'narrow'
 }
 
@@ -165,7 +166,7 @@ export function GridToolbar(): React.ReactElement {
   const filesOn = useFeature('attachments')
   const everydayMode = useEverydayMode()
   const [showFormMenu, setShowFormMenu] = useState(false)
-  const formMenu = useToolbarPopup(showFormMenu, useCallback(() => setShowFormMenu(false), []), { edgeAware: false })
+  const formMenu = useToolbarPopup(showFormMenu, useCallback(() => setShowFormMenu(false), []))
   const viewMenu = useToolbarPopup(showViewMenu, useCallback(() => setShowViewMenu(false), []))
   const reportsMenu = useToolbarPopup(showReportsMenu, useCallback(() => setShowReportsMenu(false), []))
   const moreMenu = useToolbarPopup(showMoreMenu, useCallback(() => setShowMoreMenu(false), []))
@@ -232,7 +233,11 @@ export function GridToolbar(): React.ReactElement {
   const tier = useToolbarTier(toolbarRef)
   // What moves under More when the row is too short for it
   const foldShowReports = tier !== 'wide'
-  const foldAddColumn = tier === 'narrow'
+  const compact = tier === 'compact'
+  const foldAddColumn = tier === 'narrow' || compact
+  const viewsId = React.useId()
+  const [viewsOpen, setViewsOpen] = useState(false)
+  const filtered = useGridStore(s => s.showStarredOnly || s.activeFilters.length > 0)
 
   const allColumns = useMemo(() => [...columns, ...hiddenColumns].sort((a, b) => a.position - b.position), [columns, hiddenColumns])
 
@@ -419,7 +424,7 @@ export function GridToolbar(): React.ReactElement {
   const listSettingsLabel = `${t('list', { cap: true })} settings`
 
   return (
-    <div ref={toolbarRef} data-bliss-toolbar="" className="@container flex items-center flex-wrap gap-2 px-4 py-2 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex-shrink-0">
+    <div ref={toolbarRef} data-bliss-toolbar="" className="@container flex items-center flex-wrap gap-2 px-4 @max-[700px]/work:px-2 py-2 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex-shrink-0">
       {/* Up front: Add, the filters, Saved views and Group; then Show, Reports, Add column and More (G-22).
           Every button keeps its name; on a shorter row Show, Reports and the settings fold into More (UX-B-08, UX-B-09) */}
       {/* Add row */}
@@ -450,7 +455,7 @@ export function GridToolbar(): React.ReactElement {
               <div className="fixed inset-0 z-40" data-dialog-backdrop="" onClick={() => setShowFormMenu(false)} />
               <div role="menu" aria-label="Use a form" ref={formMenu.ref} onKeyDown={formMenu.onKeyDown} className="absolute left-0 top-full mt-1 w-64 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shadow-lg py-1 z-50">
                 {listForms.map(f => (
-                  <button key={f.id} role="menuitem" type="button" className="w-full text-left px-4 text-base text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700" style={{ minHeight: 44 }}
+                  <button key={f.id} role="menuitem" type="button" data-help-form={f.name} data-help-grid={activeGridId} className="w-full text-left px-4 text-base text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700" style={{ minHeight: 44 }}
                     onClick={() => { setShowFormMenu(false); pulseEvents.emit('form:fill', { formId: f.id, gridId: activeGridId }) }}>
                     {f.name}
                   </button>
@@ -471,54 +476,66 @@ export function GridToolbar(): React.ReactElement {
         </div>
       )}
 
-      {/* Top-level Table | Board switch: the one place to switch views (offers 1-click board setup if none yet) */}
-      {stagesOn && (hasStage || (!everydayMode && allColumns.length > 0)) && (
-        <div
-          role="group"
-          aria-label="View mode"
-          data-testid="toolbar-view-switch"
-          className="inline-flex items-center rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-100/80 dark:bg-slate-800 p-0.5"
-        >
-          <button
-            type="button"
-            aria-pressed={!hasStage || viewMode === 'table'}
-            onClick={() => setViewMode('table')}
-            className={`hit-44 inline-flex min-h-8 items-center gap-1 px-3 rounded-lg text-sm font-medium transition-colors ${
-              !hasStage || viewMode === 'table'
-                ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
-            }`}
-          >
-            <Table2 className="w-4 h-4" aria-hidden="true" />
-            Table
-          </button>
-          <button
-            type="button"
-            aria-pressed={hasStage && viewMode === 'board'}
-            onClick={() => {
-              if (hasStage) setViewMode('board')
-              else setShowBoardSetup(true)
-            }}
-            className={`hit-44 inline-flex min-h-8 items-center gap-1 px-3 rounded-lg text-sm font-medium transition-colors ${
-              hasStage && viewMode === 'board'
-                ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
-            }`}
-          >
-            <Kanban className="w-4 h-4" aria-hidden="true" />
-            Board
-          </button>
-        </div>
+      {/* Keep these controls mounted through a resize. Pip can point at
+          this disclosure before guiding someone to the folded control. */}
+      {compact && (
+        <SecondaryButton size="compact" aria-expanded={viewsOpen} aria-controls={viewsId}
+          onClick={() => setViewsOpen(open => !open)}>
+          Views &amp; filters{filtered ? ' (on)' : ''}
+          <ChevronDown className={`w-4 h-4 ${viewsOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+        </SecondaryButton>
       )}
+      <div id={viewsId} hidden={compact && !viewsOpen} className={compact && !viewsOpen ? undefined : 'contents'}
+        onFocusCapture={() => { if (!compact) setViewsOpen(true) }}>
+        {/* Top-level Table | Board switch: the one place to switch views (offers 1-click board setup if none yet) */}
+        {stagesOn && (hasStage || (!everydayMode && allColumns.length > 0)) && (
+          <div
+            role="group"
+            aria-label="View mode"
+            data-testid="toolbar-view-switch"
+            className="inline-flex items-center rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-100/80 dark:bg-slate-800 p-0.5"
+          >
+            <button
+              type="button"
+              aria-pressed={!hasStage || viewMode === 'table'}
+              onClick={() => setViewMode('table')}
+              className={`hit-44 inline-flex min-h-8 items-center gap-1 px-3 rounded-lg text-sm font-medium transition-colors ${
+                !hasStage || viewMode === 'table'
+                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+            >
+              <Table2 className="w-4 h-4" aria-hidden="true" />
+              Table
+            </button>
+            <button
+              type="button"
+              aria-pressed={hasStage && viewMode === 'board'}
+              onClick={() => {
+                if (hasStage) setViewMode('board')
+                else setShowBoardSetup(true)
+              }}
+              className={`hit-44 inline-flex min-h-8 items-center gap-1 px-3 rounded-lg text-sm font-medium transition-colors ${
+                hasStage && viewMode === 'board'
+                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+            >
+              <Kanban className="w-4 h-4" aria-hidden="true" />
+              Board
+            </button>
+          </div>
+        )}
 
-      {/* Filter rows */}
-      <FilterControls />
+        {/* Filter rows */}
+        <FilterControls />
 
-      {/* Saved views */}
-      <SavedViewsDropdown />
+        {/* Saved views */}
+        <SavedViewsDropdown />
 
-      {/* Group rows: the table only; the board groups by stage (G-33) */}
-      {viewMode !== 'board' && <GroupingBar />}
+        {/* Group rows: the table only; the board groups by stage (G-33) */}
+        {viewMode !== 'board' && <GroupingBar />}
+      </div>
 
       {/* Show: table or board, tags, archived, priority */}
       {!foldShowReports && (

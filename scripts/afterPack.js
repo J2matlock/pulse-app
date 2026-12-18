@@ -5,22 +5,45 @@
  */
 
 const { flipFuses, FuseVersion, FuseV1Options } = require('@electron/fuses')
+const fs = require('fs')
 const path = require('path')
 
-// electron-builder's Arch.arm64
-let ARM64 = 3
-try { ARM64 = require('electron-builder').Arch.arm64 } catch { /* keep the known value */ }
+const { Arch } = require('electron-builder')
 
 /** Platforms where electron-builder embeds the asar integrity hash */
 function asarIntegritySupported(platform) {
   return platform === 'darwin' || platform === 'win32'
 }
 
+// Builder can warn and continue when a resource is missing. Check the final
+// files after its filters have run, including the exact addon the app loads.
+function assertPackagedResources(resources, platform, arch) {
+  const native = `node_modules/better-sqlite3-multiple-ciphers/prebuilds/${platform}-${arch}.node`
+  const required = [
+    'app.asar', 'icon.png', 'LICENSE.txt', 'THIRD_PARTY_LICENSES.txt', 'TERMS.txt', 'PRIVACY.txt',
+    'fonts/OFL.txt', 'fonts/LiberationSans-Regular.ttf', 'fonts/LiberationSans-Italic.ttf', 'fonts/LiberationSans-Bold.ttf',
+    `app.asar.unpacked/${native}`,
+  ]
+  const missing = required.filter(name => {
+    const stat = fs.statSync(path.join(resources, name), { throwIfNoEntry: false })
+    return !stat?.isFile() || stat.size === 0
+  })
+  if (missing.length) throw new Error(`Missing or empty packaged files in ${resources}: ${missing.join(', ')}`)
+  // A binary metadata file used to pull a whole JS dependency outside ASAR.
+  // Only the platform's native SQLite add-on needs a real path on disk.
+  const unpacked = path.join(resources, 'app.asar.unpacked')
+  for (const name of fs.readdirSync(unpacked, { recursive: true })) {
+    const stat = fs.lstatSync(path.join(unpacked, name))
+    if (!stat.isDirectory() && (!stat.isFile() || name.split(path.sep).join('/') !== native)) {
+      throw new Error(`Unexpected unpacked application file: ${name}`)
+    }
+  }
+}
+
 module.exports = async function afterPack(context) {
   const { electronPlatformName, appOutDir } = context
   const productName = context.packager.appInfo.productFilename
 
-  const fs = require('fs')
   const executableName = context.packager.platformSpecificBuildOptions?.executableName
 
   let electronBinary
@@ -35,11 +58,11 @@ module.exports = async function afterPack(context) {
       .map(name => path.join(appOutDir, name))
       .find(p => fs.existsSync(p))
     if (!electronBinary) {
-      console.warn(`Could not find Electron binary in ${appOutDir}, skipping fuse flip`)
-      return
+      throw new Error(`Cannot apply Electron fuses: no executable found in ${appOutDir}`)
     }
   }
 
+  assertPackagedResources(context.packager.getResourcesDir(appOutDir), electronPlatformName, Arch[context.arch])
   console.log(`Flipping Electron fuses in: ${electronBinary}`)
 
   await flipFuses(electronBinary, {
@@ -64,10 +87,11 @@ module.exports = async function afterPack(context) {
     [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: asarIntegritySupported(electronPlatformName),
     // Flipping fuses breaks the ad-hoc signature of an unsigned Apple Silicon
     // build, and macOS won't launch it. Re-sign ad hoc (real signing comes later).
-    resetAdHocDarwinSignature: electronPlatformName === 'darwin' && context.arch === ARM64,
+    resetAdHocDarwinSignature: electronPlatformName === 'darwin' && context.arch === Arch.arm64,
   })
 
   console.log(`Electron fuses applied successfully (asar integrity ${asarIntegritySupported(electronPlatformName) ? 'on' : 'off'} for ${electronPlatformName}).`)
 }
 
 module.exports.asarIntegritySupported = asarIntegritySupported
+module.exports.assertPackagedResources = assertPackagedResources

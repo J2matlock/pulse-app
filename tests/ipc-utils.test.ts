@@ -2,9 +2,10 @@
  * ipc-utils.ts — unit tests for secureHandle sender validation.
  * Pure logic tests, no Electron or DB dependencies.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const mockHandle = vi.hoisted(() => vi.fn())
+const mockApp = vi.hoisted(() => ({ isPackaged: true, getPath: vi.fn(() => '/tmp') }))
 const mockLogger = vi.hoisted(() => ({
   error: vi.fn(),
   info: vi.fn(),
@@ -14,7 +15,7 @@ const mockLogger = vi.hoisted(() => ({
 
 vi.mock('electron', () => ({
   ipcMain: { handle: mockHandle },
-  app: { getPath: vi.fn(() => '/tmp') },
+  app: mockApp,
   BrowserWindow: { getAllWindows: vi.fn(() => []) },
 }))
 
@@ -23,7 +24,7 @@ vi.mock('../src/main/logger', () => ({
   logger: mockLogger,
 }))
 
-import { secureHandle, secureWrap, fail, ok, wrapHandler } from '../src/main/ipc/ipc-utils'
+import { secureHandle, secureWrap, fail, ok, isTrustedSenderUrl } from '../src/main/ipc/ipc-utils'
 
 describe('secureHandle', () => {
   beforeEach(() => {
@@ -52,30 +53,32 @@ describe('secureHandle', () => {
     secureHandle('test-channel-2', listener)
 
     const registeredHandler = mockHandle.mock.calls[0][1]
-    const result = await registeredHandler({ senderFrame: { parent: {} } })
+    const result = await registeredHandler({ senderFrame: { parent: {}, url: 'app://bundle/index.html' } })
 
     expect(result).toEqual(fail('Unauthorized IPC sender'))
     expect(listener).not.toHaveBeenCalled()
   })
 
-  it('allows when senderFrame exists with no parent', async () => {
+  it('allows the main frame of the Pulse page', async () => {
     const listener = vi.fn(() => ({ ok: true, data: 'allowed' }))
     secureHandle('test-channel-3', listener)
 
     const registeredHandler = mockHandle.mock.calls[0][1]
-    const result = await registeredHandler({ senderFrame: { parent: null } }, 'arg1')
+    const result = await registeredHandler({ senderFrame: { parent: null, url: 'app://bundle/index.html' } }, 'arg1')
 
     expect(result).toEqual({ ok: true, data: 'allowed' })
     expect(listener).toHaveBeenCalled()
   })
 
-  it('rejects a top frame with an empty URL, which has not loaded Pulse (Q-058)', async () => {
-    const listener = vi.fn(() => ({ ok: true, data: 'allowed' }))
-    secureHandle('test-channel-empty-url', listener)
+  it('rejects a detached or incomplete frame before calling the handler', async () => {
+    const listener = vi.fn()
+    secureHandle('test-channel-incomplete', listener)
     const registeredHandler = mockHandle.mock.calls[0][1]
-    expect(await registeredHandler({ senderFrame: { parent: null, url: '' } })).toEqual({ ok: false, error: 'Unauthorized IPC sender' })
-    expect(await registeredHandler({ senderFrame: { parent: null, url: 'app://bundle/index.html' } })).toEqual({ ok: true, data: 'allowed' })
-    expect(listener).toHaveBeenCalledTimes(1)
+    const url = 'app://bundle/index.html'
+    for (const senderFrame of [{ url }, { parent: null, detached: true, url }, { parent: null }]) {
+      expect(await registeredHandler({ senderFrame })).toEqual(fail('Unauthorized IPC sender'))
+    }
+    expect(listener).not.toHaveBeenCalled()
   })
 })
 
@@ -100,7 +103,7 @@ describe('secureWrap', () => {
     secureWrap('sw-channel-2', 'test-comp', async () => ok('data'))
 
     const registeredHandler = mockHandle.mock.calls[0][1]
-    const result = await registeredHandler({ senderFrame: { parent: {} } })
+    const result = await registeredHandler({ senderFrame: { parent: {}, url: 'app://bundle/index.html' } })
     expect(result).toEqual(fail('Unauthorized IPC sender'))
   })
 
@@ -110,7 +113,7 @@ describe('secureWrap', () => {
     })
 
     const registeredHandler = mockHandle.mock.calls[0][1]
-    const result = await registeredHandler({ senderFrame: { parent: null } })
+    const result = await registeredHandler({ senderFrame: { parent: null, url: 'app://bundle/index.html' } })
     expect(result).toEqual({ ok: false, error: 'Pulse is busy for a moment. Please try again.' })
   })
 
@@ -118,7 +121,7 @@ describe('secureWrap', () => {
     secureWrap('sw-channel-4', 'test-comp', async () => ok({ name: 'Alice' }))
 
     const registeredHandler = mockHandle.mock.calls[0][1]
-    const result = await registeredHandler({ senderFrame: { parent: null } })
+    const result = await registeredHandler({ senderFrame: { parent: null, url: 'app://bundle/index.html' } })
     expect(result).toEqual({ ok: true, data: { name: 'Alice' } })
   })
 
@@ -128,7 +131,7 @@ describe('secureWrap', () => {
     })
 
     const registeredHandler = mockHandle.mock.calls[0][1]
-    await registeredHandler({ senderFrame: { parent: null } })
+    await registeredHandler({ senderFrame: { parent: null, url: 'app://bundle/index.html' } })
     expect(mockLogger.error).toHaveBeenCalledWith(
       'my-component',
       'IPC handler failed',
@@ -138,11 +141,45 @@ describe('secureWrap', () => {
 })
 
 describe('isTrustedSenderUrl', () => {
-  it('trusts only the app bundle in packaged-style checks', async () => {
-    const { isTrustedSenderUrl } = await import('../src/main/ipc/ipc-utils')
+  afterEach(() => {
+    mockApp.isPackaged = true
+    vi.unstubAllEnvs()
+  })
+
+  it('trusts only the entry page and its routes in packaged builds', () => {
+    vi.stubEnv('ELECTRON_RENDERER_URL', 'http://localhost:5173')
     expect(isTrustedSenderUrl('app://bundle/index.html')).toBe(true)
-    expect(isTrustedSenderUrl('https://evil.example/index.html')).toBe(false)
-    expect(isTrustedSenderUrl('file:///etc/passwd')).toBe(false)
-    expect(isTrustedSenderUrl('app://bundle.evil/index.html')).toBe(false)
+    expect(isTrustedSenderUrl('app://bundle/index.html#/grid')).toBe(true)
+    for (const url of [
+      'https://evil.example/index.html', 'file:///etc/passwd', 'http://localhost:5173/',
+      'app://bundle.evil/index.html', 'app://user@bundle/index.html', 'app://bundle:80/index.html',
+      'app://bundle/index.html.bak', 'app://bundle/assets/script.js', 'app://bundle/index.html/other',
+      'app://bundle/index.html#\0', 'app://bundle/index.html?\n',
+    ]) expect(isTrustedSenderUrl(url), url).toBe(false)
+  })
+
+  it.each(['http://localhost:5173', 'https://127.0.0.1:4173', 'http://[::1]:5273'])('allows Vite on %s', origin => {
+    mockApp.isPackaged = false
+    vi.stubEnv('ELECTRON_RENDERER_URL', origin)
+    expect(isTrustedSenderUrl(origin)).toBe(true)
+    expect(isTrustedSenderUrl(origin + '/#/grid')).toBe(true)
+    expect(isTrustedSenderUrl(origin + '/index.html')).toBe(true)
+    expect(isTrustedSenderUrl(origin + '/other.html')).toBe(false)
+    expect(isTrustedSenderUrl(origin + '/other/../index.html')).toBe(false)
+    expect(isTrustedSenderUrl('blob:' + origin + '/id')).toBe(false)
+    expect(isTrustedSenderUrl('http://localhost:5678/')).toBe(false)
+  })
+
+  it('never authorizes invalid, opaque or remote development origins', () => {
+    mockApp.isPackaged = false
+    for (const value of [
+      'invalid', 'about:blank', 'file:///index.html', 'data:text/plain,hello', 'https://example.com/',
+      'http://localhost:99999/', 'http://user@localhost/', 'http://localhost.example/', 'ws://localhost:5173/',
+    ]) {
+      vi.stubEnv('ELECTRON_RENDERER_URL', value)
+      expect(isTrustedSenderUrl(value), value).toBe(false)
+      expect(isTrustedSenderUrl('file:///page.html')).toBe(false)
+      expect(isTrustedSenderUrl('')).toBe(false)
+    }
   })
 })

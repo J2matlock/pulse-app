@@ -8,7 +8,7 @@ import { useVocab } from '../../hooks/useVocab'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { isOn } from '../../../shared/features'
 import { HELP_AREA_LABELS, SECTION_LABELS, type SectionKind } from '../../../shared/help/types'
-import { useHelpResults } from './helpSearch'
+import { useHelpResults, searchSpeech } from './helpSearch'
 import { NOTE_TOPIC_PREFIX, TIP_TOPIC_PREFIX } from '../../../shared/help/setup'
 
 interface Props {
@@ -17,6 +17,8 @@ interface Props {
   /** With the section the question was found in, when it was found in one */
   onPick: (topicId: string, section?: SectionKind) => void
   autoFocus?: boolean
+  /** Only one question box announces results when both are open. */
+  announce?: boolean
   /** Shown under the box before anything is typed */
   children?: React.ReactNode
 }
@@ -29,7 +31,7 @@ const EMPTY_SUGGESTIONS: ReadonlyArray<{ label: string; topicId: string }> = [
   { label: 'Link two {list:many}', topicId: 'link-setup' },
 ]
 
-export function HelpAsk({ query, onQuery, onPick, autoFocus, children }: Props): React.ReactElement {
+export function HelpAsk({ query, onQuery, onPick, autoFocus, announce = true, children }: Props): React.ReactElement {
   const { f } = useVocab(null)
   const features = useWorkspaceStore(s => s.features)
   const hits = useHelpResults(query)
@@ -40,7 +42,7 @@ export function HelpAsk({ query, onQuery, onPick, autoFocus, children }: Props):
   const readyMade = hits.filter(h => h.readyMade)
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 [overflow-wrap:anywhere]">
       <label htmlFor={inputId} className="block text-base font-semibold text-slate-800 dark:text-slate-100">
         What do you want to do?
       </label>
@@ -56,6 +58,7 @@ export function HelpAsk({ query, onQuery, onPick, autoFocus, children }: Props):
           value={query}
           onChange={e => onQuery(e.target.value)}
           onKeyDown={e => {
+            if (e.nativeEvent.isComposing) return
             if (e.key === 'ArrowDown') {
               const first = listRef.current?.querySelector<HTMLElement>('button')
               if (first) { e.preventDefault(); first.focus() }
@@ -72,9 +75,11 @@ export function HelpAsk({ query, onQuery, onPick, autoFocus, children }: Props):
         For example: &ldquo;add a phone number column&rdquo; or &ldquo;remind me before a licence runs out&rdquo;.
       </p>
 
+      {announce && <span aria-live="polite" aria-atomic="true" className="sr-only">{searching && hits.length > 0 ? searchSpeech(hits) : ''}</span>}
+
       {searching && hits.length === 0 && (
         <div className="space-y-2">
-          <p className="text-base text-slate-700 dark:text-slate-200" role="status">
+          <p className="text-base text-slate-700 dark:text-slate-200" role={announce ? 'status' : undefined}>
             Nothing matches yet. Try other words, or start with one of these common steps:
           </p>
           <div className="flex flex-wrap gap-2" data-testid="help-empty-suggestions">

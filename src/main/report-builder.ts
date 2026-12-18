@@ -14,11 +14,13 @@ import { listMeasures } from './measures'
 import { stageDurations } from './stages'
 import { featureOn, word } from './vocab'
 import { holdsOne, linkColumnSpecs, linkValueText, type LinkColumnSpec } from '../shared/links'
+import { tagText } from '../shared/tagValue'
 import { getLinkType } from './links'
 import { fileCountColumnIds } from '../shared/attachments'
 import { stageColumnOf, columnOptionLabels } from '../shared/stages'
 import { labelFor } from '../shared/activityTypes'
 import { localDateString, yearStartMonth, YEAR_START_KEY } from '../shared/dates'
+import { toYmd } from '../shared/ymd'
 import { minutesBetween } from '../shared/appointments'
 import type { Column, GridRow } from '../shared/types'
 import type { ApptStatus } from '../shared/appointments'
@@ -310,6 +312,7 @@ function cellValue(c: Column, r: GridRow, today: string): ReportCell {
   const raw = (r as unknown as Record<string, unknown>)[`col_${c.id}`]
   switch (c.column_type) {
     case 'link': return linkValueText(raw as string | null) || null
+    case 'tag': return tagText(raw as string | null) || null
     case 'checkbox': return raw === 'true' || raw === '1' ? 'Yes' : 'No'
     case 'age_from_dob': {
       let src: number | undefined
@@ -326,7 +329,7 @@ function cellValue(c: Column, r: GridRow, today: string): ReportCell {
 
 function ageFrom(dob: string | null, today: string): number | null {
   const m = dob ? /^(\d{4})-(\d{2})-(\d{2})/.exec(dob) : null
-  if (!m) return null
+  if (!m || !toYmd(dob)) return null
   const [ty, tm, td] = today.split('-').map(Number) as [number, number, number]
   let age = ty - Number(m[1])
   if (tm < Number(m[2]) || (tm === Number(m[2]) && td < Number(m[3]))) age--
@@ -372,7 +375,7 @@ export function runReport(gridId: number, input: unknown, now = new Date()): Rep
   // ── Records: the list's one grid query ──
   const cols = gridColumns(gridId)
   const colById = new Map(cols.map(c => [c.id, c]))
-  const gridRows = db.prepare(buildGridQuery(cols.map(c => c.id), config.includeArchived === true, linkColumnSpecs(cols), fileCountColumnIds(cols), gridWorkedOut(db, cols, gridId))).all(gridId) as GridRow[]
+  const gridRows = db.prepare(buildGridQuery(cols.map(c => c.id), config.includeArchived === true, linkColumnSpecs(cols), fileCountColumnIds(cols), gridWorkedOut(db, cols, gridId, today))).all(gridId) as GridRow[]
   const recordById = new Map(gridRows.map(r => [r.row_id, r]))
   const needsCreated = [...byId.keys()].includes('rec:created')
   const created = new Map<number, string>()
@@ -398,7 +401,7 @@ export function runReport(gridId: number, input: unknown, now = new Date()): Rep
       const otherCols = gridColumns(target.otherGridId)
       // A linked record that's archived still is the one linked; one in the Trash isn't.
       // Its summaries and calculations are worked out the way its own list shows them
-      const rows = db.prepare(buildGridQuery(otherCols.map(x => x.id), true, linkColumnSpecs(otherCols), fileCountColumnIds(otherCols), gridWorkedOut(db, otherCols, target.otherGridId))).all(target.otherGridId) as GridRow[]
+      const rows = db.prepare(buildGridQuery(otherCols.map(x => x.id), true, linkColumnSpecs(otherCols), fileCountColumnIds(otherCols), gridWorkedOut(db, otherCols, target.otherGridId, today))).all(target.otherGridId) as GridRow[]
       const [mine, theirs] = target.spec.direction === 'forward' ? ['from_row_id', 'to_row_id'] : ['to_row_id', 'from_row_id']
       const pairs = db.prepare(`SELECT ${mine} AS mine, ${theirs} AS theirs FROM record_links WHERE link_type_id = ? ORDER BY id`).all(target.spec.typeId) as Array<{ mine: number; theirs: number }>
       const other = new Map<number, number>()
@@ -481,9 +484,8 @@ export function runReport(gridId: number, input: unknown, now = new Date()): Rep
   } else if (config.source === 'deadlines') {
     const others = otherReportLists(gridId, config)
     // Over several lists: every list's deadlines, each list's archived records only when asked for
-    const deadlines = others.length
-      ? loadDeadlines({ today, includeDone: true, includePaused: true, includeArchived: config.includeArchived === true }).filter(d => d.grid_id === gridId || others.includes(d.grid_id))
-      : loadDeadlines({ gridId, today, includeDone: true, includePaused: true }).filter(d => recordById.has(d.row_id))
+    const deadlines = loadDeadlines({ gridId: others.length ? undefined : gridId, today, includeDone: true, includePaused: true, includeArchived: config.includeArchived === true })
+      .filter(d => d.grid_id === gridId || others.includes(d.grid_id))
     if (deadlines.length > cap) { deadlines.length = cap; truncated = `Only the first ${cap.toLocaleString('en-US')} were counted.` }
     // Each rule's thresholds read once, not once per record
     const thresholdsOf = new Map<string, ReturnType<typeof parseThresholds>>()
@@ -535,8 +537,10 @@ export function runReport(gridId: number, input: unknown, now = new Date()): Rep
     if (!passesFilters(config.match, activeFilters.map(test), activeAny.map(test))) return false
     if (range && config.dateRange) {
       const d = get(item, config.dateRange.field)
-      if (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(d)) return false
-      const day = d.slice(0, 10)
+      const day = typeof d === 'string' ? toYmd(d) : null
+      if (!day) return false
+      // A quota can already be overdue even though its end is months away.
+      if (config.dateRange.preset === 'due_n_days' && config.dateRange.field === 'dl:due' && item.own[ENGINE_STATE_FIELD] === DEADLINE_STATE_LABELS.overdue) return true
       if (range.from && day < range.from) return false
       if (range.to && day > range.to) return false
       // "Overdue and the next … days": before today only what is still open is overdue,
@@ -552,7 +556,9 @@ export function runReport(gridId: number, input: unknown, now = new Date()): Rep
     const nums = group.map(it => toNumber(get(it, v.field!))).filter((n): n is number => n !== null)
     if (nums.length === 0) return null
     switch (v.fn) {
-      case 'sum': return round(nums.reduce((a, b) => a + b, 0))
+      // Keep the same precision as the individual report cells. Rounding a
+      // group to cents first makes its subtotals disagree with the full set.
+      case 'sum': return Number(nums.reduce((a, b) => a + b, 0).toFixed(8))
       case 'avg': return round(nums.reduce((a, b) => a + b, 0) / nums.length)
       case 'min': return Math.min(...nums)
       case 'max': return Math.max(...nums)
@@ -606,7 +612,13 @@ export function runReport(gridId: number, input: unknown, now = new Date()): Rep
       return 0
     })
   } else if (config.columns?.length) {
-    columns = config.columns.map(id => ({ key: id, label: byId.get(id)!.label, kind: byId.get(id)!.kind }))
+    // Aggregates have v0, v1… keys. Detail rows keep their field ids. Only
+    // surface explicitly requested sums of fields which are actually on view.
+    columns = config.columns.map(id => {
+      const field = byId.get(id)!
+      const sum = config.values.findIndex(v => v.fn === 'sum' && v.field === id)
+      return { key: id, label: field.label, kind: field.kind, ...(sum >= 0 ? { sumKey: valueKey(sum) } : {}) }
+    })
     rows = matched.map(item => Object.fromEntries(config.columns!.map(id => [id, get(item, id)])))
   } else {
     // No grouping and no columns: one line of values over everything
@@ -621,7 +633,10 @@ export function runReport(gridId: number, input: unknown, now = new Date()): Rep
   }
   if (rows.length > REPORT_LIMITS.outputRows) {
     rows = rows.slice(0, REPORT_LIMITS.outputRows)
-    truncated = `Showing the first ${REPORT_LIMITS.outputRows.toLocaleString('en-US')} lines. Add a filter or group the report to see everything.`
+    // The scan and display limits can both apply. Keep the warning about
+    // uncounted items even when we also shortened the preview.
+    const shown = `Showing the first ${REPORT_LIMITS.outputRows.toLocaleString('en-US')} lines. Add a filter or group the report to see everything.`
+    truncated = truncated ? `${truncated} ${shown}` : shown
   }
   return { columns, rows, totals, matched: matched.length, truncated }
 }

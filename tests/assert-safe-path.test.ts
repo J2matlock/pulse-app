@@ -103,6 +103,17 @@ describe('assertSafePath', () => {
     expect(() => assertSafePath('/home/testuser/.config/Pulse/backup.db')).not.toThrow()
   })
 
+  it('refuses the open database, sidecars and settings even after a dialog choice', () => {
+    const dir = '/home/testuser/.config/Pulse'
+    rememberUserChosenPaths([dir])
+    for (const name of ['pulse.db', 'PULSE.DB-WAL', 'pulse.db-shm', 'pulse.db-journal', 'pulse.db.tmp', 'pulse-prefs.json', 'pulse-backup-config.json']) {
+      expect(refusalReason(`${dir}/${name}`)).toBe('Pulse data file')
+    }
+    mockRealpathSync.mockImplementation((p: string) => p === '/tmp/alias' ? `${dir}/pulse.db` : p)
+    expect(refusalReason('/tmp/alias')).toBe('Pulse data file')
+    expect(refusalReason(`${dir}/backups/pulse-auto-20260101-000000.db`)).toBeNull()
+  })
+
   it('allows temp path', () => {
     expect(() => assertSafePath('/tmp/pulse-import-12345/data.csv')).not.toThrow()
   })
@@ -163,6 +174,18 @@ describe('assertSafePath', () => {
   })
 
   // ── USB drives, network mounts, home folders (AUDIT-001) ─────────────────
+
+  it('keeps only a pending file already chosen by the OS across lock', () => {
+    const pending = '/srv/share/waiting.pulse'
+    const other = '/srv/share/other.pulse'
+    rememberUserChosenPaths([pending, other])
+    clearUserChosenPaths(pending)
+    expect(refusalReason(pending)).toBeNull()
+    expect(refusalReason(other)).not.toBeNull()
+    clearUserChosenPaths(other)
+    expect(refusalReason(other)).not.toBeNull()
+    expect(refusalReason(pending)).not.toBeNull()
+  })
 
   it.each([
     '/Volumes/USB STICK/pulse.pulse-backup',

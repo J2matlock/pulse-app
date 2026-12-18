@@ -23,7 +23,7 @@ interface TaskStore {
   /** Resolves false when the tasks couldn't be loaded, so a page can say so instead of showing "no tasks" */
   loadTasks: (gridId?: number) => Promise<boolean>
   createTask: (task: Omit<CaseloadTask, 'id' | 'created_at' | 'updated_at'>) => Promise<CaseloadTask | null>
-  updateTask: (id: number, updates: Partial<CaseloadTask>) => Promise<void>
+  updateTask: (id: number, updates: Partial<CaseloadTask>) => Promise<boolean>
   deleteTask: (id: number) => Promise<void>
   /** Several at once, as one undo step ("Delete completed") */
   deleteTasks: (ids: number[]) => Promise<void>
@@ -103,16 +103,17 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
 
   updateTask: async (id, updates) => {
     const prev = get().tasks.find(t => t.id === id)
+    let saved: Partial<CaseloadTask>
     try {
-      await storeInvoke(IPC.TASK_UPDATE, id, updates)
-    } catch (err) { tellFailure(err, "We couldn't save your change to the task — try again"); return }
+      saved = await storeInvoke(IPC.TASK_UPDATE, id, updates)
+    } catch (err) { tellFailure(err, "We couldn't save your change to the task — try again"); return false }
     set(state => ({
-      tasks: state.tasks.map(t => t.id === id ? { ...t, ...updates } : t)
+      tasks: state.tasks.map(t => t.id === id ? { ...t, ...updates, ...saved } : t)
     }))
     if (prev) {
       // A new due date makes main forget the day of the month the rule was anchored to
       // ("the 31st"), so undo puts the rule back too, as it was
-      const keys = Object.keys(updates) as Array<keyof CaseloadTask>
+      const keys = Object.keys({ ...updates, ...saved }) as Array<keyof CaseloadTask>
       if ('due_date' in updates && prev.recurrence_rule && !keys.includes('recurrence_rule')) keys.push('recurrence_rule')
       const prevValues = Object.fromEntries(keys.map(k => [k, prev[k]])) as Partial<CaseloadTask>
       useUndoStore.getState().push({
@@ -131,6 +132,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         },
       })
     }
+    return true
   },
 
   deleteTask: async (id) => {

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { addBusinessDays, isDayOff, rollBackToBusinessDay, usFederalHolidays, daysInRange, type WorkCalendar } from '../src/shared/businessDays'
+import { addBusinessDays, isDayOff, rollBackToBusinessDay, rollForwardToBusinessDay, usFederalHolidays, daysInRange, type WorkCalendar } from '../src/shared/businessDays'
+import { addDays } from '../src/shared/ymd'
 import { evaluate, engineRuleFrom, referencedColumns, type EngineRule } from '../src/shared/deadlineEngine'
 
 const cal = (holidays: string[] = [], weekend = [0, 6]): WorkCalendar => ({ holidays: new Set(holidays), weekend })
@@ -21,6 +22,15 @@ describe('business days', () => {
 
   it("doesn't loop forever when every day is off", () => {
     expect(addBusinessDays('2026-10-01', 3, cal([], [0, 1, 2, 3, 4, 5, 6]))).toBe('2026-10-04')
+  })
+
+  it('counts whole weeks when a holiday takes the only working day', () => {
+    const first = '2026-01-05'
+    const next = addDays(first, 151 * 7)
+    const mondays = cal(Array.from({ length: 150 }, (_, i) => addDays(first, (i + 1) * 7)), [0, 2, 3, 4, 5, 6])
+    expect(addBusinessDays(first, 1, mondays)).toBe(next)
+    expect(rollForwardToBusinessDay(addDays(first, 1), mondays)).toBe(next)
+    expect(rollBackToBusinessDay(addDays(next, -1), mondays)).toBe(first)
   })
 
   it('works out US federal holidays with observed dates', () => {

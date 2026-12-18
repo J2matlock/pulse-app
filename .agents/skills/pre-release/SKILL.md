@@ -26,7 +26,7 @@ git status --short                               # clean tree, nothing stray
 - **Placeholders**: no leftover `caseconnect`, `example.com`, or TODO URLs (`grep -rni "caseconnect\|example\.com" src build LICENSE`).
 
 ## 2. Build & sign
-- `npm run package:win` (portable exe) and `npm run package:linux` (AppImage).
+- Run `npm run package:all` from the reviewed clean checkout. Run `npm run verify:release -- --require-source` to match the downloads to that commit before publication. Separate `npm run package:win` and `npm run package:linux` builds each replace the checksum file with their own platform only. Use them for platform checks.
 - Builds are not code-signed (decided 2026-10-09). Publish a `SHA256SUMS.txt` with every release.
 - Source maps are excluded (`!out/**/*.map`). Fuses are applied (`scripts/afterPack.js`).
 - `sbom.json`, `licenses.txt` and `THIRD_PARTY_LICENSES.txt` are regenerated with `npm run licenses` if dependencies changed, then copied to the website's `docs/`.

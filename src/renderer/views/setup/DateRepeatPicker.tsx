@@ -1,8 +1,24 @@
 import React, { useState } from 'react'
+import type { Column } from '../../../shared/types'
+import type { DateRuleAnswer } from '../../../shared/ipc-contract'
 
 // Moved to utils/repeatGuess.ts so the import summary shares them; re-exported for setup and its tests
 import { yellowDaysBefore, type DateAnswer } from '../../utils/repeatGuess'
 export { suggestRepeat, yellowDaysBefore, type DateAnswer } from '../../utils/repeatGuess'
+
+/** Resuming setup must not replace reminders already saved before the interruption. */
+export function datesWithoutReminders(columns: Column[]): Column[] {
+  return columns.filter(c => {
+    if (c.column_type !== 'date') return false
+    try { return !JSON.parse(c.config || '{}')?.alert_rule_id } catch { return false }
+  })
+}
+
+export function dateRules(dates: Record<number, DateAnswer>): DateRuleAnswer[] {
+  return Object.entries(dates).flatMap(([id, a]): DateRuleAnswer[] =>
+    a.repeat === 'due' ? [{ columnId: Number(id), repeat: 'due' }]
+      : a.repeat === 'every' ? [{ columnId: Number(id), repeat: 'every', n: a.n, unit: a.unit }] : [])
+}
 
 /** A colored chip like the ones the list shows, so the choice has a visible result */
 function SampleChip({ answer }: { answer: DateAnswer }): React.ReactElement | null {

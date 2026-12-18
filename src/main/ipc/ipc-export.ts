@@ -8,10 +8,10 @@ import { textLength } from '../../shared/textLength'
 import { IPC } from '../../shared/ipc-channels'
 import { applyCipherSettings } from '../cipher-settings'
 import { logger } from '../logger'
-import { secureWrap, ok, fail, assertSafePath, validId, enforceWritable, logNonFatal, withCorrelation, pickSavePath } from './ipc-utils'
+import { secureWrap, ok, fail, assertSafePath, fileSessionGuard, validId, enforceWritable, logNonFatal, withCorrelation, pickSavePath } from './ipc-utils'
 import { handlersFor, idArg, idListArg, schemaArg, textArg } from './ipc-define'
 import { openDatabase, getDb, resolveDatabasePath, closeDatabase, setEncryptionKey, latestSchemaVersion, DatabaseOpenError, invalidateGridStmtCache } from '../database'
-import { undoImport, ImportUndoError } from '../import-undo'
+import { undoImport, ImportUndoError, MAX_IMPORT_COLUMNS, MAX_IMPORT_ROWS } from '../import-undo'
 import { dbOpenFailedCode } from '../../shared/dbOpen'
 import { getProvider } from '../contacts'
 import {
@@ -24,7 +24,7 @@ import {
 import { getDbKey, lockApp } from '../auth'
 import { LIVE_GRID, LIVE_ROW, NOT_TRASHED_ROW, liveGrid } from '../../shared/liveRecords'
 const BetterSqlite3 = require('better-sqlite3-multiple-ciphers') as typeof import('better-sqlite3-multiple-ciphers')
-import { exportCsv, exportPdfGrid, exportPdfProfile, exportLetterPdf, exportSupervisorReport, exportContactPdf, exportDirectoryPdf, type CsvExportOptions, type PdfGridOptions, type PdfProfileOptions, type SupervisorReportOptions } from '../export'
+import { exportCsv, exportPdfGrid, exportPdfProfile, exportLetterPdf, exportSupervisorReport, exportContactPdf, exportDirectoryPdf, type CsvExportOptions, type PdfGridOptions, type PdfProfileOptions } from '../export'
 import { parseImportFile, autoMatchColumns, executeImport, type ImportOptions } from '../import'
 import { exportNotesCsv } from '../export-csv'
 import { exportWhatsDue } from '../export-planner'
@@ -38,7 +38,9 @@ import {
   getLetterTemplates, createLetterTemplate, updateLetterTemplate, deleteLetterTemplate, generateLetter,
 } from '../templates'
 import { statSync, copyFileSync, existsSync, mkdirSync, unlinkSync, openSync, fsyncSync, closeSync, renameSync } from 'fs'
-import { writeFile, unlink } from 'fs/promises'
+import { open, unlink } from 'fs/promises'
+import { randomUUID } from 'node:crypto'
+import { PRIVATE_FILE_MODE } from '../private-files'
 import { join } from 'path'
 import { checkNewPassword } from '../../shared/passwordPolicy'
 import { localDateString } from '../../shared/dates'
@@ -51,24 +53,36 @@ import type { BackupInfoResult, ScheduledBackupConfig } from '../../shared/ipc-c
 import { buildBatchPdf, buildLabelsPdf, previewBatch, DocumentError, MAX_BATCH, type DocTarget } from '../export-documents'
 import { atomicWriteFileAsync } from '../export-shared'
 import { describeRestoreError } from '../restore-errors'
-import { fileWord, safeFileName } from '../../shared/fileName'
+import { fileWord, isPulseBackupPath, safeFileName, withPulseBackupExtension } from '../../shared/fileName'
 import { deleteKeepingCopy } from '../library-restore'
 import { rememberSavedFile } from '../saved-files'
 import { readRestoreHistory, recordRestore, type RestoreEntry } from '../restore-history'
 
 /** Row and column choices for an export: whole positive ids, and not absurdly many */
 function validIdList(v: unknown): v is number[] {
-  return Array.isArray(v) && v.length <= 100_000 && v.every(id => Number.isInteger(id) && id > 0)
+  return Array.isArray(v) && v.length <= 100_000 && v.every(validId)
 }
 
-/**
- * A restore that failed before the backup replaced anything: the restore put the
- * current data back but left the database closed, so reopen it and carry on.
- */
+function lockAfterFailedOpen(): void {
+  lockApp()
+  for (const win of BrowserWindow.getAllWindows()) {
+    try { if (!win.isDestroyed()) win.webContents.send(IPC.AUTH_FORCE_LOCK) } catch (err) { logNonFatal('ipc-export', 'send force-lock after a failed open', err) }
+  }
+}
+
 function failedBeforeReplace(corrId: string, err: unknown) {
   logger.warn('ipc-export', `[${corrId}] restore failed: ${err instanceof Error ? err.message : String(err)}`)
-  try { openDatabase() } catch (openErr) { logger.error('ipc-export', `[${corrId}] could not reopen the database after a failed restore`, openErr) }
-  return fail(describeRestoreError(err))
+  // Verification may have failed before closing the current data. Reopening a
+  // healthy connection would discard Undo history, file permissions and drafts.
+  const failure = fail(describeRestoreError(err))
+  try { getDb(); return failure } catch { /* restore already closed the connection */ }
+  try { getDbKey() } catch { return failure }
+  try { openDatabase() } catch (openErr) {
+    logger.error('ipc-export', `[${corrId}] could not reopen the database after a failed restore`, openErr)
+    lockAfterFailedOpen()
+    return fail("Pulse couldn't reopen your data. Sign in again to try opening it.")
+  }
+  return failure
 }
 
 /**
@@ -144,6 +158,7 @@ function openRestoredOrRollBack(corrId: string, safetyPath: string): ReturnType<
     logger.error('ipc-export', `[${corrId}] Failed to open restored database, rolling back to safety backup`, openErr)
   }
   if (!existsSync(safetyPath)) {
+    lockAfterFailedOpen()
     return fail("That backup couldn't be opened. Close Pulse and open it again. If your data is missing, restore a different backup from Settings → Backup.")
   }
   try {
@@ -154,6 +169,7 @@ function openRestoredOrRollBack(corrId: string, safetyPath: string): ReturnType<
     openDatabase()
   } catch (rollbackErr) {
     logger.error('ipc-export', `[${corrId}] Safety backup rollback also failed`, rollbackErr)
+    lockAfterFailedOpen()
     return fail(`That backup couldn't be opened, and Pulse couldn't put your previous data back on its own. A copy of it is saved at ${safetyPath}. Close Pulse, open it again, and restore that copy from Settings → Backup.`)
   }
   return fail("That backup couldn't be opened, so Pulse put your previous data back. Nothing was lost.")
@@ -210,6 +226,8 @@ export function registerExportHandlers(): void {
   // assertSafePath checks the path (and throws) in the body, as before
   define(IPC.BACKUP_MANUAL_CREATE, [z.custom<string>()], async (destPath) => {
     assertSafePath(destPath)
+    const finalPath = withPulseBackupExtension(destPath)
+    if (finalPath !== destPath) assertSafePath(finalPath)
     try {
       const result = await runManualBackup(destPath)
       // So "Backup saved to … · Show" can reveal this file, and only files like it
@@ -221,43 +239,21 @@ export function registerExportHandlers(): void {
     }
   })
 
-  // A restore replaces every piece of data, so it is the first write a
-  // read-only mode (e.g. viewing a backup) must stop; leave that mode first
-  define(IPC.BACKUP_RESTORE_AUTO, [z.custom<string>()], async (backupDbPath) => {
-    // A lock asked for during the restore waits for it (whileRestoring)
-    return whileRestoring(() => withCorrelation('backup-restore-auto', async (corrId) => {
-      assertSafePath(backupDbPath)
-      logger.info('ipc-export', `[${corrId}] restoring from auto backup: ${backupDbPath}`)
-      const unusable = await refuseUnusableBackup(backupDbPath)
-      if (unusable) return unusable
-      const trace = await restoreTrace(backupDbPath)
-      let safetyPath: string
-      try {
-        safetyPath = await restoreFromDb(backupDbPath)
-      } catch (err) {
-        return failedBeforeReplace(corrId, err)
-      }
-      const openFailure = openRestoredOrRollBack(corrId, safetyPath)
-      if (openFailure) return openFailure
-      recordRestore(trace.madeAt, trace.carried)
-      logger.info('ipc-export', `[${corrId}] restore complete, safety backup at ${safetyPath}`)
-      return ok({ safetyPath })
-    }))
-  }, { write: true })
-
-  // A restore replaces every piece of data, so it is the first write a
-  // read-only mode (e.g. viewing a backup) must stop; leave that mode first
-  define(IPC.BACKUP_RESTORE_FILE, [z.custom<string>()], async (backupPath) => {
-    return whileRestoring(() => withCorrelation('backup-restore-file', async (corrId) => {
+  // Use the same format check as verification on both channels. An archive
+  // sent to the auto-backup handler must never replace the database as raw bytes.
+  function restoreLocalBackup(backupPath: string, operation: 'backup-restore-auto' | 'backup-restore-file') {
+    return whileRestoring(() => withCorrelation(operation, async (corrId) => {
       assertSafePath(backupPath)
+      const stillCurrent = fileSessionGuard()
       logger.info('ipc-export', `[${corrId}] restoring from file: ${backupPath}`)
-      const isPulseBak = backupPath.endsWith('.pulse-backup')
       const unusable = await refuseUnusableBackup(backupPath)
+      if (!stillCurrent()) return fail('Pulse closed your data. Choose the backup again.')
       if (unusable) return unusable
       const trace = await restoreTrace(backupPath)
+      if (!stillCurrent()) return fail('Pulse closed your data. Choose the backup again.')
       let safetyPath: string
       try {
-        safetyPath = isPulseBak ? await restoreFromPulseBackup(backupPath) : await restoreFromDb(backupPath)
+        safetyPath = isPulseBackupPath(backupPath) ? await restoreFromPulseBackup(backupPath) : await restoreFromDb(backupPath)
       } catch (err) {
         return failedBeforeReplace(corrId, err)
       }
@@ -267,6 +263,12 @@ export function registerExportHandlers(): void {
       logger.info('ipc-export', `[${corrId}] restore complete, safety backup at ${safetyPath}`)
       return ok({ safetyPath })
     }))
+  }
+  define(IPC.BACKUP_RESTORE_AUTO, [z.custom<string>()], path => {
+    return restoreLocalBackup(path, 'backup-restore-auto')
+  }, { write: true })
+  define(IPC.BACKUP_RESTORE_FILE, [z.custom<string>()], path => {
+    return restoreLocalBackup(path, 'backup-restore-file')
   }, { write: true })
 
   // A backup made by another Pulse: unlocked with that Pulse's password or recovery key.
@@ -285,11 +287,7 @@ export function registerExportHandlers(): void {
       try {
         result = await restoreOtherPulseBackup({ backupPath, secret, newPassword, hint })
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Restore failed'
-        logger.warn('ipc-export', `[${corrId}] restore of another Pulse's backup failed: ${msg}`)
-        // Nothing was replaced; carry on with the current data
-        try { openDatabase() } catch (openErr) { logger.error('ipc-export', `[${corrId}] could not reopen the database after a failed restore`, openErr) }
-        return fail(describeRestoreError(err))
+        return failedBeforeReplace(corrId, err)
       }
       try {
         openDatabase()
@@ -326,7 +324,7 @@ export function registerExportHandlers(): void {
     z.custom<PersistentScheduledConfig>(v => !!v && typeof v === 'object', 'Invalid config'),
   ], (config) => {
     if (typeof config.enabled !== 'boolean') return fail('Invalid enabled flag')
-    if (typeof config.intervalHours !== 'number' || config.intervalHours < 1 || config.intervalHours > 720) return fail('Invalid interval (must be 1-720 hours)')
+    if (!Number.isFinite(config.intervalHours) || config.intervalHours < 1 || config.intervalHours > 720) return fail('Invalid interval (must be 1-720 hours)')
     // Main owns the run history; the renderer only changes the settings
     const current = getScheduledConfig()
     if (config.destinationDir !== undefined && config.destinationDir !== null) {
@@ -378,10 +376,15 @@ export function registerExportHandlers(): void {
     }
     if (!existsSync(destPath)) return ok({ valid: false, error: "That folder doesn't exist any more. Choose a different one." })
 
-    const tmpFile = join(destPath, `.pulse-write-test-${Date.now()}.tmp`)
-    // 2 second timeout for the write operation
-    const writePromise = writeFile(tmpFile, 'pulse-write-test', 'utf-8')
-      .then(() => unlink(tmpFile))
+    const tmpFile = join(destPath, `.pulse-write-test-${randomUUID()}.tmp`)
+    // Cleanup belongs to the operation that created this file, even if the
+    // folder takes longer to respond than the two-second dialog timeout.
+    const writePromise = open(tmpFile, 'wx', PRIVATE_FILE_MODE)
+      .then(async file => {
+        try { await file.writeFile('pulse-write-test') } finally {
+          try { await file.close() } finally { await unlink(tmpFile) }
+        }
+      })
       .then(() => ({ valid: true as const }))
       .catch(() => ({ valid: false as const, error: "Pulse isn't allowed to save files in that folder. Choose a different one." }))
 
@@ -395,8 +398,6 @@ export function registerExportHandlers(): void {
       return ok(result)
     } finally {
       clearTimeout(timer)
-      // Clean up temp file if timeout won and writePromise left it behind
-      unlink(tmpFile).catch(() => {})
     }
   })
 
@@ -405,15 +406,17 @@ export function registerExportHandlers(): void {
     assertSafePath(backupPath)
     if (!existsSync(backupPath)) return fail("That backup file isn't there any more. Choose another.")
 
-    const rawKey = getDbKey().toString('hex')
-    // Validate key format BEFORE opening the DB or running any pragma
-    if (!/^[0-9a-f]{64}$/.test(rawKey)) return fail('Invalid database key')
-
+    const stillCurrent = fileSessionGuard()
+    const closed = () => fail('Pulse closed your data. Choose the backup again.')
     // .pulse-backup files are zips; preview the database inside (it used to try
     // to open the zip itself as a database, so previews never worked for them)
     // When the backup was made, not when the first list in it was
     const made = await getBackupMadeInfo(backupPath)
+    if (!stillCurrent()) return closed()
     const counts = await withBackupDbFile(backupPath, (dbFile) => {
+      if (!stillCurrent()) return closed()
+      const rawKey = getDbKey().toString('hex')
+      if (!/^[0-9a-f]{64}$/.test(rawKey)) return fail('Invalid database key')
       let db: InstanceType<typeof BetterSqlite3> | null = null
       try {
         db = new BetterSqlite3(dbFile, { readonly: true })
@@ -437,6 +440,7 @@ export function registerExportHandlers(): void {
         try { db?.close() } catch (err) { logNonFatal('ipc-export', 'close backup preview db', err) }
       }
     })
+    if (!stillCurrent()) return closed()
     if (!counts.ok) return counts
     return ok({ ...counts.data, madeAt: made.madeAt, appVersion: made.appVersion })
   })
@@ -457,6 +461,7 @@ export function registerExportHandlers(): void {
     const used = new Set<string>(['notes'])
 
     for (const grid of grids) {
+      if (db !== getDb()) return fail('Pulse closed your data. Some files may have been saved. Start the export again.')
       try {
         const base = listFileBase(grid.name) || `${word('list', { cap: true }, grid.id)} ${grid.id}`
         let safeName = base
@@ -481,6 +486,7 @@ export function registerExportHandlers(): void {
       }
     }
 
+    if (db !== getDb()) return fail('Pulse closed your data. Some files may have been saved. Start the export again.')
     let notes = 0
     try { notes = await exportNotesCsv(join(destFolder, 'notes.csv')) } catch (err) {
       // As for a list above: the raw error goes to the log, a sentence to the results (Q-054)
@@ -532,9 +538,23 @@ export function registerExportHandlers(): void {
     return ok(true)
   })
 
-  define(IPC.EXPORT_SUPERVISOR_REPORT, [z.custom<SupervisorReportOptions>()], async (options) => {
+  // These labels can come from saved profile settings, which use the same cap.
+  const reportLabel = z.string().check(textLength({ max: 100_000 })).optional()
+  const supervisorOptions = z.object({
+    gridId: z.custom<number>(validId),
+    dateRange: z.object({ start: z.iso.date(), end: z.iso.date() }).refine(range => range.start <= range.end),
+    columnIds: z.custom<number[]>(validIdList),
+    includeActivityLog: z.boolean(),
+    includeSystemActivity: z.boolean(),
+    includeTaskSummary: z.boolean(),
+    format: z.enum(['pdf', 'csv']),
+    destPath: z.string(),
+    workerName: reportLabel,
+    workerTitle: reportLabel,
+    workerOrg: reportLabel,
+  })
+  define(IPC.EXPORT_SUPERVISOR_REPORT, [schemaArg(supervisorOptions, 'Invalid export choice')], async (options) => {
     assertSafePath(options.destPath)
-    if (!validId(options.gridId)) return fail('Invalid grid ID')
     await exportSupervisorReport(options)
     return ok(true)
   })
@@ -667,7 +687,10 @@ export function registerExportHandlers(): void {
         return fail('Invalid header row index')
       }
     }
+    if (sheetIndex != null && (!Number.isSafeInteger(sheetIndex) || sheetIndex < 0)) return fail('Invalid sheet')
+    const db = getDb()
     const preview = await parseImportFile(filePath, sheetIndex ?? 0, headerRowIndex)
+    if (db !== getDb()) return fail('Pulse closed the file. Choose it again to start a new import.')
     return ok(preview)
   })
 
@@ -678,12 +701,19 @@ export function registerExportHandlers(): void {
   }), 'Invalid column types').max(200, 'Too many headers (max 200)').optional()
 
   define(IPC.IMPORT_DETECT_COLUMNS, [
-    idArg('Invalid grid ID'), z.array(z.custom<string>(), 'Headers must be an array').max(200, 'Too many headers (max 200)'),
+    idArg('Invalid grid ID'), z.array(z.string('Invalid column name'), 'Headers must be an array').max(200, 'Too many headers (max 200)'),
     schemaArg(detectedTypesSchema, 'Invalid column types'),
   ], (gridId, headers, types) => {
     const mappings = autoMatchColumns(gridId, headers, types)
     return ok(mappings)
   })
+
+  const importMappings = z.array(z.object({
+    sourceIndex: z.number().int().nonnegative(),
+    action: z.union([z.literal('create'), z.literal('skip'), z.number().int().positive()]),
+    newName: z.string().check(textLength({ max: 200 })).optional(),
+    newType: z.string().check(textLength({ min: 1, max: 30 })).optional(),
+  })).min(1).max(MAX_IMPORT_COLUMNS)
 
   // The options are checked in the body, in order, as before
   define(IPC.IMPORT_FILE, [
@@ -702,22 +732,22 @@ export function registerExportHandlers(): void {
       || combine.firstIndex === combine.lastIndex)) return fail('Invalid import options')
     assertSafePath(options.filePath)
     if (!validId(options.gridId)) return fail('Invalid grid ID')
-    if (!Array.isArray(options.columnMappings) || options.columnMappings.length > 200) return fail('Invalid or too many column mappings (max 200)')
+    const mappings = importMappings.safeParse(options.columnMappings)
+    if (!mappings.success) return fail('Check the column matches. Choose up to 200 columns and keep each new name to 200 characters or fewer.')
     const win = BrowserWindow.getAllWindows()[0]
     const onProgress = (imported: number, total: number) => {
       if (win && !win.isDestroyed()) win.webContents.send(IPC.IMPORT_PROGRESS, { imported, total })
     }
     if (options.sheetName !== undefined && (typeof options.sheetName !== 'string' || options.sheetName.length > 255)) return fail('Invalid sheet')
-    // Preview of the chosen sheet (types and name flipping come from it)
-    const preview = await parseImportFile(options.filePath, 0, options.headerRowIndex, options.sheetName)
-    const result = await executeImport({ ...options, createMissingLinks: options.createMissingLinks === true, skipHiddenRows: options.skipHiddenRows === true }, preview, onProgress)
+    if (typeof options.previewId !== 'string' || !/^[0-9a-f]{64}$/.test(options.previewId)) return fail('Choose the spreadsheet again and check its columns before importing.')
+    const result = await executeImport({ ...options, columnMappings: mappings.data }, undefined, onProgress)
     invalidateGridStmtCache()
     return ok(result)
   }, { write: true })
 
   const importUndoExtraSchema = z.object({
-    createdColumnIds: z.array(z.number().int().positive()).max(200).optional(),
-    createdLinkedRowIds: z.array(z.number().int().positive()).max(50_000).optional(),
+    createdColumnIds: z.array(z.number().int().positive()).max(MAX_IMPORT_COLUMNS).optional(),
+    createdLinkedRowIds: z.array(z.number().int().positive()).max(MAX_IMPORT_ROWS).optional(),
   }).optional()
 
   // "Undo this import": what the list's last import made goes to the Trash (records, the columns
@@ -725,7 +755,7 @@ export function registerExportHandlers(): void {
   // Main knows what the import made; ids in the request it didn't make are ignored.
   define(IPC.IMPORT_UNDO, [
     idArg('Invalid list'),
-    idListArg('Nothing to undo', 'Nothing to undo', { min: 0, max: 50_000 }),
+    idListArg('Nothing to undo', 'Nothing to undo', { min: 0, max: MAX_IMPORT_ROWS }),
     schemaArg(importUndoExtraSchema, 'Invalid import options'),
   ], (gridId, rowIds, extra) => {
     const colIds = extra?.createdColumnIds ?? []
@@ -778,7 +808,9 @@ export function registerExportHandlers(): void {
 
   define(IPC.SETUP_TEMPLATE_IMPORT, [z.custom<string>()], async (filePath) => {
     assertSafePath(filePath)
+    const db = getDb()
     const { pulse, preview } = await parsePulseFile(filePath)
+    if (db !== getDb()) return fail('Pulse closed the file. Choose it again to start a new import.')
     return ok({ pulse, preview })
   })
 
@@ -849,11 +881,12 @@ export function registerExportHandlers(): void {
   }
 
   // One message ('Invalid request') answers any bad argument, checked together in the body
-  define(IPC.DOC_BATCH, [z.unknown(), z.unknown(), z.unknown()], async (templateId, target, page) => {
+  define(IPC.DOC_BATCH, [z.unknown(), z.unknown(), z.unknown(), z.unknown()], async (templateId, target, page, reviewed) => {
     const t = docTarget(target)
     if (!validId(templateId) || !t || (page !== 'letter' && page !== 'postcard')) return fail('Invalid request')
     let built: ReturnType<typeof buildBatchPdf>
     try { built = buildBatchPdf(templateId, t, page) } catch (err) { if (err instanceof DocumentError) return fail(err.message); throw err }
+    if (built.review && built.review.token !== reviewed) return ok({ review: built.review })
     const filePath = await pickSavePath({
       title: 'Save documents', defaultPath: `${page === 'postcard' ? 'postcards' : 'documents'}-${localDateString()}.pdf`, filters: [{ name: 'PDF', extensions: ['pdf'] }],
     })

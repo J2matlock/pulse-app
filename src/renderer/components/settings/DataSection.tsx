@@ -120,9 +120,9 @@ export function DataSection(): React.ReactElement {
 
       {dbInfo && (
         <div className="p-4 bg-slate-50 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 space-y-3 text-sm">
-          <div className="flex justify-between gap-4">
+          <div className="flex justify-between gap-4 max-sm:flex-col max-sm:gap-1">
             <span className="text-slate-500 dark:text-slate-400 flex-shrink-0">Where your data is kept</span>
-            <span className="font-mono text-slate-700 dark:text-slate-300 text-sm text-right break-all"
+            <span className="font-mono text-slate-700 dark:text-slate-300 text-sm text-right max-sm:text-left break-all"
               title={dbInfo.path}>{dbInfo.path}</span>
           </div>
           <div className="flex justify-between">
@@ -298,7 +298,7 @@ export function DataSection(): React.ReactElement {
                     setPulseRegistered(shouldRegister)
                     toast.success(shouldRegister ? 'Pulse now opens .pulse files when you double-click them.' : 'Pulse no longer opens .pulse files on a double-click.')
                   } else {
-                    toast.error("Pulse couldn't set itself up to open .pulse files — you can still open them from Templates")
+                    toast.error("Pulse couldn't set itself up to open .pulse files — you can still drag a .pulse file onto the Pulse window")
                   }
                 }}
                 className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-600
@@ -311,7 +311,7 @@ export function DataSection(): React.ReactElement {
             )}
             {platform === 'linux' && (
               <p className="text-sm text-slate-500 dark:text-slate-400">
-                On Linux, double-clicking a .pulse file isn't set up automatically. Open the file from Templates → "Open a layout file…" or drag the .pulse file onto the Pulse window.
+                On Linux, double-clicking a .pulse file isn't set up automatically. Drag the .pulse file onto the Pulse window. For a whole setup, use Settings &gt; Words &amp; features &gt; "Open a template file…". For one {t('list')} layout, use Templates &gt; "Open a layout file…".
               </p>
             )}
           </div>

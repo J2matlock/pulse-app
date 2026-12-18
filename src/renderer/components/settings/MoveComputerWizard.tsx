@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Laptop, CheckCircle2, AlertTriangle } from 'lucide-react'
 import { IPC } from '../../../shared/ipc-channels'
 import { safeInvoke } from '../../utils/safeInvoke'
+import { friendlyError } from '../../utils/friendlyError'
 import { localDateString } from '../../../shared/dates'
 import { Dialog } from '../ui/Dialog'
 import { PrimaryButton } from '../ui/Button'
@@ -36,7 +37,7 @@ export function MoveComputerWizard({ open, onClose, onGoToSecurity }: { open: bo
       })
       if (!saveRes.ok || saveRes.data.canceled || !saveRes.data.filePath) return
       const res = await safeInvoke(IPC.BACKUP_MANUAL_CREATE, saveRes.data.filePath)
-      if (!res.ok) { setError("We couldn't save the backup. Check that the drive has space and try again."); return }
+      if (!res.ok) { setError(friendlyError(res.error, "We couldn't save the backup. Check that the drive has space and try again.")); return }
       setSavedPath(res.data.destPath)
       const check = await safeInvoke(IPC.BACKUP_VERIFY, res.data.destPath)
       setVerified(check.ok && check.data.valid)

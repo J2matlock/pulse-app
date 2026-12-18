@@ -163,13 +163,16 @@ describe('handlers', () => {
     expect(registered().filter(c => !INVOKE_CHANNELS.has(c))).toEqual([])
   })
 
-  it('every handler refuses a subframe or a page that is not Pulse (secureWrap)', async () => {
+  it('every handler requires the Pulse main frame and a valid URL (secureWrap)', async () => {
     expect(registrations.length).toBeGreaterThan(300)
+    const invalidFrames = [
+      null, { parent: {}, url: 'app://bundle/index.html' }, { parent: null },
+      ...[null, 42, {}, '', 'invalid', 'https://example.com/'].map(url => ({ parent: null, url })),
+    ]
     for (const { channel, listener } of registrations) {
-      expect(await listener({ senderFrame: { parent: {}, url: 'app://bundle/index.html' } }), channel)
-        .toEqual({ ok: false, error: 'Unauthorized IPC sender' })
-      expect(await listener({ senderFrame: { parent: null, url: 'https://example.com/' } }), channel)
-        .toEqual({ ok: false, error: 'Unauthorized IPC sender' })
+      for (const senderFrame of invalidFrames) {
+        expect(await listener({ senderFrame }), channel).toEqual({ ok: false, error: 'Unauthorized IPC sender' })
+      }
     }
   })
 

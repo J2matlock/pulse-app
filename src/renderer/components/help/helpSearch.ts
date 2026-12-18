@@ -22,16 +22,26 @@ import { useHereScreen } from './findTarget'
  */
 export interface HelpHit { topic: HelpTopic; score: number; section?: SectionKind; readyMade?: true }
 
+/** Count answers separately from the ready-made setups shown below them. */
+export function searchSpeech(hits: readonly HelpHit[]): string {
+  if (!hits.length) return "I couldn't match that question. Try fewer words or choose a common step below."
+  const count = hits.filter(h => !h.readyMade).length
+  if (!count) return 'I found ready-made setups. For instructions, try asking about one task at a time.'
+  return count === 1 ? 'I found one answer. Open it to read more.' : `I found ${count} answers. The closest match comes first.`
+}
+
 /** Each topic's FAQ entries, by topic id */
 export function faqFor(topicId: string): typeof FAQ_ITEMS {
   return FAQ_ITEMS.filter(i => FAQ_TOPIC[i.id] === topicId)
 }
 
-let cache: { runtime: readonly HelpTopic[]; index: HelpIndex } | null = null
+const indices = new WeakMap<readonly HelpTopic[], HelpIndex>()
 
 /** The built-in topics (with the FAQ's questions as extra words) and this setup's own, in one index */
 export function helpIndex(runtime: readonly HelpTopic[]): HelpIndex {
-  if (cache && cache.runtime === runtime) return cache.index
+  // Once a lock discards the workspace topics, the index must be collectible too.
+  const cached = indices.get(runtime)
+  if (cached) return cached
   const docs = topicDocs(HELP_TOPICS).map(d => {
     const faq = faqFor(d.id)
     if (faq.length === 0) return d
@@ -39,7 +49,7 @@ export function helpIndex(runtime: readonly HelpTopic[]): HelpIndex {
     return { ...d, words: [...(d.words ?? []), ...extra] }
   })
   const index = buildIndex([...topicDocs(runtime), ...docs, ...topicDocs(CATALOG_TOPICS)])
-  cache = { runtime, index }
+  indices.set(runtime, index)
   return index
 }
 

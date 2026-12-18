@@ -13,7 +13,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { createRequire } from 'module'
 import type { Database } from 'better-sqlite3-multiple-ciphers'
-import { PROD_TEST_KEY_HEX, createProdFormatDb, readZip } from './backupTestUtils'
+import { PROD_TEST_KEY_HEX, TEST_KEY_ENVELOPE, createProdFormatDb, readZip, writeZip } from './backupTestUtils'
 import { seedGrid } from './helpers'
 
 const state = vi.hoisted(() => ({
@@ -54,7 +54,7 @@ vi.mock('../src/main/auth', () => ({
   getStoredDbPath: () => state.dbPath,
   getDbKey: () => Buffer.from(PROD_TEST_KEY_HEX, 'hex'),
   // A backup carries the key envelope a new computer needs
-  getKeyEnvelope: () => (state.noEnvelope ? null : { v: 1, salt_password: 'a'.repeat(64), wrapped_db_key_password: 'wrapped' }),
+  getKeyEnvelope: () => (state.noEnvelope ? null : TEST_KEY_ENVELOPE),
   isValidKeyEnvelope: () => true,
   // The real unwrapping is covered by backup-second-place-new-install.test.ts; here one secret works
   unwrapKeyEnvelope: async (_env: unknown, secret: string) => {
@@ -172,6 +172,19 @@ describe('choosing a second place', () => {
 })
 
 describe('copies', () => {
+  it('preserves someone else’s unfinished file with the old temporary name', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 1, 9, 0, 0))
+    const source = await runManualBackup(join(state.home, 'source'))
+    const existing = join(place, 'pulse-copy-20261201-090000.pulse-backup.tmp')
+    writeFileSync(existing, 'another copy')
+    setSecondPlaceConfig({ dir: place })
+    const copy = await copyToSecondPlace(source.destPath)
+    expect(copy.lastError).toBeNull()
+    expect(readFileSync(existing, 'utf8')).toBe('another copy')
+    expect(readFileSync(copy.lastCopyPath!).equals(readFileSync(source.destPath))).toBe(true)
+  })
+
   it('copies every "Back up now…" there too, and not twice when it was saved there', async () => {
     await chooseSecondPlace(place)
     const elsewhere = join(state.home, 'Documents')
@@ -384,8 +397,21 @@ describe('only the portable kind goes to the second place', () => {
     expect(refused.lastError).toMatch(/Only backups another computer can open/)
     state.noEnvelope = true
     const none = await copyToSecondPlace()
-    expect(none.lastError).toMatch(/doesn't carry what another computer needs/)
+    expect(none.lastError).toMatch(/sign-in details.*another computer/)
     expect(copies()).toHaveLength(1)
+  })
+
+  it('does not replace a good copy with a locally readable archive whose credentials are damaged', async () => {
+    setSecondPlaceConfig({ dir: place, keep: 1 })
+    const first = await copyToSecondPlace()
+    const damaged = join(state.home, 'damaged.pulse-backup')
+    const entries = await readZip(first.lastCopyPath!)
+    entries.set('key-envelope.json', Buffer.from(JSON.stringify({ ...TEST_KEY_ENVELOPE, wrapped_db_key_password: 'truncated' })))
+    await writeZip(damaged, Object.fromEntries(entries))
+    const result = await copyToSecondPlace(damaged)
+    expect(result.lastError).toMatch(/doesn't carry what another computer needs/)
+    expect(result.lastCopyPath).toBe(first.lastCopyPath)
+    expect(copiesIn(place)).toEqual([first.lastCopyPath])
   })
 })
 
@@ -455,6 +481,31 @@ describe('a lock while a copy is being made (security sweep L1)', () => {
 })
 
 describe('"Test my backup"', () => {
+  it('finds a mixed-case manual backup with or without its saved path', async () => {
+    setSecondPlaceConfig({ dir: place })
+    const path = join(place, 'Saved.PULSE-Backup')
+    await runManualBackup(path)
+    expect(getSecondPlaceConfig().lastCopyPath).toBe(path)
+    setSecondPlaceConfig({ lastCopyPath: null })
+    expect(await testSecondPlace(RIGHT)).toMatchObject({ ok: true, backupPath: path })
+  })
+
+  it('tests the latest manual backup saved straight into the second place', async () => {
+    await chooseSecondPlace(place)
+    seedGrid(db, { rowCount: 3, columnCount: 2 })
+    const { destPath } = await runManualBackup(join(place, 'saved-here'))
+    expect(await testSecondPlace(RIGHT)).toMatchObject({ ok: true, backupPath: destPath, contents: { records: 3 } })
+  })
+
+  it.each(['locked', 'forgotten'])('discards an unfinished test if the workspace was %s', async change => {
+    await chooseSecondPlace(place)
+    const result = testSecondPlace(RIGHT)
+    if (change === 'locked') noteDatabaseClosed()
+    else forgetSecondPlace()
+    expect(await result).toMatchObject({ ok: false, backupPath: null, contents: null })
+    expect(getSecondPlaceConfig().lastTest).toBeNull()
+  })
+
   it('opens the newest copy and counts what is in it, changing nothing', async () => {
     const { gridId, rowIds } = seedGrid(db, { rowCount: 4, columnCount: 2 })
     db.prepare("INSERT INTO case_log (row_id, content) VALUES (?, 'A note')").run(rowIds[0])
@@ -591,6 +642,22 @@ describe('no network', () => {
 })
 
 describe('scheduled backups in a folder outside Pulse\'s own (security sweep M1)', () => {
+  it('never replaces an existing file even if its name matches the current second', async () => {
+    const { setScheduledConfig, runScheduledBackupNow } = await import('../src/main/backup')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 1, 9, 0, 0))
+    const existing = join(place, 'pulse-scheduled-20261201-090000.pulse-backup')
+    writeFileSync(existing, 'someone else’s backup')
+    setScheduledConfig({ enabled: true, intervalHours: 24, destinationDir: place, lastRunISO: null })
+    const one = await runScheduledBackupNow()
+    const two = await runScheduledBackupNow()
+    expect(one.ran && two.ran).toBe(true)
+    expect(new Set([existing, one.destPath, two.destPath]).size).toBe(3)
+    expect(readFileSync(existing, 'utf8')).toBe('someone else’s backup')
+    expect(existsSync(one.destPath!)).toBe(true)
+    expect(existsSync(two.destPath!)).toBe(true)
+  })
+
   it('files named like scheduled backups never make Pulse delete the one it just made', async () => {
     const { setScheduledConfig, runScheduledBackupNow, getScheduledConfig } = await import('../src/main/backup')
     const shared = join(state.home, 'Shared drive', 'Pulse')

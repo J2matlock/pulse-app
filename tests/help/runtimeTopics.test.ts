@@ -8,11 +8,12 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync, existsSync, statSync } from 'fs'
 import { join } from 'path'
-import { runtimeTopicProblems, setupFromStarter, setupTopics, tipTopic, type SetupSummary } from '../../src/shared/help/setup'
+import { summarizeReportConfig, runtimeTopicProblems, setupFromStarter, setupTopics, tipTopic, type SetupSummary } from '../../src/shared/help/setup'
 import { HELP_TOPICS } from '../../src/shared/help/topics'
 import type { HelpTopic } from '../../src/shared/help/types'
-import { buildIndex, rankTopics } from '../../src/shared/help/rank'
-import { topicDocs } from '../../src/shared/help/search'
+import { buildIndex, rankTopics, tokens } from '../../src/shared/help/rank'
+import { topicDocs, workspaceWords } from '../../src/shared/help/search'
+import { GENERIC_VOCAB } from '../../src/shared/vocab'
 
 const FIXTURES = join(__dirname, '../fixtures/templates')
 const read = (file: string): unknown => JSON.parse(readFileSync(file, 'utf8'))
@@ -84,10 +85,79 @@ describe('"This setup", made from the workspace', () => {
     expect(plain).toContain('Mark one done')
   })
 
+  it('keeps distinct runtime topics for punctuation, non-Latin text and repeated names', () => {
+    const names = ['Café', 'Café B', 'Café-B', '勤務', '登録', '登録']
+    const made = setupTopics({ ...SETUP, reports: names.map(name => ({ name, list: 'Units', about: null })) })
+    expect(new Set(made.map(t => t.id)).size).toBe(made.length)
+    const index = buildIndex(topicDocs(made))
+    for (const [query, name] of [['勤務', '勤務'], ['Cafe\u0301', 'Café'], ['Café-B', 'Café-B'], ['  café  B ', 'Café B']]) {
+      const hit = rankTopics(index, query!)[0]!
+      expect(made.find(t => t.id === hit.id)?.title).toBe(`The ${name} report`)
+    }
+  })
+
+  it('finds an exact setup name even when small words or custom vocabulary would erase it', () => {
+    const names = ['The Who', 'Bikes', 'Bikes & Co.', 'Bikes Co']
+    const made = setupTopics({ ...SETUP, reports: names.map(name => ({ name, list: 'Units', about: null })) })
+    const index = buildIndex(topicDocs([...made, ...HELP_TOPICS]))
+    const words = workspaceWords({ ...GENERIC_VOCAB, record: { one: 'bike', many: 'bikes', article: 'a' } })
+    for (const name of names) {
+      const hit = rankTopics(index, name, { screen: 'grid', words })[0]
+      expect(made.find(t => t.id === hit?.id)?.title).toBe(`The ${name} report`)
+    }
+    expect(rankTopics(index, '  ', { words })).toEqual([])
+    expect(rankTopics(index, 'add a bike', { words })[0]?.id).toBe('rec-add')
+  })
+
+  it('searches a custom word for a multi-word term as the same words the topics use', () => {
+    const words = workspaceWords({
+      ...GENERIC_VOCAB,
+      priority: { one: 'tier', many: 'tiers', article: 'a' },
+      activityLog: { one: 'service journal', many: 'service journals', article: 'a' },
+    })
+    expect(tokens('add a tier', words)).toEqual(tokens('add a priority level'))
+    expect(tokens('find the service journal', words)).toEqual(tokens('find the activity log'))
+  })
+
+  it('checks every phrase starting with the same word, longest first, after workspace words', () => {
+    expect(tokens('one to one and one to many')).toEqual(tokens('oneonly onemany'))
+    expect(tokens('add a to-do list')).toEqual(tokens('add a task'))
+    expect(tokens('get it back, then get rid of it')).toEqual(tokens('restore then delete'))
+    expect(tokens('my errands', [{ from: ['errands'], to: 'to do list' }])).toEqual(tokens('task'))
+  })
+
+  it('explains both filter groups and the archived switch without joining alternatives with and', () => {
+    const { filters } = summarizeReportConfig({
+      match: 'any', includeArchived: true,
+      filters: ['East', 'South'].map(value => ({ field: 'Region', operator: 'equals', value })),
+      anyOf: ['Phone', 'Email'].map(field => ({ field, operator: 'is_empty', value: '' })),
+    }, key => key)
+    expect(filters).toEqual(['(Region is East or Region is South)', '(Phone is empty or Email is empty)', 'including archived {record:many}'])
+  })
+
   it('is found by search alongside the built-in topics', () => {
     const index = buildIndex([...topicDocs(topics), ...topicDocs(HELP_TOPICS)])
     expect(rankTopics(index, 'take a payment form')[0]?.id).toBe('setup:form:units:take-a-payment')
     expect(rankTopics(index, 'rent owed report')[0]?.id).toBe('setup:report:rent-owed')
+  })
+
+  it('finds an existing form or its instructions when record is a verb, keeping exact names first', () => {
+    const docs = topicDocs([...topics, ...HELP_TOPICS])
+    const forms = buildIndex(docs)
+    expect(rankTopics(forms, 'record a payment')[0]?.id).toBe('setup:form:units:take-a-payment')
+    const tips = [
+      tipTopic({ title: 'Receipts and deposits', body: 'Use the form.', asks: ['enter a payment'] }, 1),
+      tipTopic({ title: 'Visits', body: 'Use the log.', asks: ['log an inspection'], own: true }, 2),
+    ]
+    const withTips = buildIndex([...docs, ...topicDocs(tips)])
+    for (const q of ['record a payment', 'How do I record a payment?', 'log a payment']) {
+      expect(rankTopics(withTips, q, { screen: 'grid' })[0]?.id).toBe(tips[0]!.id)
+    }
+    expect(rankTopics(withTips, 'where can I record an inspection?')[0]?.id).toBe(tips[1]!.id)
+    expect(rankTopics(withTips, 'Take a payment')[0]?.id).toBe('setup:form:units:take-a-payment')
+    for (const q of ['give a record a priority', 'link a payment to a student', 'record a payment on another list']) {
+      expect(rankTopics(withTips, q)[0]?.id).toBe(rankTopics(forms, q)[0]?.id)
+    }
   })
 
   it.each([...pulseFiles(FIXTURES), ...(process.env.PULSE_TEMPLATES_DIR ? pulseFiles(process.env.PULSE_TEMPLATES_DIR) : [])].map(f => [f.split('/').pop()!, f]))(
@@ -154,7 +224,7 @@ describe('template tips as topics', () => {
       sections: { mistakes: ['Marking one done twice: Undo puts it back.'] },
       covers: ['Hauled out'],
     }, 3)
-    expect(full).toMatchObject({ id: 'tip:7', when: 'end-of-season', steps: ['Open Boats.', 'Look at Hauled out.', 'Print what is due.'], go: { screen: 'grid', list: 'Boats' }, words: ['Hauled out'] })
+    expect(full).toMatchObject({ id: 'tip:7', when: 'end-of-season', steps: ['Open Boats.', 'Look at Hauled out.', 'Print what is due. A list to work from. A PDF is made.'], go: { screen: 'grid', list: 'Boats' }, words: ['Hauled out'] })
     // Only the steps that point at something are in "Show me"
     expect(full.guide.map(x => x.target)).toEqual([{ list: 'Boats' }, { list: 'Boats', column: 'Hauled out' }])
     expect(full.sections?.mistakes).toEqual(['Marking one done twice: Undo puts it back.'])
@@ -163,6 +233,24 @@ describe('template tips as topics', () => {
     expect(runtimeTopicProblems(full, setupFromStarter({}), appHasLabel)).toEqual(['no list called "Boats"', 'no list called "Boats"', '"Take me there" names no list called "Boats"'])
     // A note written in the app has its own kind of id
     expect(tipTopic({ id: 2, own: true, title: 'How we take a deposit', body: 'Half up front.' }, 0).id).toBe('note:2')
+  })
+
+  it('starts a list review at its first report and preserves written cautions outside the guide', () => {
+    const report = { report: 'Missing dates' }
+    const correction = { list: 'Repairs', column: 'Due' }
+    const topic = tipTopic({
+      title: 'Review imports', body: 'Check for missing dates.', list: 'Repairs',
+      steps: [
+        { do: 'Check samples first.', why: 'Removing them clears Undo.', next: 'Review the counts.' },
+        { do: 'Open Missing dates.', why: 'Find gaps.', next: 'Check against the original.', target: report },
+        { do: 'Correct the date.', why: 'An entry already exists.', next: 'Verify it.', target: correction },
+        { do: 'Run the report again.', why: 'Check your changes.', next: 'Keep uncertain dates blank.', target: report },
+      ],
+    }, 4)
+    expect(topic.go).toEqual({ screen: 'reports' })
+    expect(topic.guide[0]?.place).toEqual(topic.go)
+    expect(topic.guide.map(s => s.target)).toEqual([report, correction, report])
+    expect(topic.steps[0]).toBe('Check samples first. Removing them clears Undo. Review the counts.')
   })
 })
 

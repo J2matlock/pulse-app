@@ -18,7 +18,7 @@ import type { Database } from 'better-sqlite3-multiple-ciphers'
 import { getDb, registerCloseHook } from './database'
 import { insertRow } from './list-trash'
 
-export type KeptKind = 'contact' | 'contact-category' | 'contact-detail' | 'priority-level' | 'task'
+export type KeptKind = 'contact' | 'contact-category' | 'contact-detail' | 'interaction' | 'priority-level' | 'task'
 
 type Row = Record<string, unknown>
 
@@ -129,6 +129,13 @@ const filled = (rows: Row[]) => rows.filter(r => typeof r.value === 'string' && 
 export function deleteContactsKeepingCopy(ids: number[], del: () => void): string | null {
   return deleteKeepingRows('contact', db => ({
     parts: [{ table: 'providers', rows: rowsWhere(db, 'providers', 'id', ids) }, ...childParts(db, 'providers', ids)],
+  }), del)
+}
+
+// Older edit steps need the original interaction id, even when the directory is showing someone else.
+export function deleteInteractionKeepingCopy(id: number, del: () => void): string | null {
+  return deleteKeepingRows('interaction', db => ({
+    parts: [{ table: 'provider_interactions', rows: rowsWhere(db, 'provider_interactions', 'id', [id]) }],
   }), del)
 }
 

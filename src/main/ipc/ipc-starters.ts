@@ -4,17 +4,17 @@
  * one (§4.4). Pulse has no built-in templates; every one comes from a file.
  */
 import { randomUUID } from 'crypto'
-import { BrowserWindow, dialog } from 'electron'
+import { BrowserWindow } from 'electron'
 import { z } from 'zod'
 import { textLength } from '../../shared/textLength'
 import { IPC } from '../../shared/ipc-channels'
 import { summarizeStarter, type StarterSource } from '../../shared/starters/schema'
-import { ok, fail, assertSafePath, rememberUserChosenPaths, PATH_REFUSED_MESSAGE } from './ipc-utils'
-import { applyStarter, exportWorkspaceStarter, loadStarter, previewStarter, StarterError, workspaceMadeFor, workspaceTerms } from '../starters'
+import { ok, fail, assertSafePath, rememberUserChosenPaths, openFileDialog, saveFileDialog, PATH_REFUSED_MESSAGE } from './ipc-utils'
+import { applyStarter, checkSetupReview, exportWorkspaceStarter, loadStarter, previewStarter, starterFingerprint, StarterError, workspaceMadeFor, workspaceTerms } from '../starters'
 import { atomicWriteFileSync } from '../export-shared'
 import { notifyWorkspaceChanged } from './ipc-workspace'
 import { handlersFor } from './ipc-define'
-import { getDb } from '../database'
+import { getDb, registerCloseHook } from '../database'
 import { logger } from '../logger'
 import { applyStarterUpdate, assertUpdatable, planStarterUpdate } from '../starter-update'
 import { revertSetupChange, SetupChangeError } from '../setup-change'
@@ -25,13 +25,13 @@ import { rememberSavedFile } from '../saved-files'
 
 // The window never handles file paths: a file opened through the dialog here
 // gets a token, and the window refers to it by that token.
-const fileTokens = new Map<string, string>()
+const fileTokens = new Map<string, StarterSource>()
 const MAX_TOKENS = 10
 
 /** Remember an opened template file; returns the token the window uses for it. */
-export function registerStarterFile(filePath: string): string {
+export function registerStarterFile(filePath: string, starter = loadStarter({ filePath })): string {
   const token = randomUUID()
-  fileTokens.set(token, filePath)
+  fileTokens.set(token, { filePath, fingerprint: starterFingerprint(starter) })
   while (fileTokens.size > MAX_TOKENS) fileTokens.delete(fileTokens.keys().next().value!)
   return token
 }
@@ -39,7 +39,9 @@ export function registerStarterFile(filePath: string): string {
 const KEY = /^[a-z0-9-]{1,40}$/
 const refSchema = z.object({ fileToken: z.string().uuid() }).strict()
 const variantSchema = z.string().regex(KEY).optional()
+const reviewToken = z.string().regex(/^[0-9a-f]{64}$/).optional()
 const optionsSchema = z.object({
+  reviewed: reviewToken,
   lists: z.array(z.string().regex(KEY)).max(50),
   applyWords: z.boolean(),
   applyFeatures: z.boolean(),
@@ -52,6 +54,7 @@ const pairsSchema = z.record(z.string().check(textLength({ min: 1, max: 300 })),
   .refine(p => Object.keys(p).length <= 500, 'Invalid pairs')
 
 const updateOptionsSchema = z.object({
+  reviewed: reviewToken,
   variant: variantSchema,
   take: z.array(z.string().check(textLength({ max: 300 }))).max(2000),
   pairs: pairsSchema.optional(),
@@ -61,8 +64,7 @@ const updateOptionsSchema = z.object({
 function resolveRef(ref: unknown): StarterSource | null {
   const r = refSchema.safeParse(ref)
   if (!r.success) return null
-  const filePath = fileTokens.get(r.data.fileToken)
-  return filePath ? { filePath } : null
+  return fileTokens.get(r.data.fileToken) ?? null
 }
 
 /** StarterError messages are written for people; anything else gets a general one */
@@ -78,6 +80,9 @@ const define = handlersFor('ipc-starters')
 // handler answers one message for a bad reference before it looks at the rest,
 // so the checks stay in the bodies.
 export function registerStarterHandlers(): void {
+  // The pending OS path is separate and can be offered again after unlock.
+  registerCloseHook(() => fileTokens.clear())
+
   define(IPC.STARTER_PREVIEW, [z.unknown(), z.unknown()], (ref, variant) => {
     const src = resolveRef(ref)
     const v = variantSchema.safeParse(variant)
@@ -131,19 +136,25 @@ export function registerStarterHandlers(): void {
     try {
       starter = loadStarter(src)
       assertUpdatable(starter)
+      checkSetupReview(starter, true, o.data.reviewed)
     } catch (err) {
       return failFrom(err, "We couldn't read that template file.")
     }
     // A backup first; without one, nothing is changed
     let backupPath: string
+    const db = getDb()
     try {
       backupPath = await backupBeforeUpdate()
+      if (!db.open || getDb() !== db) return fail(NOT_AVAILABLE)
       rememberSavedFile(backupPath)
     } catch (err) {
       logger.error('ipc-starters', 'Backup before update failed', err)
       return fail(`Pulse couldn't make a backup first, so your setup wasn't changed. ${describeBackupError(err)}`)
     }
     try {
+      // Another file or window may have updated the same setup while the
+      // safety copy was being made. Recheck against the still-open workspace.
+      assertUpdatable(starter)
       const { workspaceChanged, activityTypesChanged, ...result } = applyStarterUpdate(starter, o.data)
       if (workspaceChanged) notifyWorkspaceChanged()
       if (activityTypesChanged) BrowserWindow.getAllWindows().forEach(w => { if (!w.isDestroyed()) w.webContents.send(IPC.ACTIVITY_TYPES_CHANGED) })
@@ -173,7 +184,7 @@ export function registerStarterHandlers(): void {
   define(IPC.TEMPLATE_TIPS_LIST, [], () => ok(listTemplateTips(getDb())))
 
   define(IPC.STARTER_OPEN_FILE, [], async () => {
-    const { canceled, filePaths } = await dialog.showOpenDialog({
+    const { canceled, filePaths } = await openFileDialog({
       title: 'Open a template file',
       properties: ['openFile'],
       filters: [{ name: 'Pulse template', extensions: ['pulse', 'json'] }],
@@ -185,7 +196,7 @@ export function registerStarterHandlers(): void {
     try { assertSafePath(filePath) } catch { return fail(PATH_REFUSED_MESSAGE) }
     try {
       const starter = loadStarter({ filePath })
-      return ok({ source: { fileToken: registerStarterFile(filePath) }, summary: summarizeStarter(starter) })
+      return ok({ source: { fileToken: registerStarterFile(filePath, starter) }, summary: summarizeStarter(starter) })
     } catch (err) {
       return failFrom(err, "We couldn't open that file.")
     }
@@ -200,7 +211,7 @@ export function registerStarterHandlers(): void {
     } catch (err) {
       return failFrom(err, "We couldn't save your setup. Please try again.")
     }
-    const { canceled, filePath } = await dialog.showSaveDialog({
+    const { canceled, filePath } = await saveFileDialog({
       title: 'Save my setup as a template file',
       defaultPath: 'my-pulse-setup.pulse',
       filters: [{ name: 'Pulse template', extensions: ['pulse'] }],

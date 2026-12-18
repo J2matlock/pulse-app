@@ -19,6 +19,7 @@ import { FEATURES, isOn, type FeatureKey, type FeatureMap } from '../../shared/f
 import { useWorkspaceStore } from './workspaceStore'
 import { useGridStore } from './gridStore'
 import { pulseEvents } from '../events'
+import { currentSession } from '../utils/workspaceSession'
 
 export interface HelpRect { x: number; y: number; w: number; h: number }
 export type PointerSpeed = 'slower' | 'normal' | 'faster'
@@ -144,6 +145,7 @@ export function clampScale(s: number): number {
 }
 
 const prefs = readPrefs()
+let runtimeRequest = 0
 let pipFlashTimer: ReturnType<typeof setTimeout> | null = null
 
 export const useHelpStore = create<HelpStore>((set, get) => ({
@@ -293,7 +295,11 @@ export const useHelpStore = create<HelpStore>((set, get) => ({
 
   loadRuntime: async () => {
     // Either can fail on its own: the built-in topics still answer
+    const active = currentSession()
+    const request = ++runtimeRequest
     const [tips, setup] = await Promise.all([safeInvoke(IPC.TEMPLATE_TIPS_LIST), safeInvoke(IPC.HELP_SETUP_SUMMARY)])
+    // A delayed answer can belong to a closed workspace or an earlier edit.
+    if (!active() || request !== runtimeRequest) return
     const t = tips.ok && Array.isArray(tips.data) ? tips.data.filter(x => x && typeof x.title === 'string' && typeof x.body === 'string') : get().tips
     const st = setup.ok ? asSetupSummary(setup.data) : get().setup
     set({ tips: t, setup: st, runtimeTopics: [...setupTopics(st), ...t.map(tipTopic)] })
@@ -366,7 +372,9 @@ export function needStateFrom(setup: SetupSummary, features: FeatureMap | null |
 async function carryOn(justRan: string | null, then: string[]): Promise<void> {
   const [nextId, ...rest] = then
   if (!nextId) return
+  const active = currentSession()
   await useHelpStore.getState().loadRuntime()
+  if (!active() || useHelpStore.getState().guide) return
   const topic = findTopic(nextId)
   if (!topic) return
   const [first] = unmetPrereqs(topic, needStateNow())

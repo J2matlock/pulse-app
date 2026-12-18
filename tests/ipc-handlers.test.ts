@@ -221,7 +221,7 @@ afterEach(() => {
 })
 
 // Fake IPC event — senderFrame with no parent (top-level frame, passes secureHandle check)
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 
 // Helper to call a captured handler (simulates IPC invoke)
 async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {

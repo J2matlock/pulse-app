@@ -52,7 +52,7 @@ vi.mock('../src/main/database', async () => {
   }
 })
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 
 async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
   const handler = handlers.get(channel)
@@ -61,7 +61,6 @@ async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
 }
 
 beforeAll(async () => {
-  testDb = createTestDb()
   const { registerOnboardingHandlers } = await import('../src/main/ipc/ipc-onboarding')
   registerOnboardingHandlers()
 })
@@ -73,6 +72,64 @@ beforeEach(() => {
 afterEach(() => { cleanupTestDb(testDb) })
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
+
+describe('Sample removal review', () => {
+  async function review() {
+    const r = await invoke(IPC.SAMPLE_DATA_PREVIEW) as { ok: boolean; data: { token: string } }
+    expect(r.ok).toBe(true)
+    expect(r.data.token).toBeTruthy()
+    return r.data.token
+  }
+
+  it('checks the exact samples, not just the count, and requires a new review after a change', async () => {
+    const { markSampleRows, countSampleRows } = await import('../src/main/sample-data')
+    const { rowIds } = seedGrid(testDb.db, { rowCount: 2 })
+    markSampleRows([rowIds[0]!])
+    const token = await review()
+    await invoke(IPC.SAMPLE_ROW_ANSWER, rowIds[0], 'keep')
+    markSampleRows([rowIds[1]!])
+    expect(await invoke(IPC.SAMPLE_DATA_REMOVE, token)).toMatchObject({ ok: false, error: expect.stringContaining('changed') })
+    expect(countSampleRows()).toBe(1)
+    const correct = await review()
+    expect(await invoke(IPC.SAMPLE_DATA_REMOVE, correct)).toMatchObject({ ok: true, data: { removed: 1 } })
+    expect(countSampleRows()).toBe(0)
+    expect(await invoke(IPC.SAMPLE_DATA_REMOVE, correct)).toMatchObject({ ok: false })
+  })
+
+  it('does not accept missing, malformed, superseded, or read-only removal requests', async () => {
+    const { markSampleRows, countSampleRows } = await import('../src/main/sample-data')
+    const { registerReadOnlyChecker } = await import('../src/main/ipc/ipc-utils')
+    markSampleRows(seedGrid(testDb.db, { rowCount: 2 }).rowIds)
+    const first = await review()
+    const current = await review()
+    for (const stale of [undefined, null, {}, 'invalid', first]) {
+      expect(await invoke(IPC.SAMPLE_DATA_REMOVE, stale)).toMatchObject({ ok: false })
+    }
+    registerReadOnlyChecker(() => true)
+    try {
+      expect(await invoke(IPC.SAMPLE_DATA_REMOVE, current)).toMatchObject({ ok: false })
+    } finally {
+      registerReadOnlyChecker(null)
+    }
+    expect(countSampleRows()).toBe(2)
+    expect(await invoke(IPC.SAMPLE_DATA_REMOVE, current)).toMatchObject({ ok: true, data: { removed: 2 } })
+  })
+
+  it('a preview from another workspace cannot remove rows with the same IDs', async () => {
+    const { markSampleRows, countSampleRows } = await import('../src/main/sample-data')
+    markSampleRows(seedGrid(testDb.db, { rowCount: 1 }).rowIds)
+    const token = await review()
+    const first = testDb
+    try {
+      testDb = createTestDb()
+      markSampleRows(seedGrid(testDb.db, { rowCount: 1 }).rowIds)
+      expect(await invoke(IPC.SAMPLE_DATA_REMOVE, token)).toMatchObject({ ok: false })
+      expect(countSampleRows()).toBe(1)
+    } finally {
+      cleanupTestDb(first)
+    }
+  })
+})
 
 describe('IPC Onboarding — ONBOARDING_CHECK', () => {
   it('returns { complete: false } on fresh database', async () => {

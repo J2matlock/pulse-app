@@ -5,12 +5,14 @@
 import { IPC } from '../../shared/ipc-channels'
 import { logger } from '../logger'
 import { secureWrap, ok, fail, withCorrelation, assertSafePath, enforceWritable, logNonFatal } from './ipc-utils'
-import { checkNewPassword } from '../../shared/passwordPolicy'
-import { openDatabase, closeDatabase, resolveDatabasePath, checkCloudSyncPath, getDb, DatabaseOpenError } from '../database'
-import { dbOpenFailedCode } from '../../shared/dbOpen'
+import { checkNewPassword, checkPasswordHint } from '../../shared/passwordPolicy'
+import { openDatabase, databaseOpensWithKey, closeDatabase, resolveDatabasePath, checkCloudSyncPath, getDb, DatabaseOpenError } from '../database'
+import { dbOpenFailedCode, mayRestoreAfterOpenFailure } from '../../shared/dbOpen'
+import { storageOpenFailure } from '../open-storage'
 import { KEYRING_UNAVAILABLE, NEWER_SIGN_IN } from '../../shared/authErrors'
-import { moveAsideExistingDatabase, restoreBackupOnNewInstall, runAutoBackupOnLock, getBackupMadeInfo, copyBeforeClosingIfSet, LOCK_COPY_MS, restoreDone, putBackDatabaseARestoreMovedAside } from '../backup'
+import { moveAsideExistingDatabase, restoreBackupOnNewInstall, runAutoBackupOnLock, getBackupMadeInfo, copyBeforeClosingIfSet, LOCK_COPY_MS, restoreDone, whileRestoring, recoverMissingDatabase, putBackDatabaseARestoreMovedAside } from '../backup'
 import { recordRestore } from '../restore-history'
+import { signInGuard } from '../lockers'
 import { askQuestion } from '../questions'
 import { describeRestoreError } from '../restore-errors'
 import { stopScheduledBackup, startScheduledBackup } from '../index'
@@ -34,6 +36,9 @@ import {
   recoveryKeyWasUsed,
   getLoginLockoutRemaining,
   setStoredDbPath,
+  workspaceCreationPending,
+  hasPendingKeySwitch,
+  spareKeyMatches,
   areCredentialsUnreadable
 } from '../auth'
 
@@ -52,14 +57,17 @@ let openFailedAfterUnlock = false
  * the data this sign-in belongs to goes back in place and opens instead.
  */
 function openOrPutBack(): void {
+  if (recoverMissingDatabase(getDbKey().toString('hex'))) restorePutBack = true
   try {
-    openDatabase()
+    openDatabase({ allowCreate: workspaceCreationPending() })
   } catch (err) {
-    let putBack = false
-    try { putBack = putBackDatabaseARestoreMovedAside(getDbKey().toString('hex')) } catch (putErr) { logNonFatal('ipc-auth', 'put back the data a cut-short restore moved aside', putErr) }
-    if (!putBack) throw err
-    openDatabase()
+    // A readable database that needs a newer app or a working backup
+    // folder has already accepted the key. Never replace it with older data.
+    if (!(err instanceof DatabaseOpenError) || err.kind !== 'unreadable') throw err
+    if (hasPendingKeySwitch() || spareKeyMatches(databaseOpensWithKey)) throw err
+    if (!putBackDatabaseARestoreMovedAside(getDbKey().toString('hex'))) throw err
     restorePutBack = true
+    openDatabase()
   }
 }
 
@@ -86,16 +94,22 @@ function tellIfRestoreWasPutBack(): void {
  * Tries every key the password unwrapped and settles a re-encrypt a crash cut short (P-001).
  */
 function openAfterUnlock(): ReturnType<typeof fail> | null {
+  let switching = false
   try {
+    switching = hasPendingKeySwitch()
     openWithUnlockKeys(openOrPutBack)
     openFailedAfterUnlock = false
     return null
   } catch (err) {
-    const kind = err instanceof DatabaseOpenError ? err.kind : 'unreadable'
+    // The folder checks before SQLite opens can also throw system errors.
+    const issue = err instanceof DatabaseOpenError ? err.kind : storageOpenFailure(err) ?? 'unreadable'
+    // A previous password can open its saved slot, yet no longer open
+    // today's database. Don't authorize a replacement on that basis.
+    const kind = (issue === 'unreadable' || issue === 'missing') && switching ? 'key-switch' : issue
     logger.error('ipc-auth', `Password accepted but the database could not be opened (${kind})`, err)
     // Nothing is open, so don't keep the key in memory either
     lockApp()
-    openFailedAfterUnlock = true
+    openFailedAfterUnlock = mayRestoreAfterOpenFailure(kind)
     return fail(dbOpenFailedCode(kind))
   }
 }
@@ -112,7 +126,7 @@ function afterKeySwitch(e: Electron.IpcMainInvokeEvent, result: KeySwitchResult)
 }
 
 export function registerAuthHandlers(): void {
-  secureWrap(IPC.AUTH_IS_SETUP, 'ipc-auth', () => ok(isPasswordSetup()))
+  secureWrap(IPC.AUTH_IS_SETUP, 'ipc-auth', () => ok(isPasswordSetup() || areCredentialsUnreadable()))
 
   secureWrap(IPC.AUTH_GET_HINT, 'ipc-auth', () => ok(getPasswordHint()))
 
@@ -125,9 +139,12 @@ export function registerAuthHandlers(): void {
   secureWrap(IPC.AUTH_SETUP_PASSWORD, 'ipc-auth', async (_e, password: string, hint: string) => {
     return withCorrelation('auth-setup-password', async (corrId) => {
       if (isPasswordSetup()) return fail('A password is already set up. Unlock Pulse, then change it in Settings → Security.')
+      if (areCredentialsUnreadable()) return fail('Pulse found existing data without its sign-in. Keep the data folder and choose "Restore from a backup".')
       if (typeof password !== 'string' || password.length > 1024) return fail('Passwords can be up to 1,024 characters.')
       { const check = checkNewPassword(password); if (!check.ok) return fail(check.message ?? 'Choose a stronger password') }
       if (typeof hint !== 'string' || hint.length > 512) return fail('Hint too long')
+      const problem = checkPasswordHint(password, hint)
+      if (problem) return fail(problem)
       const dbPath = resolveDatabasePath()
       setStoredDbPath(dbPath)
 
@@ -206,7 +223,8 @@ export function registerAuthHandlers(): void {
   secureWrap(IPC.AUTH_CREDENTIALS_UNREADABLE, 'ipc-auth', () => ok(areCredentialsUnreadable()))
 
   secureWrap(IPC.AUTH_RESTORE_FROM_BACKUP, 'ipc-auth', async (_e, backupPath: string, secret: string, newPassword: string, hint: string) => {
-    return withCorrelation('auth-restore-from-backup', async (corrId) => {
+    const guard = enforceWritable(); if (guard) return guard
+    return whileRestoring(() => withCorrelation('auth-restore-from-backup', async (corrId) => {
       // Only when there are no usable credentials, or the right password was just
       // typed but the data wouldn't open. Otherwise this would let anyone at a
       // locked screen replace the user's data and password.
@@ -219,11 +237,13 @@ export function registerAuthHandlers(): void {
       { const check = checkNewPassword(newPassword); if (!check.ok) return fail(check.message ?? 'Choose a stronger password') }
       if (typeof hint !== 'string' || hint.length > 512) return fail('Hint too long')
       assertSafePath(backupPath)
+      const check = signInGuard()
       // For the restore history (persona study #19); never a reason to fail
       let madeAt: string | null = null
       try { madeAt = (await getBackupMadeInfo(backupPath)).madeAt } catch (err) { logger.warn('ipc-auth', `[${corrId}] could not read when the backup was made: ${String(err)}`) }
 
       try {
+        check()
         await restoreBackupOnNewInstall({ backupPath, secret, newPassword, hint })
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Restore failed'
@@ -231,14 +251,14 @@ export function registerAuthHandlers(): void {
         return fail(describeRestoreError(err))
       }
       // The restored data may not open (an update to how it's stored failed): one of the
-      // three plain messages, and the key isn't kept, as after an unlock (F-031)
+      // plain messages, and the key isn't kept, as after an unlock (F-031)
       const openFailure = openAfterUnlock()
       if (openFailure) return openFailure
       recordRestore(madeAt)
       startScheduledBackup()
       logger.info('ipc-auth', `[${corrId}] restored from backup on new install`)
       return ok({ cloudWarning: checkCloudSyncPath(resolveDatabasePath()) })
-    })
+    }))
   })
 
   secureWrap(IPC.AUTH_CHANGE_PASSWORD, 'ipc-auth', async (e, oldPassword: string, newPassword: string, newHint: string, opts?: { reencrypt?: boolean }) => {

@@ -22,7 +22,7 @@
 import { randomBytes } from 'node:crypto'
 import { logger } from './logger'
 import { logNonFatal } from './ipc/ipc-utils'
-import { checkNewPassword } from '../shared/passwordPolicy'
+import { checkNewPassword, checkPasswordHint } from '../shared/passwordPolicy'
 import {
   openDatabase,
   closeDatabase,
@@ -34,7 +34,7 @@ import {
 } from './database'
 import {
   isUnlocked,
-  verifyAndUnlock,
+  reauthenticate,
   getDbKey,
   getPasswordHint,
   beginKeySwitch,
@@ -45,6 +45,7 @@ import {
   lockApp,
 } from './auth'
 import { runAutoBackup } from './backup'
+import { storageOpenFailure } from './open-storage'
 
 /** Shown when the rekey failed and everything was put back as it was */
 export const REENCRYPT_FAILED_UNCHANGED =
@@ -67,13 +68,22 @@ export function openWithUnlockKeys(open: () => void = openDatabase): void {
   for (;;) {
     try {
       open()
-      settleUnlockedKey()
-      return
+      break
     } catch (err) {
+      // A version, storage or migration error isn't a key rejection. Trying
+      // another key here could restore an old file over readable current data.
+      if (err instanceof DatabaseOpenError ? err.kind !== 'unreadable' : storageOpenFailure(err)) throw err
       firstErr ??= err
-      if (!(err instanceof DatabaseOpenError && err.kind === 'unreadable')) informativeErr ??= err
+      if (!(err instanceof DatabaseOpenError)) informativeErr ??= err
       if (!tryNextUnlockKey()) throw informativeErr ?? firstErr
     }
+  }
+  // Opening succeeded. A failed credential write here must leave the pending
+  // slot available for the next sign-in, with no open database behind the lock.
+  try { settleUnlockedKey() } catch (err) {
+    closeDatabase()
+    lockApp()
+    throw new DatabaseOpenError('credential-write', 'Could not finish saving sign-in information.', { cause: err })
   }
 }
 
@@ -89,7 +99,9 @@ export async function changePasswordAndReencrypt(oldPassword: string, newPasswor
   if (!isUnlocked()) throw new Error('Database is locked')
   const check = checkNewPassword(newPassword ?? '')
   if (!check.ok) throw new Error(check.message)
-  await verifyAndUnlock(oldPassword)
+  const problem = checkPasswordHint(newPassword, newHint) ?? checkPasswordHint(oldPassword, newHint)
+  if (problem) throw new Error(problem)
+  await reauthenticate(oldPassword)
   return switchDatabaseKey(newPassword, newHint, opts)
 }
 
@@ -100,7 +112,7 @@ export async function changePasswordAndReencrypt(oldPassword: string, newPasswor
 export async function revokeRecoveryKeyAndReencrypt(currentPassword: string, opts: KeySwitchOptions = {}): Promise<KeySwitchResult> {
   if (!isUnlocked()) throw new Error('Database is locked')
   if (typeof currentPassword !== 'string' || currentPassword.length === 0) throw new Error('Enter your current password to continue')
-  await verifyAndUnlock(currentPassword)
+  await reauthenticate(currentPassword)
   return switchDatabaseKey(currentPassword, getPasswordHint(), opts)
 }
 
@@ -126,13 +138,26 @@ async function switchDatabaseKey(newPassword: string, newHint: string, opts: Key
       logger.error('key-switch', 'Rekey failed; checking which key the file has', err)
       return recoverFromFailedRekey(oldHex, newKey)
     }
-    finishKeySwitch(newKey)
-    logger.info('key-switch', 'Password changed and database re-encrypted')
-    freshLocalBackup()
-    return 'switched'
+    return promoteOrLock(newKey)
   } finally {
     newKey.fill(0)
   }
+}
+
+// The file has the new key. If promotion fails, a backup made with the
+// current credentials would be unusable. Keep both slots for the next unlock.
+function promoteOrLock(newKey: Buffer, reopen = false): KeySwitchResult {
+  try {
+    finishKeySwitch(newKey)
+  } catch (err) {
+    logger.error('key-switch', 'Could not finish saving the new sign-in', err)
+    lockApp()
+    closeDatabase()
+    return 'locked'
+  }
+  if (reopen && !reopenOrLock()) return 'locked'
+  freshLocalBackup()
+  return 'switched'
 }
 
 function sameLiveKey(hex: string): boolean {
@@ -149,28 +174,38 @@ function recoverFromFailedRekey(oldHex: string, newKey: Buffer): KeySwitchResult
   const newHex = newKey.toString('hex')
   try { closeDatabase() } catch (err) { logNonFatal('key-switch', 'close database after failed rekey', err) }
 
-  let onKey: 'old' | 'new' | 'neither' = databaseOpensWithKey(oldHex) ? 'old' : databaseOpensWithKey(newHex) ? 'new' : 'neither'
-  if (onKey === 'new') {
-    try {
-      rekeyDatabaseFile(newHex, oldHex)
-      if (databaseOpensWithKey(oldHex)) onKey = 'old'
-    } catch (err) {
-      logger.error('key-switch', 'Could not put the old key back after a failed rekey', err)
+  const probe = () => databaseOpensWithKey(oldHex) ? 'old' : databaseOpensWithKey(newHex) ? 'new' : 'neither'
+  let onKey: 'old' | 'new' | 'neither'
+  try {
+    onKey = probe()
+    if (onKey === 'new') {
+      try { rekeyDatabaseFile(newHex, oldHex) } catch (err) {
+        logger.error('key-switch', 'Could not put the old key back after a failed rekey', err)
+      }
+      // A rollback can throw after changing the file. Confirm which key
+      // opens it again before dropping either sign-in.
+      onKey = probe()
     }
+  } catch (err) {
+    logger.error('key-switch', 'Cannot check the database after a failed rekey', err)
+    lockApp()
+    return 'locked'
   }
 
   if (onKey === 'old') {
-    abandonKeySwitch()
+    try { abandonKeySwitch() } catch (err) {
+      // The database is closed. Keep both slots for the next unlock.
+      logger.error('key-switch', 'Could not discard the pending sign-in', err)
+      lockApp()
+      return 'locked'
+    }
     if (!reopenOrLock()) return 'locked'
     throw new Error(REENCRYPT_FAILED_UNCHANGED)
   }
   if (onKey === 'new') {
     // The file kept the new key and it couldn't be undone: make the credentials match it
-    finishKeySwitch(newKey)
     logger.warn('key-switch', 'Rekey reported an error but the new key took effect; kept it')
-    if (!reopenOrLock()) return 'locked'
-    freshLocalBackup()
-    return 'switched'
+    return promoteOrLock(newKey, true)
   }
   // Neither key opens it right now (a disk error?). Keep both slots for the next unlock.
   lockApp()

@@ -3,22 +3,25 @@
  * App info, clipboard, file dialogs, factory reset, update checks, integrity, relaunch.
  */
 
-import { app, BrowserWindow, shell, dialog, clipboard, net, session } from 'electron'
+import { app, BrowserWindow, shell, dialog, clipboard, net, safeStorage, session } from 'electron'
 import { existsSync, unlinkSync, readdirSync, rmSync } from 'fs'
-import { join, dirname, basename } from 'path'
+import { join, dirname, basename, win32, extname } from 'path'
 import Store from 'electron-store'
+import { fetchOnline } from '../offline-network'
 import { privateStoreOptions } from '../private-files'
 import { IPC } from '../../shared/ipc-channels'
+import type { AppInfo } from '../../shared/types'
 import { PRODUCT_NAME } from '../../shared/constants'
+import { safeFileName } from '../../shared/fileName'
 import { logger } from '../logger'
-import { secureWrap, logNonFatal, ok, fail, rememberUserChosenPaths, assertSafePath, clearUserChosenPaths } from './ipc-utils'
+import { secureWrap, logNonFatal, ok, fail, rememberUserChosenPaths, openFileDialog, saveFileDialog, assertSafePath, clearUserChosenPaths } from './ipc-utils'
 import { wasSavedByPulse, clearSavedFiles } from '../saved-files'
 import { setTrayMode } from '../tray'
 import { resetSentAppointments } from '../reminders'
 import { applyLoginItem } from '../login-item'
 import { clearPendingImport } from '../file-association'
 import { resolveDatabasePath, closeDatabase, getDb, getPortableDataDir } from '../database'
-import { verifyAndUnlock, lockApp } from '../auth'
+import { reauthenticate, lockApp, isUnlocked } from '../auth'
 import { forgetCloudBackupForErase } from '../cloud-backup'
 import { stopBackupsForErase } from '../backup'
 import { stopScheduledBackup } from '../index'
@@ -31,18 +34,38 @@ import { getSkippedUpdateVersion, setSkippedUpdateVersion, isValidVersion } from
 
 /** How long "Erase everything" waits for a backup being written to stop */
 const ERASE_BACKUP_WAIT_MS = 30_000
+const DB_SIDECARS = ['-wal', '-shm', '-journal']
 
 export const ERASE_DB_IN_USE = "Pulse couldn't remove your data because another program is using the file, so nothing was erased. Pulse has locked: close any backup or sync app that may be using it, sign in and try again."
 
 /** What an erase meant to remove and is still there */
 function whatEraseLeftBehind(dbPath: string, dataDir: string, leftovers: RegExp): string[] {
-  const left = [dbPath, dbPath + '-wal', dbPath + '-shm', join(dataDir, 'backups'), legacyFilesDir(dataDir)].filter(p => existsSync(p))
+  const left = [dbPath, ...DB_SIDECARS.map(suffix => dbPath + suffix), join(dataDir, 'backups'), legacyFilesDir(dataDir)].filter(p => existsSync(p))
   // Opened copies: the private folder in the system's temp folder, and the data folder's old one
   left.push(...openedFilesLeftBehind())
   try {
     for (const name of readdirSync(dataDir)) if (leftovers.test(name)) left.push(join(dataDir, name))
   } catch { /* the folder itself is gone */ }
   return left
+}
+
+// A renderer suggestion can come from imported text. It may name the file,
+// never the directory the native dialog opens. win32 recognizes both separators.
+function suggestedName(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 4096) return undefined
+  const name = safeFileName(win32.basename(value).replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, ''), '')
+  if (!name) return undefined
+  if (Buffer.byteLength(name) <= 255) return name
+  const ext = extname(name)
+  if (Buffer.byteLength(ext) > 32) return undefined
+  let stem = ''
+  let bytes = Buffer.byteLength(ext)
+  for (const char of name) {
+    bytes += Buffer.byteLength(char)
+    if (bytes > 255) break
+    stem += char
+  }
+  return safeFileName(stem + ext, '') || undefined
 }
 
 /** Compare two pre-release tag strings per semver 2.0.0; returns >0 if a > b, <0 if a < b, 0 if equal. */
@@ -118,6 +141,23 @@ function setupFinished(): boolean {
   }
 }
 
+/** Match auth's safeStorage API without inspecting any saved sign-in details. */
+function passwordVaultAvailable(): boolean | null {
+  try {
+    if (!app.isReady()) return null
+    if (process.platform === 'linux') {
+      // Electron's basic_text fallback uses a fixed password, even if encryption is available.
+      const backend = safeStorage.getSelectedStorageBackend()
+      if (backend === 'basic_text') return false
+      if (backend === 'unknown') return null
+    }
+    return safeStorage.isEncryptionAvailable()
+  } catch {
+    // A failed capability check should never prevent setup or imply extra protection.
+    return null
+  }
+}
+
 export function registerAppHandlers(): void {
   // ── Clipboard ───────────────────────────────────────────────────────────
   secureWrap(IPC.CLIPBOARD_WRITE, 'ipc-app', async (_e, text: string) => {
@@ -128,15 +168,18 @@ export function registerAppHandlers(): void {
   })
 
   // ── App utilities ─────────────────────────────────────────────────────────
-  secureWrap(IPC.APP_GET_INFO, 'ipc-app', () => {
+  secureWrap(IPC.APP_GET_INFO, 'ipc-app', (_e, include?: unknown) => {
     const dbPath = resolveDatabasePath()
-    return ok({
+    const info: AppInfo = {
       version: app.getVersion(),
       dbExists: existsSync(dbPath),
       backupDir: '',
       isPortable: app.isPackaged,
       platform: process.platform
-    })
+    }
+    // Only setup and Security need this. A platform or version check shouldn't touch the vault.
+    if (include === 'password-vault') info.passwordVaultAvailable = passwordVaultAvailable()
+    return ok(info)
   })
 
   secureWrap(IPC.APP_OPEN_EXTERNAL, 'ipc-app', async (_e, url: string) => {
@@ -195,9 +238,9 @@ export function registerAppHandlers(): void {
             extensions: (f.extensions ?? []).slice(0, 20).map(e => String(e).replace(/[^a-zA-Z0-9*.-]/g, '').slice(0, 20))
           }))
         : undefined,
-      defaultPath: typeof options.defaultPath === 'string' ? options.defaultPath : undefined,
+      defaultPath: suggestedName(options.defaultPath),
     }
-    const result = await dialog.showOpenDialog(safeOptions)
+    const result = await openFileDialog(safeOptions)
     // The person picked these, so later handlers may use them wherever they are
     if (!result.canceled) rememberUserChosenPaths(result.filePaths)
     return ok(result)
@@ -208,7 +251,7 @@ export function registerAppHandlers(): void {
     // Sanitize: only allow safe dialog properties from the renderer
     const safeOptions: Electron.SaveDialogOptions = {
       title: typeof options.title === 'string' ? options.title.slice(0, 200) : undefined,
-      defaultPath: typeof options.defaultPath === 'string' ? options.defaultPath : undefined,
+      defaultPath: suggestedName(options.defaultPath),
       filters: Array.isArray(options.filters)
         ? options.filters.slice(0, 10).map(f => ({
             name: String(f.name).slice(0, 100),
@@ -216,7 +259,7 @@ export function registerAppHandlers(): void {
           }))
         : undefined,
     }
-    const result = await dialog.showSaveDialog(safeOptions)
+    const result = await saveFileDialog(safeOptions)
     // A save choice also vouches for its folder: handlers may add an extension (.pulse-backup)
     if (!result.canceled && result.filePath) rememberUserChosenPaths([dirname(result.filePath)])
     return ok(result)
@@ -225,8 +268,9 @@ export function registerAppHandlers(): void {
   secureWrap(IPC.APP_FACTORY_RESET, 'ipc-app', async (_e, password: string) => {
     // Verify password before allowing destructive action
     if (!password || typeof password !== 'string') return fail('Enter your password to confirm.')
+    if (password.length > 1024) return fail('Passwords can be up to 1,024 characters.')
     try {
-      await verifyAndUnlock(password)
+      await reauthenticate(password)
     } catch (err) {
       logNonFatal('ipc-app', 'APP_FACTORY_RESET password verify', err)
       // What matters most at this moment is that nothing was erased
@@ -243,6 +287,7 @@ export function registerAppHandlers(): void {
     // is stopped before its file is put in place, and waited for, so no full copy
     // that opens with the old password is finished after the erase
     await stopBackupsForErase(ERASE_BACKUP_WAIT_MS)
+    if (!isUnlocked()) return fail('Pulse locked before it could erase your data. Nothing was erased.')
     // Zero the in-memory DB key immediately, then close the DB connection
     lockApp()
     closeDatabase()
@@ -262,8 +307,8 @@ export function registerAppHandlers(): void {
       try { _e.sender.send(IPC.AUTH_FORCE_LOCK) } catch (sendErr) { logNonFatal('ipc-app', 'send force-lock after a failed erase', sendErr) }
       return fail(ERASE_DB_IN_USE)
     }
-    // Remove WAL/SHM files that can contain unencrypted page data
-    for (const suffix of ['-wal', '-shm']) {
+    // A previous connection can also leave a rollback journal beside the database.
+    for (const suffix of DB_SIDECARS) {
       const p = dbPath + suffix
       if (existsSync(p)) try { unlinkSync(p) } catch (err) { logNonFatal('ipc-app', `APP_FACTORY_RESET delete ${suffix}`, err) }
     }
@@ -276,7 +321,7 @@ export function registerAppHandlers(): void {
     // quarantined credential files, databases moved aside, and the local backups
     // folder (auto, pre-migration, pre-restore). Backups the user saved elsewhere
     // (USB, other folders) are theirs to keep and are not touched.
-    const leftovers = /^(pulse-secure\.backup\.json|pulse-secure\.corrupt-.*\.json|pulse-(orphaned|moved-for-restore)-.*\.db(-wal|-shm)?|restore-tmp-.*)$/
+    const leftovers = /^(pulse-secure\.backup\.json(?:\.tmp)?|pulse-secure\.(?:corrupt|snapshot)-.*\.json|pulse-(orphaned|moved-for-restore)-.*\.db(-wal|-shm|-journal)?|restore-tmp-.*)$/
     try {
       for (const name of readdirSync(dataDir)) {
         if (leftovers.test(name)) {
@@ -341,11 +386,11 @@ export function registerAppHandlers(): void {
     // the automatic check stays silent, as before
     const unknown = () => ok(manual ? { available: false, unreachable: true } : { available: false })
     try {
-      // Prefer Chromium's net.fetch when Electron is running (its default TLS offers hybrid
-      // post-quantum key exchange when the server supports it); Node fetch in unit tests.
+      // Use Chromium's network stack with the computer's proxy settings.
+      // The Node-only test runner has no Electron session.
       const useChromiumFetch = typeof app.isReady === 'function' && app.isReady() === true && typeof net?.fetch === 'function'
       const res = useChromiumFetch
-        ? await net.fetch(UPDATE_CHECK_URL, { signal: AbortSignal.timeout(8000), bypassCustomProtocolHandlers: true })
+        ? await fetchOnline(UPDATE_CHECK_URL, { signal: AbortSignal.timeout(8000) })
         : await fetch(UPDATE_CHECK_URL, { signal: AbortSignal.timeout(8000) })
       if (!res.ok) return unknown()
       data = await res.json() as typeof data

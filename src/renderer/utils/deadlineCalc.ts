@@ -7,7 +7,7 @@
 
 import type { AlertThreshold, GridRow, ParsedAlertRule } from '../../shared/types'
 import { toRuleInterval, type RuleInterval } from '../../shared/ruleInterval'
-import { evaluate, isUsedUp, needsRecordAdded, engineRuleFrom, meterHistoryColumn, referencedColumns, recordInterval, buildRecordContext, extensionAnchor, matchExtension, applyExtension, ymdToDate, type DeadlineResult, type EngineRule } from '../../shared/deadlineEngine'
+import { evaluate, isUsedUp, needsRecordAdded, engineRuleFrom, meterHistoryColumn, referencedColumns, recordInterval, buildRecordContext, extensionAnchor, matchExtension, applyExtension, toYmd, ymdToDate, type DeadlineResult, type EngineRule } from '../../shared/deadlineEngine'
 import { useGridStore } from '../stores/gridStore'
 import { useWorkspaceStore } from '../stores/workspaceStore'
 import { localDateString, shortDate, parseDbTimestamp } from '../../shared/dates'
@@ -140,6 +140,7 @@ export function formatResultTooltip(res: DeadlineResult): string {
   if (!res.due || res.daysUntil === null) return ''
   const formatted = shortDate(ymdToDate(res.due))
   // Late now, whatever the end date: say so, like the chip ("All 12 used"), not "Due today"
+  if (isUsedUp(res) && res.missing) return res.label ?? 'Missing'
   if (isUsedUp(res)) return `${res.label ?? 'All used'} · ends ${formatted}`
   const d = res.daysUntil
   if (d < 0) return `Deadline: ${formatted} · ${-d} day${d === -1 ? '' : 's'} overdue`
@@ -248,8 +249,9 @@ export function formatCalculatedDays(daysUntil: number | null): {
  * Returns a human-friendly string like "34 yrs".
  */
 export function computeAge(dobValue: string): string {
-  const dob = new Date(dobValue.includes('T') ? dobValue : `${dobValue}T00:00:00`)
-  if (isNaN(dob.getTime())) return '—'
+  const day = toYmd(dobValue)
+  if (!day) return '—'
+  const dob = ymdToDate(day)
   const today = new Date()
   let age = today.getFullYear() - dob.getFullYear()
   const m = today.getMonth() - dob.getMonth()

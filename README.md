@@ -3,107 +3,95 @@
 [![CI](https://github.com/J2matlock/pulse-app/actions/workflows/ci.yml/badge.svg)](https://github.com/J2matlock/pulse-app/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-**A free, open-source, private desktop tracker for everything with a deadline.** People, paperwork, vehicles, inspections, renewals, rentals, and jobs. Pulse runs entirely on your computer, works without the internet, and encrypts your data with your password.
+**Keep track of people, work and deadlines on your own computer.** Pulse is free forever ($0), open source under [GPL-3.0-only](LICENSE), and works offline. You can build every list, rule, form and report yourself. No account, subscription or activation is required.
 
-Pulse started as a caseload tracker built by a care coordinator with 12+ years in human services. Version 4.0 starts clean so you can import an existing spreadsheet (Excel/CSV), build your own lists and rules from scratch, or open (or drag-and-drop) any `.pulse` setup file—and customize every word, column, board lane, form, letter, and report.
-
-## Highlights
-
-- **Deadlines that know your rules:** "90 days after intake", "every quarter", "every 5,000 miles or 6 months", "sessions left on this authorization", step-by-step milestones, business days, extensions, and "missing while blank" checks.
-- **Colors that tell you what to do next:** green is on track, yellow is coming up, orange is due soon, red is overdue.
-- **Table & Board views:** switch cleanly between a high-speed virtualized spreadsheet grid and a stage-based Kanban board with automatic stage moves.
-- **Linked lists, one-step forms, letters & reports:** connect related lists (e.g., Customers → Jobs or Units → Payments), roll up totals and next-due dates automatically, fill forms that update linked records in one step, generate pre-filled letters with itemized tables, and print or export CSV/PDF/bookkeeper reports.
-- **Built-in offline guide (Pip):** ask "How do I…?" in plain English, run interactive on-screen "Show me" walk-throughs, and build your setup step by step with zero cloud AI or external requests.
-- **Four built-in themes:** Light, Dark, System, and a sleek, luminous **Bliss** theme—all with 15px+ readable text, 44px click targets, keyboard navigation, and high-contrast support.
-- **Private & offline by design:** no accounts, no cloud lock-in, and no telemetry. Your database is encrypted at rest with SQLCipher (`AES-256`) and memory-hard `scrypt`-wrapped keys (`AES-256-GCM`), auto-locks on inactivity or sleep, and supports automatic local backups plus optional encrypted off-site copies. The usual off-site route is a folder your own sync app (Google Drive for Desktop, OneDrive, Dropbox) already syncs: Pulse only writes the encrypted file there. On its own, Pulse makes no network connection except an optional read-only update check (which can be turned off in Settings → About). Direct Google Drive backup (Pulse signing in to Google Drive itself) is not in Pulse 4.0; the synced folder is the way to keep a copy in the cloud. Record data never leaves your computer unencrypted.
-
-## Why Offline Desktop?
-
-- **Zero remote SaaS attack surface:** Automated AI vulnerability scanners, credential-stuffing botnets, and multi-tenant cloud database breaches target internet-exposed web apps holding thousands of organizations' records in one honey-pot. Pulse opens no ports reachable from the network, exposes zero web logins or APIs, and holds zero central servers—remote attackers cannot probe or breach a cloud account that doesn't exist.
-- **No off-season or per-seat subscription bleed:** Seasonal operations (campgrounds, marinas, winter storage, chimney/dock crews, community programs) and small offices never pay monthly rent while closed for the season or adding a front-desk helper.
-- **Instant in metal barns, rural dead zones & outages:** Steel pole barns, waterfront sheds, field offices, and storm outages stall cloud apps; Pulse opens in under a second with zero internet signal.
-- **Works forever—zero vendor lock-in:** With no license server, no account phone-home, `GPL-3.0-only` source code, and 1-click CSV/PDF exports, your workspace keeps running on your hardware indefinitely—even decades from now.
-- **Everyday mode (hide setup tools):** One switch hides column definitions, formulas, rules, and other setup tools so front-desk staff, volunteers, or seasonal helpers can enter daily work and print notices without changing your setup by accident. It's a guard against slips, not a lock—anyone can switch it off again (and 100-step undo plus the soft-delete Trash still have your back).
-- **Domain vocabulary instead of corporate CRM jargon:** Rename every screen to match your domain (*Clients, Tenants, Units, Horses, Drivers, Grants, Vessels*) and switch off any unused modules so the interface stays calm.
-- **1-click bridge to physical paper & audit binders:** Go straight from a color-coded due item to a 100% pre-filled printable notice, itemized table letter, or complete PDF handoff packet with zero Word mail-merge setup.
-
-## Full Capability Overview
-
-Every capability below is unlocked in the free app and can be mixed, matched, or switched off per workspace (see the interactive overview at [baringasoft.com/features.html](https://baringasoft.com/features.html)):
-
-### 1. Flexible Lists & 21 Smart Column Types
-- **Structured everyday columns:** Text, Date, Number, Currency, Checkbox, Dropdown, Multi-Tag, Stage/Status, Phone, Email, Web URL, Street Address, and Rich Notes.
-- **Connected sub-lists (`Linked Lists`):** Link parent and child lists (Customers ↔ Vehicles, Properties ↔ Leases ↔ Payments, Grants ↔ Deliverables) without fragile multi-tab formulas.
-- **Live rollup / summary columns:** Automatically count, sum, average, or surface the earliest, latest, or next-due date across linked records—and attach deadline rules directly to date rollups.
-- **Live formula columns & counters:** Automatic per-record math (`[Rate] * [Months] - [Paid]`), sequential **Auto-Number IDs** (continuing cleanly after imports), live **Age from Date of Birth**, **Days Until / Since** counters, and **Attached File Counts**.
-
-### 2. Seven-Mode Deadline & Compliance Engine
-- **Repeating intervals & relative dates:** Trigger every `N` days, weeks, months, or years from last completion, or `X` days before/after another date column.
-- **Fixed calendar & fiscal schedules:** Monthly (e.g., 1st of the month), quarterly, or annual schedules with custom fiscal-year start months.
-- **Meter & usage thresholds:** Alert every `N` miles, machine hours, cycles, or logged readings.
-- **Activity quotas:** Require `N` visits, check-ins, or notes per week, month, or quarter and highlight records falling behind.
-- **Multi-step escalation sequences:** Chain sequential milestones on one clock (e.g., *Day 5 Reminder → Day 15 Follow-Up → Day 30 Notice*).
-- **Missing-info checks, conditions & extensions:** Flag blank required dates/paperwork, automatically **pause or hide rules** based on another column's value (e.g., *"Only while Status is Active"*), roll weekend/holiday due dates to working **business days**, and record **deadline extensions** with a written reason.
-
-### 3. Six Ways to View & Work Through Your Day
-- **Virtualized Table Grid:** Smoothly scrolls `5,000+` records with inline editing, multi-sort, grouping, row color labels, conditional formatting, bulk actions, right-click menus, and reusable **Saved Views**.
-- **Visual Kanban Stage Board:** Drag cards across workflow lanes with 1-click stage filter pills and automatic stage actions (add checklists, stamp dates, or move lanes).
-- **Full Record Profile Workspace:** Rich-text **Scratch Pad**, timestamped **Activity / Case Log** (with full edit history and voiding instead of silent deletion), **Checklists**, **Linked Items**, and **Encrypted Files**.
-- **Morning Briefing Dashboard & Focus Mode:** Priority queue sorted by urgency, completion history, optional morning desktop reminder, and distraction-free **Focus Mode** (`Ctrl+Shift+F`) to step through due items one by one.
-- **Calendar & Repeating Appointments:** Schedule one-off or recurring appointments alongside upcoming deadlines.
-- **Outside Contacts Directory & Repeating Tasks:** Two-panel vendor/provider directory (categories, custom fields, interaction logs, record linking, and `.vcf` vCard import/export) plus repeating workspace tasks and weighted **Priority Scoring**.
-
-### 4. One-Step Forms, Pre-Filled Letters & Printable Packets
-- **One-step intake & update forms:** On-screen forms (also printable as blank clipboard forms for the field) that create linked records, pre-fill parent fields, stamp dates, and advance board stages on Save.
-- **100% pre-filled letters & notices:** Rich-text document layouts pulling record fields, linked records, and **embedded line-item tables** straight to your printer or batch PDFs.
-- **Reusable checklists & text snippets:** Apply multi-step checklists in one click and expand shorthand codes into standard paragraphs while typing notes.
-- **Pinned reports, period summaries & handoff packets:** Save filtered/sorted reports, generate supervisor/period activity summaries, or export a single **Handoff Packet PDF** with everything about one record.
-
-### 5. Built-In Time, Mileage & Custom Activity Numbers
-- **Time, mileage & custom measures on notes:** Log billable minutes/units, miles driven, or custom quantities (labor hours, parts cost, gallons pumped) on activity entries and export clean period totals for your bookkeeper or CPA.
-
-### 6. Encrypted File Vault, Custom Vocabulary & Everyday Mode
-- **Encrypted in-app attachments:** Store PDFs, photos, scans, and Office/OpenDocument files inside the encrypted database (byte-sniffed for safety, auto-cleaned temp viewer).
-- **Chameleon vocabulary & 20 module switches:** Rename *Records, Lists, Notes, Contacts,* and *Priority* to match your domain (*Tenants, Horses, Drivers, Grants, Clients*) and toggle off any unused modules without losing data.
-- **Everyday mode (hide setup tools):** Hide column, rule, template, and other setup controls during front-desk use so helpers can enter daily work without changing your setup by accident. It isn't a lock: anyone using Pulse can switch it off.
-- **Excel / CSV Import Wizard & `.pulse` updates:** Map spreadsheets cleanly, drag-and-drop `.pulse` setup files onto any window, and apply `.pulse` setup updates in place without losing live records.
-
-### 7. Offline Pip Guide, Accessibility & Forgiving Undo
-- **Pip built-in companion (`F1`):** `280+` plain-English guides, live Q&A introspecting *your* workspace's formulas/rules/forms, **"Show me"** screen pointers, and optional **"Do this step for me"** starter actions—100% offline.
-- **Accessible by default:** `15px` minimum font size, `44px` click targets, `3px` high-contrast focus rings, zoom (`Ctrl+=/-`), Command Palette (`Ctrl+K`), `100-step` Undo/Redo, and soft-delete **Trash** for records and lists.
-
-### 8. Vault-Grade Security & Three-Layer Verified Backups
-- **SQLCipher `AES-256` + `64 MiB` `scrypt` key wrapping:** Paired with a 28-character paper recovery key, automatic idle lock (wiping keys from memory), and brute-force lockout.
-- **Three-layer verified backups:** Rolling local auto-backups, scheduled backups, and 1-click portable `.pulse-backup` copies to any USB drive or synced cloud folder (Google Drive, OneDrive, Dropbox, Mega)—plus a **"Test my backup"** verifier and printable 1-page **Backup Plan**.
+Pulse started as a caseload tracker built by a care coordinator. It suits work done on one computer, from managing a caseload to following up on customer jobs. It has no live multi-user editing, online payment processing or web portal.
 
 ## Download
 
-Get the latest release from the [releases page](https://github.com/J2matlock/pulse-releases/releases/latest) or [baringasoft.com](https://baringasoft.com).
+Check the [releases page](https://github.com/J2matlock/pulse-releases/releases/latest) for available builds. Before opening a download, verify its source and compare its SHA-256 checksum with the line for that filename in the same release’s `SHA256SUMS.txt`. Stop if they differ.
 
-- **Windows 10/11:** download `PULSE.exe` and run it. It is portable: your encrypted data stays in a `PulseData` folder beside it (Windows also keeps a small folder of window settings and cache, with none of your records in it, under `%APPDATA%\baringasoft-pulse`). Releases are not code-signed with a paid Microsoft certificate, so Windows Defender SmartScreen may show **"Windows protected your PC"** the first time you open it—click **More info → Run anyway** (you can verify your download against `SHA256SUMS.txt` or inspect and build the open-source code yourself).
-- **Linux:** download the AppImage, mark it executable (`chmod +x`), and run it—or build from source below.
-- **macOS:** macOS 13 (Ventura) or newer (build from source with `npm run package:mac`).
+- **Windows 10/11 (x64)** uses the portable `PULSE.exe`. This build is unsigned. If SmartScreen warns you, stop and ask for help. Put the program in a local folder you can write to, outside Downloads and synced folders. Keep the `PulseData` folder beside it. Windows may also keep preferences and cache under `%APPDATA%\baringasoft-pulse`.
+- **Linux (x86-64)** uses `BaringaSoftPulse-x86_64.AppImage`. Allow it to run as a program in file properties. This build needs glibc 2.35 or later and [FUSE 2 compatibility](https://docs.appimage.org/user-guide/troubleshooting/fuse.html). If Pulse reports a possible sandbox block, ask your administrator whether the AppImage can use user namespaces. Keep the sandbox enabled.
+- **macOS** has a [source packaging script](#building-from-source). There is no published macOS download for this release.
 
-Every release publishes SHA-256 checksums in `SHA256SUMS.txt`. See [SECURITY.md](SECURITY.md) for cryptographic details and vulnerability reporting.
+**Updating an existing copy?** Back up your work, verify the download, quit Pulse and replace just the program. Keep your data folder in place. Before moving from Pulse 3, keep a backup made with that version. Pulse 3 cannot open Pulse 4 backups and may report an incorrect password after Pulse 4 upgrades your sign-in.
+
+## First steps
+
+**Moving from another computer?** Choose **Restore from a backup** on the password setup screen. Select your `.pulse-backup` file and use the password or recovery key you had when you made it.
+
+1. For a new workspace, create a password of at least 12 characters. Anyone at the lock screen can read the optional hint. Choose **Show my recovery key** in case you forget your password. Pulse shows the key once. Write it down or print the recovery card and keep it safe away from this computer.
+2. Choose **Start blank**, **Bring in a spreadsheet** or **Open a template file…**.
+3. Add a deadline rule to a date column. Check the dashboard to see what is due. Press **F1** to ask Pip a question or follow a **Show me** guide. Help runs offline.
+4. In **Settings → Backup**, choose **A second place for backups** on another drive or in a synced folder. Once there’s a copy there, use **Test my backup**. It checks that the newest copy opens without replacing your work.
+
+## Bringing in a spreadsheet
+
+Keep the original and work from a copy. Use Excel `.xlsx` or `.csv`. For an older `.xls` or an `.ods` file, first save a copy as `.xlsx`. To import into an existing list, open **More → Import from CSV or Excel…**. If the option is hidden, check whether Everyday mode is on.
+
+- **Before importing**, check the sheet, headings, column types and hidden rows. Choose **Match the columns myself…** to adjust the matches. A *next due* date tells Pulse when to act. A *last done* date is the starting point for calculating a repeat.
+- **After importing**, compare the count, a few dates and amounts with the original. Check skipped rows and warnings. Use **Undo this import** on the results screen if needed, before locking or closing Pulse.
+- **If setup is interrupted** and you see **Your spreadsheet is already here** after unlocking, finish setting up the saved list. Importing the file again can create duplicates.
+- **When editing a number or currency cell**, type `12.50` for twelve and a half. You can paste `$1,200.50`. If a pasted amount such as `12,50` is rejected, check the decimal point and try again. To clear a value, delete the whole entry and press Enter.
+
+## Working in Pulse
+
+- **Lists and boards.** Sort, search, group and save views. Use 21 column types, including formulas, automatic numbers and links between lists. Show totals and dates from linked records. Drag a card to another stage to trigger actions such as adding a checklist.
+- **Deadlines and reminders.** Track recurring dates, business days, milestones, meter readings, activity quotas and missing information. Use the dashboard, calendar or Focus mode (`Ctrl+Shift+F`) to see what needs attention. Read the due date and label alongside the color. Warning colors depend on your rules.
+- **Record pages.** Keep notes, checklists, attachments and linked records together. Log time, mileage and other quantities. Schedule appointments, track recurring tasks and keep a directory of contacts.
+- **Forms and letters.** A form can update a linked record when you save it. Letters can pull in details and itemized tables from related lists. In a draft, use **Select next part** to find flagged text. Replace it or confirm you want to keep it before printing, copying or saving.
+- **Reports and exports.** Pin a report to the dashboard, print what’s due or prepare a handoff packet. For a list, open **More → Save as CSV…** or **Save as PDF…** and check which columns and records to include. Choosing all records can include archived ones when **Show archived** is on. Review skipped rows and amounts before sharing a [bookkeeper export](docs/bookkeeper-export-formats.md).
+- **Words and controls.** Rename lists and records, turn features on or off, and choose a theme, zoom or reduced motion. **Everyday mode** hides setup tools to prevent accidental changes. Anyone with access to the unlocked workspace can turn it off.
+
+See the [feature overview](https://baringasoft.com/features.html) for more examples.
+
+## Your files and backups
+
+Pulse keeps records and attachments in an encrypted database on this computer. Keep the live data folder out of shared and synced folders. Use one primary computer at a time.
+
+| File | How to use it |
+|-|-|
+| `.pulse-backup` | An encrypted copy for recovery or moving to another computer. Create one with **Settings → Backup → Back up now…**. Restoring replaces the current workspace. |
+| `.pulse` | A setup file for lists, rules, forms and other settings. Preview changes before applying an update. Check any change to **Made for** or the terms, which apply across the workspace. |
+| CSV, PDF and other exports | Readable files for sharing. Check the contents and destination before saving. Protect these files, printed pages, copied text and saved setups separately. |
+
+Pulse also makes local backups and offers scheduled backups. Direct Google Drive backup is not in Pulse 4.0. Your own sync app can upload encrypted copies saved in its folder. Check that the upload finishes.
+
+The optional update check asks GitHub for the current version. It sends no workspace contents. Turn it off in **Settings → About**. See [Privacy](PRIVACY.md) for details on temporary files, the clipboard and optional setup requests.
+
+## Locking and getting back in
+
+Press **Ctrl+L** when you step away. Pulse locks after 15 minutes of inactivity by default. You can change the interval in **Settings → Security**.
+
+- **Forgot your password?** Choose **Forgot password?** on the lock screen, enter your recovery key and set a new password. Without either the password or a working recovery key, BaringaSoft cannot open your workspace.
+- **Lost the recovery card or locked before saving it?** Sign in with your password, finish setup and make a new key in **Settings → Security**. After changing your password or recovery key, make a fresh backup. Older portable backups still use the password or key from when you made them.
+- **Can’t reach the data file?** Keep the entire data folder. Check that the drive is connected, has free space and allows changes. Choose **Try again** when the problem is fixed. If Pulse reports an unavailable password vault, try the original computer and user account. On Linux, check that your keyring is unlocked.
+
+See [Security](SECURITY.md) for encryption details and private reporting instructions.
 
 ## Building from Source
 
-You need Node.js 22 or newer and npm. The encrypted SQLite module (`better-sqlite3-multiple-ciphers`) ships prebuilt Node-API binaries for Windows, macOS, and Linux (`x64` and `arm64`; Linux requires glibc 2.35+), so a C++ compiler is only needed on other platforms.
+Use Node.js 22.14 or later in the 22.x line, Node.js 24.x, or Node.js 26 or later, with npm. The encrypted SQLite module (`better-sqlite3-multiple-ciphers`) requires [Node-API 10](https://nodejs.org/api/n-api.html#node-api-version-matrix) and ships prebuilt binaries for Windows, macOS, and Linux (`x64` and `arm64`; Linux requires glibc 2.35+), so a C++ compiler is only needed on other platforms.
 
 ```bash
 git clone https://github.com/J2matlock/pulse-app.git
 cd pulse-app
-npm install
+npm ci
 npm run dev          # run Pulse in development mode
 ```
 
-Packaging installers:
+## Packaging
 
 ```bash
 npm run package:linux   # AppImage in dist/
 npm run package:win     # Windows PULSE.exe (needs Inno Setup; on Linux under Wine: bash scripts/setup-innosetup.sh)
 npm run package:mac     # macOS .dmg / .zip (on a Mac)
+npm run package:all     # Linux and Windows builds, update feed and verification
+npm run verify:release  # recheck the feed and download checksums in dist/
 ```
+
+Use the single-platform commands to test that platform. Each writes a checksum file for its own build. For a release, start from a clean checkout and use `npm run package:all`. Run `npm run verify:release -- --require-source` before publication. It compares the local `dist/RELEASE-SOURCE.json` with the current commit and checksum file. A source archive or modified checkout can still produce a local build. Keep that record private and link the matching public source revision in the release notes.
 
 ## Tests & Quality Gate
 
@@ -133,12 +121,11 @@ Bug reports, ideas, accessibility improvements, and pull requests are welcome. P
 
 Found a security issue? Please email `baringasoft@tuta.com` with **"SECURITY"** in the subject instead of opening a public issue.
 
-## Support Development
+## Optional setup help
 
-Pulse is 100% free and open source with no accounts, ads, or feature locks.
+[Ask BaringaSoft to build a setup around your spreadsheet headings](https://baringasoft.com/setup.html). Review the headings first and remove personal or confidential details. Keep your records on your computer. Ready-made setups are also available. Neither service is required to use any app feature.
 
-- **Sponsor independent development:** [GitHub Sponsors](https://github.com/sponsors/J2matlock) — voluntary sponsorships help fund annual Windows/macOS code-signing certificates and ongoing maintenance.
-- **Ready-made business setups:** Everything Pulse does can be built from scratch inside the free app. If you run a small business and want a turnkey industry `.pulse` setup or custom spreadsheet migration, optional ready-made systems are available at [baringasoft.com](https://baringasoft.com).
+You can [sponsor development](https://github.com/sponsors/J2matlock) to support maintenance and release costs.
 
 ## License
 

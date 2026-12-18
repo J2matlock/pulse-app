@@ -79,6 +79,8 @@ export default function TasksView(): React.ReactElement {
   const [showTemplates, setShowTemplates] = useState(false)
   // The notes pane folds away and stays folded (UX D-32)
   const [notesOpen, setNotesOpenState] = useState(true)
+  const addTaskRef = useRef<HTMLButtonElement>(null)
+  const notesToggleRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     void safeInvoke(IPC.SETTINGS_GET, NOTES_OPEN_KEY).then(r => { if (r.ok && r.data === '0') setNotesOpenState(false) })
   }, [])
@@ -212,11 +214,9 @@ export default function TasksView(): React.ReactElement {
   async function handleSaveTask(taskData: NewTask | Partial<CaseloadTask>) {
     if (editingTask) {
       // Only what the form changed (audit S-05)
-      await updateTask(editingTask.id, taskData)
-      setEditingTask(null)
-    } else {
-      await createTask(taskData as NewTask)
+      return updateTask(editingTask.id, taskData)
     }
+    return !!await createTask(taskData as NewTask)
   }
 
   const handleToggle = useCallback(async (id: number) => {
@@ -535,9 +535,9 @@ export default function TasksView(): React.ReactElement {
   }
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="@container flex flex-col h-full overflow-y-auto">
       {/* Header */}
-      <div data-tour="tasks-area" className="flex flex-col gap-1 px-6 pt-3 pb-3 border-b border-slate-200 dark:border-slate-700">
+      <div data-tour="tasks-area" className="flex flex-col shrink-0 gap-1 px-3 @min-[500px]:px-6 py-3 border-b border-slate-200 dark:border-slate-700">
         <div className="flex items-center gap-3 flex-wrap">
         <ClipboardList className="w-5 h-5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
         <h1 className="text-2xl font-semibold text-slate-800 dark:text-slate-100 min-w-0">Tasks</h1>
@@ -545,7 +545,7 @@ export default function TasksView(): React.ReactElement {
           {totalActive} active{shownUrgentCount > 0 && ` · ${shownUrgentCount} urgent`}{overdueTasks.length > 0 && ` · ${overdueTasks.length} overdue`}
         </span>
 
-        <PrimaryButton size="compact" data-primary-action onClick={() => setShowAddDialog(true)} title={modHelp('Add a new task (Ctrl+Shift+T)')}>
+        <PrimaryButton ref={addTaskRef} size="compact" data-primary-action onClick={() => setShowAddDialog(true)} title={modHelp('Add a new task (Ctrl+Shift+T)')}>
           + Add task
         </PrimaryButton>
 
@@ -571,13 +571,20 @@ export default function TasksView(): React.ReactElement {
         <SecondaryButton size="compact" onClick={() => setShowTemplates(true)} title="Add the tasks from a saved set">
           Add a set of tasks…
         </SecondaryButton>
+        <SecondaryButton size="compact" className="@min-[960px]:hidden"
+          onClick={() => {
+            notesToggleRef.current?.focus({ preventScroll: true })
+            notesToggleRef.current?.scrollIntoView({ block: 'start' })
+          }}>
+          Go to notes
+        </SecondaryButton>
         </div>
         <PurposeLine>{f("Work that isn't about one {record}: reports, meetings, calls to make.")}</PurposeLine>
       </div>
 
       {/* Progress bar, once there's enough to measure (UX D-43) */}
       {!loading && totalAll >= PROGRESS_FROM && (
-        <div className="px-6 py-2 bg-slate-50 dark:bg-slate-800/50">
+        <div className="shrink-0 px-6 py-2 bg-slate-50 dark:bg-slate-800/50">
           <div className="h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden max-w-3xl">
             <div
               className="h-full rounded-full transition-all duration-500"
@@ -591,9 +598,11 @@ export default function TasksView(): React.ReactElement {
       )}
 
       {/* Content: tasks + scratch pad side by side */}
-      <div className="flex-1 flex overflow-hidden">
+      {/* The 480px notes pane needs at least as much room left for the tasks.
+          Stack both in the page scroll area when space is tight. */}
+      <div className="flex flex-col flex-none @min-[960px]:flex-row @min-[960px]:flex-1 @min-[960px]:min-h-[180px] @min-[960px]:overflow-hidden">
         {/* Task list — left column */}
-        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-2">
+        <div className="min-w-0 px-3 @min-[500px]:px-6 py-4 space-y-2 @min-[960px]:flex-1 @min-[960px]:overflow-y-auto">
           {loadError && (
             <div className="flex items-center gap-3 p-4 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-800 dark:text-red-200 mb-4" role="alert">
               <span className="text-base">{loadError}</span>
@@ -851,7 +860,7 @@ export default function TasksView(): React.ReactElement {
               {/* Completed section */}
               {completedTasks.length > 0 && (
                 <div className="border-t border-slate-100 dark:border-slate-700 mt-4 pt-2">
-                  <div className="flex items-center">
+                  <div className="flex flex-wrap items-center">
                     <button
                       onClick={() => setShowCompleted(p => !p)}
                       className="hit-44 flex items-center gap-2 flex-1 text-left px-1 py-2
@@ -894,14 +903,22 @@ export default function TasksView(): React.ReactElement {
         </div>
 
         {/* Notes to myself — right column; can be folded away, and stays so (UX D-32) */}
-        <div className={`${notesOpen ? 'w-[480px] min-w-[400px]' : 'w-auto'} flex-shrink-0 border-l border-slate-200 dark:border-slate-700 overflow-y-auto bg-slate-50 dark:bg-slate-800/50 p-4`}>
-          <button type="button" onClick={() => void setNotesOpen(!notesOpen)} aria-expanded={notesOpen}
-            className="hit-44 flex items-center gap-2 text-base font-medium text-slate-700 dark:text-slate-200 rounded-sm focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500 mb-2"
-            style={{ minHeight: 44 }}>
-            {notesOpen ? <ChevronDown className="w-4 h-4" aria-hidden="true" /> : <ChevronRight className="w-4 h-4" aria-hidden="true" />}
-            {notesOpen ? 'Hide notes' : 'Notes to myself'}
-          </button>
-          {notesOpen && <ScratchPad globalScope="tasks" heading={`Notes to myself (not about ${w('record', { article: true })})`} />}
+        <div className={`${notesOpen ? '@min-[960px]:w-[480px]' : ''} shrink-0 border-t @min-[960px]:border-t-0 @min-[960px]:border-l border-slate-200 dark:border-slate-700 @min-[960px]:overflow-y-auto bg-slate-50 dark:bg-slate-800/50 p-4`}>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <button type="button" ref={notesToggleRef} onClick={() => void setNotesOpen(!notesOpen)} aria-expanded={notesOpen}
+              className="hit-44 flex items-center gap-2 scroll-mt-4 text-base font-medium text-slate-700 dark:text-slate-200 rounded-sm focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500"
+              style={{ minHeight: 44 }}>
+              {notesOpen ? <ChevronDown className="w-4 h-4" aria-hidden="true" /> : <ChevronRight className="w-4 h-4" aria-hidden="true" />}
+              {notesOpen ? 'Hide notes' : 'Notes to myself'}
+            </button>
+            <SecondaryButton size="compact" className="@min-[960px]:hidden" onClick={() => addTaskRef.current?.focus()}>
+              Back to tasks
+            </SecondaryButton>
+          </div>
+          {/* Folding the notes shouldn't discard pending edits or restart a load. */}
+          <div hidden={!notesOpen}>
+            <ScratchPad globalScope="tasks" heading={`Notes to myself (not about ${w('record', { article: true })})`} />
+          </div>
         </div>
       </div>
 

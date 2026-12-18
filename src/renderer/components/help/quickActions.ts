@@ -16,8 +16,9 @@ import { useGridStore } from '../../stores/gridStore'
 import { useHelpStore } from '../../stores/helpStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { safeInvoke } from '../../utils/safeInvoke'
+import { currentSession } from '../../utils/workspaceSession'
 import { vocabNow, wordNow } from '../../utils/vocab'
-import { EVERYDAY_MODE_HELP_TEXT } from './everydayModeHelp'
+import { changesSetup, EVERYDAY_MODE_HELP_TEXT } from './everydayModeHelp'
 
 export interface QuickActionResult {
   ok: boolean
@@ -38,32 +39,7 @@ export const OPENS_BUILDER_ACTIONS: ReadonlySet<QuickActionKind> = new Set<Quick
   'open-new-report',
 ])
 
-/**
- * Which quick actions change setup (lists, columns, rules, features, the library's editors).
- * Everyday mode hides those; adding a record, opening its page, switching to a board that is
- * already set up and starting a report are day-to-day work.
- */
-const CHANGES_SETUP: Record<QuickActionKind, boolean> = {
-  'create-starter-list': true,
-  'add-dropdown-column': true,
-  'add-stage-column': true,
-  'switch-board-view': false,
-  'add-date-column': true,
-  'add-amount-column': true,
-  'add-starter-record': false,
-  'open-first-record': false,
-  'open-link-setup': true,
-  'open-deadline-rule': true,
-  'open-new-form': true,
-  'open-new-checklist': true,
-  'open-new-letter': true,
-  'open-new-report': false,
-  'enable-feature': true,
-}
-
-export function changesSetup(kind: QuickActionKind): boolean {
-  return CHANGES_SETUP[kind]
-}
+export { changesSetup } from './everydayModeHelp'
 
 const EVERYDAY_REFUSAL: QuickActionResult = { ok: false, message: EVERYDAY_MODE_HELP_TEXT }
 
@@ -125,69 +101,66 @@ async function ensureFeature(key: FeatureKey): Promise<void> {
   await ws.update({ features: { [key]: true } })
 }
 
-async function ensureActiveGrid(): Promise<number | null> {
+async function ensureActiveGrid(check: () => void): Promise<number | null> {
   const gs = useGridStore.getState()
-  if (gs.activeGridId != null) {
-    if (gs.loadedGridId !== gs.activeGridId) {
-      await gs.loadGrid(gs.activeGridId)
+  const gridId = gs.activeGridId ?? gs.grids[0]?.id
+  if (gridId != null) {
+    if (gs.loadedGridId !== gridId) {
+      await gs.loadGrid(gridId)
+      check()
     }
-    return gs.activeGridId
-  }
-  if (gs.grids.length > 0) {
-    const firstId = gs.grids[0]!.id
-    await gs.loadGrid(firstId)
-    return firstId
+    return useGridStore.getState().loadedGridId === gridId ? gridId : null
   }
   // Making a list is setup, which Everyday mode leaves alone
   if (setupHidden()) return null
   const name = pickFreeListName()
   const newId = await gs.createGrid(name)
+  check()
   if (newId == null) return null
   await useGridStore.getState().loadGrid(newId)
-  return newId
+  check()
+  return useGridStore.getState().loadedGridId === newId ? newId : null
 }
 
-async function ensureStarterRecord(): Promise<{ ok: true; rowId: number } | { ok: false; message: string }> {
-  const gridId = await ensureActiveGrid()
+async function ensureStarterRecord(check: () => void): Promise<{ ok: true; rowId: number; created: boolean } | { ok: false; message: string }> {
+  const gridId = await ensureActiveGrid(check)
+  check()
   if (gridId == null) {
     return { ok: false, message: noListMessage() }
   }
   const existing = useGridStore.getState().rows[0]
-  if (existing) return { ok: true, rowId: existing.row_id }
+  if (existing) return { ok: true, rowId: existing.row_id, created: false }
 
   const gs = useGridStore.getState()
-  if (typeof gs.addRow === 'function') {
-    await gs.addRow()
+  // A failed Add has already reported its error. A direct retry here could
+  // create an extra record with no Undo step.
+  await gs.addRow()
+  check()
+  const { rows, loadedGridId, lastAddedRowId: rowId } = useGridStore.getState()
+  if (loadedGridId !== gridId || rowId == null || !rows.some(r => r.row_id === rowId)) {
+    return { ok: false, message: `Could not add ${wordNow('record', { article: true })} right now.` }
   }
-  let rowId = useGridStore.getState().lastAddedRowId ?? useGridStore.getState().rows[0]?.row_id ?? null
-  if (rowId == null) {
-    const created = await safeInvoke(IPC.ROW_CREATE, gridId)
-    if (!created.ok || typeof created.data !== 'number') {
-      return { ok: false, message: `Could not add ${wordNow('record', { article: true })} right now.` }
-    }
-    rowId = created.data
-    await useGridStore.getState().loadGrid(gridId)
-  }
-  // The name column, wherever it sits; a plain text column only when there is none
+  // Never put example text into an unrelated column such as Notes.
   const cols = useGridStore.getState().columns
-  const nameCol = cols.find(c => c.is_name_column === 1 && c.column_type === 'text') ?? cols.find(c => c.column_type === 'text')
+  const nameCol = cols.find(c => c.is_name_column === 1 && c.column_type === 'text')
   if (nameCol) {
     const cur = useGridStore.getState().rows.find(r => r.row_id === rowId)?.[`col_${nameCol.id}`]
     if (cur == null || String(cur).trim() === '') {
-      const updateCell = useGridStore.getState().updateCell
-      if (typeof updateCell === 'function') {
-        await updateCell(rowId, nameCol.id, 'Example')
-      } else {
-        await safeInvoke(IPC.CELL_UPDATE, rowId, nameCol.id, 'Example')
+      const saved = await gs.updateCell(rowId, nameCol.id, 'Example')
+      check()
+      if (!saved) {
+        return { ok: false, message: `The ${wordNow('record')} was added, but we couldn't save the example name.` }
       }
     }
   }
-  return { ok: true, rowId }
+  return { ok: true, rowId, created: true }
 }
 
-async function addStarterStageColumn(): Promise<QuickActionResult> {
+async function addStarterStageColumn(check: () => void): Promise<QuickActionResult> {
   await ensureFeature('stages')
-  const gridId = await ensureActiveGrid()
+  check()
+  const gridId = await ensureActiveGrid(check)
+  check()
   if (gridId == null) return { ok: false, message: noListMessage() }
 
   const gs = useGridStore.getState()
@@ -201,16 +174,19 @@ async function addStarterStageColumn(): Promise<QuickActionResult> {
     options: STARTER_STAGE_OPTIONS.map(o => ({ label: o.value, color: o.color })),
   })
   const colId = await gs.addColumn(colName, 'status', config)
+  check()
   if (colId == null) {
     return { ok: false, message: 'Could not add the Status column.' }
   }
 
   const saveRes = await safeInvoke(IPC.STAGE_CONFIG_SAVE, colId, { options: STARTER_STAGE_OPTIONS })
+  check()
   if (!saveRes.ok) {
     return { ok: false, message: saveRes.error || 'Could not save the board stage settings.' }
   }
 
   await useGridStore.getState().loadGrid(gridId)
+  check()
   return { ok: true, message: `Added the "${colName}" stage column (New, Waiting, Done).` }
 }
 
@@ -245,6 +221,12 @@ export async function runQuickAction(
   action: GuideQuickAction,
   opts?: { listName?: string },
 ): Promise<QuickActionResult> {
+  // Locking can clear the stores even while an earlier step is finishing.
+  // Do not start follow-up writes or navigate in another session.
+  const active = currentSession()
+  function check(): void {
+    if (!active()) throw new Error('Pulse locked during this step. Check what was saved before trying again.')
+  }
   try {
     let result: QuickActionResult
     if (setupHidden() && changesSetup(action.kind)) return EVERYDAY_REFUSAL
@@ -253,18 +235,25 @@ export async function runQuickAction(
       case 'create-starter-list': {
         const name = pickFreeListName(opts?.listName)
         const id = await useGridStore.getState().createGrid(name)
+        check()
         if (id == null) {
           result = { ok: false, message: `Could not make the ${wordNow('list')} right now.` }
           break
         }
         await useGridStore.getState().loadGrid(id)
+        check()
+        if (useGridStore.getState().loadedGridId !== id) {
+          result = { ok: false, message: `Created "${name}" but couldn't open it. Choose it in the sidebar.` }
+          break
+        }
         window.location.hash = '#/grid'
         result = { ok: true, message: `Created "${name}" and opened it.` }
         break
       }
 
       case 'add-dropdown-column': {
-        const gridId = await ensureActiveGrid()
+        const gridId = await ensureActiveGrid(check)
+        check()
         if (gridId == null) {
           result = { ok: false, message: noListMessage() }
           break
@@ -272,6 +261,7 @@ export async function runQuickAction(
         const name = pickFreeColumnName(['Category', 'Choice'])
         const config = JSON.stringify({ options: STARTER_DROPDOWN_OPTIONS })
         const colId = await useGridStore.getState().addColumn(name, 'dropdown', config)
+        check()
         if (colId == null) {
           result = { ok: false, message: 'Could not add the dropdown column.' }
           break
@@ -282,7 +272,8 @@ export async function runQuickAction(
       }
 
       case 'add-stage-column': {
-        const res = await addStarterStageColumn()
+        const res = await addStarterStageColumn(check)
+        check()
         if (res.ok) window.location.hash = '#/grid'
         result = res
         break
@@ -298,7 +289,9 @@ export async function runQuickAction(
           }
         }
         await ensureFeature('stages')
-        const gridId = await ensureActiveGrid()
+        check()
+        const gridId = await ensureActiveGrid(check)
+        check()
         if (gridId == null) {
           result = { ok: false, message: noListMessage() }
           break
@@ -309,7 +302,8 @@ export async function runQuickAction(
             result = EVERYDAY_REFUSAL
             break
           }
-          const added = await addStarterStageColumn()
+          const added = await addStarterStageColumn(check)
+          check()
           if (!added.ok) {
             result = added
             break
@@ -322,13 +316,15 @@ export async function runQuickAction(
       }
 
       case 'add-date-column': {
-        const gridId = await ensureActiveGrid()
+        const gridId = await ensureActiveGrid(check)
+        check()
         if (gridId == null) {
           result = { ok: false, message: noListMessage() }
           break
         }
         const name = pickFreeColumnName(['Due date'])
         const colId = await useGridStore.getState().addColumn(name, 'date')
+        check()
         if (colId == null) {
           result = { ok: false, message: 'Could not add the date column.' }
           break
@@ -339,13 +335,15 @@ export async function runQuickAction(
       }
 
       case 'add-amount-column': {
-        const gridId = await ensureActiveGrid()
+        const gridId = await ensureActiveGrid(check)
+        check()
         if (gridId == null) {
           result = { ok: false, message: noListMessage() }
           break
         }
         const name = pickFreeColumnName(['Amount'])
         const colId = await useGridStore.getState().addColumn(name, 'currency')
+        check()
         if (colId == null) {
           result = { ok: false, message: 'Could not add the money column.' }
           break
@@ -356,18 +354,22 @@ export async function runQuickAction(
       }
 
       case 'add-starter-record': {
-        const ensured = await ensureStarterRecord()
+        const ensured = await ensureStarterRecord(check)
+        check()
         if (!ensured.ok) {
           result = ensured
           break
         }
         window.location.hash = '#/grid'
-        result = { ok: true, message: `Added ${wordNow('record', { article: true })} to your ${wordNow('list')}.` }
+        result = { ok: true, message: ensured.created
+          ? `Added ${wordNow('record', { article: true })} to your ${wordNow('list')}.`
+          : `Your ${wordNow('list')} already has ${wordNow('record', { article: true })}.` }
         break
       }
 
       case 'open-first-record': {
-        const ensured = await ensureStarterRecord()
+        const ensured = await ensureStarterRecord(check)
+        check()
         if (!ensured.ok) {
           result = ensured
           break
@@ -379,7 +381,9 @@ export async function runQuickAction(
 
       case 'open-link-setup': {
         await ensureFeature('links')
-        const gridId = await ensureActiveGrid()
+        check()
+        const gridId = await ensureActiveGrid(check)
+        check()
         if (gridId == null) {
           result = { ok: false, message: noListMessage() }
           break
@@ -392,7 +396,8 @@ export async function runQuickAction(
       }
 
       case 'open-deadline-rule': {
-        const gridId = await ensureActiveGrid()
+        const gridId = await ensureActiveGrid(check)
+        check()
         if (gridId == null) {
           result = { ok: false, message: noListMessage() }
           break
@@ -408,6 +413,7 @@ export async function runQuickAction(
         if (columnId == null) {
           const name = pickFreeColumnName(['Due date'])
           columnId = await gs.addColumn(name, 'date')
+          check()
         }
         if (columnId == null) {
           result = { ok: false, message: 'Could not create a date column for the rule.' }
@@ -424,7 +430,9 @@ export async function runQuickAction(
 
       case 'open-new-form': {
         await ensureFeature('forms')
-        const gridId = await ensureActiveGrid()
+        check()
+        const gridId = await ensureActiveGrid(check)
+        check()
         if (gridId == null) {
           result = { ok: false, message: noListMessage() }
           break
@@ -437,6 +445,7 @@ export async function runQuickAction(
 
       case 'open-new-checklist': {
         await ensureFeature('checklists')
+        check()
         window.location.hash = '#/templates?new=checklist'
         result = { ok: true, message: 'Opened the new checklist template editor.' }
         break
@@ -444,12 +453,18 @@ export async function runQuickAction(
 
       case 'open-new-letter': {
         await ensureFeature('letters')
+        check()
         window.location.hash = '#/letter-templates?new=1'
         result = { ok: true, message: 'Opened the new letter template editor.' }
         break
       }
 
       case 'open-new-report': {
+        const grids = useGridStore.getState()
+        if (grids.gridListLoaded && grids.grids.length === 0) {
+          result = { ok: false, message: `Make ${wordNow('list', { article: true })} first so the report has something to count.` }
+          break
+        }
         window.location.hash = '#/reports?new=1'
         result = { ok: true, message: 'Opened the new report builder.' }
         break
@@ -462,6 +477,7 @@ export async function runQuickAction(
           break
         }
         await ensureFeature(key)
+        check()
         const def = FEATURES.find(x => x.key === key)
         const label = def ? fillVocab(def.label, vocabNow(null)) : null
         result = { ok: true, message: label ? `Turned on ${label}.` : 'Turned that feature on.' }
@@ -474,6 +490,7 @@ export async function runQuickAction(
     }
 
     await useHelpStore.getState().loadRuntime()
+    check()
     return result
   } catch (err) {
     return {

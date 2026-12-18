@@ -1,26 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { FolderOpen, Eye, EyeOff, CloudDownload } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { usePlatform, cloudFolderAdvice, dataFolderWarningTitle } from '../../utils/platformText'
+import { usePlatform, cloudFolderAdvice } from '../../utils/platformText'
+import { ToastIcon } from './ToastHost'
 import { IPC } from '../../../shared/ipc-channels'
 import { safeInvoke } from '../../utils/safeInvoke'
+import { useSettingsStore } from '../../stores/settingsStore'
 import { friendlyError } from '../../utils/friendlyError'
 import { PasswordStrength } from './PasswordStrength'
-import { checkNewPassword } from '../../../shared/passwordPolicy'
+import { checkNewPassword, checkPasswordHint } from '../../../shared/passwordPolicy'
 import { parseDbOpenFailure, dbOpenFailureText } from '../../../shared/dbOpen'
 import { PRODUCT_NAME } from '../../../shared/constants'
 import { DIRECT_DRIVE_BACKUP } from '../../../shared/directDriveBackup'
 import { SecondaryButton } from '../ui/Button'
 
-/** Main's words as they are, except an open-failure code, which becomes a sentence (F-031) */
-function restoreErrorText(error: string): string {
-  const kind = parseDbOpenFailure(error)
-  return kind ? `The backup was restored, but it couldn't be opened. ${dbOpenFailureText(kind, PRODUCT_NAME)}` : friendlyError(error, "We couldn't restore that backup — try again, or choose a different one")
-}
-
 interface RestoreFromBackupFormProps {
   onCancel: () => void
   onRestored: (info: { safetyPath?: string }) => void
+  /** The containing dialog must stay open once main starts replacing the data. */
+  onBusyChange?: (busy: boolean) => void
   /**
    * 'new-install' (default): no usable Pulse sign-in on this computer.
    * 'replace': Pulse is set up and unlocked; the backup came from another
@@ -36,7 +34,7 @@ interface RestoreFromBackupFormProps {
  * The backup is unlocked with the password or recovery key it was made with,
  * then protected with a password for this computer.
  */
-export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-install', initialBackupPath = '' }: RestoreFromBackupFormProps): React.ReactElement {
+export function RestoreFromBackupForm({ onCancel, onRestored, onBusyChange, mode = 'new-install', initialBackupPath = '' }: RestoreFromBackupFormProps): React.ReactElement {
   const [backupPath, setBackupPath] = useState(initialBackupPath)
   const [secret, setSecret] = useState('')
   const [password, setPassword] = useState('')
@@ -44,11 +42,11 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
   const [hint, setHint] = useState('')
   const [showSecrets, setShowSecrets] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [choosing, setChoosing] = useState(false)
+  const restoring = useRef(false)
   const [error, setError] = useState<string | null>(null)
   // What's still missing, said on submit instead of a silently greyed-out button (as in password setup, F-25)
   const [missing, setMissing] = useState<string | null>(null)
-  // Restored into a synced folder: the advice card waits for Continue (F-36)
-  const [cloudWarning, setCloudWarning] = useState<string | null>(null)
   const [showCloudPull, setShowCloudPull] = useState(false)
   const [googleClientId, setGoogleClientId] = useState('')
   const [googleClientSecret, setGoogleClientSecret] = useState('')
@@ -61,7 +59,7 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
   }, [])
 
   async function downloadFromGoogleDrive() {
-    if (cloudBusy) return
+    if (cloudBusy || choosing || restoring.current) return
     setCloudBusy(true)
     setError(null)
     setMissing(null)
@@ -87,21 +85,48 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
   const passwordsMatch = password === confirm
 
   async function chooseFile() {
-    const res = await safeInvoke(IPC.APP_SHOW_FILE_DIALOG, {
-      title: 'Choose a Pulse backup',
-      properties: ['openFile'],
-      filters: [{ name: 'Pulse backup', extensions: ['pulse-backup'] }],
-    })
-    if (res.ok && !res.data.canceled && res.data.filePaths[0]) {
-      setBackupPath(res.data.filePaths[0])
-      setError(null)
-      setMissing(null)
+    if (choosing || cloudBusy || restoring.current) return
+    setChoosing(true)
+    try {
+      const res = await safeInvoke(IPC.APP_SHOW_FILE_DIALOG, {
+        title: 'Choose a Pulse backup',
+        properties: ['openFile'],
+        filters: [
+          { name: 'Pulse backup', extensions: ['pulse-backup'] },
+          // Some file pickers hide capitalized endings under the default filter.
+          { name: 'All files', extensions: ['*'] },
+        ],
+      })
+      if (res.ok && !res.data.canceled && res.data.filePaths[0]) {
+        setBackupPath(res.data.filePaths[0])
+        setError(null)
+        setMissing(null)
+      }
+    } finally {
+      setChoosing(false)
     }
+  }
+
+  function handleRestoreError(error: string) {
+    const kind = parseDbOpenFailure(error)
+    if (!kind) {
+      setError(friendlyError(error, "We couldn't restore that backup — try again, or choose a different one"))
+      return
+    }
+    // The new sign-in is already committed. A Settings restore may have
+    // received AUTH_FORCE_LOCK and unmounted this form before the reply.
+    setSecret('')
+    setPassword('')
+    setConfirm('')
+    setHint('')
+    const state = useSettingsStore.getState()
+    if (mode === 'new-install' || !state.isLocked) void state.lock('forced')
+    toast.error(`Your backup was restored. Sign in with the new password you just chose. ${dbOpenFailureText(kind, PRODUCT_NAME)}`, { duration: 15000, toasterId: 'locked' })
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (isSubmitting) return
+    if (restoring.current || choosing || cloudBusy) return
     // Read what's actually in the boxes: a password manager or autofill can fill
     // them without the change events that keep the state up to date
     const form = e.currentTarget as HTMLFormElement
@@ -117,59 +142,53 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
       : secretNow === '' ? 'Type the password or recovery key this backup was made with (step 2).'
       : !pw.ok ? (pw.message ?? 'Choose a longer password.')
       : pwNow !== confirmNow ? "The two new passwords don't match. Type the same password in both boxes."
-      : null
+      : checkPasswordHint(pwNow, hint) ?? checkPasswordHint(secretNow, hint)
     setMissing(gap)
     if (gap) return
+    restoring.current = true
     setIsSubmitting(true)
+    setShowSecrets(false)
+    onBusyChange?.(true)
     setError(null)
     try {
       let info: { safetyPath?: string } = {}
+      let cloudWarning: string | null = null
       if (mode === 'replace') {
         const res = await safeInvoke(IPC.BACKUP_RESTORE_OTHER, backupPath, secretNow, pwNow, hint)
-        if (!res.ok) { setError(restoreErrorText(res.error)); return }
+        if (!res.ok) return handleRestoreError(res.error)
         info = { safetyPath: res.data.safetyPath }
       } else {
         const res = await safeInvoke(IPC.AUTH_RESTORE_FROM_BACKUP, backupPath, secretNow, pwNow, hint)
-        if (!res.ok) { setError(restoreErrorText(res.error)); return }
-        toast.success('Your backup has been restored.')
-        if (res.data.cloudWarning) {
-          setSecret('')
-          setPassword('')
-          setConfirm('')
-          setCloudWarning(res.data.cloudWarning)
-          return
-        }
+        if (!res.ok) return handleRestoreError(res.error)
+        cloudWarning = res.data.cloudWarning
       }
       setSecret('')
       setPassword('')
       setConfirm('')
+      setHint('')
+      // Main has opened the database. Leave the lock screen immediately so
+      // Ctrl+L and inactivity locking work while the person reads the advice.
       onRestored(info)
+      if (mode === 'new-install') toast.success('Your backup has been restored.')
+      if (cloudWarning) {
+        toast(cloudFolderAdvice(cloudWarning, platform), { duration: 20000, icon: <ToastIcon kind="warning" /> })
+      }
     } catch {
       setError("We couldn't restore that backup — try again")
     } finally {
+      restoring.current = false
       setIsSubmitting(false)
+      onBusyChange?.(false)
     }
   }
 
   const fileName = backupPath.split(/[\\/]/).pop()
 
-  if (cloudWarning) {
-    return (
-      <div className="space-y-5">
-        <div role="alert" className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 p-4">
-          <p className="text-base font-semibold text-amber-900 dark:text-amber-200 mb-1">{dataFolderWarningTitle(cloudWarning, true)}</p>
-          <p className="text-base text-amber-800 dark:text-amber-300 leading-relaxed">{cloudFolderAdvice(cloudWarning, platform)}</p>
-        </div>
-        <button type="button" className="btn-primary w-full" style={{ minHeight: 44 }} onClick={() => onRestored({})}>Continue</button>
-      </div>
-    )
-  }
-
   return (
-    <form onSubmit={handleSubmit} className="space-y-5">
+    <form onSubmit={handleSubmit} className="space-y-5" aria-busy={isSubmitting}>
       <div>
         <p className="block text-base font-medium text-slate-700 dark:text-slate-300 mb-2">1. Backup file</p>
-        <button type="button" className="btn-secondary w-full justify-start gap-2" style={{ minHeight: 44 }} onClick={chooseFile}>
+        <button type="button" className="btn-secondary w-full justify-start gap-2" style={{ minHeight: 44 }} onClick={chooseFile} disabled={isSubmitting || choosing || cloudBusy}>
           <FolderOpen className="w-5 h-5 flex-shrink-0" />
           <span className="truncate">{fileName || 'Choose a .pulse-backup file…'}</span>
         </button>
@@ -181,6 +200,7 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
         )}
         {DIRECT_DRIVE_BACKUP && <div className="mt-2">
           <button
+            disabled={isSubmitting}
             type="button"
             className="hit-44 inline-flex items-center gap-1 text-sm font-medium text-blue-700 dark:text-blue-300 hover:underline"
             onClick={() => setShowCloudPull(v => !v)}
@@ -198,6 +218,7 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
                   Google OAuth desktop app key (optional if already set)
                 </span>
                 <input
+                  disabled={isSubmitting}
                   type="text"
                   className="input w-full font-mono text-sm"
                   placeholder="Google OAuth desktop app key"
@@ -210,6 +231,7 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
                   Google OAuth app secret (if required)
                 </span>
                 <input
+                  disabled={isSubmitting}
                   type="password"
                   className="input w-full font-mono text-sm"
                   placeholder="Google OAuth app secret"
@@ -220,7 +242,7 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
               <div className="flex flex-wrap gap-2">
                 <SecondaryButton
                   size="compact"
-                  disabled={cloudBusy}
+                  disabled={isSubmitting || cloudBusy || choosing}
                   onClick={() => void downloadFromGoogleDrive()}
                 >
                   {cloudBusy ? 'Downloading…' : 'Download from Google Drive'}
@@ -237,6 +259,7 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
         </label>
         <div className="relative">
           <input
+            disabled={isSubmitting}
             id="restore-secret"
             type={showSecrets ? 'text' : 'password'}
             className="input pr-12"
@@ -247,6 +270,7 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
             autoComplete="off"
           />
           <button
+            disabled={isSubmitting}
             type="button"
             className="hit-44 absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
             onClick={() => setShowSecrets(v => !v)}
@@ -266,6 +290,7 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
           {mode === 'replace' ? '3. Your Pulse password from now on' : '3. Password for this computer'}
         </label>
         <input
+          disabled={isSubmitting}
           id="restore-new-password"
           type={showSecrets ? 'text' : 'password'}
           className="input"
@@ -277,6 +302,7 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
         />
         <PasswordStrength password={password} id="restore-new-password-help" />
         <input
+          disabled={isSubmitting}
           type={showSecrets ? 'text' : 'password'}
           className="input mt-3"
           value={confirm}
@@ -288,6 +314,7 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
         />
         {confirm.length > 0 && !passwordsMatch && <p className="text-red-600 dark:text-red-400 text-base mt-1">Passwords do not match</p>}
         <input
+          disabled={isSubmitting}
           type="text"
           className="input mt-3"
           value={hint}
@@ -308,7 +335,7 @@ export function RestoreFromBackupForm({ onCancel, onRestored, mode = 'new-instal
 
       <div className="flex gap-3">
         <button type="button" className="btn-secondary flex-1" onClick={onCancel} disabled={isSubmitting}>Cancel</button>
-        <button type="submit" className="btn-primary flex-1" disabled={isSubmitting}>
+        <button type="submit" className="btn-primary flex-1" disabled={isSubmitting || choosing || cloudBusy}>
           {isSubmitting ? 'Restoring…' : 'Restore backup'}
         </button>
       </div>

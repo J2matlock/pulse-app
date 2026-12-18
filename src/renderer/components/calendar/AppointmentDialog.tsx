@@ -40,6 +40,7 @@ function ruleKey(r: SeriesRule | null): string {
 
 interface ApptFields {
   title: string
+  nameSearch: string
   who: { rowId: number; gridId: number; name: string } | null
   date: string
   allDay: boolean
@@ -86,6 +87,7 @@ export function AppointmentDialog({ appointment, start, record, event = false, r
   const draftKey = a ? `appointment:edit:${a.id}` : `appointment:new:${record?.rowId ?? 'none'}:${startAt}${event ? ':event' : ''}`
   const [fields, setFields] = useLockSafeDraft<ApptFields>(draftKey, () => ({
     title: a?.title ?? '',
+    nameSearch: '',
     who: a?.row_id ? { rowId: a.row_id, gridId: a.grid_id ?? 0, name: a.record_name ?? '' } : record ?? null,
     date: startAt.slice(0, 10),
     allDay: a ? !!a.all_day : false,
@@ -130,6 +132,8 @@ export function AppointmentDialog({ appointment, start, record, event = false, r
     if (closedByLock()) setOpenAfterUnlock({ key: draftKey, props: reopenRef.current })
   }, [draftKey, closedByLock])
   const [dateColumns, setDateColumns] = useState<Column[]>([])
+  const pendingName = !!fields.nameSearch.trim()
+  const timeInput = useRef<HTMLInputElement>(null)
   const [error, setError] = useState<string | null>(null)
   // The date/time boxes point at the error when it's about them (audit A06-14)
   const [whenError, setWhenError] = useState(false)
@@ -142,8 +146,13 @@ export function AppointmentDialog({ appointment, start, record, event = false, r
 
   // "Until the date in a column": the record's own date columns
   useEffect(() => {
-    if (!who?.gridId) { setDateColumns([]); return }
-    void safeInvoke(IPC.GRID_GET, who.gridId, false).then(r => setDateColumns(r.ok && r.data ? (r.data.columns ?? []).filter(c => c.column_type === 'date') : []))
+    setDateColumns([])
+    if (!who?.gridId) return
+    let live = true
+    void safeInvoke(IPC.GRID_GET, who.gridId, false).then(r => {
+      if (live && r.ok && r.data) setDateColumns((r.data.columns ?? []).filter(c => c.column_type === 'date'))
+    })
+    return () => { live = false }
   }, [who?.gridId])
 
   // Weekly with no day picked: the date's weekday shows as on, and follows the date
@@ -167,7 +176,12 @@ export function AppointmentDialog({ appointment, start, record, event = false, r
       location: location || null, activity_type_key: kind || null, notes: notes || null,
     }
     const check = apptInputSchema.safeParse(input)
-    if (!check.success) { setError(check.error.issues[0]?.message ?? 'Some details are missing.'); setWhenError(true); return null }
+    if (!check.success) {
+      setError(check.error.issues[0]?.message ?? 'Some details are missing.')
+      setWhenError(true)
+      if (!time) timeInput.current?.focus()
+      return null
+    }
     return input
   }
 
@@ -221,9 +235,9 @@ export function AppointmentDialog({ appointment, start, record, event = false, r
           </SecondaryButton>
         )}
         <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
-        <PrimaryButton disabled={saving || !title.trim() || !date} onClick={() => void save()}>{a ? 'Save' : asEvent ? 'Add event' : 'Schedule'}</PrimaryButton>
+        <PrimaryButton disabled={saving || pendingName || !title.trim() || !date} onClick={() => void save()}>{a ? 'Save' : asEvent ? 'Add event' : 'Schedule'}</PrimaryButton>
       </>}>
-      <div className="space-y-4">
+      <div className="space-y-4 [overflow-wrap:anywhere]">
         <label className="block">
           <span className={label}>What</span>
           <input className="input w-full" autoFocus maxLength={200} value={title} onChange={e => setTitle(e.target.value)} placeholder={isEvent ? 'e.g. Staff meeting, Training, Day off' : 'e.g. Session, Drop-off, Home visit'} />
@@ -232,7 +246,9 @@ export function AppointmentDialog({ appointment, start, record, event = false, r
         {/* An event can be about someone (then it's an appointment), but only while appointments are switched on; the field says so (UX D-13) */}
         {(!isEvent || apptsOn || who) && <div>
           <span className={label}>With{isEvent && <span className="font-normal text-slate-500 dark:text-slate-400"> (optional — usually nobody; with {t('record', { article: true })} it becomes {t('appointment', { article: true })})</span>}</span>
-          <RecordSearchField value={who} onChange={setWho} placeholder={isEvent ? 'Leave empty for a plain event' : `Search ${t('record', { many: true })}, or leave empty`} />
+          <RecordSearchField value={who} onChange={setWho}
+            search={{ query: fields.nameSearch, onChange: setter('nameSearch'), hint: 'Choose a name or clear the search to save without one.' }}
+            placeholder={isEvent ? 'Leave empty for a plain event' : `Search ${t('record', { many: true })}, or leave empty`} />
         </div>}
 
         <div className="flex flex-wrap items-end gap-3">
@@ -244,7 +260,7 @@ export function AppointmentDialog({ appointment, start, record, event = false, r
             <>
               <label className="block">
                 <span className={label}>Time</span>
-                <input type="time" className="input w-auto" value={time} onChange={e => setTime(e.target.value)} {...whenErrorProps} />
+                <input ref={timeInput} type="time" className="input w-auto" value={time} onChange={e => { setTime(e.target.value); setError(null) }} {...whenErrorProps} />
               </label>
               <label className="block">
                 <span className={label}>Minutes</span>
@@ -258,6 +274,7 @@ export function AppointmentDialog({ appointment, start, record, event = false, r
           </label>
         </div>
 
+        {error && <p id="appt-dialog-error" role="alert" className="text-base text-red-700 dark:text-red-400">{error}</p>}
         <label className="block">
           <span className={label}>Where <span className="font-normal text-slate-500 dark:text-slate-400">(optional)</span></span>
           <input className="input w-full" maxLength={300} value={location} onChange={e => setLocation(e.target.value)} />
@@ -273,7 +290,7 @@ export function AppointmentDialog({ appointment, start, record, event = false, r
         </label>}
 
         {(!a || initialRule) && (
-          <fieldset className="space-y-2">
+          <fieldset className="space-y-2 min-w-0">
             <legend className={label}>Repeats</legend>
             {initialRule && <p className="text-base text-slate-600 dark:text-slate-300">Changing how it repeats applies from this one on.</p>}
             <div className="flex flex-wrap items-center gap-2">
@@ -312,7 +329,7 @@ export function AppointmentDialog({ appointment, start, record, event = false, r
                 {ends === 'date' && <input type="date" className="input w-auto" aria-label="End date" value={until} min={date} onChange={e => setUntil(e.target.value)} />}
                 {ends === 'count' && <label className="flex items-center gap-2 text-base text-slate-700 dark:text-slate-200"><input type="number" min={1} max={500} className="input w-24" aria-label="How many times" value={count} onChange={e => setCount(e.target.value)} />times</label>}
                 {ends === 'column' && (
-                  <select className="input w-auto" aria-label="End date column" value={untilCol ?? ''} onChange={e => setUntilCol(Number(e.target.value) || null)}>
+                  <select className="input w-auto max-w-full" aria-label="End date column" value={untilCol ?? ''} onChange={e => setUntilCol(Number(e.target.value) || null)}>
                     <option value="">Choose…</option>
                     {dateColumns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
@@ -327,7 +344,6 @@ export function AppointmentDialog({ appointment, start, record, event = false, r
           <textarea className="input w-full" rows={2} maxLength={5000} value={notes} onChange={e => setNotes(e.target.value)} />
         </label>
 
-        {error && <p id="appt-dialog-error" role="alert" className="text-base text-red-700 dark:text-red-400">{error}</p>}
       </div>
     </Dialog>
       {/* Beside the dialog, not inside it, so they cover the whole window on top of it */}

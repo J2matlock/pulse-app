@@ -26,7 +26,7 @@ import { moveStage, undoStageMove, usableAutoMoves, saveStageConfig, StageError 
 import { loadDeadlines, type DeadlineItem } from './deadlines'
 import { WorkedOutBuilder, columnValueSql } from './worked-out'
 import { rematerializeForRecord } from './appointments'
-import { sampleFingerprint, sampleFingerprintMatches, sampleRowHasUserAdditions, parseSampleMarks, currentSampleMarks } from './sample-marks'
+import { sampleFingerprint, sampleFingerprintMatches, sampleRowHasUserAdditions, parseSampleMarks } from './sample-marks'
 import { stageConfigOf, stageColumnOf, type StageMoveResult } from '../shared/stages'
 import {
   runAutoMovePass, autoMoveReason, autoMoveNote, autoMoveKey, type AutoMove, type AutoMoveFact, type AutoMoveLedger, type AutoMovedItem,
@@ -100,11 +100,18 @@ function figureText(col: ColInfo, value: number): string {
 }
 
 /** A sample record that still reads as untouched stays so after Pulse moves it (or undoes the move) */
-function keepSampleUntouched<T>(db: Db, rowId: number, change: () => T): T {
+function keepSampleUntouched<T extends StageMoveResult | void>(db: Db, rowId: number, change: () => T): T {
   const s = db.prepare('SELECT fingerprint, marks, asked FROM sample_rows WHERE row_id = ?').get(rowId) as { fingerprint: string; marks: string; asked: number } | undefined
-  const untouched = !!s && sampleFingerprintMatches(db, rowId, s.fingerprint) && !sampleRowHasUserAdditions(db, rowId, parseSampleMarks(s.marks))
+  if (!s) return change()
+  const marks = parseSampleMarks(s.marks)
+  const untouched = sampleFingerprintMatches(db, rowId, s.fingerprint)
+  if ((!untouched && s.asked !== 1) || sampleRowHasUserAdditions(db, rowId, marks)) return change()
   const result = change()
-  if (untouched) db.prepare('UPDATE sample_rows SET fingerprint = ?, marks = ? WHERE row_id = ?').run(sampleFingerprint(db, rowId), JSON.stringify(currentSampleMarks(db)), rowId)
+  // Only the move's own checklist additions are automatic. Preserve the
+  // original appointment details and all other marks, including on Undo.
+  if (result) for (const id of result.checklistItemIds) marks.item = Math.max(marks.item, id)
+  db.prepare('UPDATE sample_rows SET fingerprint = ?, marks = ? WHERE row_id = ?')
+    .run(untouched ? sampleFingerprint(db, rowId) : s.fingerprint, JSON.stringify(marks), rowId)
   return result
 }
 

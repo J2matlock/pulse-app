@@ -31,8 +31,9 @@
  * chmod is ignored rather than failing the copy. The person's folder itself
  * is never chmodded (it may be the root of their Dropbox).
  */
-import { existsSync, readdirSync, statSync, unlinkSync } from 'fs'
-import { copyFile, open, rename, stat, unlink, writeFile } from 'fs/promises'
+import { randomUUID } from 'crypto'
+import { constants, existsSync, readdirSync, statSync, unlinkSync } from 'fs'
+import { copyFile, open, rename, stat, unlink } from 'fs/promises'
 import { basename, dirname, join, resolve } from 'path'
 import { logger } from './logger'
 import { makeFilePrivate } from './private-files'
@@ -43,6 +44,7 @@ import {
   type SecondPlaceConfig, type SecondPlaceTestResult,
 } from './backup'
 import { MS_PER_DAY } from '../shared/constants'
+import { isPulseBackupPath } from '../shared/fileName'
 import { describeOwnCopy, isFromTheFuture, ownCopiesFor, pruneOwnCopies, trustedPastMs } from './backup-own-copies'
 import type { SecondPlaceReminder, SecondPlaceStatus } from '../shared/backupPlace'
 import { getDbKey, getStoredDbPath } from './auth'
@@ -95,12 +97,13 @@ export async function placeProblem(dir: string, ms = FOLDER_ANSWER_MS): Promise<
     let isDir = false
     try { isDir = (await stat(dir)).isDirectory() } catch { return "Pulse can't find that folder. If it's on a USB drive, check that the drive is plugged in." }
     if (!isDir) return "That isn't a folder. Choose a folder."
-    const probe = join(dir, `.pulse-write-test-${process.pid}-${Date.now()}.tmp`)
+    const probe = join(dir, `.pulse-write-test-${randomUUID()}.tmp`)
     try {
-      await writeFile(probe, 'pulse')
-      await unlink(probe)
+      const file = await open(probe, 'wx', 0o600)
+      try {
+        try { await file.writeFile('pulse') } finally { await file.close() }
+      } finally { await unlink(probe) }
     } catch (err) {
-      try { await unlink(probe) } catch { /* not there, or left for the next tidy-up */ }
       return describeBackupError(err)
     }
     return null
@@ -137,9 +140,11 @@ async function pruneAfterCopy(dir: string, dest: string, madeAt: Date, keyHex: s
 
 /** Copy a file so a cut-off copy never looks like a whole one: write a temp file, flush it, then rename (all without blocking Pulse) */
 async function copyWhole(from: string, to: string): Promise<void> {
-  const tmp = `${to}.tmp`
+  const tmp = join(dirname(to), `pulse-${randomUUID()}.pulse-backup.tmp`)
+  // The destination may be a shared folder. Never write through an
+  // existing temporary file or remove a file this copy didn't create.
+  await copyFile(from, tmp, constants.COPYFILE_EXCL)
   try {
-    await copyFile(from, tmp)
     const fh = await open(tmp, 'r+')
     try { await fh.sync() } finally { await fh.close() }
     await rename(tmp, to)
@@ -191,7 +196,7 @@ export function copyToSecondPlace(from?: string): Promise<SecondPlaceConfig> {
     let checked = false
     try {
       // Only the portable kind goes there: never the automatic .db copies, which open on this install only
-      if (from && !from.endsWith('.pulse-backup')) throw new PlaceError("Only backups another computer can open (.pulse-backup files) go to the second place.")
+      if (from && !isPulseBackupPath(from)) throw new PlaceError("Only backups another computer can open (.pulse-backup files) go to the second place.")
       // Read now: a lock may wipe it from memory before the copy is checked
       const keyHex = getDbKey().toString('hex')
       const problem = await placeProblem(dir)
@@ -217,6 +222,7 @@ export function copyToSecondPlace(from?: string): Promise<SecondPlaceConfig> {
       }
       if (lockedSince()) throw new PlaceError(STOPPED_BY_LOCK)
       const check = await verifyBackup(dest, keyHex)
+      if (lockedSince()) throw new PlaceError(STOPPED_BY_LOCK)
       // It must open, and carry the key envelope: without it a new computer couldn't open it
       if (!check.valid || check.hasKeyEnvelope !== true) {
         if (dest !== from) { try { unlinkSync(dest) } catch { /* nothing to remove */ } }
@@ -278,17 +284,17 @@ export function snoozeSecondPlace(now = new Date()): SecondPlaceConfig {
 }
 
 /**
- * The newest .pulse-backup in the second place: Pulse's own recorded copies
- * first (never one that merely has the name), then the last copy it made,
- * else any backup someone saved there
+ * A manual backup saved directly here is recorded as the last successful
+ * copy but isn't on the list of files Pulse owns and prunes. Test that
+ * exact file first, then fall back to older copies if it has disappeared.
  */
 export function newestBackupIn(dir: string, cfg: SecondPlaceConfig = getSecondPlaceConfig()): string | null {
+  if (cfg.lastCopyPath && normPath(dirname(cfg.lastCopyPath)) === normPath(dir) && existsSync(cfg.lastCopyPath)) return cfg.lastCopyPath
   const ours = copiesIn(dir, cfg)
   if (ours.length) return ours[ours.length - 1]!
-  if (cfg.lastCopyPath && normPath(dirname(cfg.lastCopyPath)) === normPath(dir) && existsSync(cfg.lastCopyPath)) return cfg.lastCopyPath
   let names: string[] = []
   try { names = readdirSync(dir) } catch { return null }
-  const others = names.filter(n => n.endsWith('.pulse-backup')).map(n => join(dir, n))
+  const others = names.filter(isPulseBackupPath).map(n => join(dir, n))
     .map(p => { try { return { p, t: statSync(p).mtimeMs } } catch { return null } })
     .filter((x): x is { p: string; t: number } => x !== null)
     .sort((a, b) => a.t - b.t)
@@ -304,18 +310,31 @@ export function newestBackupIn(dir: string, cfg: SecondPlaceConfig = getSecondPl
  */
 export async function testSecondPlace(secret: string): Promise<SecondPlaceTestResult> {
   const cfg = getSecondPlaceConfig()
+  const started = closedCount
   const atISO = new Date().toISOString()
+  const changed = (): boolean => {
+    if (started !== closedCount) return true
+    const now = getSecondPlaceConfig()
+    return now.dir !== cfg.dir || now.lastCopyISO !== cfg.lastCopyISO || now.lastCopyPath !== cfg.lastCopyPath
+  }
+  const cancelled = (): SecondPlaceTestResult => ({
+    ok: false, backupPath: null, madeAt: null, contents: null, atISO,
+    error: 'Pulse closed your data or the backup changed during the test. Please test the backup again.',
+  })
   const done = (r: Omit<SecondPlaceTestResult, 'atISO'>): SecondPlaceTestResult => {
+    if (changed()) return cancelled()
     const result = { ...r, atISO }
     setSecondPlaceConfig({ lastTest: result })
     return result
   }
   if (!cfg.dir) return done({ ok: false, backupPath: null, madeAt: null, contents: null, error: 'Choose a second place for backups first.' })
   const problem = await placeProblem(cfg.dir)
+  if (changed()) return cancelled()
   if (problem) return done({ ok: false, backupPath: null, madeAt: null, contents: null, error: problem })
   const path = newestBackupIn(cfg.dir, cfg)
   if (!path) return done({ ok: false, backupPath: null, madeAt: null, contents: null, error: 'There is no backup in your second place yet. Use "Back up now" first.' })
   const { madeAt } = await getBackupMadeInfo(path)
+  if (changed()) return cancelled()
   try {
     const contents = await openBackupWithSecret(path, secret)
     return done({ ok: true, backupPath: path, madeAt, contents, error: null })

@@ -399,9 +399,9 @@
   --bg-stripe: #F8FAFC;
 }
 .dark {
-  --bg-stripe: rgba(30, 41, 59, 0.5);
+  --bg-stripe: #172033;
 }
-.striped-rows [data-row-index]:nth-child(even) .grid-cell {
+.striped-rows .grid-stripe {
   background-color: var(--bg-stripe);
 }
 
@@ -480,6 +480,8 @@
    switches lose the fill that shows their state. Use outlines and system
    colors instead. */
 @media (forced-colors: active) {
+  /* Windows removes the spotlight's shadows, including its outline. */
+  [data-guide-box] { outline: 3px solid Highlight; }
   :focus-visible {
     outline: 3px solid Highlight !important;
     outline-offset: 2px !important;
@@ -517,6 +519,29 @@
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
+}
+
+/* At high zoom, an Undo message can cover an entire calendar or list.
+   Give it a row of its own, except when it needs to clear the bulk toolbar. */
+@media screen and (max-height: 480px) {
+  #root:has(> [data-undo-dock]) {
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  #root:has(> [data-undo-dock]) > [data-workspace-shell] {
+    flex: 1;
+    min-height: 0;
+  }
+  #root > [data-undo-dock] {
+    position: static;
+    flex: none;
+  }
+  [data-undo-dock] > [role="status"] {
+    max-width: none;
+    border-radius: 0;
+  }
+  [data-undo-dock] > [role="status"] > :first-child { padding: 0.25rem 0.75rem; }
 }
 
 /* ── Print styles ─────────────────────────────────────────────────────────── */

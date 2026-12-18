@@ -36,7 +36,7 @@ vi.mock('../src/main/database', () => ({
 import { parseMeasures, parseExtraMeasures, cleanMeasureValue, formatMeasure, type MeasureDef } from '../src/shared/measures'
 import { cleanExtraMeasures, listMeasures } from '../src/main/measures'
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 async function invoke(channel: string, ...args: unknown[]): Promise<{ ok: boolean; data?: any; error?: string }> {
   const handler = handlers.get(channel)
   if (!handler) throw new Error(`No handler for: ${channel}`)

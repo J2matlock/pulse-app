@@ -25,7 +25,7 @@ import { HelpAsk } from '../components/help/HelpAsk'
 import { BuildPathsSection } from '../components/help/BuildPathsSection'
 import { SetupSection } from '../components/help/SetupSection'
 import { PipMascot, type PipMood } from '../components/help/PipMascot'
-import { useHelpResults } from '../components/help/helpSearch'
+import { searchSpeech, useHelpResults } from '../components/help/helpSearch'
 import { tourGuideSteps } from '../components/help/tourGuide'
 
 const LINK = 'hit-44 inline-flex items-center gap-2 text-base text-blue-700 dark:text-blue-300 underline hover:no-underline rounded-lg focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500'
@@ -35,7 +35,7 @@ export default function HelpView(): React.ReactElement {
   const features = useWorkspaceStore(s => s.features)
   const query = useHelpStore(s => s.query)
   const hasLists = useHelpStore(s => s.setup.lists.length > 0)
-  const windowShowingSetup = useHelpStore(s => s.open && !s.minimized && !s.topicId && !s.noteDraft)
+  const windowShowingSetup = useHelpStore(s => s.open && !s.minimized && !s.guide && !s.topicId && !s.noteDraft)
   const pipFlash = useHelpStore(s => s.pipFlash)
   const { setQuery, openTopic, startSteps, loadRuntime } = useHelpStore.getState()
   const [showSecuritySummary, setShowSecuritySummary] = React.useState(false)
@@ -52,11 +52,10 @@ export default function HelpView(): React.ReactElement {
     'idle'
   ) as PipMood
   const pipSpeech =
-    pipFlash ? 'Nice! That is all set up for you.' :
-    searching && hits.length === 0 ? 'Hmm, I did not spot that wording yet — try a shorter phrase or pick a Build it yourself path below.' :
-    searching ? `Found ${hits.length} close ${hits.length === 1 ? 'answer' : 'answers'} as you type.` :
-    !hasLists ? "Hi, I'm Pip! Brand-new workspace? Follow the step-by-step launchpad below, pick a goal, or click Take the tour." :
-    "Hi, I'm Pip! Ask in plain words, check This setup below for how your workflows run, or click Take the tour."
+    pipFlash ? "You've reached the end of that step." :
+    searching ? searchSpeech(hits) :
+    !hasLists ? "Hi, I'm Pip! You can start for free. Choose “Build it yourself” or “Take the tour”." :
+    "Hi, I'm Pip! Ask a question, open This setup to see how things work here, or choose Take the tour."
 
   // A search for a switched-off feature says so first, with a way to turn it on (Q1b)
   const suggested = useMemo(
@@ -83,8 +82,8 @@ export default function HelpView(): React.ReactElement {
   )
 
   return (
-    <div className="h-full overflow-y-auto bg-slate-50 dark:bg-slate-900">
-      <div className="max-w-3xl mx-auto px-6 py-6 space-y-6">
+    <div className="@container h-full overflow-y-auto bg-slate-50 dark:bg-slate-900">
+      <div className="max-w-3xl mx-auto px-3 @min-[500px]:px-6 py-6 space-y-6 wrap-anywhere">
         <div>
           <div className="flex items-center gap-3">
             <BookOpen className="w-6 h-6 text-slate-500 dark:text-slate-400" aria-hidden="true" />
@@ -97,42 +96,44 @@ export default function HelpView(): React.ReactElement {
           <PipMascot
             mood={pipMood}
             speech={pipSpeech}
+            announceSpeech={!searching && !windowShowingSetup}
           />
           {suggested && (
             <div className="mb-3">
               <FeatureOffer feature={suggested} always message={f(suggestionMessage(suggested, 'help'))} />
             </div>
           )}
-          <HelpAsk query={query} onQuery={setQuery} onPick={(id, section) => openTopic(id, section)} autoFocus />
+          <HelpAsk query={query} onQuery={setQuery} onPick={(id, section) => openTopic(id, section)} announce={!windowShowingSetup} autoFocus />
+        </div>
+
+        {/* A guide started from a search still needs these controls on the Help page. */}
+        <div className="flex items-center gap-x-3 gap-y-1 flex-wrap">
+          <button type="button" className={LINK} onClick={startTour}>
+            <Sparkles className="w-4 h-4" aria-hidden="true" />
+            Take the tour
+          </button>
+          <span aria-hidden="true" className="text-slate-400">·</span>
+          <button type="button" className={LINK} onClick={() => pulseEvents.emit('whats-new:open')}>
+            What&apos;s new
+          </button>
+          <span aria-hidden="true" className="text-slate-400">·</span>
+          <Tooltip content={`A one-page, plain-English summary of how Pulse protects ${t('record')} information, for your supervisor or IT`}>
+            <button type="button" className={LINK} onClick={() => setShowSecuritySummary(true)}>
+              <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+              Security and privacy summary
+            </button>
+          </Tooltip>
+          <span aria-hidden="true" className="text-slate-400">·</span>
+          <Tooltip content="Voluntary sponsorship to support ongoing open-source development">
+            <button type="button" className={LINK} onClick={() => void safeInvoke(IPC.APP_OPEN_EXTERNAL, SUPPORT_PROJECT_URL)}>
+              <Heart className="w-4 h-4" aria-hidden="true" />
+              Support development
+            </button>
+          </Tooltip>
         </div>
 
         {!searching && (
           <>
-            <div className="flex items-center gap-x-3 gap-y-1 flex-wrap">
-              <button type="button" className={LINK} onClick={startTour}>
-                <Sparkles className="w-4 h-4" aria-hidden="true" />
-                Take the tour
-              </button>
-              <span aria-hidden="true" className="text-slate-400">·</span>
-              <button type="button" className={LINK} onClick={() => pulseEvents.emit('whats-new:open')}>
-                What&apos;s new
-              </button>
-              <span aria-hidden="true" className="text-slate-400">·</span>
-              <Tooltip content={`A one-page, plain-English summary of how Pulse protects ${t('record')} information, for your supervisor or IT`}>
-                <button type="button" className={LINK} onClick={() => setShowSecuritySummary(true)}>
-                  <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                  Security and privacy summary
-                </button>
-              </Tooltip>
-              <span aria-hidden="true" className="text-slate-400">·</span>
-              <Tooltip content="Voluntary sponsorship to support ongoing open-source development">
-                <button type="button" className={LINK} onClick={() => void safeInvoke(IPC.APP_OPEN_EXTERNAL, SUPPORT_PROJECT_URL)}>
-                  <Heart className="w-4 h-4" aria-hidden="true" />
-                  Support development
-                </button>
-              </Tooltip>
-            </div>
-
             {hasLists && !windowShowingSetup && <SetupSection startOpen />}
 
             <BuildPathsSection />

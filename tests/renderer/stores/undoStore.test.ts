@@ -11,7 +11,7 @@ const mockInvoke = vi.fn()
 let uuidCounter = 0
 vi.stubGlobal('crypto', { randomUUID: () => `uuid-${++uuidCounter}` })
 
-import { useUndoStore, UNDO_TOAST_MS } from '../../../src/renderer/stores/undoStore'
+import { batchUndoItem, useUndoStore, UNDO_TOAST_MS } from '../../../src/renderer/stores/undoStore'
 import type { UndoItem } from '../../../src/renderer/stores/undoStore'
 
 function makeItem(overrides: Partial<UndoItem> = {}): UndoItem {
@@ -32,6 +32,55 @@ describe('undoStore', () => {
     mockInvoke.mockReset()
     uuidCounter = 0
     useUndoStore.setState({ undoStack: [], redoStack: [], toast: null, isUndoing: false })
+  })
+
+  it('never replays an already successful step or its note on a batch retry', async () => {
+    const a = makeItem({ undo: vi.fn().mockRejectedValueOnce(new Error('busy')).mockResolvedValue(undefined) })
+    const b = makeItem({ sideEffects: [{ type: 'void_case_log', caseLogId: 19 }] })
+    mockInvoke.mockResolvedValue({ ok: true })
+    const store = useUndoStore.getState()
+    store.push(batchUndoItem('Mixed', [a, b]))
+    await store.undo()
+    expect(mockInvoke.mock.calls.filter(c => c[0].startsWith('case-log:'))).toHaveLength(1)
+    await store.undo()
+    expect(b.undo).toHaveBeenCalledTimes(1)
+    expect(a.undo).toHaveBeenCalledTimes(2)
+    expect(mockInvoke.mock.calls.filter(c => c[0].startsWith('case-log:'))).toHaveLength(1)
+    await store.redo()
+    expect(b.redo).toHaveBeenCalledTimes(1)
+    expect(mockInvoke.mock.calls.filter(c => c[0].startsWith('case-log:'))).toHaveLength(2)
+  })
+
+  it.each([true, false])('clearing history during a batch cancels the rest, including notes (failure %s)', async fail => {
+    const store = useUndoStore.getState()
+    const a = makeItem()
+    const b = makeItem({ sideEffects: [{ type: 'void_case_log', caseLogId: 19 }], undo: async () => {
+      store.clear()
+      if (fail) throw new Error('stale')
+    } })
+    store.push(batchUndoItem('Mixed', [a, b]))
+    await store.undo()
+    expect(mockInvoke.mock.calls.filter(c => c[0].startsWith('case-log:'))).toEqual([])
+    expect(a.undo).not.toHaveBeenCalled()
+    expect(useUndoStore.getState()).toMatchObject({ undoStack: [], redoStack: [], toast: null })
+  })
+
+  it('after clear a late reply cannot hold or release a new Undo', async () => {
+    const old = Promise.withResolvers<void>()
+    const fresh = Promise.withResolvers<void>()
+    const store = useUndoStore.getState()
+    store.push(makeItem({ undo: () => old.promise }))
+    const before = store.undo()
+    store.clear()
+    store.push(makeItem({ undo: () => fresh.promise }))
+    const after = store.undo()
+    old.reject(new Error('stale'))
+    await before
+    expect(useUndoStore.getState()).toMatchObject({ isUndoing: true, toast: null, undoStack: [] })
+    fresh.resolve()
+    await after
+    expect(useUndoStore.getState().isUndoing).toBe(false)
+    expect(useUndoStore.getState().redoStack).toHaveLength(1)
   })
 
   describe('push', () => {

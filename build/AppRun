@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Keep Chromium's sandbox enabled even on systems where user namespaces are
+# restricted. The default electron-builder launcher silently disables it.
+set -eu
+APPDIR=$(dirname -- "$(readlink -f -- "$0")")
+export LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export XDG_DATA_DIRS="$APPDIR/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+
+# A separate namespace probe can fail even if Chromium itself is allowed to
+# start. Let Chromium decide, then explain a likely policy block on failure.
+"$APPDIR/baringasoft-pulse" "$@" || {
+  status=$?
+  if command -v unshare >/dev/null && ! unshare -Ur true 2>/dev/null; then
+    message="Pulse stopped. Linux may be blocking its security sandbox. Ask your administrator whether this AppImage can use user namespaces."
+    echo "$message" >&2
+    if command -v zenity >/dev/null; then
+      LD_LIBRARY_PATH="" zenity --error --title=Pulse --text="$message" || true
+    elif command -v kdialog >/dev/null; then
+      LD_LIBRARY_PATH="" kdialog --error "$message" --title Pulse || true
+    fi
+  fi
+  exit "$status"
+}

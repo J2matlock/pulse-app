@@ -22,6 +22,9 @@ const mockReloadIgnoringCache = vi.fn()
 const mockAppRelaunch = vi.fn()
 const mockAppExit = vi.fn()
 const mockGetVersion = vi.fn(() => '1.2.3')
+const mockReady = vi.fn(() => false)
+const mockVault = vi.fn(() => false)
+const mockBackend = vi.fn(() => 'gnome_libsecret')
 const mockClearStorage = vi.fn(async (_o: unknown) => {})
 const mockClearCache = vi.fn(async () => {})
 const mockClearCodeCaches = vi.fn(async (_o: unknown) => {})
@@ -42,6 +45,7 @@ async function onPlatform<T>(platform: NodeJS.Platform, arch: string, fn: () => 
 vi.mock('electron', () => ({
   app: {
     isPackaged: false,
+    isReady: mockReady,
     getPath: () => '/tmp/pulse-test-app',
     getName: () => 'Pulse Test',
     getVersion: () => mockGetVersion(),
@@ -83,7 +87,7 @@ vi.mock('electron', () => ({
   protocol: { registerSchemesAsPrivileged: () => {}, handle: () => {} },
   net: { fetch: async () => new Response() },
   session: { defaultSession: { webRequest: { onHeadersReceived: () => {} }, clearStorageData: (o: unknown) => mockClearStorage(o), clearCache: () => mockClearCache(), clearCodeCaches: (o: unknown) => mockClearCodeCaches(o) } },
-  safeStorage: { isEncryptionAvailable: () => false, encryptString: (s: string) => Buffer.from(s), decryptString: (b: Buffer) => b.toString() },
+  safeStorage: { isEncryptionAvailable: mockVault, getSelectedStorageBackend: mockBackend },
 }))
 
 vi.mock('electron-store', () => {
@@ -118,7 +122,8 @@ vi.mock('../src/main/database', async () => {
 vi.mock('../src/main/auth', () => ({
   isPasswordSetup: () => true,
   setupPassword: async () => 'key',
-  verifyAndUnlock: async (pw: string) => {
+  isUnlocked: () => true,
+  reauthenticate: async (pw: string) => {
     if (pw === 'wrong') throw new Error('Incorrect password')
     if (pw === 'locked-out') throw new Error('Too many failed attempts. Try again in 30 seconds.')
     return 'key'
@@ -156,7 +161,7 @@ vi.mock('../src/main/cloud-backup', async (importOriginal) => {
   }
 })
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 
 async function invoke(channel: string, ...args: unknown[]): Promise<any> {
   const handler = handlers.get(channel)
@@ -202,12 +207,63 @@ describe('CLIPBOARD_WRITE', () => {
 })
 
 describe('APP_GET_INFO', () => {
+  beforeEach(() => {
+    mockReady.mockReturnValue(true)
+    mockVault.mockReset()
+    mockBackend.mockReset()
+  })
+  afterEach(() => { mockReady.mockReset() })
+
   it('returns app info object', async () => {
     const r = await invoke(IPC.APP_GET_INFO) as any
     expect(r.ok).toBe(true)
     expect(r.data.version).toBe('1.2.3')
     expect(r.data.platform).toBe(process.platform)
     expect(typeof r.data.dbExists).toBe('boolean')
+    expect(r.data).not.toHaveProperty('dbPath')
+    expect(r.data).not.toHaveProperty('passwordVaultAvailable')
+    expect(mockVault).not.toHaveBeenCalled()
+    expect(mockBackend).not.toHaveBeenCalled()
+  })
+
+  const status = () => invoke(IPC.APP_GET_INFO, 'password-vault')
+
+  it('does not query the vault before Electron is ready', async () => {
+    mockReady.mockReturnValueOnce(false)
+    expect(await status()).toMatchObject({ ok: true, data: { passwordVaultAvailable: null } })
+    expect(mockVault).not.toHaveBeenCalled()
+    expect(mockBackend).not.toHaveBeenCalled()
+  })
+
+  it('does not count the Linux basic_text fallback as extra protection', async () => {
+    mockVault.mockReturnValue(true)
+    mockBackend.mockReturnValue('basic_text')
+    const r = await onPlatform('linux', 'x64', status)
+    expect(r.data.passwordVaultAvailable).toBe(false)
+  })
+
+  it('rechecks a Linux keyring that became available since the last visit', async () => {
+    mockVault.mockReturnValueOnce(false).mockReturnValueOnce(true)
+    await onPlatform('linux', 'x64', async () => {
+      expect((await status()).data.passwordVaultAvailable).toBe(false)
+      expect((await status()).data.passwordVaultAvailable).toBe(true)
+    })
+  })
+
+  it.each(['win32', 'darwin'] as const)('skips Linux backend detection on %s', async platform => {
+    mockVault.mockReturnValue(true)
+    expect((await onPlatform(platform, 'x64', status)).data.passwordVaultAvailable).toBe(true)
+    expect(mockBackend).not.toHaveBeenCalled()
+  })
+
+  it('keeps app info usable when vault detection fails or the backend is unknown', async () => {
+    mockBackend.mockReturnValueOnce('unknown')
+    mockVault.mockImplementation(() => { throw new Error('unavailable') })
+    for (const platform of ['linux', 'darwin'] as const) {
+      expect(await onPlatform(platform, 'x64', status)).toMatchObject({
+        ok: true, data: { platform, passwordVaultAvailable: null },
+      })
+    }
   })
 })
 
@@ -386,7 +442,41 @@ describe('APP_SHOW_SAVE_DIALOG', () => {
   })
 })
 
+describe('renderer suggestions for native dialogs', () => {
+  it.each([
+    ['\\\\archive\\share\\Élodie.pulse', 'Élodie.pulse'],
+    ['C:\\temp\\data.csv', 'data.csv'],
+    ['../../photos/CON.pdf', '_CON.pdf'],
+    ['/tmp/a:\u202e\0b.csv', 'ab.csv'],
+    ['..', undefined],
+    ['文'.repeat(100) + '.pulse-backup', '文'.repeat(80) + '.pulse-backup'],
+  ])('uses only a safe file name from %s', async (defaultPath, expected) => {
+    await invoke(IPC.APP_SHOW_FILE_DIALOG, { defaultPath })
+    await invoke(IPC.APP_SHOW_SAVE_DIALOG, { defaultPath })
+    for (const dialog of [mockDialogOpen, mockDialogSave]) {
+      expect(dialog).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: expected }))
+    }
+  })
+})
+
 describe('dialog choices vouch for paths (AUDIT-001)', () => {
+  it('ignores open and save choices returned after a lock, including permission to use the folders', async () => {
+    const { clearUserChosenPaths, assertSafePath } = await import('../src/main/ipc/ipc-utils')
+    const path = '/srv/closed-session/file.csv'
+    mockDialogOpen.mockImplementationOnce(async () => {
+      clearUserChosenPaths()
+      return { canceled: false, filePaths: [path] }
+    })
+    expect(await invoke(IPC.APP_SHOW_FILE_DIALOG, {})).toEqual({ ok: true, data: { canceled: true, filePaths: [] } })
+    expect(() => assertSafePath(path)).toThrow()
+    mockDialogSave.mockImplementationOnce(async () => {
+      clearUserChosenPaths()
+      return { canceled: false, filePath: path }
+    })
+    expect(await invoke(IPC.APP_SHOW_SAVE_DIALOG, {})).toEqual({ ok: true, data: { canceled: true, filePath: '' } })
+    expect(() => assertSafePath(path)).toThrow()
+  })
+
   it('a file picked in the open dialog passes the path check later, wherever it is', async () => {
     const { assertSafePath } = await import('../src/main/ipc/ipc-utils')
     expect(() => assertSafePath('/srv/test-share/pick.pulse-backup')).toThrow()
@@ -422,6 +512,14 @@ describe('APP_FACTORY_RESET', () => {
     expect(r.ok).toBe(false)
   })
 
+  it('rejects passwords longer than the sign-in limit before starting an erase', async () => {
+    lifecycle.calls.length = 0
+    const result = await invoke(IPC.APP_FACTORY_RESET, 'x'.repeat(1025))
+    expect(result.ok).toBe(false)
+    expect(result.error).toMatch(/1,024/)
+    expect(lifecycle.calls).toEqual([])
+  })
+
   it('rejects wrong password and says nothing was erased (AUDIT-064)', async () => {
     const r = await invoke(IPC.APP_FACTORY_RESET, 'wrong') as any
     expect(r.ok).toBe(false)
@@ -439,12 +537,29 @@ describe('APP_FACTORY_RESET', () => {
     expect(r.ok).toBe(true)
   })
 
+  it('removes the rollback journal and reports one that could not be deleted', async () => {
+    const dir = fs.mkdtempSync('/tmp/pulse-erase-journal-')
+    const original = lifecycle.dbPath
+    lifecycle.dbPath = `${dir}/pulse.db`
+    const journal = lifecycle.dbPath + '-journal'
+    try {
+      fs.writeFileSync(journal, 'test')
+      expect(await invoke(IPC.APP_FACTORY_RESET, 'correct-password')).toEqual({ ok: true, data: { leftBehind: [] } })
+      expect(fs.existsSync(journal)).toBe(false)
+      fs.mkdirSync(journal)
+      expect(await invoke(IPC.APP_FACTORY_RESET, 'correct-password')).toEqual({ ok: true, data: { leftBehind: [journal] } })
+    } finally {
+      lifecycle.dbPath = original
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('removes every local copy that could reopen the data, and nothing else', async () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const fs = require('fs') as typeof import('fs')
     const dir = '/tmp/pulse-test-app'
     fs.mkdirSync(`${dir}/backups`, { recursive: true })
-    const leftovers = ['pulse-secure.backup.json', 'pulse-secure.corrupt-123.json', 'pulse-orphaned-20260930-120000.db', 'pulse-moved-for-restore-20260930-120000.db']
+    const leftovers = ['pulse-secure.backup.json', 'pulse-secure.backup.json.tmp', 'pulse-secure.snapshot-345.json', 'pulse-secure.corrupt-123.json', 'pulse-orphaned-20260930-120000.db', 'pulse-moved-for-restore-20260930-120000.db']
     for (const f of leftovers) fs.writeFileSync(`${dir}/${f}`, 'x')
     fs.writeFileSync(`${dir}/backups/pulse-auto-20260930-120000.db`, 'x')
     fs.writeFileSync(`${dir}/unrelated.txt`, 'keep me')

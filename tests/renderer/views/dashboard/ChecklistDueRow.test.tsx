@@ -34,6 +34,16 @@ function renderRow() {
 }
 
 describe('Done on a Dashboard checklist item', () => {
+  it('names urgent work without relying on the dot and identifies what Complete will change', () => {
+    const urgent = { ...item, priority: 'urgent' as const, title: 'Review the application and confirm the inspection date' }
+    render(<MemoryRouter><ChecklistDueRow item={urgent} daysUntil={-3} onComplete={vi.fn()} /></MemoryRouter>)
+    expect(screen.getByText('Urgent')).toBeTruthy()
+    expect(screen.getByText('3 days overdue')).toBeTruthy()
+    const button = screen.getByRole('button', { name: 'Mark complete' })
+    expect(button.textContent).toBe('Complete')
+    expect(button.getAttribute('aria-description')).toBe(`${urgent.title} for Maria`)
+  })
+
   it('a repeating one comes back at its next date, and undo puts the old date back', async () => {
     invoke.mockResolvedValue({ ok: true, data: { sysLogId: null, repeat: { previousDue: '2026-10-01', nextDue: '2026-11-01' } } })
     const { onComplete, onRestore } = renderRow()

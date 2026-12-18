@@ -37,7 +37,20 @@ export function windowStateToSave(normalBounds: Rect, maximized: boolean): Saved
  * connected screen (a laptop last used with an external monitor), so the
  * window opens centred instead of off-screen.
  */
-export function restorableWindowState(saved: SavedWindowState, workAreas: Rect[]): SavedWindowState {
+export function restorableWindowState(saved: SavedWindowState | null | undefined, workAreas: Rect[]): SavedWindowState {
+  if (!saved || !Number.isInteger(saved.width) || !Number.isInteger(saved.height) ||
+      saved.width < 1 || saved.height < 1 || typeof saved.maximized !== 'boolean') {
+    return { width: 1280, height: 800, maximized: false }
+  }
+  // A monitor removed since last use can leave a window too big to resize.
+  // Only reduce dimensions when we know what screens are connected now.
+  if (workAreas.length) {
+    saved = {
+      ...saved,
+      width: Math.min(saved.width, Math.max(...workAreas.map(a => a.width))),
+      height: Math.min(saved.height, Math.max(...workAreas.map(a => a.height))),
+    }
+  }
   const { x, y } = saved
   if (x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y)) {
     return { width: saved.width, height: saved.height, maximized: saved.maximized }

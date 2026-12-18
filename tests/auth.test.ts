@@ -50,12 +50,15 @@ vi.mock('electron-store', () => ({
     has(k: string) { return mockStoreData.has(k) }
     delete(k: string) { mockStoreData.delete(k) }
     clear() { mockStoreData.clear() }
+    get store() { return Object.fromEntries(mockStoreData) }
+    set store(v: Record<string, unknown>) { this.clear(); this.set(v) }
   },
 }))
 
 import {
   setupPassword,
   verifyAndUnlock,
+  settleUnlockedKey,
   verifyAndUnlockRecovery,
   generateRecoveryKey,
   changePassword,
@@ -109,6 +112,26 @@ describe('Auth', () => {
     await expect(verifyAndUnlock('wrong-password')).rejects.toThrow('Incorrect password')
   })
 
+  it('a lock during setup, password unlock or recovery prevents a late sign-in', async () => {
+    const setup = setupPassword(TEST_PWD, TEST_HINT, TEST_DB_PATH)
+    lockApp()
+    await expect(setup).rejects.toThrow(/locked/)
+    expect(isPasswordSetup()).toBe(false)
+
+    await setupPassword(TEST_PWD, TEST_HINT, TEST_DB_PATH)
+    const recovery = await generateRecoveryKey()
+    lockApp()
+    const unlocking = verifyAndUnlock(TEST_PWD)
+    lockApp()
+    await expect(unlocking).rejects.toThrow(/locked/)
+    expect(() => getDbKey()).toThrow(/locked/)
+    const recovering = verifyAndUnlockRecovery(recovery)
+    lockApp()
+    await expect(recovering).rejects.toThrow(/locked/)
+    expect(() => getDbKey()).toThrow(/locked/)
+    expect(recoveryKeyWasUsed()).toBe(false)
+  }, 30_000)
+
   it('generateRecoveryKey returns XXXX-XXXX-... formatted string (29 chars)', async () => {
     await setupPassword(TEST_PWD, TEST_HINT, TEST_DB_PATH)
     const recoveryKey = await generateRecoveryKey()
@@ -142,6 +165,36 @@ describe('Auth', () => {
     expect(recoveryKeyWasUsed()).toBe(false)
   })
 
+  it('a lock during password verification cancels the change and cannot reinstate the key', async () => {
+    await setupPassword(TEST_PWD, TEST_HINT, TEST_DB_PATH)
+    const changing = changePassword(TEST_PWD, 'Changed-Pass-123', 'different')
+    lockApp()
+    await expect(changing).rejects.toThrow(/locked/)
+    expect(() => getDbKey()).toThrow(/locked/)
+    await verifyAndUnlock(TEST_PWD)
+    expect(getPasswordHint()).toBe(TEST_HINT)
+  })
+
+  it('a lock during recovery-key generation leaves the previous key in place', async () => {
+    await setupPassword(TEST_PWD, TEST_HINT, TEST_DB_PATH)
+    const old = await generateRecoveryKey()
+    const generating = generateRecoveryKey()
+    lockApp()
+    await expect(generating).rejects.toThrow(/locked/)
+    expect(() => getDbKey()).toThrow(/locked/)
+    await verifyAndUnlockRecovery(old)
+  })
+
+  it('clears the live key even when the clipboard is unavailable', async () => {
+    await setupPassword(TEST_PWD, TEST_HINT, TEST_DB_PATH)
+    const { clipboard } = await import('electron')
+    const clear = vi.spyOn(clipboard, 'clear').mockImplementationOnce(() => { throw new Error('Busy') })
+    try {
+      lockApp()
+      expect(() => getDbKey()).toThrow(/locked/)
+    } finally { clear.mockRestore() }
+  })
+
   it('changePassword: new password works, old fails', async () => {
     await setupPassword(TEST_PWD, TEST_HINT, TEST_DB_PATH)
     const setupKeyHex = getDbKey().toString('hex') // clone before lockApp zeroes the buffer
@@ -164,6 +217,7 @@ describe('Auth', () => {
     await revokeRecoveryKey()
     lockApp()
     await expect(verifyAndUnlockRecovery(recoveryKey)).rejects.toThrow('No recovery key configured')
+    await verifyAndUnlock(TEST_PWD)
   })
 
   it('lockApp: getDbKey() throws "Database is locked"', async () => {
@@ -171,6 +225,15 @@ describe('Auth', () => {
     expect(() => getDbKey()).not.toThrow() // unlocked after setup
     lockApp()
     expect(() => getDbKey()).toThrow('Database is locked')
+  })
+
+  it('refuses a hint that reveals the password even with changes in case or surrounding spaces', async () => {
+    await expect(setupPassword(TEST_PWD, '  ' + TEST_PWD.toLowerCase(), TEST_DB_PATH)).rejects.toThrow(/hint/)
+    expect(isPasswordSetup()).toBe(false)
+    await setupPassword(TEST_PWD, TEST_HINT, TEST_DB_PATH)
+    await expect(changePassword(TEST_PWD, 'New-Password-22', 'new-password-22 ')).rejects.toThrow(/hint/)
+    await expect(changePassword(TEST_PWD, 'New-Password-22', TEST_PWD.toUpperCase())).rejects.toThrow(/hint/)
+    expect(getPasswordHint()).toBe(TEST_HINT)
   })
 
   it('password hint stored and retrieved', async () => {
@@ -220,6 +283,8 @@ describe('Legacy long passwords (pre-normalization credentials)', () => {
     await verifyAndUnlock(longPwd)
     expect(getDbKey().toString('hex')).toBe(dbKey.toString('hex'))
 
+    expect(mockStoreData.get('salt_password')).toBe(salt.toString('hex'))
+    settleUnlockedKey()
     // Migrated: the salt changed and the same password still unlocks
     expect(mockStoreData.get('salt_password')).not.toBe(salt.toString('hex'))
     lockApp()
@@ -345,15 +410,14 @@ describe('In-memory key copies are wiped when replaced (AUDIT-098)', () => {
     expect(env).not.toBeNull()
     if (!env) return
 
-    // Change password unlocks again while already unlocked
+    // A password change verifies the current key without replacing the live session
     const first = getDbKey()
     await changePassword(PWD, 'Changed-Pass-123', '')
-    expect(zeroed(first)).toBe(true)
     const second = getDbKey()
-    expect(second).not.toBe(first)
+    expect(second).toBe(first)
     expect(second.toString('hex')).toBe(keyHex)
 
-    // Factory reset re-checks the password the same way
+    // A full unlock replaces and zeroes the old buffer
     await verifyAndUnlock('Changed-Pass-123')
     expect(zeroed(second)).toBe(true)
     const third = getDbKey()
@@ -418,6 +482,25 @@ describe('Memory-hard scrypt KDF & PBKDF2 backwards compatibility', () => {
     expect((await unwrapKeyEnvelope(env, rk)).toString('hex')).toBe(keyHex)
   })
 
+  it('keeps the database locked if the computer sleeps during a legacy credential upgrade', async () => {
+    const pwd = 'Legacy-PBKDF2-Pass-123!'
+    const salt = nodeCrypto.randomBytes(32)
+    const wrapped = legacyPbkdf2Wrap(nodeCrypto.randomBytes(32).toString('hex'), pwd, salt)
+    mockStoreData.set('password_hash', await bcrypt.hash(pwd, 4))
+    mockStoreData.set('salt_password', salt.toString('hex'))
+    mockStoreData.set('wrapped_db_key_password', wrapped)
+    const spy = vi.spyOn(bcrypt, 'hash').mockImplementationOnce(async () => {
+      expect(() => getDbKey()).toThrow(/locked/)
+      lockApp()
+      return bcrypt.hashSync(pwd, 4)
+    })
+    try {
+      await expect(verifyAndUnlock(pwd)).rejects.toThrow(/locked/)
+    } finally { spy.mockRestore() }
+    expect(mockStoreData.get('wrapped_db_key_password')).toBe(wrapped)
+    expect(() => getDbKey()).toThrow(/locked/)
+  })
+
   it('unlocks legacy PBKDF2-600k credentials, upgrades password slot to scrypt, and keeps legacy PBKDF2 recovery key working', async () => {
     const pwd = 'Legacy-PBKDF2-Pass-123!'
     const rk = 'ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456'
@@ -438,6 +521,8 @@ describe('Memory-hard scrypt KDF & PBKDF2 backwards compatibility', () => {
     // Unlocking legacy PBKDF2 password upgrades password slot to scrypt transparently
     await verifyAndUnlock(pwd)
     expect(getDbKey().toString('hex')).toBe(dbKeyHex)
+    expect(isScryptWrapped(mockStoreData.get('wrapped_db_key_password') as string)).toBe(false)
+    settleUnlockedKey()
     expect(isScryptWrapped(mockStoreData.get('wrapped_db_key_password') as string)).toBe(true)
     // Printed recovery key slot stays legacy PBKDF2 and continues working seamlessly
     expect(isScryptWrapped(mockStoreData.get('wrapped_db_key_recovery') as string)).toBe(false)
@@ -455,6 +540,19 @@ describe('Memory-hard scrypt KDF & PBKDF2 backwards compatibility', () => {
     lockApp()
     expect((await unwrapKeyEnvelope(mixedEnv, pwd)).toString('hex')).toBe(dbKeyHex)
     expect((await unwrapKeyEnvelope(mixedEnv, rk)).toString('hex')).toBe(dbKeyHex)
+  })
+
+  it('reports a newer pending sign-in without counting the matching password as incorrect', async () => {
+    const pwd = 'Newer-pending-sign-in!'
+    await setupPassword(pwd, '', '/tmp/x.db')
+    lockApp()
+    mockStoreData.set('pending_password_hash', mockStoreData.get('password_hash'))
+    mockStoreData.set('pending_salt_password', mockStoreData.get('salt_password'))
+    mockStoreData.set('pending_wrapped_db_key_password', 's2:future-format')
+    mockStoreData.delete('password_hash')
+    await expect(verifyAndUnlock(pwd)).rejects.toThrow(NEWER_SIGN_IN)
+    expect(mockStoreData.get('failed_attempts') ?? 0).toBe(0)
+    expect(() => getDbKey()).toThrow('locked')
   })
 
   it('tells a format from a newer Pulse apart from a wrong password', async () => {

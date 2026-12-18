@@ -30,6 +30,17 @@ describe('appointment actions', () => {
     expect(calls('cell:update')).toEqual([])
   })
 
+  it('keeps an unsuccessful calendar undo available for retry', async () => {
+    await deleteAppointment(appt)
+    invoke.mockResolvedValueOnce({ ok: false, error: 'Try again' })
+    await useUndoStore.getState().undo()
+    expect(useUndoStore.getState().undoStack).toHaveLength(1)
+    expect(useUndoStore.getState().redoStack).toHaveLength(0)
+    await useUndoStore.getState().undo()
+    expect(calls('appointments:restore')).toHaveLength(2)
+    expect(useUndoStore.getState().redoStack).toHaveLength(1)
+  })
+
   it('undo a delete restores main\'s snapshot', async () => {
     await act(async () => { await deleteAppointment(appt, 'all') })
     expect(calls('appointments:delete')).toEqual([[5, 'all']])

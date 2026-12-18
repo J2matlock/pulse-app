@@ -20,6 +20,20 @@
  * drive that stopped answering mustn't keep the key through sleep.
  */
 
+// A password check, first-time setup or lock-screen restore can still be
+// running when there is no live key to clear. A lock cancels those attempts
+// too, including when the OS suspends before the password check finishes.
+let lockCount = 0
+
+export function cancelPendingSignIn(): void { lockCount++ }
+
+export function signInGuard(): () => void {
+  const startedAt = lockCount
+  return () => {
+    if (startedAt !== lockCount) throw new Error('Pulse locked while you were signing in. Please try again.')
+  }
+}
+
 export interface LockerDeps {
   isUnlocked: () => boolean
   /** Ask the window to send pending edits; resolves when it answers or after `waitMs` */
@@ -47,6 +61,7 @@ export function makeLockers(deps: LockerDeps): { forceLock: (reason: string) => 
   let lockNowInFlight: Promise<void> | null = null
 
   function lockNow(reason: string): Promise<void> {
+    cancelPendingSignIn()
     if (!deps.isUnlocked()) return Promise.resolve()
     if (lockNowInFlight) return lockNowInFlight
     lockNowInFlight = (async () => {
@@ -64,6 +79,7 @@ export function makeLockers(deps: LockerDeps): { forceLock: (reason: string) => 
   }
 
   function forceLock(reason: string): Promise<void> {
+    cancelPendingSignIn()
     if (!deps.isUnlocked()) return Promise.resolve()
     if (lockInFlight) return lockInFlight
     lockInFlight = (async () => {

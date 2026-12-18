@@ -61,10 +61,11 @@ for (const group of GROUPS) {
 
 /** Lower case words, apostrophes and "'s" dropped ("customer's" → "customer") */
 function rawWords(text: string): string[] {
-  return text.toLowerCase().replace(/[’‘`]/g, "'").replace(/'s\b/g, '').replace(/'/g, '').split(/[^a-z0-9]+/).filter(Boolean)
+  return text.normalize('NFC').toLowerCase().replace(/[’‘`]/g, "'").replace(/'s\b/g, '').replace(/'/g, '').split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean)
 }
 
-/** Several words that become one ("get rid of" → "delete"), matched as whole words */
+/** A phrase matched as whole words. The replacement can be a multi-word
+ * vocabulary term, such as "priority level" or "activity log". */
 export interface PhraseRule { from: readonly string[]; to: string }
 
 /** Longest first, so "to do list" wins over "to do" */
@@ -75,13 +76,24 @@ function phraseRules(pairs: ReadonlyArray<readonly [string, string]>): PhraseRul
     .sort((a, b) => b.from.length - a.from.length)
 }
 const PHRASE_RULES = phraseRules(PHRASES)
+// The first help search indexes every topic. Most words can't begin a
+// phrase. Group the built-in rules once, retaining longest-first order.
+const phrasesByFirstWord = new Map<string, PhraseRule[]>()
+for (const rule of PHRASE_RULES) {
+  const first = rule.from[0]!
+  const group = phrasesByFirstWord.get(first)
+  if (group) group.push(rule)
+  else phrasesByFirstWord.set(first, [rule])
+}
 
 function applyPhrases(words: string[], rules: readonly PhraseRule[]): string[] {
+  if (!rules.length) return words
   const out: string[] = []
   let i = 0
   while (i < words.length) {
-    const rule = rules.find(r => r.from.every((w, k) => words[i + k] === w))
-    if (rule) { out.push(rule.to); i += rule.from.length } else { out.push(words[i]!); i++ }
+    const candidates = rules === PHRASE_RULES ? phrasesByFirstWord.get(words[i]!) : rules
+    const rule = candidates?.find(r => r.from.every((w, k) => words[i + k] === w))
+    if (rule) { out.push(...rule.to.split(' ')); i += rule.from.length } else { out.push(words[i]!); i++ }
   }
   return out
 }
@@ -129,6 +141,8 @@ export interface RankDoc {
   id: string
   title: string
   asks: readonly string[]
+  /** Setup instructions can name the same action with a different verb. */
+  entryAction?: 'tip' | 'form'
   /** Synonyms and misspellings: count toward coverage, not as a way of asking */
   words?: readonly string[]
   /** Prose (the intro): a weaker match */
@@ -140,7 +154,9 @@ export interface RankDoc {
 
 interface IndexedDoc {
   id: string
-  phrases: string[][]
+  literal: ReadonlySet<string>
+  entryAction?: RankDoc['entryAction']
+  phrases: Array<{ terms: readonly string[]; mass: number }>
   bag: Set<string>
   weak: Set<string>
   /** Words only a section has, and which sections have each */
@@ -155,9 +171,16 @@ export interface HelpIndex {
   idf: Map<string, number>
 }
 
+/** Keep punctuation and small words in actual names, even if the workspace
+ * calls a record by the same word or the name consists only of stop words. */
+function literal(text: string): string {
+  return text.normalize('NFC').toLowerCase().trim().replace(/\s+/g, ' ')
+}
+
 export function buildIndex(docs: readonly RankDoc[]): HelpIndex {
   const indexed: IndexedDoc[] = docs.map(d => {
-    const phrases = [d.title, ...d.asks].map(p => tokens(p)).filter(p => p.length > 0)
+    const labels = [d.title, ...d.asks]
+    const phrases = labels.map(p => tokens(p)).filter(p => p.length > 0)
     const bag = new Set<string>([...phrases.flat(), ...(d.words ?? []).flatMap(w => tokens(w))])
     const weak = new Set(tokens(d.intro ?? '').filter(w => !bag.has(w)))
     const deep = new Map<string, SectionKind[]>()
@@ -166,19 +189,29 @@ export function buildIndex(docs: readonly RankDoc[]): HelpIndex {
     }
     const pairs = new Set<string>()
     for (const p of phrases) for (let i = 1; i < p.length; i++) pairs.add(`${p[i - 1]} ${p[i]}`)
-    return { id: d.id, phrases, bag, weak, deep, screens: new Set(d.screens ?? []), pairs }
+    return {
+      id: d.id, literal: new Set(labels.map(literal)), entryAction: d.entryAction,
+      phrases: phrases.map(p => ({ terms: [...new Set(p)], mass: 0 })),
+      bag, weak, deep, screens: new Set(d.screens ?? []), pairs,
+    }
   })
   const df = new Map<string, number>()
   for (const d of indexed) for (const w of new Set([...d.bag, ...d.weak, ...d.deep.keys()])) df.set(w, (df.get(w) ?? 0) + 1)
   const n = indexed.length
   const idf = new Map<string, number>()
   for (const [w, c] of df) idf.set(w, Math.log(1 + n / c))
+  // A phrase's words and their total weight are the same on every keystroke.
+  for (const doc of indexed) {
+    for (const p of doc.phrases) p.mass = p.terms.reduce((sum, w) => sum + idf.get(w)!, 0)
+  }
   return { docs: indexed, idf }
 }
 
 /** A query word that no topic has → the nearest one that does, or null */
 function nearest(word: string, idf: Map<string, number>): string | null {
-  if (word.length < 4 || /^\d+$/.test(word)) return null
+  // A pasted identifier can be arbitrarily long. Reserve fuzzy matching for
+  // ordinary words, keeping the edit-distance matrix bounded.
+  if (word.length < 4 || word.length > 48 || /^\d+$/.test(word)) return null
   const max = word.length >= 7 ? 2 : 1
   let best: string | null = null
   let bestD = max + 1
@@ -216,7 +249,7 @@ const SECTION_WEIGHT = 0.25
 /** Question words the index knows, misspellings corrected; unknown words are left out (they can't tell topics apart) */
 export function queryWords(index: HelpIndex, query: string, words?: readonly PhraseRule[]): string[] {
   const out: string[] = []
-  for (const w of tokens(query, words)) {
+  for (const w of new Set(tokens(query, words))) {
     if (index.idf.has(w)) { out.push(w); continue }
     const near = nearest(w, index.idf)
     if (near) out.push(near)
@@ -225,8 +258,14 @@ export function queryWords(index: HelpIndex, query: string, words?: readonly Phr
 }
 
 export function rankTopics(index: HelpIndex, query: string, opts: RankOptions = {}): RankHit[] {
+  const spelling = literal(query)
+  if (!spelling) return []
+  // In "record a visit", record is a verb. Match a setup's own "Log a
+  // visit" instructions before considering topics about records in general.
+  // Require the complete phrase, leaving "give a record a priority" alone.
+  const action = /^(?:(?:how|where) (?:can|do|should) i |can i )?(?:record|log|enter) (an? .+)$/.exec(spelling.replace(/\?$/, ''))?.[1]
+  const variants = action && ['log', 'enter', 'record', 'take'].map(verb => `${verb} ${action}`)
   const q = queryWords(index, query, opts.words)
-  if (q.length === 0) return []
   const weight = (w: string): number => index.idf.get(w) ?? 0
   const qMass = q.reduce((s, w) => s + weight(w), 0)
   const qSet = new Set(q)
@@ -235,6 +274,18 @@ export function rankTopics(index: HelpIndex, query: string, opts: RankOptions = 
 
   const hits: RankHit[] = []
   for (const d of index.docs) {
+    const screenBonus = opts.screen && d.screens.has(opts.screen) ? 0.05 : 0
+    // A literal name beats even a perfect token match with both bonuses (1.17).
+    if (d.literal.has(spelling)) {
+      hits.push({ id: d.id, score: 1.2 + screenBonus })
+      continue
+    }
+    if (d.entryAction && variants && variants.some(phrase => d.literal.has(phrase))) {
+      // Keep literal matches first and the setup's instructions just above
+      // the generated form description, whichever screen is open.
+      hits.push({ id: d.id, score: d.entryAction === 'tip' ? 1.19 : 1.18 })
+      continue
+    }
     let covered = 0
     const inSection = new Map<SectionKind, number>()
     for (const w of q) {
@@ -248,17 +299,15 @@ export function rankTopics(index: HelpIndex, query: string, opts: RankOptions = 
     // The best single way of asking: cosine of the two word sets, weighted by rarity
     let best = 0
     for (const p of d.phrases) {
-      const pSet = new Set(p)
       let both = 0
-      let pMass = 0
-      for (const w of pSet) { const x = weight(w); pMass += x; if (qSet.has(w)) both += x }
+      for (const w of p.terms) if (qSet.has(w)) both += weight(w)
       if (both === 0) continue
-      const sim = both / Math.sqrt(qMass * pMass)
+      const sim = both / Math.sqrt(qMass * p.mass)
       if (sim > best) best = sim
     }
     let score = 0.6 * best + 0.4 * coverage
     score += Math.min(0.12, 0.04 * qPairs.filter(p => d.pairs.has(p)).length)
-    if (opts.screen && d.screens.has(opts.screen)) score += 0.05
+    score += screenBonus
     const section = [...inSection].sort((a, b) => b[1] - a[1])[0]?.[0]
     hits.push(section ? { id: d.id, score, section } : { id: d.id, score })
   }

@@ -91,6 +91,20 @@ describe('single appointments', () => {
     expect(listAppointments({ from: today, to: today })).toEqual([])
   })
 
+  it('undo and redo of create followed by edit preserve the appointment id', () => {
+    const made = createAppointment({ title: 'Visit', start_at: `${today}T09:00` })
+    const edit = updateAppointment(made.ids[0]!, { title: 'Home visit' })
+    const redoEdit = restoreAppointments(edit.snapshot)
+    const redoCreate = restoreAppointments(made.snapshot)
+    expect(all()).toEqual([])
+    const undoCreate = restoreAppointments(redoCreate)
+    expect(all()).toMatchObject([{ id: made.ids[0], title: 'Visit' }])
+    restoreAppointments(redoEdit)
+    expect(all()).toMatchObject([{ id: made.ids[0], title: 'Home visit' }])
+    restoreAppointments(undoCreate)
+    expect(all()).toEqual([])
+  })
+
   it('edit, delete and undo', () => {
     const { ids } = createAppointment({ title: 'Visit', start_at: `${today}T09:00` })
     const upd = updateAppointment(ids[0]!, { title: 'Home visit', start_at: `${today}T10:00` })
@@ -245,7 +259,11 @@ describe('series', () => {
     expect(moved[0]).toBe(third.series_date)
     const twoWeeks = new Date(`${third.series_date}T12:00`); twoWeeks.setDate(twoWeeks.getDate() + 14)
     expect(moved[1]).toBe(localDateString(twoWeeks))
-    restoreAppointments(change.snapshot)
+    const redo = restoreAppointments(change.snapshot)
+    expect(all()).toEqual(before)
+    const undo = restoreAppointments(redo)
+    expect(all()).toEqual(after)
+    restoreAppointments(undo)
     expect(all()).toEqual(before)
     expect(() => updateAppointment(createAppointment({ title: 'Once', start_at: `${today}T08:00` }).ids[0]!, {}, 'one', { freq: 'daily', interval: 1 })).toThrow(/repeating/)
     const end = endSeriesOn(before[0]!.id, before[3]!.series_date!)

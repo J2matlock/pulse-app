@@ -1,9 +1,10 @@
 {
   "name": "baringasoft-pulse",
   "version": "4.0.0",
+  "desktopName": "baringasoft-pulse.desktop",
   "description": "A free, private, offline tracker for people and things with deadlines",
   "engines": {
-    "node": ">=22.0.0"
+    "node": "^22.14.0 || ^24.0.0 || >=26.0.0"
   },
   "author": {
     "name": "BaringaSoft",
@@ -22,11 +23,13 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
+    "preview:pip": "node scripts/pip-preview.mjs",
     "package": "npm run build && electron-builder",
     "package:win": "node scripts/build-win.js",
     "package:linux": "node scripts/build-linux.js",
     "package:mac": "node scripts/build-mac.js",
-    "package:all": "npm run package:linux && npm run package:win && node scripts/write-latest-json.js",
+    "package:all": "node scripts/release-build.js",
+    "verify:release": "node scripts/verify-release.js",
     "postinstall": "electron-rebuild -f -w better-sqlite3-multiple-ciphers",
     "test": "bash scripts/run-tests.sh",
     "test:unit": "bash scripts/run-tests.sh",
@@ -46,67 +49,70 @@
     "@dnd-kit/core": "6.3.1",
     "@dnd-kit/sortable": "10.0.0",
     "@dnd-kit/utilities": "3.2.2",
-    "@tanstack/react-table": "9.2.4",
-    "@tanstack/react-virtual": "3.14.13",
-    "@tiptap/pm": "3.31.4",
-    "@tiptap/react": "3.31.4",
-    "@tiptap/starter-kit": "3.31.4",
+    "@tanstack/react-table": "9.3.1",
+    "@tanstack/react-virtual": "3.14.32",
+    "@tiptap/pm": "3.35.1",
+    "@tiptap/react": "3.35.1",
+    "@tiptap/starter-kit": "3.35.1",
     "bcryptjs": "3.0.3",
     "better-sqlite3-multiple-ciphers": "13.0.3",
     "cmdk": "1.1.1",
-    "dompurify": "3.4.17",
+    "dompurify": "3.5.1",
     "electron-store": "8.2.0",
     "exceljs": "4.4.0",
     "jspdf": "4.2.1",
-    "jspdf-autotable": "5.0.8",
-    "lucide-react": "1.48.0",
+    "jspdf-autotable": "5.0.9",
+    "lucide-react": "1.87.0",
     "motion": "12.43.0",
-    "papaparse": "5.7.0",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
+    "papaparse": "5.7.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "react-hot-toast": "2.6.1",
-    "react-router-dom": "7.18.4",
+    "react-router-dom": "7.18.7",
     "yauzl": "3.4.0",
     "yazl": "3.3.1",
     "zod": "4.6.7",
-    "zustand": "5.0.15"
+    "zustand": "5.1.0"
   },
   "devDependencies": {
     "@electron/fuses": "2.1.3",
-    "@electron/rebuild": "4.2.0",
-    "@playwright/test": "1.63.0",
-    "@tailwindcss/postcss": "4.3.3",
+    "@electron/rebuild": "4.2.1",
+    "@playwright/test": "1.65.2",
+    "@tailwindcss/postcss": "4.3.5",
     "@testing-library/react": "16.3.3",
-    "@types/node": "24.19.0",
+    "@types/node": "24.19.4",
     "@types/papaparse": "5.5.2",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@types/yauzl": "3.4.0",
-    "@types/yazl": "^3.3.1",
-    "@typescript-eslint/eslint-plugin": "8.70.1",
-    "@typescript-eslint/parser": "8.70.1",
+    "@types/yazl": "3.3.1",
+    "@typescript-eslint/eslint-plugin": "8.74.0",
+    "@typescript-eslint/parser": "8.74.0",
     "@vitejs/plugin-react": "5.2.0",
-    "@vitest/coverage-v8": "5.0.2",
-    "axe-core": "4.13.0",
-    "electron": "44.4.5",
-    "electron-builder": "26.17.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "axe-core": "4.14.1",
+    "electron": "44.12.1",
+    "electron-builder": "26.18.0",
     "electron-vite": "5.0.0",
-    "eslint": "10.11.0",
+    "eslint": "10.16.0",
     "eslint-plugin-react-hooks": "7.1.1",
-    "eslint-plugin-security": "4.1.0",
+    "eslint-plugin-security": "4.2.1",
     "jsdom": "29.1.1",
-    "postcss": "8.5.28",
-    "tailwindcss": "4.3.3",
+    "postcss": "8.5.34",
+    "tailwindcss": "4.3.5",
+    "tsx": "4.23.15",
     "typescript": "5.9.3",
-    "vite": "7.3.6",
-    "vitest": "5.0.2"
+    "vite": "7.3.8",
+    "vitest": "5.1.2"
   },
   "build": {
     "appId": "com.baringasoft.pulse",
     "productName": "Pulse by BaringaSoft",
     "copyright": "Copyright © 2026 BaringaSoft",
     "afterPack": "./scripts/afterPack.js",
-    "asar": true,
+    "asar": {
+      "smartUnpack": false
+    },
     "asarUnpack": [
       "**/*.node"
     ],
@@ -114,6 +120,8 @@
       "out/**/*",
       "!out/**/*.map",
       "!**/node_modules/**/*.map",
+      "!**/node_modules/jszip/{.codeclimate.yml,.editorconfig,.eslintrc.js,.jekyll-metadata}",
+      "!**/node_modules/better-sqlite3-multiple-ciphers/prebuilds/!(*-${arch}).node",
       "!**/node_modules/better-sqlite3-multiple-ciphers/{deps,src}${/*}"
     ],
     "fileAssociations": [
@@ -158,8 +166,13 @@
       ],
       "category": "Office",
       "icon": "build/icon.png",
-      "mimeTypes": [
-        "application/x-pulse-template"
+      "syncDesktopName": true,
+      "executableArgs": [],
+      "extraFiles": [
+        {
+          "from": "build/AppRun",
+          "to": "AppRun"
+        }
       ],
       "files": [
         "!**/node_modules/better-sqlite3-multiple-ciphers/prebuilds/{win32,darwin,linuxmusl}-*.node"
@@ -219,7 +232,18 @@
     "@electron/rebuild": {
       "node-abi": "4.35.0"
     },
-    "@tanstack/react-store": "0.11.1",
-    "@tanstack/store": "0.11.1"
+    "exceljs": {
+      "uuid": "11.1.1",
+      "unzipper": "0.12.5",
+      "archiver-utils": {
+        "glob": "14.0.7"
+      }
+    },
+    "app-builder-lib": {
+      "semver": "7.8.6",
+      "tar": "8.1.2",
+      "@electron/asar": "4.3.4"
+    },
+    "minimatch@>=7 <11.0.8": "11.0.10"
   }
 }

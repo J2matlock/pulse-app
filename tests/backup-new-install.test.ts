@@ -12,7 +12,18 @@ const state = vi.hoisted(() => {
   // auth.ts creates its data dir at import time, so this must exist before imports run
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const fs = require('fs'), os = require('os'), path = require('path')
-  return { dir: fs.mkdtempSync(path.join(os.tmpdir(), 'pulse-newinstall-')) as string, stores: new Map<string, Map<string, unknown>>() }
+  return { failMoveFrom: '', failReplacement: false, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'pulse-newinstall-')) as string, stores: new Map<string, Map<string, unknown>>() }
+})
+
+vi.mock('fs', async importOriginal => {
+  const fs = await importOriginal<typeof import('fs')>()
+  return {
+    ...fs,
+    renameSync(from: string, to: string) {
+      if (from === state.failMoveFrom) throw new Error('File in use')
+      fs.renameSync(from, to)
+    },
+  }
 })
 
 vi.mock('electron', () => ({
@@ -35,9 +46,15 @@ vi.mock('electron-store', () => ({
       if (typeof k === 'object') for (const [key, val] of Object.entries(k)) this.data.set(key, val)
       else this.data.set(k, v)
     }
+    get store() { return Object.fromEntries(this.data) }
     has(k: string) { return this.data.has(k) }
     delete(k: string) { this.data.delete(k) }
     clear() { this.data.clear() }
+    set store(v: Record<string, unknown>) {
+      if (state.failReplacement) throw new Error('ENOSPC')
+      this.clear()
+      this.set(v)
+    }
   },
 }))
 
@@ -59,10 +76,10 @@ vi.mock('../src/main/logger', () => ({
 const BetterSqlite3 = require('better-sqlite3-multiple-ciphers')
 import { setupPassword, generateRecoveryKey, getDbKey, lockApp, isPasswordSetup, verifyAndUnlock, changePassword, recoveryKeyWasUsed } from '../src/main/auth'
 import { allMigrations, seedGrid } from './helpers'
-import { createProdFormatDb, readZip, writeZip } from './backupTestUtils'
+import { createProdFormatDb, PROD_TEST_KEY_HEX, readZip, writeZip } from './backupTestUtils'
 import { seedWorkspace } from './seedWorkspace'
 import bcrypt from 'bcryptjs'
-import { runManualBackup, restoreBackupOnNewInstall, moveAsideExistingDatabase, withBackupDbFile, runScheduledBackupNow, setScheduledConfig, getScheduledConfig, describeBackupError, getBackupHealth, checkAndRunScheduled, runAutoBackupOnLock, setMaxBackupBytesForTests, MAX_BACKUP_BYTES, verifyBackup, restoreOtherPulseBackup, getBackupMadeInfo, LOCKED_DURING_RESTORE, openBackupWithSecret, putBackDatabaseARestoreMovedAside } from '../src/main/backup'
+import { runManualBackup, restoreBackupOnNewInstall, moveAsideExistingDatabase, withBackupDbFile, runScheduledBackupNow, setScheduledConfig, getScheduledConfig, describeBackupError, getBackupHealth, checkAndRunScheduled, runAutoBackupOnLock, setMaxBackupBytesForTests, MAX_BACKUP_BYTES, verifyBackup, restoreOtherPulseBackup, getBackupMadeInfo, LOCKED_DURING_RESTORE, openBackupWithSecret, recoverMissingDatabase, putBackDatabaseARestoreMovedAside } from '../src/main/backup'
 
 function openWithKey(path: string, hex: string) {
   const db = new BetterSqlite3(path)
@@ -114,19 +131,141 @@ function wipeToFreshInstall(): void {
 }
 
 beforeEach(() => {
+  state.failMoveFrom = ''
   lockApp()
   for (const m of state.stores.values()) m.clear()
   state.dir = mkdtempSync(join(tmpdir(), 'pulse-newinstall-'))
 })
 
+afterEach(() => {
+  lockApp()
+  // A full run would otherwise keep dozens of encrypted workspaces until teardown.
+  rmSync(state.dir, { recursive: true, force: true })
+})
+
+describe('Moving a workspace during restore', () => {
+  it.each(['-wal', '-shm', '-journal'])('reverses every prior move if the %s file is held', suffix => {
+    const path = join(state.dir, 'pulse.db')
+    const files = ['', '-wal', '-shm', '-journal']
+    for (const part of files) writeFileSync(path + part, 'content' + part)
+    state.failMoveFrom = path + suffix
+    expect(() => moveAsideExistingDatabase(path, 'pulse-moved-for-restore-')).toThrow('File in use')
+    for (const part of files) expect(readFileSync(path + part, 'utf8')).toBe('content' + part)
+    expect(readdirSync(state.dir).filter(n => n.startsWith('pulse-moved-for-restore-'))).toEqual([])
+  })
+
+  it.each(['-wal', '-journal'])('leaves an ambiguous %s beside a missing database untouched', suffix => {
+    const path = join(state.dir, 'pulse.db')
+    const moved = join(state.dir, 'pulse-moved-for-restore-20261203-101500.db')
+    makeRealDb(moved, PROD_TEST_KEY_HEX, 'At the checkpoint')
+    writeFileSync(path + suffix, 'recent changes')
+    expect(() => recoverMissingDatabase(PROD_TEST_KEY_HEX)).toThrow(/changes/)
+    expect(existsSync(path)).toBe(false)
+    expect(existsSync(moved)).toBe(true)
+    expect(readFileSync(path + suffix, 'utf8')).toBe('recent changes')
+  })
+
+  it('keeps an unattached journal separate when a person explicitly restores a backup', async () => {
+    const { backupPath } = await makeBackupOnOldComputer()
+    wipeToFreshInstall()
+    const path = join(state.dir, 'pulse.db')
+    writeFileSync(path + '-wal', 'recent changes')
+    await restoreBackupOnNewInstall({ backupPath, secret: PWD, newPassword: 'New-Computer-Pass', hint: '' })
+    const orphan = readdirSync(state.dir).find(n => /^pulse-orphaned-.*\.db-wal$/.test(n))!
+    expect(readFileSync(join(state.dir, orphan), 'utf8')).toBe('recent changes')
+    expect(existsSync(path + '-wal')).toBe(false)
+    const db = openWithKey(path, getDbKey().toString('hex'))
+    try { expect(personNames(db)).toEqual(['Jane Doe']) } finally { db.close() }
+  }, 30_000)
+
+  it('reverses a failed put-back and recovers the last edit from the moved WAL on retry', () => {
+    const path = join(state.dir, 'pulse.db')
+    const moved = join(state.dir, 'pulse-moved-for-restore-20261203-101500.db')
+    const source = join(state.dir, 'source.db')
+    const db = createProdFormatDb(source)
+    try {
+      const { rowIds, columnIds } = seedGrid(db, { rowCount: 1, columnCount: 1 })
+      db.pragma('wal_checkpoint(TRUNCATE)')
+      db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)').run(rowIds[0], columnIds[0], 'Newest edit')
+      for (const suffix of ['', '-wal']) copyFileSync(source + suffix, moved + suffix)
+    } finally { db.close() }
+    writeFileSync(path, 'partial restore')
+    writeFileSync(path + '-wal', 'different journal')
+    state.failMoveFrom = moved
+    expect(() => putBackDatabaseARestoreMovedAside(PROD_TEST_KEY_HEX)).toThrow('File in use')
+    expect(readFileSync(path, 'utf8')).toBe('partial restore')
+    expect(readFileSync(path + '-wal', 'utf8')).toBe('different journal')
+    expect(existsSync(moved + '-wal')).toBe(true)
+    state.failMoveFrom = ''
+    expect(putBackDatabaseARestoreMovedAside(PROD_TEST_KEY_HEX)).toBe(true)
+    const restored = openWithKey(path, PROD_TEST_KEY_HEX)
+    try { expect(personNames(restored)).toEqual(['Newest edit']) } finally { restored.close() }
+    const orphan = readdirSync(state.dir).find(n => n.startsWith('pulse-orphaned-') && n.endsWith('.db'))!
+    expect(readFileSync(join(state.dir, orphan + '-wal'), 'utf8')).toBe('different journal')
+  })
+})
+
 describe('Restore on a new computer', { timeout: 60_000 }, () => {
+  it('keeps the last portable backup and reports a failed run if saved credentials are lost', async () => {
+    const { backupPath } = await makeBackupOnOldComputer()
+    const before = readFileSync(backupPath)
+    const secure = state.stores.get('pulse-secure')!
+    secure.set('wrapped_db_key_recovery', 's1:truncated')
+    await expect(runManualBackup(backupPath)).rejects.toThrow(/sign-in details.*another computer/)
+    expect(readFileSync(backupPath).equals(before)).toBe(true)
+
+    secure.delete('wrapped_db_key_password')
+    const destinationDir = join(state.dir, 'usb')
+    setScheduledConfig({ enabled: true, intervalHours: 24, destinationDir, lastRunISO: null })
+    const run = await runScheduledBackupNow()
+    expect(run.ran).toBe(false)
+    expect(run.error).toMatch(/Automatic local copies need this installation/)
+    expect(getScheduledConfig()).toMatchObject({ lastRunISO: null, lastError: run.error })
+    expect(readdirSync(destinationDir)).toEqual(['caseload.pulse-backup'])
+
+    wipeToFreshInstall()
+    await restoreBackupOnNewInstall({ backupPath, secret: PWD, newPassword: 'New-Computer-Pass', hint: '' })
+    const db = openWithKey(join(state.dir, 'pulse.db'), getDbKey().toString('hex'))
+    try { expect(personNames(db)).toEqual(['Jane Doe']) } finally { db.close() }
+  })
+
+  it('cancels a lock-screen restore if the computer sleeps during verification', async () => {
+    const { backupPath } = await makeBackupOnOldComputer()
+    wipeToFreshInstall()
+    const restoring = restoreBackupOnNewInstall({ backupPath, secret: PWD, newPassword: 'New-Computer-Pass', hint: '' })
+    lockApp()
+    await expect(restoring).rejects.toThrow(/locked/)
+    expect(isPasswordSetup()).toBe(false)
+    expect(existsSync(join(state.dir, 'pulse.db'))).toBe(false)
+    expect(() => getDbKey()).toThrow(/locked/)
+  })
+  it('never publishes the database if a fresh install locks during the final password change', async () => {
+    const { backupPath } = await makeBackupOnOldComputer()
+    wipeToFreshInstall()
+    const spy = vi.spyOn(bcrypt, 'hash').mockImplementationOnce(async () => {
+      expect(existsSync(join(state.dir, 'pulse.db'))).toBe(false)
+      lockApp()
+      return bcrypt.hashSync('unused', 4)
+    })
+    try {
+      await expect(restoreBackupOnNewInstall({ backupPath, secret: PWD, newPassword: 'New-Computer-Pass', hint: '' }))
+        .rejects.toThrow(/locked/)
+    } finally { spy.mockRestore() }
+    expect(isPasswordSetup()).toBe(false)
+    expect(existsSync(join(state.dir, 'pulse.db'))).toBe(false)
+    expect(() => getDbKey()).toThrow(/locked/)
+  })
+
   it('opens a backup with the recovery key and re-protects it with a new password', async () => {
     const { backupPath, keyHex, recoveryKey } = await makeBackupOnOldComputer()
     wipeToFreshInstall()
     expect(isPasswordSetup()).toBe(false)
+    await expect(restoreBackupOnNewInstall({ backupPath, secret: recoveryKey, newPassword: 'New-Computer-Pass', hint: recoveryKey.toLowerCase() }))
+      .rejects.toThrow(/hint/)
 
     await restoreBackupOnNewInstall({ backupPath, secret: recoveryKey, newPassword: 'New-Computer-Pass', hint: '' })
 
+    await expect(generateRecoveryKey()).rejects.toThrow(/current password/)
     expect(getDbKey().toString('hex')).toBe(keyHex)
     const db = openWithKey(join(state.dir, 'pulse.db'), keyHex)
     expect(personNames(db)).toEqual(['Jane Doe'])
@@ -148,8 +287,10 @@ describe('Restore on a new computer', { timeout: 60_000 }, () => {
     expect(recoveryKeyWasUsed()).toBe(false)
   })
 
-  it('opens a backup with the old password', async () => {
-    const { backupPath, keyHex } = await makeBackupOnOldComputer()
+  it('opens a backup with the old password after its extension was capitalized', async () => {
+    const { backupPath: original, keyHex } = await makeBackupOnOldComputer()
+    const backupPath = join(state.dir, 'usb', 'Transfer.PULSE-BACKUP')
+    renameSync(original, backupPath)
     wipeToFreshInstall()
     await restoreBackupOnNewInstall({ backupPath, secret: PWD, newPassword: 'New-Computer-Pass', hint: '' })
     expect(getDbKey().toString('hex')).toBe(keyHex)
@@ -392,6 +533,60 @@ describe('Restoring another Pulse\'s backup from Settings', { timeout: 60_000 },
     expect(names).toEqual(['Sam New'])
   })
 
+  it('refuses a damaged migration level before replacing data or credentials', async () => {
+    const { backupPath, keyHex } = await makeBackupOnOldComputer('42broken')
+    expect(await verifyBackup(backupPath, keyHex)).toMatchObject({ valid: false, otherPulse: false })
+    wipeToFreshInstall()
+    const key = await setUpNewComputerWithData()
+    await expect(restoreOtherPulseBackup({ backupPath, secret: PWD, newPassword: 'Chosen-After-Restore-1', hint: '' }))
+      .rejects.toThrow(/malformed/)
+    expect(getDbKey().toString('hex')).toBe(key)
+    expect(existsSync(join(state.dir, 'backups'))).toBe(false)
+  })
+
+  it.each(['missing', 'malformed'])('refuses replacement when the password slot for the safety copy is %s', async (problem) => {
+    const { backupPath } = await makeBackupOnOldComputer()
+    wipeToFreshInstall()
+    const key = await setUpNewComputerWithData()
+    const dbPath = join(state.dir, 'pulse.db')
+    const before = readFileSync(dbPath)
+    const store = state.stores.get('pulse-secure')!
+    if (problem === 'missing') store.delete('wrapped_db_key_password')
+    else store.set('wrapped_db_key_password', 's1:truncated')
+    await expect(restoreOtherPulseBackup({ backupPath, secret: PWD, newPassword: 'Chosen-After-Restore-1', hint: '' }))
+      .rejects.toThrow(/Nothing was replaced/)
+    expect(getDbKey().toString('hex')).toBe(key)
+    expect(readFileSync(dbPath).equals(before)).toBe(true)
+  })
+
+  it('keeps the old sign-in and data if the final credential file write fails', async () => {
+    const { backupPath } = await makeBackupOnOldComputer()
+    wipeToFreshInstall()
+    const key = await setUpNewComputerWithData()
+    state.failReplacement = true
+    try {
+      await expect(restoreOtherPulseBackup({ backupPath, secret: PWD, newPassword: 'Chosen-After-Restore-1', hint: '' }))
+        .rejects.toThrow(/ENOSPC/)
+    } finally { state.failReplacement = false }
+    lockApp()
+    await verifyAndUnlock(NEW_PWD)
+    expect(getDbKey().toString('hex')).toBe(key)
+    const db = openWithKey(join(state.dir, 'pulse.db'), key)
+    try { expect(personNames(db)).toEqual(['Sam New']) } finally { db.close() }
+  })
+
+  it.each(['absent', 'empty'])('recovers an interrupted restore when the live file is %s', async stateOfFile => {
+    const key = await setUpNewComputerWithData()
+    const dbPath = join(state.dir, 'pulse.db')
+    const moved = join(state.dir, 'pulse-moved-for-restore-20261203-101500.db')
+    renameSync(dbPath, moved)
+    if (stateOfFile === 'empty') writeFileSync(dbPath, '')
+    expect(recoverMissingDatabase(key)).toBe(true)
+    const db = openWithKey(dbPath, key)
+    try { expect(personNames(db)).toEqual(['Sam New']) } finally { db.close() }
+    expect(existsSync(moved)).toBe(false)
+  })
+
   it('a backup whose key format comes from a newer Pulse says so, not "damaged" or "wrong password"', async () => {
     const { backupPath } = await makeBackupOnOldComputer()
     const env = JSON.parse((await readZip(backupPath)).get('key-envelope.json')!.toString('utf8')) as Record<string, unknown>
@@ -405,6 +600,7 @@ describe('Restoring another Pulse\'s backup from Settings', { timeout: 60_000 },
 
   it('refuses a backup from a newer Pulse before changing the data or the password (S4)', async () => {
     const { backupPath } = await makeBackupOnOldComputer(String(LATEST_SCHEMA + 1))
+    await expect(openBackupWithSecret(backupPath, PWD)).rejects.toThrow('made by a newer version of Pulse')
     wipeToFreshInstall()
     const newKey = await setUpNewComputerWithData()
     await expect(restoreOtherPulseBackup({ backupPath, secret: PWD, newPassword: 'Chosen-After-Restore-1', hint: '' }))
@@ -435,16 +631,22 @@ describe('Restoring another Pulse\'s backup from Settings', { timeout: 60_000 },
     expect(getDbKey().toString('hex')).toBe(newKey)
   })
 
-  it('puts the previous data back, and sets no key behind the lock screen, when Pulse locks while the new sign-in is prepared', async () => {
+  it('never moves the previous data or sets a key when Pulse locks while the new sign-in is prepared', async () => {
     const { backupPath } = await makeBackupOnOldComputer()
     wipeToFreshInstall()
     const newKey = await setUpNewComputerWithData()
-    const restoring = restoreOtherPulseBackup({ backupPath, secret: PWD, newPassword: 'Chosen-After-Restore-1', hint: '' })
-    const outcome = restoring.then(() => 'restored', (e: unknown) => (e as Error).message)
-    // The previous database is moved aside just before the new password is hashed
-    while (!readdirSync(state.dir).some(f => f.startsWith('pulse-moved-for-restore-'))) await new Promise(r => setTimeout(r, 1))
-    lockApp()
-    expect(await outcome).toBe(LOCKED_DURING_RESTORE)
+    const before = readFileSync(join(state.dir, 'pulse.db'))
+    const spy = vi.spyOn(bcrypt, 'hash').mockImplementationOnce(async () => {
+      expect(readFileSync(join(state.dir, 'pulse.db'))).toEqual(before)
+      expect(readdirSync(state.dir).some(f => f.startsWith('pulse-moved-for-restore-'))).toBe(false)
+      lockApp()
+      return bcrypt.hashSync('unused', 4)
+    })
+    try {
+      await expect(restoreOtherPulseBackup({ backupPath, secret: PWD, newPassword: 'Chosen-After-Restore-1', hint: '' }))
+        .rejects.toThrow(LOCKED_DURING_RESTORE)
+      expect(spy).toHaveBeenCalledOnce()
+    } finally { spy.mockRestore() }
     expect(() => getDbKey()).toThrow()
     const db = openWithKey(join(state.dir, 'pulse.db'), newKey)
     expect(personNames(db)).toEqual(['Sam New'])
@@ -467,7 +669,8 @@ describe('Restoring another Pulse\'s backup from Settings', { timeout: 60_000 },
     lockApp()
 
     await verifyAndUnlock(NEW_PWD)
-    expect(() => openWithKey(dbPath, newKey).prepare('SELECT 1 FROM app_meta').get()).toThrow()
+    const wrongKey = openWithKey(dbPath, newKey)
+    try { expect(() => wrongKey.prepare('SELECT 1 FROM app_meta').get()).toThrow() } finally { wrongKey.close() }
     expect(putBackDatabaseARestoreMovedAside(newKey)).toBe(true)
     const db = openWithKey(dbPath, newKey)
     expect(personNames(db)).toEqual(['Sam New'])

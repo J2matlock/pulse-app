@@ -12,6 +12,8 @@ import { useVocab, useVocabByList } from '../../hooks/useVocab'
 import { noteUnencryptedExport } from '../../utils/exportNotice'
 import { UnknownPlaceholders, fillProfileHoles, type EmptyProfileField, type PlaceholderProblem } from '../shared/UnknownPlaceholders'
 import type { LetterTable } from '../../../shared/letterTable'
+import { useLetterReview } from '../documents/useLetterReview'
+import { useLetterDraftLayout, LetterDraft } from '../documents/LetterDraft'
 import { LetterTemplateSelect, defaultLetterId, linkedName, useLetterFits } from '../documents/LetterTemplateSelect'
 
 /**
@@ -57,6 +59,9 @@ export function RecordLetterDialog({ rowId, gridId, clientName, onClose }: {
   const selectedId = picked !== null && fits.some(f => f.template.id === picked) ? picked : defaultLetterId(fits)
   const selected = fits.find(f => f.template.id === selectedId)
   const template = selected?.template
+  const textRef = useRef<HTMLTextAreaElement>(null)
+  const layout = useLetterDraftLayout(text, tables)
+  const review = useLetterReview(template?.content ?? '', text, textRef, unknown, empty, problems)
   const through = selected?.fit === 'linked' ? selected : null
   const throughWord = through ? tFor(through.list_id) : null
   const pick = through && subjectPick?.templateId === through.template.id ? subjectPick.pick : null
@@ -83,7 +88,7 @@ export function RecordLetterDialog({ rowId, gridId, clientName, onClose }: {
     try {
       const res = await safeInvoke(IPC.LETTER_TEMPLATE_GENERATE, selectedId, forRow, forGrid)
       if (res.ok) {
-        setText(res.data.text); setMadeFor(subject); setUnknown(res.data.unknown); setEmpty(res.data.empty ?? [])
+        setText(res.data.text.replace(/\r\n?/g, '\n')); setMadeFor(subject); setUnknown(res.data.unknown); setEmpty(res.data.empty ?? [])
         setTables(res.data.tables ?? []); setProblems(res.data.problems ?? [])
       }
       else toast.error('We couldn\'t fill in that letter. Check the template and try again.')
@@ -92,7 +97,7 @@ export function RecordLetterDialog({ rowId, gridId, clientName, onClose }: {
     }
   }
 
-  /** Once per letter: Pulse's own entry in the notes log that it was sent, on the record the letter is
+  /** Once per letter: Pulse's own entry in the notes log that it was copied or saved, on the record the letter is
    *  about and on this one when they differ. Not a user note, so it neither counts toward requirements
    *  nor moves date columns that follow notes. */
   async function noteIt() {
@@ -107,27 +112,29 @@ export function RecordLetterDialog({ rowId, gridId, clientName, onClose }: {
   }
 
   async function copy() {
-    if (text === null) return
-    await copyToClipboard(text)
-    await noteIt()
+    if (text === null || review.blocked) return
+    if (await copyToClipboard(text)) await noteIt()
+    else textRef.current?.select()
   }
 
   async function savePdf() {
-    if (text === null) return
+    if (text === null || review.blocked) return
     const res = await safeInvoke(IPC.LETTER_TEMPLATE_EXPORT_PDF, { text, ...(tables.length ? { tables } : {}) })
     if (!res.ok) { toast.error('We couldn\'t save the letter as a PDF — try again'); return }
     if (res.data) { noteUnencryptedExport(); await noteIt() }
   }
 
-  async function printNow() {
-    if (text === null) return
-    if (printLetterText(template?.name ?? `Letter for ${clientName}`, text, tables)) {
-      await noteIt()
+  function printNow() {
+    if (text === null || review.blocked) return
+    // Closing the print dialog also fires afterprint on Cancel. As promised by
+    // the checkbox, only confirmed copies and saves belong in the activity log.
+    if (!printLetterText(template?.name ?? `Letter for ${clientName}`, text, tables)) {
+      toast.error("We couldn't open the print dialog. Try saving as a PDF.")
     }
   }
 
   return (
-    <Dialog open onClose={onClose} size="xl" title={<>Letter for {clientName}</>}
+    <Dialog open onClose={onClose} size="xl" style={{ maxWidth: layout.maxWidth }} title={<>Letter for {clientName}</>}
       footer={<>
         <SecondaryButton onClick={onClose}>Close</SecondaryButton>
         {text === null ? (
@@ -136,9 +143,9 @@ export function RecordLetterDialog({ rowId, gridId, clientName, onClose }: {
           </PrimaryButton>
         ) : (
           <>
-            <SecondaryButton onClick={() => void printNow()} icon={<Printer className="w-4 h-4" />}>Print…</SecondaryButton>
-            <SecondaryButton onClick={() => void savePdf()} icon={<FileDown className="w-4 h-4" />}>Save as PDF…</SecondaryButton>
-            <PrimaryButton onClick={() => void copy()} icon={copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}>
+            <SecondaryButton disabled={review.blocked} onClick={printNow} icon={<Printer className="w-4 h-4" />}>Print…</SecondaryButton>
+            <SecondaryButton disabled={review.blocked} onClick={() => void savePdf()} icon={<FileDown className="w-4 h-4" />}>Save as PDF…</SecondaryButton>
+            <PrimaryButton disabled={review.blocked} onClick={() => void copy()} icon={copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}>
               {copied ? 'Copied' : 'Copy'}
             </PrimaryButton>
           </>
@@ -205,19 +212,20 @@ export function RecordLetterDialog({ rowId, gridId, clientName, onClose }: {
                 Filled in from {tFor(madeFor.grid_id)('record')} {linkedName(madeFor, tFor(madeFor.grid_id)('record'))}{madeFor.is_active ? '' : ' (archived)'}.
               </p>
             )}
-            {noWayIn && unknown.length > 0 && <p role="status" className={NOTICE}>{noWayIn}</p>}
-            <UnknownPlaceholders unknown={unknown} empty={empty} problems={problems} onProfileSaved={saved => {
+            {noWayIn && review.pending.unknown.length > 0 && <p role="status" className={NOTICE}>{noWayIn}</p>}
+            <UnknownPlaceholders {...review.pending} onProfileSaved={saved => {
               setText(s => s === null ? s : fillProfileHoles(s, saved))
               setEmpty(e => e.filter(field => !saved[field]))
             }} />
-            {through && throughWord && !madeFor && unknown.length > 0 && (
+            {through && throughWord && !madeFor && review.pending.unknown.length > 0 && (
               <div>
                 <SecondaryButton onClick={() => { setSubjectPick(null); setText(null) }}>
                   Fill it in from {throughWord('record', { article: true })} instead
                 </SecondaryButton>
               </div>
             )}
-            <textarea id="record-letter-text" value={text} onChange={e => setText(e.target.value)} rows={16}
+            {review.notice}
+            <LetterDraft layout={layout} ref={textRef} id="record-letter-text" value={text} onChange={e => setText(e.target.value)} rows={16}
               className={`w-full text-base bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg p-4 resize-y focus:outline-hidden focus:ring-3 focus:ring-blue-500${tables.length ? ' font-mono' : ''}`}
               style={{ fontSize: 15 }} />
             <label className="flex items-center gap-2 min-h-[44px] text-base text-slate-700 dark:text-slate-200 cursor-pointer">

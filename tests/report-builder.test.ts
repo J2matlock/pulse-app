@@ -10,7 +10,7 @@ vi.mock('../src/main/database', async () => {
 })
 
 import { reportFields, runReport, validateReportConfig, saveReport, listReports, deleteReport, getReport, ReportError } from '../src/main/report-builder'
-import { bucketDate, presetRange, matchReportFilter, valueLabel, formatReportCell, isNoValue, defaultFilterField, defaultGroupField, defaultValueField, suggestReportName, describeReport, explainReport, chartableReport } from '../src/shared/reports'
+import { bucketDate, presetRange, matchReportFilter, valueLabel, formatReportCell, reportFooter, reportPrintSections, isNoValue, defaultFilterField, defaultGroupField, defaultValueField, suggestReportName, describeReport, explainReport, chartableReport } from '../src/shared/reports'
 import { up as migration043 } from '../src/main/migrations/043_report_definitions'
 
 let gridId: number
@@ -87,6 +87,53 @@ describe('records', () => {
     const r = runReport(gridId, { source: 'records', filters: [{ field: `col:${costCol}`, operator: 'gt', value: '900' }], columns: [`col:${nameCol}`, `col:${costCol}`], sort: { field: `col:${costCol}`, dir: 'desc' } }, NOW)
     expect(r.rows).toEqual([{ [`col:${nameCol}`]: 'F-150', [`col:${costCol}`]: 2000 }, { [`col:${nameCol}`]: 'Civic', [`col:${costCol}`]: 1200.5 }])
     expect(r.matched).toBe(2)
+  })
+
+  it('prints explicitly chosen column sums for all matches without a duplicate in a detail CSV', async () => {
+    const { reportToCsv, buildReportPdf } = await import('../src/main/export-report')
+    const amount = `col:${costCol}`
+    const name = `col:${nameCol}`
+    const config = {
+      source: 'records', columns: [name, amount], filters: [{ field: `col:${makeCol}`, operator: 'equals', value: 'Honda' }],
+      values: [{ fn: 'count' }, { fn: 'sum', field: amount, label: 'Spent' }, { fn: 'avg', field: amount }],
+    }
+    const r = runReport(gridId, config, NOW)
+    expect(r.columns[1]).toMatchObject({ key: amount, sumKey: 'v1' })
+    expect(reportFooter(r)).toEqual(['Total', '$2,000.50'])
+    const lines = reportToCsv(r).slice(1).split('\r\n')
+    expect(lines).toHaveLength(3)
+    expect(lines.slice(1)).toEqual(['Civic,1200.5', 'Accord,800'])
+    const pdf = buildReportPdf('Costs', 'Vehicles', r).toString('latin1')
+    expect(pdf).toContain('($2,000.50) Tj')
+    expect(reportFooter(runReport(gridId, { ...config, columns: [amount] }, NOW))).toEqual(['Total $2,000.50'])
+    expect(reportFooter(runReport(gridId, { ...config, columns: [name] }, NOW))).toBeNull()
+    expect(reportFooter(runReport(gridId, { ...config, values: [{ fn: 'avg', field: amount }] }, NOW))).toBeNull()
+  })
+
+  it('does not mistake an unfilled column for zero, and shows a real zero on one line', () => {
+    const amount = `col:${costCol}`
+    const config = {
+      source: 'records', columns: [`col:${nameCol}`, amount], values: [{ fn: 'sum', field: amount }],
+      filters: [{ field: `col:${makeCol}`, operator: 'equals', value: 'Toyota' }],
+    }
+    expect(reportFooter(runReport(gridId, config, NOW))).toEqual(['Total', '—'])
+    cell(rows[3]!, costCol, '0')
+    expect(reportFooter(runReport(gridId, config, NOW))).toEqual(['Total', '$0.00'])
+    cell(rows[3]!, makeCol, 'Other')
+    expect(reportFooter(runReport(gridId, config, NOW))).toBeNull()
+  })
+
+  it('keeps fractions of a cent consistent across displayed amounts, groups and totals', () => {
+    const amount = `col:${costCol}`
+    cell(rows[0]!, costCol, '1.005')
+    cell(rows[1]!, costCol, '1.005')
+    const config = { source: 'records', filters: [{ field: `col:${makeCol}`, operator: 'equals', value: 'Honda' }], values: [{ fn: 'sum', field: amount }] }
+    const lines = runReport(gridId, { ...config, columns: [amount] }, NOW)
+    expect(lines.rows.map(r => formatReportCell(r[amount]!, 'currency'))).toEqual(['$1.005', '$1.005'])
+    expect(reportFooter(lines)).toEqual(['Total $2.01'])
+    const grouped = runReport(gridId, { ...config, groupBy: [{ field: `col:${nameCol}` }] }, NOW)
+    expect(grouped.rows.map(row => row.v0)).toEqual([1.005, 1.005])
+    expect(grouped.totals.v0).toBe(2.01)
   })
 
   it('with no grouping or columns gives one line of values', () => {
@@ -335,6 +382,12 @@ describe('limits', () => {
     expect(r.rows).toHaveLength(2000)
     expect(r.matched).toBe(2104)
     expect(r.truncated).toMatch(/first 2,000 lines/)
+    const amount = `col:${costCol}`
+    const lateRow = t.db.prepare('SELECT max(id) AS id FROM rows WHERE grid_id = ?').get(gridId) as { id: number }
+    cell(lateRow.id, costCol, '100')
+    const detail = runReport(gridId, { source: 'records', columns: [`col:${nameCol}`, amount], values: [{ fn: 'sum', field: amount }] }, NOW)
+    expect(detail.rows.some(r => r[amount] === 100)).toBe(false)
+    expect(reportFooter(detail)).toEqual(['Total for 2,104 matches', '$4,100.50'])
   })
 })
 
@@ -449,6 +502,33 @@ describe('migration 043', () => {
 })
 
 describe('export', () => {
+  it('splits a wide report into readable sections and carries each line number and sum exactly where it belongs', async () => {
+    const { reportToCsv, buildReportPdf } = await import('../src/main/export-report')
+    const columns = Array.from({ length: 18 }, (_, i) => ({
+      key: 'col:' + i, label: i === 0 ? 'Name' : 'Label ' + i, kind: i === 10 ? 'currency' as const : 'text' as const,
+      ...(i === 10 ? { sumKey: 'v1' } : {}),
+    }))
+    const data = { columns, rows: [132.5, 67.5].map(n => ({ 'col:0': 'Same name', 'col:10': n })), totals: { v1: 200 }, matched: 2, truncated: null }
+    const parts = reportPrintSections(data)
+    expect(parts.map(p => p.part)).toEqual(['Part 1 of 3', 'Part 2 of 3', 'Part 3 of 3'])
+    expect(parts.flatMap(p => p.columns.slice(2))).toEqual(columns.slice(1))
+    expect(parts.every(p => p.columns.length <= 9)).toBe(true)
+    for (const part of parts) {
+      expect(part.body.map(row => row.slice(0, 2))).toEqual([['1', 'Same name'], ['2', 'Same name']])
+    }
+    expect(parts.filter(p => p.footer)).toHaveLength(1)
+    expect(parts[1]!.footer).toContain('$200.00')
+    const pdf = buildReportPdf('A name with spaces '.repeat(5), 'Vehicles', data).toString('latin1')
+    expect(pdf.match(/\(\$200\.00\) Tj/g)).toHaveLength(1)
+    expect(pdf).toContain('Part 3 of 3')
+    const csv = reportToCsv(data, 'us').slice(1).split('\r\n')
+    expect(csv).toHaveLength(3)
+    expect(csv[0]!.split(',')).toEqual(columns.map(c => c.label))
+    const amountFirst = reportPrintSections({ ...data, columns: [columns[10]!, ...columns.filter((_, i) => i !== 10)] })
+    expect(amountFirst.flatMap(part => part.columns.slice(1))).toHaveLength(18)
+    expect(amountFirst.filter(part => part.footer)).toHaveLength(1)
+  })
+
   it('writes CSV with numbers kept, formulas guarded and a totals line; PDF is a PDF', async () => {
     const { reportToCsv, buildReportPdf } = await import('../src/main/export-report')
     cell(rows[3]!, makeCol, '=HYPERLINK("x")')

@@ -11,8 +11,8 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { join } from 'path'
-import { mkdirSync } from 'fs'
-import { launchApp, setupPassword, startSetup, finishSetup, unlockApp, cleanup, type AppContext } from './helpers'
+import { existsSync, mkdirSync, readFileSync } from 'fs'
+import { launchApp, setupPassword, startSetup, finishSetup, unlockApp, mockSaveDialog, cleanup, type AppContext } from './helpers'
 
 const PASSWORD = 'KennelPassword123!'
 const SHOTS = process.env.SHOTS_DIR || join(__dirname, '..', 'test-results', 'letters-own-lists')
@@ -222,4 +222,56 @@ test('d. from a record with nothing linked: it says so before the letter is fill
   await expect(dialog.getByRole('status')).toHaveText("This letter is written for dogs, and Lee Park isn't linked to one. What it takes from a dog will be left as placeholders.")
   await snap('d-nothing-linked')
   await close(dialog)
+})
+
+test('e. a linked letter selects manual parts and waits until they are completed or kept on purpose', async () => {
+  const name = 'Visit instructions'
+  const id = await call('letter-template:create', name, null, 'Hello {{linked:Owner.name}}.\nBring {{name}} at [time] to [place].\n[ ] Bring a leash.')
+  const dialog = await openLetters('Biscuit')
+  await dialog.getByLabel('Template').selectOption(String(id))
+  await dialog.getByRole('button', { name: 'Fill in letter' }).click()
+  const text = dialog.getByLabel('The letter (you can change it here)')
+  const save = dialog.getByRole('button', { name: /Save as PDF/ })
+  await expect(save).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Copy' })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: /Print/ })).toBeDisabled()
+  const keep = dialog.getByLabel(/Keep these parts as written/)
+  await keep.check()
+  await expect(save).toBeEnabled()
+  for (const [part, replacement] of [['[time]', 'noon'], ['[place]', 'the park']]) {
+    await dialog.getByRole('button', { name: 'Select next part' }).click()
+    await expect(text).toBeFocused()
+    expect(await text.evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd))).toBe(part)
+    await page.keyboard.insertText(replacement)
+    if (part === '[time]') {
+      await expect(save).toBeDisabled()
+      await expect(keep).not.toBeChecked()
+    }
+  }
+  await expect(text).toHaveValue('Hello Ana Flores.\nBring Biscuit at noon to the park.\n[ ] Bring a leash.')
+  await expect(save).toBeEnabled()
+  const path = join(ctx.dataDir, 'completed.pdf')
+  await mockSaveDialog(ctx.electronApp, path)
+  await save.click()
+  await expect.poll(() => existsSync(path)).toBe(true)
+  expect(readFileSync(path, 'latin1')).toMatch(/^%PDF-/)
+  await close(dialog)
+})
+
+test('f. saving many letters with manual parts requires explicit confirmation before a PDF is written', async () => {
+  const path = join(ctx.dataDir, 'batch.pdf')
+  await mockSaveDialog(ctx.electronApp, path)
+  await page.evaluate(() => { window.location.hash = '#/letter-templates' })
+  await page.getByRole('button', { name: 'Visit instructions' }).click()
+  await page.getByRole('button', { name: /Make letters for many/ }).click()
+  const make = page.getByRole('button', { name: 'Make PDF' })
+  await make.click()
+  const confirm = page.getByRole('dialog', { name: 'Save with unfinished text?' })
+  await expect(confirm.getByText(/3 of 3 documents/)).toBeVisible()
+  await confirm.getByRole('button', { name: 'Cancel' }).click()
+  expect(existsSync(path)).toBe(false)
+  await make.click()
+  await confirm.getByRole('button', { name: 'Save PDF as written' }).click()
+  await expect.poll(() => existsSync(path)).toBe(true)
+  expect(readFileSync(path, 'latin1')).toMatch(/^%PDF-/)
 })

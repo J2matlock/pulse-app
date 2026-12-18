@@ -261,7 +261,7 @@ export function AppearanceSection({
           </div>
 
           {/* Grid Lines */}
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center justify-between gap-4 max-sm:flex-col max-sm:items-start max-sm:gap-2">
             <div>
               <span className="text-base text-slate-700 dark:text-slate-300">Cell borders</span>
               <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Show lines between cells</p>
@@ -316,7 +316,7 @@ export function AppearanceSection({
 
         <div className="space-y-4">
           {/* Clock format */}
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center justify-between gap-4 max-sm:flex-col max-sm:items-start max-sm:gap-2">
             <div>
               <span className="text-base text-slate-700 dark:text-slate-300">Clock format</span>
               <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Choose 12-hour or 24-hour time</p>
@@ -342,7 +342,7 @@ export function AppearanceSection({
           </div>
 
           {/* Week starts on */}
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center justify-between gap-4 max-sm:flex-col max-sm:items-start max-sm:gap-2">
             <div>
               <span className="text-base text-slate-700 dark:text-slate-300">Week starts on</span>
               <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">First day of the week in calendars</p>
@@ -368,7 +368,7 @@ export function AppearanceSection({
           </div>
 
           {/* Our year starts in: reports' years and quarters, summaries' "this year" */}
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center justify-between gap-4 max-sm:flex-col max-sm:items-start max-sm:gap-2">
             <div>
               <label htmlFor={`${ids}-year-start`} className="text-base text-slate-700 dark:text-slate-300">Our year starts in</label>
               <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">

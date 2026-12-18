@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { computeEffectiveDeadline, formatDeadlineTooltip } from '../../utils/deadlineCalc'
 import { classifyDeadline, daysAwayLabel, daysOverdueLabel } from '../../../shared/deadlineTiles'
 import { TIER_TEXT } from '../../utils/dueTiers'
-import { resolveAlertColor } from '../../utils/alertColors'
+import { DueRow } from './DueRow'
 import type { ExtendedDeadlineInfo } from './types'
 import { ymdToDate, isUsedUp } from '../../../shared/deadlineEngine'
 import { shortDate } from '../../../shared/dates'
@@ -34,10 +34,6 @@ export function DeadlineRow({ deadline, onMarkDone, onUndoneMarkDone, selected, 
   // Deadlines further out than a month keep the this-month text color
   const urgencyColor = TIER_TEXT[bucket === 'future' ? 'this-month' : bucket]
 
-  const { className: alertBgClass, style: alertBgStyle } = threshold
-    ? resolveAlertColor(threshold.bgClass)
-    : { className: '', style: {} }
-
   const storedDateFormatted = (() => {
     try {
       const d = new Date(dateValue.includes('T') ? dateValue : `${dateValue}T00:00:00`)
@@ -60,52 +56,39 @@ export function DeadlineRow({ deadline, onMarkDone, onUndoneMarkDone, selected, 
   const engineWords = deadline.detail || formatDeadlineTooltip(dateValue, ruleInterval, daysUntil)
   const tooltip = title !== columnName ? `${engineWords}\nWhen it's done, the date goes in ${columnName}.` : engineWords
 
+  const barColor = bucket === 'overdue' || bucket === 'today' ? 'bg-red-500' :
+    bucket === 'this-week' ? 'bg-orange-400' :
+    bucket === 'this-month' ? 'bg-yellow-400' : 'bg-slate-200 dark:bg-slate-600'
+
   return (
-    <div
-      role="listitem"
-      title={tooltip}
-      className={`flex items-center gap-4 px-4 border-b border-slate-100 dark:border-slate-700/50 last:border-0
-                  hover:bg-slate-50 dark:hover:bg-slate-700/30 transition-colors ${alertBgClass}`}
-      style={{ minHeight: 52, ...alertBgStyle }}
-    >
-      {onToggleSelect && (
-        <input
-          type="checkbox"
-          checked={!!selected}
-          onChange={onToggleSelect}
-          aria-label={`Select ${title} for ${clientName}`}
-          className="hit-44 w-5 h-5 flex-shrink-0 rounded border-slate-400 dark:border-slate-500 text-blue-600 focus:ring-3 focus:ring-blue-500 cursor-pointer"
-        />
+    <DueRow date={deadlineFormatted} urgency={urgencyLabel} urgencyColor={urgencyColor}
+      barColor={barColor} tint={threshold?.bgClass} tooltip={tooltip}
+      selection={onToggleSelect && (
+        <label className="flex shrink-0 items-center justify-center size-[44px] -mx-3 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={!!selected}
+            onChange={onToggleSelect}
+            aria-label={`Select ${title} for ${clientName}`}
+            className="w-5 h-5 rounded-sm border-slate-400 dark:border-slate-500 text-blue-600 focus:ring-3 focus:ring-blue-500 cursor-pointer"
+          />
+        </label>
       )}
-      <div className={`w-1 self-stretch rounded-full ${
-        bucket === 'overdue' || bucket === 'today' ? 'bg-red-500' :
-        bucket === 'this-week' ? 'bg-orange-400' :
-        bucket === 'this-month' ? 'bg-yellow-400' : 'bg-slate-200 dark:bg-slate-600'
-      }`} />
-      <div className="flex-1 min-w-0">
-        <div className="flex items-baseline gap-2">
-          <button
-            onClick={() => navigate(`/profile/${rowId}?gridId=${gridId}`)}
-            className="hit-44 font-medium text-slate-800 dark:text-slate-100 truncate hover:underline text-left focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500 rounded-sm"
-          >{clientName}</button>
-          <span className="text-slate-600 dark:text-slate-300 text-sm flex-shrink-0">·</span>
-          <span className="text-slate-600 dark:text-slate-300 text-sm truncate">{title}</span>
-        </div>
-        {/* slate-600: rows can carry a tinted alert background, where slate-500 drops below 4.5:1 */}
-        <div className="text-sm text-slate-600 dark:text-slate-300 truncate">
-          {gridName}
-          {/* Her words, not the engine's "based on" (UX D-04) */}
-          {recurring ? <span className="ml-2">· last done {storedDateFormatted}</span> : null}
-          {/* Which step, how many are used, how much use is left (D-08) */}
-          {ruleKind !== 'interval' && deadline.label && !usedUp ? <span className="ml-2">· {deadline.label}</span> : null}
-        </div>
+      actions={onMarkDone && <DeadlineCardContent info={deadline} where="dashboard" layout="row" onDone={onMarkDone} onChanged={onUndoneMarkDone} />}
+    >
+      <div>
+        <button
+          onClick={() => navigate(`/profile/${rowId}?gridId=${gridId}`)}
+          className="hit-44 max-w-full font-medium text-slate-800 dark:text-slate-100 hover:underline text-left focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500 rounded-lg"
+        >{clientName}</button>
+        {' · '}<span>{title}</span>
       </div>
-      <div className="flex-shrink-0 text-right">
-        <div className="text-sm text-slate-600 dark:text-slate-300 tabular-nums">{deadlineFormatted}</div>
-        <div className={`text-sm ${urgencyColor} tabular-nums`}>{urgencyLabel}</div>
+      <div>
+        {gridName}
+        {recurring && <span> · last done {storedDateFormatted}</span>}
+        {/* Show the full step here, leaving the Done button the same width in every row. */}
+        {ruleKind !== 'interval' && deadline.label && !usedUp && <span> · {deadline.label}</span>}
       </div>
-      {/* Done · Done on… · Extend…, the same card as the grid, the profile and the Calendar (Q3); the name is the Open link */}
-      {onMarkDone && <DeadlineCardContent info={deadline} where="dashboard" layout="row" onDone={onMarkDone} onChanged={onUndoneMarkDone} />}
-    </div>
+    </DueRow>
   )
 }

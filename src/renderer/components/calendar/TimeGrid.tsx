@@ -122,23 +122,26 @@ export function TimeGrid({ days, appointments, allDay, label, colorOf, onOpen, o
     onNew(addMinutes(`${day}T00:00`, minutes))
   }
 
-  return (
-    <div className="flex-1 flex flex-col min-h-0">
+  // The hour labels sit inside their own vertical scroller, so sticky
+  // positioning there cannot follow the horizontal scroll of the week.
+  const pinned = { transform: 'translateX(var(--week-pan, 0px))' }
+  const rows = (
+    <div className={`h-full flex flex-col ${days.length > 1 ? 'min-w-[52rem]' : ''}`}>
       {/* Day headers and the all-day row */}
-      <div className="flex border-b-2 border-slate-300 dark:border-slate-600">
-        <div className="w-16 flex-shrink-0" />
+      <div role="region" aria-label="All day" tabIndex={0} className="flex shrink-0 max-h-[50%] overflow-y-auto [scrollbar-gutter:stable] border-b-2 border-slate-300 dark:border-slate-600 focus-visible:outline-offset-[-3px]">
+        <div className="w-16 flex-shrink-0 bg-white dark:bg-slate-900 z-10" style={pinned} />
         <div className="flex-1 grid" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}>
           {days.map(d => (
-            <div key={d} className="border-l border-slate-300 dark:border-slate-600 px-1 pb-1">
+            <div key={d} className="min-w-0 border-l border-slate-300 dark:border-slate-600 px-1 pb-1">
               <div className={`text-sm font-semibold py-1 ${d === today ? 'text-blue-700 dark:text-blue-300' : 'text-slate-700 dark:text-slate-200'}`}>{longDay(d)}</div>
               <div className="space-y-1">{allDay(d)}</div>
             </div>
           ))}
         </div>
       </div>
-      <div ref={scrollRef} className="flex-1 overflow-y-auto">
+      <div ref={scrollRef} role="region" aria-label="Hours" tabIndex={0} className="flex-1 overflow-y-auto [scrollbar-gutter:stable] focus-visible:outline-offset-[-3px]">
         <div className="flex relative" style={{ height: 24 * HOUR_PX }}>
-          <div className="w-16 flex-shrink-0 relative" aria-hidden="true">
+          <div className="w-16 flex-shrink-0 relative z-30 bg-white dark:bg-slate-900" style={pinned} aria-hidden="true">
             {Array.from({ length: 24 }, (_, h) => (
               <div key={h} className="absolute right-2 text-sm text-slate-500 dark:text-slate-400" style={{ top: h * HOUR_PX - 9 }}>
                 {h === 0 ? '' : clock === '24h' ? `${String(h).padStart(2, '0')}:00` : `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? 'am' : 'pm'}`}
@@ -166,9 +169,10 @@ export function TimeGrid({ days, appointments, allDay, label, colorOf, onOpen, o
                           // Only scheduled ones move; done and missed ones just open
                           if (appt.status !== 'scheduled') return
                           e.preventDefault()
+                          e.currentTarget.focus({ preventScroll: true })
                           setDrag({ appt, mode: 'move', x0: e.clientX, y0: e.clientY, dx: 0, dy: 0 })
                         }}
-                        onClick={() => { if (appt.status !== 'scheduled') onOpen(appt) }}
+                        onClick={e => { if (appt.status !== 'scheduled' || e.detail === 0) onOpen(appt) }}
                         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(appt) } }}
                         className="flex flex-col justify-start w-full h-full text-left cursor-grab focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500 rounded-sm">
                         {/* Tall enough for two lines: who it's with goes on the second (audit S-29) */}
@@ -191,6 +195,16 @@ export function TimeGrid({ days, appointments, allDay, label, colorOf, onOpen, o
           </div>
         </div>
       </div>
+    </div>
+  )
+
+  // The days and hours pan together. Long all-day lists scroll separately
+  // so even a busy week leaves room to reach timed appointments.
+  return (
+    <div role="region" aria-label="Calendar times" tabIndex={0}
+      onScroll={e => e.currentTarget.style.setProperty('--week-pan', `${e.currentTarget.scrollLeft}px`)}
+      className="flex-1 min-h-[clamp(160px,55vh,280px)] overflow-x-auto scroll-pl-16 focus-visible:outline-offset-[-3px]">
+      {rows}
     </div>
   )
 }

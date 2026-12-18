@@ -12,6 +12,8 @@ import { rlog } from '../../utils/rendererLogger'
 import toast from 'react-hot-toast'
 import { useCopyFeedbackKeyed } from '../../hooks/useCopyFeedback'
 import { useVocab } from '../../hooks/useVocab'
+import { pulseEvents } from '../../events'
+import { batchUndoItem, useUndoStore, type UndoItem } from '../../stores/undoStore'
 import { useGridStore } from '../../stores/gridStore'
 import { useEverydayMode } from '../../stores/everydayModeStore'
 import { ProfileMoreMenu, type MoreMenuItem } from './ProfileMoreMenu'
@@ -185,14 +187,28 @@ export function ProfileHeader({
   useEffect(() => {
     void loadRowTags()
     void loadManualContacts()
-  }, [loadRowTags, loadManualContacts])
+    return pulseEvents.on('manualcontacts:changed', e => {
+      if (e.rowId === rowId) void loadManualContacts()
+    })
+  }, [loadRowTags, loadManualContacts, rowId])
 
   /** Saves the list, showing it straight away; puts the old list back if the save fails. */
-  async function saveManualContacts(contacts: ManualContact[]): Promise<boolean> {
+  async function saveManualContacts(contacts: ManualContact[], collect?: UndoItem[]): Promise<boolean> {
     const before = manualContacts
     setManualContacts(contacts)
     try {
-      await invoke(IPC.ROW_SET_MANUAL_CONTACTS, row.row_id, contacts)
+      await invoke(IPC.ROW_SET_MANUAL_CONTACTS, rowId, contacts)
+      const apply = async (values: ManualContact[]) => {
+        await invoke(IPC.ROW_SET_MANUAL_CONTACTS, rowId, values)
+        pulseEvents.emit('manualcontacts:changed', { rowId })
+      }
+      const item: UndoItem = {
+        id: crypto.randomUUID(), timestamp: Date.now(), category: 'logged', contextId: rowId, icon: 'phone',
+        description: contacts.length > before.length ? 'Added contact info' : 'Removed contact info',
+        undo: () => apply(before), redo: () => apply(contacts),
+      }
+      if (collect) collect.push(item)
+      else useUndoStore.getState().pushWithToast(item)
       return true
     } catch (err) {
       setManualContacts(before)
@@ -217,15 +233,14 @@ export function ProfileHeader({
   /** A real column: every record gets one, and it's in the list, search and exports (R-27) */
   async function makeColumnFrom(entry: ManualContact) {
     setColumnOffer(null)
-    await useGridStore.getState().addColumn(entry.label, entry.type)
-    const added = useGridStore.getState().columns
-      .filter(c => c.name === entry.label && c.column_type === entry.type)
-      .sort((a, b) => b.id - a.id)[0]
-    if (!added) return // addColumn already said what went wrong
-    await useGridStore.getState().updateCell(row.row_id, added.id, entry.value)
+    const columnId = await useGridStore.getState().addColumn(entry.label, entry.type)
+    if (columnId == null) return
+    const collect: UndoItem[] = []
+    if (!await useGridStore.getState().updateCell(rowId, columnId, entry.value, { collect })) return
     // The value now lives in the column, so it isn't shown twice
     const index = manualContacts.findIndex(c => c.type === entry.type && c.label === entry.label && c.value === entry.value)
-    if (index >= 0) await saveManualContacts(manualContacts.filter((_, i) => i !== index))
+    if (index >= 0) await saveManualContacts(manualContacts.filter((_, i) => i !== index), collect)
+    if (collect.length) useUndoStore.getState().push(batchUndoItem(`Copied contact info to "${entry.label}"`, collect, { contextId: rowId }))
   }
 
   async function removeManualContact(index: number) {
@@ -386,12 +401,12 @@ export function ProfileHeader({
     // On the page itself, not a card (Q8): space and the name's size set it apart.
     // No overflow-hidden: it clipped the "More" menu that opens below the buttons
     <div>
-      <div className="px-4 pt-2 pb-4">
+      <div className="px-1 @min-[400px]:px-4 pt-2 pb-4 wrap-anywhere">
         {/* ── Row 1: Avatar + Name + Status Badges + Controls ── */}
         <div className="flex items-start gap-4">
           {/* Avatar */}
           <div
-            className="flex-shrink-0 w-12 h-12 rounded-full flex items-center justify-center text-lg font-semibold text-white select-none"
+            className="flex-shrink-0 w-12 h-12 rounded-full hidden @min-[340px]:flex items-center justify-center text-lg font-semibold text-white select-none"
             style={{ backgroundColor: '#64748b' }}
           >
             {initials || '?'}
@@ -401,7 +416,8 @@ export function ProfileHeader({
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h1
-                className="text-2xl font-bold text-slate-900 dark:text-slate-100 truncate"
+                className="text-2xl font-bold text-slate-900 dark:text-slate-100 @min-[480px]:truncate"
+                title={clientName}
                 style={{ fontSize: '1.5rem' }}
               >
                 {clientName}
@@ -610,10 +626,10 @@ export function ProfileHeader({
             <div className="flex flex-wrap gap-x-6 gap-y-2">
               {/* Auto-populated contacts from grid columns */}
               {populatedContacts.map(c => (
-                <div key={`col-${c.colId}`} className="flex items-center gap-2 text-sm">
+                <div key={`col-${c.colId}`} className="flex min-w-0 items-center gap-2 text-sm">
                   {contactIcon(c.type)}
                   <span className="text-slate-500 dark:text-slate-400">{c.label}:</span>
-                  <span className="text-slate-900 dark:text-slate-100">
+                  <span className="min-w-0 text-slate-900 dark:text-slate-100">
                     {contactLink(c.type, c.value)}
                   </span>
                   <button
@@ -632,10 +648,10 @@ export function ProfileHeader({
 
               {/* Manual contacts */}
               {manualContacts.map((c, i) => (
-                <div key={`manual-${i}`} className="flex items-center gap-2 text-sm">
+                <div key={`manual-${i}`} className="flex min-w-0 items-center gap-2 text-sm">
                   {contactIcon(c.type)}
                   <span className="text-slate-500 dark:text-slate-400">{c.label}:</span>
-                  <span className="text-slate-900 dark:text-slate-100">
+                  <span className="min-w-0 text-slate-900 dark:text-slate-100">
                     {contactLink(c.type, c.value)}
                   </span>
                   <button

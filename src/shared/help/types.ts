@@ -75,7 +75,8 @@ export type NamedTarget =
   /** At most one of column, form, stage and firstRecord */
   | { list: string; column?: string; form?: string; stage?: string; firstRecord?: boolean }
   | { report: string }
-export type GuideTarget = { tour: string } | { label: string } | { css: string } | NamedTarget
+/** A template name only matches its library entry, even when it is also the name of an action. */
+export type GuideTarget = { tour: string } | { label: string; template?: 'letter' | 'checklist' } | { css: string } | NamedTarget
 
 /**
  * Where something is. The guide and "Take me there" only ever navigate: they

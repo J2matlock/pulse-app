@@ -36,7 +36,7 @@ export type DeadlineCardWhere = 'grid' | 'profile' | 'calendar' | 'dashboard'
 export interface DeadlineCardContentProps {
   info: ExtendedDeadlineInfo
   where: DeadlineCardWhere
-  /** stack: words above, buttons below; row: the buttons only, in one line (a dashboard row) */
+  /** stack: words above, buttons below. Dashboard rows supply their own words, including the step. */
   layout: 'stack' | 'row'
   /** Leave out the words where the page already shows them (the profile's card) */
   words?: boolean
@@ -192,7 +192,7 @@ export function DeadlineCardContent({ info, where, layout, words = layout === 's
           {info.detail && <p className="text-base text-slate-600 dark:text-slate-300">{info.detail}</p>}
         </div>
       )}
-      <div className={layout === 'row' ? 'flex flex-shrink-0 items-center gap-2' : 'flex flex-wrap gap-2'} data-testid="deadline-card-actions">
+      <div className="flex flex-wrap gap-2" data-testid="deadline-card-actions">
         {act.ruleKind === 'quota' ? (
           where !== 'profile' && (
             <MainButton size={size} onClick={openRecord} title={`Open the ${t('record')} to set new dates and how many are allowed`}>Renew…</MainButton>
@@ -201,7 +201,7 @@ export function DeadlineCardContent({ info, where, layout, words = layout === 's
           <MainButton size={size} busy={act.marking} title={act.doneTitle} onClick={act.startDone}
             icon={<Check className="w-4 h-4" />}
             aria-label={`Mark ${target} done${info.clientName ? ` for ${info.clientName}` : ''}`}>
-            {act.stepName ? `Mark ${act.stepName} done` : 'Done'}
+            {act.stepName && where !== 'dashboard' ? `Mark ${act.stepName} done` : 'Done'}
           </MainButton>
         )}
         {act.canMarkDone && act.canPickDay && (

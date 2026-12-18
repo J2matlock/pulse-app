@@ -28,7 +28,11 @@ export function TopicSections({ topic, initial }: { topic: HelpTopic; initial: S
   // A different topic, or the same one asked for at another section: start again there
   useEffect(() => {
     setOpen(start)
-    if (initial && start === initial) refs.current[initial]?.scrollIntoView?.({ block: 'start' })
+    if (initial && start === initial) {
+      const section = refs.current[initial]
+      section?.querySelector('button')?.focus({ preventScroll: true })
+      section?.scrollIntoView?.({ block: 'start' })
+    }
   }, [topic.id, initial, start])
 
   if (kinds.length === 0) return null

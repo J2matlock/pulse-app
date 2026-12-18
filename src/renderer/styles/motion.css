@@ -5,6 +5,10 @@
  * Settings → Reduce motion (.reduce-motion on <html>, set by useThemeEffect).
  * tests/renderer/motionTokens.test.ts keeps it that way.
  */
+/* The store owns the timer. A held toast removes the animation. Releasing
+   it starts a fresh interval without a React render on each frame. */
+.motion-undo-countdown { animation: motion-undo-countdown linear forwards; }
+@keyframes motion-undo-countdown { to { transform: scaleX(0); } }
 :root {
   --motion-fast: 120ms;
   --motion-base: 180ms;
@@ -137,6 +141,7 @@
   .motion-jiggle { animation-name: motion-highlight; }
   .pip-hop { animation: none; }
   .pip-wave { animation: none; }
+  .motion-undo-countdown { animation: none; }
 }
 .reduce-motion .motion-flash::after { animation: none; }
 .reduce-motion .motion-row-leave { animation-name: motion-row-dim; }
@@ -147,3 +152,4 @@
 .reduce-motion .motion-jiggle { animation-name: motion-highlight; }
 .reduce-motion .pip-hop { animation: none; }
 .reduce-motion .pip-wave { animation: none; }
+.reduce-motion .motion-undo-countdown { animation: none; }

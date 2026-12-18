@@ -117,8 +117,12 @@ test('a renamed column is paired with "This is the same as…" and updated in pl
   await expect(row.getByTestId('update-pair-done')).toContainText('“Rent Due Date” keeps its name')
   await expect(row.getByLabel('This is the same as…')).toHaveValue(String(rentId))
   await expect(plan.getByRole('region', { name: 'Units' })).toContainText('Column “Paid through” (yours: “Rent Due Date”)')
+  const update = plan.getByRole('button', { name: 'Update', exact: true })
+  await expect(update).toBeDisabled()
+  await plan.getByRole('checkbox', { name: /I checked the matches/ }).check()
+  await expect(update).toBeEnabled()
   await snap(page, '2-paired')
-  await plan.getByRole('button', { name: 'Update', exact: true }).click()
+  await update.click()
 
   const done = page.getByRole('dialog', { name: 'Your setup is updated' })
   await expect(done).toBeVisible({ timeout: 20000 })

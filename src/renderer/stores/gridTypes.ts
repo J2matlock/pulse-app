@@ -68,7 +68,7 @@ export interface CoreGridState {
    * losing the selection: records restored or reactivated on another screen
    * show when you come back to the list (R2)
    */
-  refreshRows: () => Promise<void>
+  refreshRows: (options?: { dayChanged: boolean }) => Promise<void>
 
   frozenColumnCount: number
   setFrozenColumnCount: (count: number) => void

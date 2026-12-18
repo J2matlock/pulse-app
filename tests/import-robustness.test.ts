@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import ExcelJS from 'exceljs'
-import { writeFileSync, rmSync, mkdtempSync } from 'fs'
+import { writeFileSync, rmSync, mkdtempSync, utimesSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { createTestDb, cleanupTestDb, type TestDb } from './helpers'
@@ -31,8 +31,9 @@ vi.mock('../src/main/database', () => ({
   cachedStmt: (_key: string, sql: string) => testDb.db.prepare(sql),
 }))
 
-import { parseImportFile, executeImport, clearImportCache, autoMatchColumns, decodeCsvBytes } from '../src/main/import'
+import { parseImportFile, executeImport, clearImportCache, closeImportSession, autoMatchColumns, decodeCsvBytes } from '../src/main/import'
 import type { ColumnMapping } from '../src/main/import'
+import { undoImport } from '../src/main/import-undo'
 
 let tmpDir: string
 beforeEach(() => { tmpDir = mkdtempSync(join(tmpdir(), 'pulse-import-b3-')); clearImportCache(); testDb = createTestDb() })
@@ -62,6 +63,37 @@ function makeGrid(columns: Array<{ name: string; type?: string; isName?: boolean
 }
 const cellsOf = (columnId: number) => (testDb.db.prepare('SELECT value FROM cells WHERE column_id = ? ORDER BY row_id').all(columnId) as Array<{ value: string }>).map(r => r.value)
 const rowCount = (gridId: number) => (testDb.db.prepare('SELECT COUNT(*) AS c FROM rows WHERE grid_id = ?').get(gridId) as { c: number }).c
+
+describe('Using the previewed spreadsheet', () => {
+  it('rejects a file replaced before mapping even at the same path, time and size, then accepts the new preview', async () => {
+    const { gridId, columnIds } = makeGrid([{ name: 'Name', isName: true }, { name: 'City' }])
+    const filePath = writeCsv('data.csv', 'Name,City\nAlma,Lima\n')
+    utimesSync(filePath, 100, 100)
+    const first = await parseImportFile(filePath)
+    writeCsv('data.csv', 'City,Name\nLima,Alma\n')
+    utimesSync(filePath, 100, 100)
+    const options = { gridId, filePath, cleanData: true, duplicateStrategy: 'none' as const }
+    await expect(executeImport({ ...options, columnMappings: autoMatchColumns(gridId, first.headers), previewId: first.previewId })).rejects.toThrow(/changed after the preview/)
+    expect(rowCount(gridId)).toBe(0)
+    const next = await parseImportFile(filePath)
+    expect(next.headers).toEqual(['City', 'Name'])
+    await executeImport({ ...options, columnMappings: autoMatchColumns(gridId, next.headers), previewId: next.previewId })
+    expect(cellsOf(columnIds[0]!)).toEqual(['Alma'])
+    expect(cellsOf(columnIds[1]!)).toEqual(['Lima'])
+  })
+
+  it('rejects a workbook changed after mapping and different headings in the same file', async () => {
+    const { gridId } = makeGrid([{ name: 'Name', isName: true }])
+    const book = (value: string) => writeXlsx('data.xlsx', ws => { ws.addRows([['Name'], ['A'], [value]]) })
+    const filePath = await book('B')
+    const preview = await parseImportFile(filePath, 0, 0)
+    const options = { gridId, filePath, previewId: preview.previewId, columnMappings: autoMatchColumns(gridId, preview.headers), cleanData: true, duplicateStrategy: 'none' as const }
+    await expect(executeImport({ ...options, headerRowIndex: 1 })).rejects.toThrow(/changed after the preview/)
+    await book('C')
+    await expect(executeImport({ ...options, headerRowIndex: 0 })).rejects.toThrow(/changed after the preview/)
+    expect(rowCount(gridId)).toBe(0)
+  })
+})
 
 // ── Encodings (AUDIT-005) and read boundaries (AUDIT-006) ────────────────────
 
@@ -113,12 +145,42 @@ describe('CSV text encodings', () => {
 // ── Row cap (AUDIT-032) and broken quotes (AUDIT-033) ────────────────────────
 
 describe('CSV structure problems', () => {
+  it('ignores empty trailing separators but refuses actual data past column 200', async () => {
+    const padding = ','.repeat(200)
+    const preview = await parseImportFile(writeCsv('padded.csv', `Name${padding}\nA${padding}\n`))
+    expect(preview.headers).toEqual(['Name'])
+    await expect(parseImportFile(writeCsv('wide.csv', `Name${padding}\nA${padding}Keep me\n`))).rejects.toThrow(/200 columns/)
+  })
+
   it('says so when a file has more rows than Pulse reads at once', async () => {
     let csv = 'Name\n'
     for (let i = 0; i < 50_100; i++) csv += `P${i}\n`
     const preview = await parseImportFile(writeCsv('big.csv', csv))
     expect(preview.warnings?.join(' ')).toMatch(/50,000/)
   })
+
+  it('includes exactly 50,000 data rows and reports the actual cutoff with one extra row', async () => {
+    const records = Array.from({ length: 50_000 }, (_, i) => `Item ${i + 1}\n`).join('')
+    const exact = await parseImportFile(writeCsv('exact.csv', 'Name\n' + records))
+    expect(exact.dataRowCount).toBe(50_000)
+    expect(exact.warnings).toEqual([])
+    const extra = await parseImportFile(writeCsv('extra.csv', 'Name\n' + records + 'One more\n'))
+    expect(extra.dataRowCount).toBe(50_000)
+    expect(extra.warnings?.join(' ')).toContain('after row 50,001')
+    const headerRowIndex = 3
+    const filePath = writeCsv('headings.csv', 'Monthly report\n\nTeam A\nName\n\n' + records + 'One more\n')
+    const preview = await parseImportFile(filePath, 0, headerRowIndex)
+    expect(preview.dataRowCount).toBe(50_000)
+    expect(preview.warnings?.join(' ')).toContain('after row 50,005')
+    const { gridId, columnIds } = makeGrid([{ name: 'Name', isName: true }])
+    const result = await executeImport({ gridId, filePath, headerRowIndex, cleanData: true, duplicateStrategy: 'none',
+      columnMappings: [{ sourceIndex: 0, action: columnIds[0]! }] })
+    expect(result.newRowIds).toHaveLength(50_000)
+    expect(result.warnings).toEqual(preview.warnings)
+    expect(rowCount(gridId)).toBe(50_000)
+    expect(cellsOf(columnIds[0]!).at(-1)).toBe('Item 50000')
+    expect(undoImport(gridId, result.newRowIds)).toEqual({ moved: 50_000 })
+  }, 30_000)
 
   it('a file under the cap has no row-cap warning', async () => {
     const preview = await parseImportFile(writeCsv('small.csv', 'Name\nA\nB\n'))
@@ -216,6 +278,22 @@ describe('values into checkbox and money columns', () => {
 // ── Excel cell shapes (AUDIT-029) and number formats (AUDIT-030) ─────────────
 
 describe('Excel cells', () => {
+  it('ignores distant formatting, rejects out-of-range values and reads another sheet independently', async () => {
+    const filePath = await writeXlsx('wide.xlsx', ws => {
+      ws.addRow(['Name'])
+      ws.getRow(2).getCell(201).value = 'Keep me'
+      const usable = ws.workbook.addWorksheet('Usable')
+      usable.addRow(['Name'])
+      usable.addRow(['A'])
+      usable.getRow(2).getCell(1000).numFmt = '0.00'
+    })
+    await expect(parseImportFile(filePath)).rejects.toThrow(/200 columns/)
+    const preview = await parseImportFile(filePath, 1)
+    expect(preview.headers).toEqual(['Name'])
+    expect(preview.rows).toEqual([['A']])
+    expect(preview.activeSheet).toBe(1)
+  })
+
   it('error, formula, rich-text hyperlink cells never come in as [object Object]', async () => {
     const filePath = await writeXlsx('shapes.xlsx', ws => {
       ws.addRow(['Name', 'Err', 'Formula err', 'No result', 'Link', 'Plain link'])
@@ -278,15 +356,70 @@ describe('Excel cells', () => {
 // ── Computed columns as targets (AUDIT-124) ──────────────────────────────────
 
 describe('columns Pulse works out itself', () => {
-  it('are never auto-matched, and a mapping to one is skipped', async () => {
+  it('are never auto-matched, and a mapping to one refuses the entire import', async () => {
     const { gridId, columnIds } = makeGrid([{ name: 'Name', isName: true }, { name: 'Age', type: 'age_from_dob' }, { name: 'Days until', type: 'calculated_days' }, { name: 'Number', type: 'auto_number' }])
     const mappings = autoMatchColumns(gridId, ['Name', 'Age', 'Days until', 'Number'])
     expect(mappings.map(m => m.action)).toEqual([columnIds[0], 'create', 'create', columnIds[3]])
     const filePath = writeCsv('computed.csv', 'Name,Age\nTest Person,44\n')
     const preview = await parseImportFile(filePath)
     const forced: ColumnMapping[] = [{ sourceIndex: 0, action: columnIds[0]! }, { sourceIndex: 1, action: columnIds[1]! }]
-    await executeImport({ gridId, filePath, cleanData: true, duplicateStrategy: 'none', columnMappings: forced }, preview)
+    await expect(executeImport({ gridId, filePath, cleanData: true, duplicateStrategy: 'none', columnMappings: forced }, preview)).rejects.toThrow(/match the columns/i)
     expect(cellsOf(columnIds[1]!)).toEqual([])
-    expect(rowCount(gridId)).toBe(1)
+    expect(rowCount(gridId)).toBe(0)
+  })
+})
+
+describe('the file, mappings and list must still be available', () => {
+  it('discards a preview that is still being read on lock', async () => {
+    const filePath = writeCsv('locked.csv', 'Name\nEarlier\n')
+    const pending = parseImportFile(filePath)
+    closeImportSession()
+    await expect(pending).rejects.toThrow(/closed the file/)
+  })
+
+  it('never writes a pending import into another connection with identical IDs', async () => {
+    const { gridId, columnIds } = makeGrid([{ name: 'Name', isName: true }])
+    const filePath = writeCsv('old.csv', 'Name\nEarlier\n')
+    const old = testDb
+    const replacement = createTestDb()
+    try {
+      const pending = executeImport({ gridId, filePath, cleanData: true, duplicateStrategy: 'none',
+        columnMappings: [{ sourceIndex: 0, action: columnIds[0]! }] })
+      testDb = replacement
+      expect(makeGrid([{ name: 'Name', isName: true }])).toEqual({ gridId, columnIds })
+      await expect(pending).rejects.toThrow(/closed the file/)
+      expect(rowCount(gridId)).toBe(0)
+    } finally {
+      testDb = old
+      cleanupTestDb(replacement)
+    }
+    expect(rowCount(gridId)).toBe(0)
+  })
+
+  it('rejects missing, repeated, skipped-only or cross-list matches before making columns', async () => {
+    const { gridId, columnIds } = makeGrid([{ name: 'Name', isName: true }])
+    const other = makeGrid([{ name: 'Name', isName: true }])
+    const filePath = writeCsv('two.csv', 'Name,Group\nA,B\n')
+    const create: ColumnMapping = { sourceIndex: 0, action: 'create' }
+    const bad: ColumnMapping[][] = [
+      [create, { sourceIndex: 2, action: 'create' }],
+      [create, create],
+      [create, { sourceIndex: 1, action: other.columnIds[0]! }],
+      [create, { sourceIndex: 1, action: 99999 }],
+      [{ sourceIndex: 0, action: columnIds[0]! }, { sourceIndex: 1, action: columnIds[0]! }],
+      [{ sourceIndex: 0, action: 'skip' }],
+    ]
+    for (const columnMappings of bad) {
+      await expect(executeImport({ gridId, filePath, cleanData: true, duplicateStrategy: 'none', columnMappings })).rejects.toThrow(/column/i)
+      expect(testDb.db.inTransaction).toBe(false)
+      expect(rowCount(gridId)).toBe(0)
+      expect(testDb.db.prepare('SELECT id FROM columns WHERE grid_id = ?').all(gridId)).toEqual([{ id: columnIds[0] }])
+    }
+  })
+
+  it('does not silently fall back to the first sheet when the chosen sheet has gone', async () => {
+    const filePath = await writeXlsx('missing.xlsx', ws => { ws.addRow(['Name']); ws.addRow(['Another']) })
+    await expect(parseImportFile(filePath, 0, undefined, 'Missing')).rejects.toThrow(/selected sheet/)
+    await expect(parseImportFile(filePath, 1)).rejects.toThrow(/selected sheet/)
   })
 })

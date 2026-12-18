@@ -20,7 +20,7 @@ vi.mock('../../../../src/renderer/utils/deadlineCalc', async () => ({
   // Fixed "next due" date so labels are predictable
   computeEffectiveDeadline: () => new Date(2026, 4, 1),
   // The panel asks the engine first (W05 extensions); keep it on the mocked day count
-  evaluateRuleForRow: (...args: unknown[]) => ({ daysUntil: mockComputeDaysUntil(...args), due: null, state: 'ok', detail: '' }),
+  evaluateRuleForRow: (...args: unknown[]) => ({ daysUntil: mockComputeDaysUntil(...args), due: '2026-05-01', state: 'ok', detail: '' }),
 }))
 
 import { DeadlinePanel } from '../../../../src/renderer/components/profile/DeadlinePanel'

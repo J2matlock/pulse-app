@@ -63,8 +63,11 @@ export const isNumeric = (k: TableKind | null | undefined): boolean => k === 'nu
 
 export const TABLE_OPS = ['is', 'is_not', 'ticked', 'not_ticked', 'more', 'less', 'at_least', 'at_most'] as const
 export type TableOp = typeof TABLE_OPS[number]
-export const TABLE_PERIODS = ['this_month', 'last_month', 'this_year', 'last_days', 'between'] as const
+export const TABLE_PERIODS = ['through_today', 'month_to_date', 'this_month', 'last_month', 'this_year', 'last_days', 'between'] as const
 export type TablePeriod = typeof TABLE_PERIODS[number]
+
+/** All history through today has no earlier entries to carry forward. */
+export const hasPeriodStart = (when: TablePeriod | undefined): boolean => !!when && when !== 'through_today'
 
 export interface TableCondition {
   column: string
@@ -144,6 +147,8 @@ function conditionText(c: TableCondition): string {
 function periodText(p: NonNullable<TableBlock['period']>): string {
   const col = p.column ? `${p.column} ` : ''
   switch (p.when) {
+    case 'through_today': return `${col}through today`
+    case 'month_to_date': return `${col}month to date`
     case 'this_month': return `${col}this month`
     case 'last_month': return `${col}last month`
     case 'this_year': return `${col}this year`
@@ -375,6 +380,8 @@ function periodWhen(w: string, scope: TableScope, ownListName: string): { ok: tr
   const lw = w.trim().toLowerCase()
   const days = /^last\s+(\d{1,4})\s+days?$/.exec(lw)
   const between = /^from\s+(.+)$/i.exec(w.trim())
+  if (lw === 'through today') return { ok: true, period: { when: 'through_today' } }
+  if (lw === 'month to date') return { ok: true, period: { when: 'month_to_date' } }
   if (lw === 'this month') return { ok: true, period: { when: 'this_month' } }
   if (lw === 'last month') return { ok: true, period: { when: 'last_month' } }
   if (lw === 'this year') return { ok: true, period: { when: 'this_year' } }
@@ -391,7 +398,7 @@ function periodWhen(w: string, scope: TableScope, ownListName: string): { ok: tr
     if (from.col.kind !== 'date' || to.col.kind !== 'date') return { ok: false, message: `${quote(from.col.kind !== 'date' ? from.col.name : to.col.name)} isn't a date.` }
     return { ok: true, period: { when: 'between', from: from.col.name, to: to.col.name } }
   }
-  return { ok: false, message: `Pulse can't read the period ${quote(w)}. Use this month, last month, this year, last 30 days, or from one date to another.` }
+  return { ok: false, message: `Pulse can't read the period ${quote(w)}. Use through today, month to date, this month, last month, this year, last 30 days, or from one date to another.` }
 }
 
 /** "carried forward", "carried forward as Opening balance", "carried forward from Opening balance as Brought forward" */
@@ -517,7 +524,10 @@ function tailPart(part: string, b: TableBlock, scope: TableScope, ownListName: s
   return null
 }
 
-const CARRIED_NEEDS = 'A balance carried forward needs a running total and a period, or a number of the record to start from (“carried forward from Opening balance”): it is the running total of everything before the period.'
+function checkOpening(b: TableBlock): Fail | null {
+  if (!b.carried || (b.running && (hasPeriodStart(b.period?.when) || b.carried.from))) return null
+  return { ok: false, message: 'A balance carried forward needs a running total and a period with a start date. To start from a number instead, use a running total with “carried forward from Opening balance”.' }
+}
 
 /** A table merged from several links by date (its first part starts with "from") */
 function parseMerged(parts: string[], scope: TableScope, ownListName: string): TableParse {
@@ -571,8 +581,7 @@ function parseMerged(parts: string[], scope: TableScope, ownListName: string): T
     if (heads.length !== cols.length) return { ok: false, message: `This table has ${cols.length} columns before its running total (${cols.map(c => c.head).join(', ')}), so “headings” needs ${cols.length} names.` }
     b.heads = heads
   }
-  if (b.carried && (!b.running || (!b.period && !b.carried.from))) return { ok: false, message: CARRIED_NEEDS }
-  return { ok: true, block: b }
+  return checkOpening(b) ?? { ok: true, block: b }
 }
 
 /**
@@ -659,8 +668,7 @@ export function parseTableBlock(key: string, scope: TableScope, ownListName = 't
   }
   if (b.show.length === 0) return { ok: false, message: `Say which columns the table shows, like ${quote(`show ${other.slice(0, 2).map(c => c.name).join(', ') || 'Date, Amount'}`)}.` }
   if (b.show.length > TABLE_LIMITS.show) return { ok: false, message: `A table can show at most ${TABLE_LIMITS.show} columns, so it fits the page.` }
-  if (b.carried && (!b.running || (!b.period && !b.carried.from))) return { ok: false, message: CARRIED_NEEDS }
-  return { ok: true, block: b }
+  return checkOpening(b) ?? { ok: true, block: b }
 }
 
 // ── What a filled-in table is ────────────────────────────────────────────────

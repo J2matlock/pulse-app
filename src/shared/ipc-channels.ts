@@ -49,6 +49,8 @@ export const IPC = {
   ROW_GET: 'row:get',
   /** Which list a record is on and whether it's active, archived or in the Trash (open a record from anywhere) */
   ROW_LOCATE: 'row:locate',
+  ROW_TRANSFER_MANY: 'row:transfer-many',
+  ROW_TRANSFER_REPLAY: 'row:transfer-replay',
   ROW_MOVE_TO_GRID: 'row:move-to-grid',
   ROW_PURGE_ALL: 'row:purge-all',
   ROW_COPY_TO_GRID: 'row:copy-to-grid',
@@ -271,6 +273,7 @@ export const IPC = {
   LINK_TYPE_COUNT: 'links:type-count',
   RECORD_LINKS_GET: 'links:get',
   RECORD_LINK_ADD: 'links:add',
+  RECORD_LINK_REPLAY: 'links:replay',
   RECORD_LINK_REMOVE: 'links:remove',
   RECORD_LINK_SEARCH: 'links:search',
   RECORD_LINK_CREATE: 'links:create-record',

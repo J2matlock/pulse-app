@@ -4,7 +4,7 @@
 
 import { z } from 'zod'
 import { IPC } from '../../shared/ipc-channels'
-import { ok, fail, notifyCaseLogChanged, logNonFatal } from './ipc-utils'
+import { ok, fail, validId, notifyCaseLogChanged, logNonFatal } from './ipc-utils'
 import { handlersFor, idArg, textArg } from './ipc-define'
 import { getDb, cachedStmt } from '../database'
 import type { CaseLogEntry, NoteDateUpdate, NoteDateRevert } from '../../shared/types'
@@ -15,6 +15,7 @@ import { parseExtraMeasures } from '../../shared/measures'
 import { applyNoteDateUpdates, revertNoteDates, checkOccurredOn, occurredTimestamp, localDayOf } from '../note-date-updates'
 import { localDateString, ymdLocalDate } from '../../shared/dates'
 import { CASE_NOTE_DELETE_WINDOW_MINUTES } from '../../shared/constants'
+import { NOTE_DRAFT_PREFIX } from '../../shared/noteDraft'
 import { word } from '../vocab'
 import { checklistLogSql, LOG_FILTER_CHANGES, LOG_FILTER_CHECKLIST } from '../../shared/checklistLog'
 
@@ -121,7 +122,8 @@ export function registerCaseLogHandlers(): void {
   // The type's and content's messages use the workspace words, so they and the checks after them stay in the body
   define(IPC.CASE_LOG_CREATE, [
     idArg(), z.custom<string>(), z.custom<string>(), z.custom<string | null>(), z.custom<NoteMeasures | undefined>(), z.custom<string | null | undefined>(),
-  ], (rowId, content, logType, followUpDate, measures, occurredOn) => {
+    z.boolean('Invalid request').optional(),
+  ], (rowId, content, logType, followUpDate, measures, occurredOn, clearDraft) => {
     // New notes take an active type; archived ones only come back through restore (undo)
     if (!isValidLogType(logType)) return fail(`That kind of ${word('activity')} isn't available any more. Pick another and try again.`)
     if (typeof content !== 'string' || content.length > 100_000) return fail(`That ${word('activity')} is too long (max 100,000 characters).`)
@@ -144,6 +146,8 @@ export function registerCaseLogHandlers(): void {
       const entry = db.prepare(`SELECT ${CASE_LOG_COLS} FROM case_log WHERE id = ?`).get(result.lastInsertRowid) as CaseLogEntry
       // A date column can follow notes of chosen types ("Last Face-to-Face" ← Visit), set to the day it happened
       const updated_dates: NoteDateUpdate[] = applyNoteDateUpdates(rowId, logType, noteDay, entry.id)
+      // Only the composer consumes a draft. A system entry leaves it in place.
+      if (clearDraft) db.prepare('DELETE FROM settings WHERE key = ?').run(`${NOTE_DRAFT_PREFIX}${rowId}`)
       return { entry, updated_dates }
     })()
     notifyCaseLogChanged(rowId)
@@ -176,24 +180,27 @@ export function registerCaseLogHandlers(): void {
     return ok(true)
   }, { write: true })
 
-  define(IPC.CASE_LOG_DELETE, [idArg()], (id) => {
+  define(IPC.CASE_LOG_DELETE, [idArg(), z.boolean('Invalid request').optional()], (id, voidIfExpired) => {
     const db = getDb()
     // Records integrity: only a note written in the last few minutes (a typo, the
     // wrong client) can be deleted outright. Older notes are voided instead, which
     // keeps them in the record.
-    const recent = cachedStmt('case_log_recent', `SELECT row_id FROM case_log WHERE id = ? AND created_at >= datetime('now', ?)`)
-      .get(id, `-${CASE_NOTE_DELETE_WINDOW_MINUTES} minutes`) as { row_id: number } | undefined
-    if (!recent) {
+    const note = cachedStmt('case_log_recent', `SELECT row_id, voided_at, created_at >= datetime('now', ?) AS recent FROM case_log WHERE id = ?`)
+      .get(`-${CASE_NOTE_DELETE_WINDOW_MINUTES} minutes`, id) as { row_id: number; voided_at: string | null; recent: number } | undefined
+    if (!note || (voidIfExpired && note.voided_at !== null)) return fail(`That ${word('activity')} is no longer available.`)
+    if (!note.recent && !voidIfExpired) {
       return fail(`${word('activity', { many: true, cap: true })} older than ${CASE_NOTE_DELETE_WINDOW_MINUTES} minutes can't be deleted. Void it instead: it's kept but hidden.`)
     }
     // Dates the note moved go back first (L-05)
     const reverted_dates = db.transaction((): NoteDateRevert[] => {
       const reverted = revertNoteDates(id)
-      db.prepare('DELETE FROM case_log WHERE id = ?').run(id)
+      // Only a replay can take this path. Ordinary Delete keeps its refusal.
+      if (note.recent) db.prepare('DELETE FROM case_log WHERE id = ?').run(id)
+      else db.prepare("UPDATE case_log SET voided_at = datetime('now'), voided_reason = 'Undone' WHERE id = ?").run(id)
       return reverted
     })()
-    notifyCaseLogChanged(recent.row_id)
-    return ok({ reverted_dates })
+    notifyCaseLogChanged(note.row_id)
+    return ok(note.recent ? { reverted_dates } : { reverted_dates, voided: true })
   }, { write: true })
 
   define(IPC.CASE_LOG_GET_EDITS, [idArg()], (id) => {
@@ -202,7 +209,7 @@ export function registerCaseLogHandlers(): void {
     return ok(edits)
   })
 
-  define(IPC.CASE_LOG_TOGGLE_PIN, [idArg(), z.custom<boolean>()], (id, pinned) => {
+  define(IPC.CASE_LOG_TOGGLE_PIN, [idArg(), z.boolean('Invalid request')], (id, pinned) => {
     const db = getDb()
     const rowId = db.transaction(() => {
       const entry = cachedStmt('case_log_row_id', 'SELECT row_id FROM case_log WHERE id = ?').get(id) as { row_id: number } | undefined
@@ -225,8 +232,11 @@ export function registerCaseLogHandlers(): void {
     return ok({ reverted_dates })
   }, { write: true })
 
-  define(IPC.CASE_LOG_UNVOID, [idArg(), z.custom<{ logRestore?: boolean } | undefined>()], (id, opts) => {
+  define(IPC.CASE_LOG_UNVOID, [idArg(), z.object({ logRestore: z.boolean().optional(), undoOnly: z.boolean().optional() }, 'Invalid request').optional()], (id, opts) => {
     const db = getDb()
+    if (opts?.undoOnly && !db.prepare("SELECT 1 FROM case_log WHERE id = ? AND voided_at IS NOT NULL AND voided_reason = 'Undone'").get(id)) {
+      return fail(`That ${word('activity')} is no longer available.`)
+    }
     // Counting again, it moves its dates again
     const { rowId, updated_dates } = db.transaction(() => {
       const entry = db.prepare('SELECT row_id, log_type, occurred_at, voided_at, voided_reason FROM case_log WHERE id = ?').get(id) as { row_id: number; log_type: string; occurred_at: string | null; voided_at: string | null; voided_reason: string | null } | undefined
@@ -283,7 +293,7 @@ export function registerCaseLogHandlers(): void {
 
   // The entry is checked in the body, field by field, as before
   define(IPC.CASE_LOG_RESTORE, [z.custom<RestoredNote>()], (entry) => {
-    if (!entry || typeof entry.id !== 'number' || typeof entry.row_id !== 'number') return fail('Invalid entry format')
+    if (!entry || !validId(entry.id) || !validId(entry.row_id)) return fail('Invalid entry format')
     if (typeof entry.content !== 'string' || entry.content.length > 100_000) return fail('Content missing or too large')
     if (!isValidLogType(entry.log_type, { allowArchived: true })) return fail(`Invalid log type: ${entry.log_type}`)
     if (entry.created_at) {

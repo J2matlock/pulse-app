@@ -1,3 +1,5 @@
+import toast from 'react-hot-toast'
+import { friendlyError } from '../utils/friendlyError'
 import { IPC } from '../../shared/ipc-channels'
 import { rlog } from '../utils/rendererLogger'
 import { type SideEffect } from './undoStore'
@@ -11,166 +13,157 @@ import type { ContactsStore, ContactActivitySliceState } from './contactsTypes'
 type SetState = (partial: Partial<ContactsStore> | ((s: ContactsStore) => Partial<ContactsStore>)) => void
 type GetState = () => ContactsStore
 
-export const createContactActivitySlice = (set: SetState, get: GetState): ContactActivitySliceState => ({
-  interactions: [],
-  clientLinks: [],
+function historyError(err: unknown): false {
+  toast.error(friendlyError(err instanceof Error ? err.message : '', "We couldn't save that history entry — try again"))
+  return false
+}
 
-  loadInteractions: async (providerId) => {
-    try {
-      const data = await storeInvoke(IPC.CONTACTS_GET_INTERACTIONS, providerId)
-      set({ interactions: data })
-    } catch (err) { rlog.error('contactsStore', 'loadInteractions failed', err) }
-  },
+export const createContactActivitySlice = (set: SetState, get: GetState): ContactActivitySliceState => {
+  const refresh = async (providerId: number) => {
+    if (get().selectedProviderId === providerId) await get().loadInteractions(providerId)
+  }
 
-  addInteraction: async (providerId, contactType, content) => {
-    try {
-      const created = await storeInvoke(IPC.CONTACTS_ADD_INTERACTION, providerId, contactType, content)
-      await get().loadInteractions(providerId)
-      pushContactUndo(
-        'Added interaction log', 'plus',
-        async () => {
-          await storeInvoke(IPC.CONTACTS_DELETE_INTERACTION, created.id)
-          await get().loadInteractions(providerId)
-        },
-        async () => {
-          const now = providerId
-          await storeInvoke(IPC.CONTACTS_ADD_INTERACTION, now, created.contact_type, created.content, created.created_at)
-          await get().loadInteractions(now)
-        },
-      )
-    } catch (err) {
-      rlog.error('contactsStore', 'addInteraction failed', err)
-      await get().loadInteractions(providerId)
+  // Restoring by token keeps the original id and timestamp. Later edits can
+  // still be replayed after the add itself has been undone and redone.
+  function historyStep(id: number, providerId: number, token?: string) {
+    const remove = async () => {
+      token = (await storeInvoke(IPC.CONTACTS_DELETE_INTERACTION, id)).token
+      await refresh(providerId)
     }
-  },
-
-  updateInteraction: async (id, data) => {
-    const prev = get().interactions.find(i => i.id === id)
-    try {
-      await storeInvoke(IPC.CONTACTS_UPDATE_INTERACTION, id, data)
-    } catch (err) { rlog.error('contactsStore', 'updateInteraction failed', err); return }
-    const providerId = get().selectedProviderId
-    if (providerId) await get().loadInteractions(providerId)
-    if (prev) {
-      const prevData = { content: prev.content, contact_type: prev.contact_type }
-      pushContactUndo(
-        'Updated interaction log', 'edit',
-        async () => {
-          await storeInvoke(IPC.CONTACTS_UPDATE_INTERACTION, id, prevData)
-          const pid = get().selectedProviderId
-          if (pid) await get().loadInteractions(pid)
-        },
-        async () => {
-          await storeInvoke(IPC.CONTACTS_UPDATE_INTERACTION, id, data)
-          const pid = get().selectedProviderId
-          if (pid) await get().loadInteractions(pid)
-        },
-      )
+    const restore = async () => {
+      if (!token) throw new Error("That entry can't be brought back any more.")
+      await storeInvoke(IPC.CONTACTS_RESTORE, token)
+      await refresh(providerId)
     }
-  },
+    if (token) pushContactUndo('Deleted interaction log', 'trash', restore, remove, { toast: true })
+    else pushContactUndo('Added interaction log', 'plus', remove, restore)
+  }
 
-  deleteInteraction: async (id) => {
-    const interaction = get().interactions.find(i => i.id === id)
-    try {
-      await storeInvoke(IPC.CONTACTS_DELETE_INTERACTION, id)
-    } catch (err) { rlog.error('contactsStore', 'deleteInteraction failed', err); return }
-    const providerId = get().selectedProviderId
-    if (providerId) await get().loadInteractions(providerId)
-    if (interaction) {
-      pushContactUndo(
-        'Deleted interaction log', 'trash',
-        async () => {
-          // Recreate with original timestamp to preserve order
-          await storeInvoke(IPC.CONTACTS_ADD_INTERACTION, interaction.provider_id, interaction.contact_type, interaction.content, interaction.created_at)
-          const pid = get().selectedProviderId
-          if (pid) await get().loadInteractions(pid)
-        },
-        async () => {
-          // Find the restored interaction and delete it
-          const currentInteractions = get().interactions
-          const restored = currentInteractions.find(i => i.provider_id === interaction.provider_id && i.content === interaction.content && i.created_at === interaction.created_at)
-          if (restored) await storeInvoke(IPC.CONTACTS_DELETE_INTERACTION, restored.id)
-          const pid = get().selectedProviderId
-          if (pid) await get().loadInteractions(pid)
-        },
-        // The trash icon deletes without asking, so the Undo toast is the way back (Q4)
-        { toast: true },
-      )
-    }
-  },
+  return {
+    interactions: [],
+    clientLinks: [],
 
-  loadClientLinks: async (params) => {
-    try {
-      const data = await storeInvoke(IPC.CONTACTS_GET_CLIENT_LINKS, params)
-      set({ clientLinks: data })
-    } catch (err) { rlog.error('contactsStore', 'loadClientLinks failed', err) }
-  },
+    loadInteractions: async (providerId) => {
+      const selected = get().selectedProviderId
+      if (selected !== null && selected !== providerId) return
+      try {
+        const data = await storeInvoke(IPC.CONTACTS_GET_INTERACTIONS, providerId)
+        if (get().selectedProviderId === selected) set({ interactions: data })
+      } catch (err) { rlog.error('contactsStore', 'loadInteractions failed', err) }
+    },
 
-  linkClient: async (providerId, rowId, gridId, notes) => {
-    try {
-      const linkData = await storeInvoke(IPC.CONTACTS_LINK_CLIENT, providerId, rowId, gridId, notes)
-      await get().loadClientLinks({ providerId })
-      let currentLinkId = linkData.id
-      const sysLogId = linkData.sysLogId
-      const sideEffects: SideEffect[] | undefined = sysLogId ? [{ type: 'void_case_log', caseLogId: sysLogId }] : undefined
-      const providerName = get().providers.find(p => p.id === providerId)?.name
-      pushContactUndo(
-        providerName ? `Linked "${providerName}" to ${wordNow('record')}` : `Linked ${wordNow('contact', {}, null)} to ${wordNow('record')}`, 'link',
-        async () => {
-          await storeInvoke(IPC.CONTACTS_UNLINK_CLIENT, currentLinkId, true)
-          await get().loadClientLinks({ providerId })
-          pulseEvents.emit('linkedproviders:changed', { rowId })
-        },
-        async () => {
-          const r = await storeInvoke(IPC.CONTACTS_LINK_CLIENT, providerId, rowId, gridId, notes, true)
-          currentLinkId = r.id
-          await get().loadClientLinks({ providerId: providerId })
-          pulseEvents.emit('linkedproviders:changed', { rowId })
-        },
-        { sideEffects },
-      )
-    } catch (err) {
-      rlog.error('contactsStore', 'linkClient failed', err)
-      await get().loadClientLinks({ providerId })
-      // The picker stays open and says it didn't work
-      throw err
-    }
-  },
+    addInteraction: async (providerId, contactType, content) => {
+      try {
+        const created = await storeInvoke(IPC.CONTACTS_ADD_INTERACTION, providerId, contactType, content)
+        historyStep(created.id, providerId)
+        await refresh(providerId)
+        return true
+      } catch (err) { return historyError(err) }
+    },
 
-  unlinkClient: async (linkId) => {
-    const link = get().clientLinks.find(l => l.id === linkId)
-    try {
-      const unlinkData = await storeInvoke(IPC.CONTACTS_UNLINK_CLIENT, linkId)
-      const providerId = get().selectedProviderId
-      if (providerId) await get().loadClientLinks({ providerId })
-      if (link) {
-        const sysLogId = unlinkData.sysLogId
+    updateInteraction: async (id, data) => {
+      const prev = get().interactions.find(i => i.id === id)
+      try {
+        await storeInvoke(IPC.CONTACTS_UPDATE_INTERACTION, id, data)
+      } catch (err) { return historyError(err) }
+      if (prev) {
+        const apply = async (values: typeof data) => {
+          await storeInvoke(IPC.CONTACTS_UPDATE_INTERACTION, id, values)
+          await refresh(prev.provider_id)
+        }
+        pushContactUndo('Updated interaction log', 'edit',
+          () => apply({ content: prev.content, contact_type: prev.contact_type }),
+          () => apply(data))
+        await refresh(prev.provider_id)
+      }
+      return true
+    },
+
+    deleteInteraction: async (id) => {
+      const interaction = get().interactions.find(i => i.id === id)
+      if (!interaction) return
+      try {
+        const { token } = await storeInvoke(IPC.CONTACTS_DELETE_INTERACTION, id)
+        historyStep(id, interaction.provider_id, token)
+        await refresh(interaction.provider_id)
+      } catch (err) { historyError(err) }
+    },
+
+    loadClientLinks: async (params) => {
+      const selected = get().selectedProviderId
+      if (selected !== null && params.providerId != null && params.providerId !== selected) return
+      try {
+        const data = await storeInvoke(IPC.CONTACTS_GET_CLIENT_LINKS, params)
+        if (get().selectedProviderId === selected) set({ clientLinks: data })
+      } catch (err) { rlog.error('contactsStore', 'loadClientLinks failed', err) }
+    },
+
+    linkClient: async (providerId, rowId, gridId, notes) => {
+      try {
+        const linkData = await storeInvoke(IPC.CONTACTS_LINK_CLIENT, providerId, rowId, gridId, notes)
+        await get().loadClientLinks({ providerId })
+        let currentLinkId = linkData.id
+        const sysLogId = linkData.sysLogId
         const sideEffects: SideEffect[] | undefined = sysLogId ? [{ type: 'void_case_log', caseLogId: sysLogId }] : undefined
-        const providerName = get().providers.find(p => p.id === link.provider_id)?.name
-        let restoredLinkId: number | null = null
+        const providerName = get().providers.find(p => p.id === providerId)?.name
         pushContactUndo(
-          providerName ? `Unlinked "${providerName}" from ${wordNow('record')}` : `Unlinked ${wordNow('contact', {}, null)} from ${wordNow('record')}`, 'unlink',
+          providerName ? `Linked "${providerName}" to ${wordNow('record')}` : `Linked ${wordNow('contact', {}, null)} to ${wordNow('record')}`, 'link',
           async () => {
-            const r = await storeInvoke(IPC.CONTACTS_LINK_CLIENT, link.provider_id, link.row_id, link.grid_id, link.notes ?? undefined, true)
-            restoredLinkId = r.id
-            await get().loadClientLinks({ providerId: link.provider_id })
-            pulseEvents.emit('linkedproviders:changed', { rowId: link.row_id })
+            await storeInvoke(IPC.CONTACTS_UNLINK_CLIENT, currentLinkId, true)
+            await get().loadClientLinks({ providerId })
+            pulseEvents.emit('linkedproviders:changed', { rowId })
           },
           async () => {
-            if (restoredLinkId !== null) {
-              await storeInvoke(IPC.CONTACTS_UNLINK_CLIENT, restoredLinkId, true)
-              await get().loadClientLinks({ providerId: link.provider_id })
-              pulseEvents.emit('linkedproviders:changed', { rowId: link.row_id })
-              restoredLinkId = null
-            }
+            const r = await storeInvoke(IPC.CONTACTS_LINK_CLIENT, providerId, rowId, gridId, notes, true)
+            currentLinkId = r.id
+            await get().loadClientLinks({ providerId: providerId })
+            pulseEvents.emit('linkedproviders:changed', { rowId })
           },
           { sideEffects },
         )
+      } catch (err) {
+        rlog.error('contactsStore', 'linkClient failed', err)
+        await get().loadClientLinks({ providerId })
+        // The picker stays open and says it didn't work
+        throw err
       }
-    } catch (err) {
-      rlog.error('contactsStore', 'unlinkClient failed', err)
-      const providerId = get().selectedProviderId
-      if (providerId) await get().loadClientLinks({ providerId })
-    }
-  },
-})
+    },
+
+    unlinkClient: async (linkId) => {
+      const link = get().clientLinks.find(l => l.id === linkId)
+      try {
+        const unlinkData = await storeInvoke(IPC.CONTACTS_UNLINK_CLIENT, linkId)
+        const providerId = get().selectedProviderId
+        if (providerId) await get().loadClientLinks({ providerId })
+        if (link) {
+          const sysLogId = unlinkData.sysLogId
+          const sideEffects: SideEffect[] | undefined = sysLogId ? [{ type: 'void_case_log', caseLogId: sysLogId }] : undefined
+          const providerName = get().providers.find(p => p.id === link.provider_id)?.name
+          let restoredLinkId: number | null = null
+          pushContactUndo(
+            providerName ? `Unlinked "${providerName}" from ${wordNow('record')}` : `Unlinked ${wordNow('contact', {}, null)} from ${wordNow('record')}`, 'unlink',
+            async () => {
+              const r = await storeInvoke(IPC.CONTACTS_LINK_CLIENT, link.provider_id, link.row_id, link.grid_id, link.notes ?? undefined, true)
+              restoredLinkId = r.id
+              await get().loadClientLinks({ providerId: link.provider_id })
+              pulseEvents.emit('linkedproviders:changed', { rowId: link.row_id })
+            },
+            async () => {
+              if (restoredLinkId !== null) {
+                await storeInvoke(IPC.CONTACTS_UNLINK_CLIENT, restoredLinkId, true)
+                await get().loadClientLinks({ providerId: link.provider_id })
+                pulseEvents.emit('linkedproviders:changed', { rowId: link.row_id })
+                restoredLinkId = null
+              }
+            },
+            { sideEffects },
+          )
+        }
+      } catch (err) {
+        rlog.error('contactsStore', 'unlinkClient failed', err)
+        const providerId = get().selectedProviderId
+        if (providerId) await get().loadClientLinks({ providerId })
+      }
+    },
+  }
+}

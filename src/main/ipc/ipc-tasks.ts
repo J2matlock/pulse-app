@@ -101,6 +101,7 @@ export function registerTaskHandlers(): void {
     const priority = task.priority ?? 'normal'
     if (!ALLOWED_PRIORITIES.has(priority)) return fail(`Invalid priority: ${priority}`)
     if (typeof task.title !== 'string' || !task.title.trim() || task.title.length > 500) return fail('Invalid task title')
+    if (task.description != null && (typeof task.description !== 'string' || task.description.length > 100_000)) return fail('Description too long')
     if (task.recurrence_rule != null) {
       if (typeof task.recurrence_rule !== 'string' || task.recurrence_rule.length > 2000) return fail('Invalid recurrence rule')
       try {
@@ -150,24 +151,23 @@ export function registerTaskHandlers(): void {
     const db = getDb()
     const cur = db.prepare('SELECT due_date, recurrence_rule, is_completed, completed_at FROM caseload_tasks WHERE id = ?').get(id) as
       { due_date: string | null; recurrence_rule: string | null; is_completed: number; completed_at: string | null } | undefined
-    if (cur) {
-      const rule = 'recurrence_rule' in updates ? updates.recurrence_rule : cur.recurrence_rule
-      const due = 'due_date' in updates ? updates.due_date : cur.due_date
-      if (rule && !due) {
-        if ('due_date' in updates) return fail('A repeating task needs a due date. Turn off Repeat to remove the date.')
-        updates = { ...updates, due_date: localDateString() }
-      }
-      // A due date changed by hand sets the pattern: forget the day of the month it used to fall on (AUDIT-114)
-      if (rule && !opts?.silent && 'due_date' in updates && updates.due_date !== cur.due_date) {
-        const kept = withoutAnchorDay(rule)
-        if (kept !== rule) updates = { ...updates, recurrence_rule: kept }
-      }
+    if (!cur) return fail('That task no longer exists.')
+    const rule = 'recurrence_rule' in updates ? updates.recurrence_rule : cur.recurrence_rule
+    const due = 'due_date' in updates ? updates.due_date : cur.due_date
+    if (rule && !due) {
+      if ('due_date' in updates) return fail('A repeating task needs a due date. Turn off Repeat to remove the date.')
+      updates = { ...updates, due_date: localDateString() }
+    }
+    // A due date changed by hand sets the pattern: forget the day of the month it used to fall on (AUDIT-114)
+    if (rule && !opts?.silent && 'due_date' in updates && updates.due_date !== cur.due_date) {
+      const kept = withoutAnchorDay(rule)
+      if (kept !== rule) updates = { ...updates, recurrence_rule: kept }
     }
     const result = buildSafeSetClause(updates as Record<string, unknown>, allowed, ["updated_at = datetime('now')"])
     if (!result) return fail('No valid fields to update')
     db.transaction(() => {
       db.prepare(`UPDATE caseload_tasks SET ${result.setClause} WHERE id = ?`).run(...result.values, id)
-      if (!cur || !('is_completed' in updates)) return
+      if (!('is_completed' in updates)) return
       // Un-ticked: the completion it recorded goes, so the supervisor report doesn't list it as
       // done (or twice once it's ticked again). Ticked here (Undo of an un-tick): it comes back.
       if (cur.is_completed === 1 && updates.is_completed === 0) forgetCompletion(db, id, cur.completed_at)
@@ -176,7 +176,7 @@ export function registerTaskHandlers(): void {
         recordCompletion(db, id, updates.completed_at)
       }
     })()
-    return ok(true)
+    return ok(Object.fromEntries(allowed.filter(key => key in updates).map(key => [key, updates[key]])))
   }, { write: true })
 
   // Copied from what's stored, completion history and all, so Undo (TASK_RESTORE_KEPT) is exact
@@ -276,7 +276,8 @@ export function registerTaskHandlers(): void {
 
   // The task is checked in the body, field by field, as before
   define(IPC.TASK_RESTORE, [z.custom<RestoredTask>()], (task) => {
-    if (!task || typeof task.id !== 'number') return fail('Invalid task format')
+    if (!task || !validId(task.id) || (task.grid_id != null && !validId(task.grid_id))
+      || (task.group_id != null && !validId(task.group_id))) return fail('Invalid task format')
     if (!task.title || typeof task.title !== 'string' || task.title.length > 1000) return fail('Give the task a title (up to 1,000 characters).')
     if (!ALLOWED_PRIORITIES.has(task.priority)) return fail(`Invalid priority: ${task.priority}`)
     if (task.created_at) {

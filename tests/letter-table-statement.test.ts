@@ -89,6 +89,38 @@ const table = (content: string) => {
 
 const STATEMENT = '{{table: from Charges, date Date, about Item, adds Amount | from Payments, date Paid on, about Method, takes off Amount | period this month | running total as Balance | carried forward from Opening balance}}'
 
+describe('statements as of today', () => {
+  it('keeps dated history through today, with an optional opening number and no future or undated entries', () => {
+    set(R.feb!, C.Date!, '2011-01-10')
+    set(R.mar!, C.Date!, '2026-03-20')
+    set(R.fee!, C.Date!, '2026-03-21')
+    const history = '{{table: Charges | show Date, Amount | period Date through today | sort Date oldest first | total Amount | running total Amount}}'
+    const monthly = history.replace('through today', 'month to date')
+    const balances = (key: string) => table(key).body.map(r => r.at(-1))
+    expect(balances(history)).toEqual(['$50.00', '$150.00'])
+    expect(balances(history.replace('}}', ' | carried forward from Opening balance}}'))).toEqual(['$15.00', '$65.00', '$165.00'])
+    expect(balances(monthly)).toEqual(['$100.00'])
+    expect(balances(monthly.replace('}}', ' | carried forward}}'))).toEqual(['$50.00', '$150.00'])
+    expect(table(monthly).totals).toEqual(['Total', '$100.00', ''])
+    expect(balances(monthly.replace('month to date', 'this month'))).toEqual(['$100.00', '$110.00'])
+    set(R.fee!, C.Date!, '')
+    expect(balances(history)).toEqual(['$50.00', '$150.00'])
+    expect(balances(monthly)).toEqual(['$100.00'])
+  })
+
+  it('uses each link’s date in a merged statement and carries only the lines before the first of the month', () => {
+    set(R.mar!, C.Date!, '2026-03-01')
+    set(R.fee!, C.Date!, '2026-03-21')
+    set(R.part!, P.Date!, '2026-03-20')
+    set(R.over!, P.Date!, '')
+    const balances = (period: string) => table(STATEMENT.replace('this month', period)).body.map(r => r.at(-1))
+    // $15 opening, $50 less $20 in February. In March a refund adds $20.
+    const march = ['$145.00', '$165.00', '$155.00', '$155.00', '$115.00']
+    expect(balances('month to date')).toEqual(['$45.00', ...march])
+    expect(balances('through today')).toEqual(['$15.00', '$65.00', '$45.00', ...march])
+  })
+})
+
 describe('a statement from two links, merged by date', () => {
   it('adds charges and takes off payments in one running balance, carried forward from both and the opening number', () => {
     const tb = table(STATEMENT)
@@ -181,6 +213,21 @@ describe('reading a merged table', () => {
   }
   const read = (body: string) => parseTableBlock(`table: ${body}`, scope)
   const problem = (body: string) => { const r = read(body); return r.ok ? null : r.message }
+
+  it('round-trips both date cutoffs and requires a start or an opening number to carry forward', () => {
+    for (const [start, running] of [
+      ['Charges | show Date, Amount | period Date', 'running total Amount'],
+      ['from Charges, date Date, adds Amount | from Payments, date Paid on, takes off Amount | period', 'running total'],
+    ]) {
+      for (const period of ['through today', 'month to date']) {
+        const body = `${start} ${period} | ${running} | carried forward`
+        const valid = period === 'through today' ? body + ' from Opening balance' : body
+        const parsed = read(valid)
+        expect(parsed.ok && writeTableBlock(parsed.block)).toBe(`{{table: ${valid}}}`)
+        if (period === 'through today') expect(problem(body)).toMatch(/start date/)
+      }
+    }
+  })
 
   it('round-trips every part', () => {
     const body = 'from Charges, date Date, about Item, adds Amount, only Status is one of Open, Part paid | from Payments, date Paid on, takes off Amount, only Bounced is not ticked | headings Date, For, Charged, Paid | period from Start to End | sort newest first | total | running total as Balance | carried forward from Opening balance as Brought forward | then Opening balance as Opened with | if none Nothing yet.'

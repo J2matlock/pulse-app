@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config'
 import { resolve } from 'path'
+import { availableParallelism } from 'node:os'
 import react from '@vitejs/plugin-react'
 
 export default defineConfig({
@@ -8,8 +9,11 @@ export default defineConfig({
     globals: true,
     testTimeout: 10000,
     hookTimeout: 10000,
-    // Agent worktrees under .agents/ hold whole copies of the repo (and its node_modules)
-    exclude: ['e2e/**', 'node_modules/**', '.agents/**', '**/worktrees/**'],
+    // Some tests open multiple encrypted workspaces. Keep a large CPU count
+    // from starting more simultaneous scrypt jobs than memory can support.
+    maxWorkers: Math.min(4, availableParallelism()),
+    // Staging installs and worktrees can each include upstream test suites.
+    exclude: ['e2e/**', '**/node_modules/**', '.agents/**', '**/worktrees/**'],
     globalSetup: ['tests/globalSetup.ts'],
     coverage: {
       provider: 'v8',

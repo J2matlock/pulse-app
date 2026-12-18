@@ -68,7 +68,7 @@ export function DueWindowList({ items, today, isLoading, onMarkDone, onUndone, g
 
   if (isLoading) return <LoadingOverlay label={`Loading ${title.toLowerCase()}…`} />
 
-  const rowButton = 'w-full text-left flex items-center gap-3 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-600/40 focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500'
+  const rowButton = 'w-full min-h-[44px] text-left flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-600/40 focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500'
 
   function renderItem(item: PriorityItem, i: number): React.ReactNode {
     switch (item.kind) {
@@ -87,11 +87,11 @@ export function DueWindowList({ items, today, isLoading, onMarkDone, onUndone, g
           // Buttons, so the keyboard can open them too (Q-053)
           <button key={`task-${t.id}`} data-due-item type="button" className={rowButton} onClick={() => navigate('/tasks')}>
             <span className="w-2.5 h-2.5 rounded-full flex-shrink-0 bg-purple-400" />
-            <span className="flex-1 min-w-0">
+            <span className="flex-[1_1_14rem] min-w-0">
               <span className="font-medium text-slate-800 dark:text-slate-100">{t.title}</span>
               <span className="text-sm bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 px-1.5 py-0.5 rounded-sm ml-2">task</span>
             </span>
-            {t.category && <span className="text-sm text-slate-500 dark:text-slate-400 flex-shrink-0">{t.category}</span>}
+            {t.category && <span className="text-sm text-slate-600 dark:text-slate-300 max-w-full">{t.category}</span>}
           </button>
         )
       }
@@ -100,11 +100,11 @@ export function DueWindowList({ items, today, isLoading, onMarkDone, onUndone, g
         return (
           <button key={`cl-${ci.id}`} data-due-item type="button" className={rowButton} onClick={() => navigate(`/profile/${ci.row_id}?gridId=${ci.grid_id}`)}>
             <span className="w-2.5 h-2.5 rounded-full flex-shrink-0 bg-teal-400" />
-            <span className="flex-1 min-w-0">
+            <span className="flex-[1_1_14rem] min-w-0">
               <span className="font-medium text-slate-800 dark:text-slate-100">{ci.title}</span>
               <span className="text-sm bg-teal-100 dark:bg-teal-900/30 text-teal-700 dark:text-teal-300 px-1.5 py-0.5 rounded-sm ml-2">checklist</span>
             </span>
-            <span className="text-sm text-slate-500 dark:text-slate-400 flex-shrink-0">{ci.client_name} &middot; {ci.grid_name}</span>
+            <span className="text-sm text-slate-600 dark:text-slate-300 max-w-full">{ci.client_name} &middot; {ci.grid_name}</span>
           </button>
         )
       }
@@ -113,11 +113,11 @@ export function DueWindowList({ items, today, isLoading, onMarkDone, onUndone, g
         return (
           <button key={`fu-${f.id}`} data-due-item type="button" className={rowButton} onClick={() => navigate(`/profile/${f.row_id}?gridId=${f.grid_id}`)}>
             <span className="w-2.5 h-2.5 rounded-full flex-shrink-0 bg-amber-400" />
-            <span className="flex-1 min-w-0">
+            <span className="flex-[1_1_14rem] min-w-0">
               <span className="font-medium text-slate-800 dark:text-slate-100">{f.client_name}</span>
               <span className="text-sm bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 rounded-sm ml-2">follow-up</span>
             </span>
-            <span className="text-sm text-slate-500 dark:text-slate-400 flex-shrink-0">{f.grid_name}</span>
+            <span className="text-sm text-slate-600 dark:text-slate-300 max-w-full">{f.grid_name}</span>
           </button>
         )
       }
@@ -149,7 +149,7 @@ export function DueWindowList({ items, today, isLoading, onMarkDone, onUndone, g
           ))}
           {shown.length < items.length && (
             <div className="flex items-center gap-3 pt-3 flex-wrap border-t border-slate-200 dark:border-slate-700">
-              <p className="flex-1 min-w-0 text-base text-slate-600 dark:text-slate-300">
+              <p className="flex-[1_1_14rem] min-w-0 text-base text-slate-600 dark:text-slate-300">
                 Showing the soonest {shown.length.toLocaleString()} of {items.length.toLocaleString()}.
               </p>
               <SecondaryButton size="compact" onClick={() => setShowAll(true)}>Show all {items.length.toLocaleString()}</SecondaryButton>

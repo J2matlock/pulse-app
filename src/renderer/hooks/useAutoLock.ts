@@ -86,16 +86,11 @@ export function useAutoLock(
     return () => events.forEach(ev => window.removeEventListener(ev, ping, HEARD))
   }, [isPasswordSetup])
 
-  // Listen for main-process force-lock (fallback if renderer is unresponsive)
-  useEffect(() => {
-    if (isLocked || !isPasswordSetup) return
-
-    const unsub = window.api.on(IPC.AUTH_FORCE_LOCK, () => {
-      useSettingsStore.getState().lock()
-    })
-
-    return unsub
-  }, [isLocked, isPasswordSetup])
+  // Main may already have a live key during the first-run recovery prompt,
+  // before the window knows setup is complete. Always hear the lock.
+  useEffect(() => window.api.on(IPC.AUTH_FORCE_LOCK, () => {
+    void useSettingsStore.getState().lock('forced')
+  }), [])
 
   // The main process is about to close the database (a forced lock, a quit):
   // send pending edits, then say so. Main waits about a second at most.
@@ -114,9 +109,9 @@ export function useAutoLock(
       if (isMod(e) && !e.shiftKey && e.key.toLowerCase() === 'l') {
         e.preventDefault()
         // Nothing to lock until a password exists
-        if (!useSettingsStore.getState().isPasswordSetup) return
-        useSettingsStore.getState().lock()
-        useSettingsStore.getState().setLocked(true)
+        const state = useSettingsStore.getState()
+        if (!state.isPasswordSetup || state.isLocked) return
+        void state.lock()
       }
     }
     window.addEventListener('keydown', handler)

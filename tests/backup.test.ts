@@ -13,6 +13,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { copyFileSync, existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync, statSync, utimesSync, symlinkSync, chmodSync } from 'fs'
 import { join, basename, dirname } from 'path'
 import { createHash } from 'crypto'
+import yazl from 'yazl'
 import type { Database } from 'better-sqlite3-multiple-ciphers'
 import {
   createTestDb,
@@ -22,7 +23,7 @@ import {
   TEST_PASSWORD,
   type TestDb,
 } from './helpers'
-import { PROD_TEST_KEY_HEX, createProdFormatDb, writeZip, writeZipWithRawNames, readZip, countRows } from './backupTestUtils'
+import { PROD_TEST_KEY_HEX, TEST_KEY_ENVELOPE, createProdFormatDb, writeZip, writeZipWithRawNames, readZip, countRows } from './backupTestUtils'
 import { allMigrations } from './helpers'
 
 let t: TestDb
@@ -66,8 +67,8 @@ vi.mock('electron-store', () => {
 vi.mock('../src/main/auth', () => ({
   getStoredDbPath: () => _currentDbPath,
   getDbKey: () => Buffer.from(PROD_TEST_KEY_HEX, 'hex'),
-  getKeyEnvelope: () => null,
-  isValidKeyEnvelope: () => false,
+  getKeyEnvelope: () => TEST_KEY_ENVELOPE,
+  isValidKeyEnvelope: (v: { v?: number }) => v?.v === 1,
   unwrapKeyEnvelope: async () => { throw new Error('Incorrect password or recovery key') },
   adoptRestoredDbKey: async () => {},
 }))
@@ -116,6 +117,7 @@ import {
   LOCKED_DURING_RESTORE,
   stopBackupsForErase,
   runPreMigrationBackup,
+  finishMigrationBackup,
   describeBackupError,
   type DatabaseBridge,
 } from '../src/main/backup'
@@ -224,6 +226,35 @@ describe('runAutoBackup', () => {
     expect(autoFiles()).toEqual([])
   })
 
+  it('keeps the last good backup if another reader prevents a complete checkpoint', async () => {
+    const { gridId } = seedGrid(t.db, { rowCount: 3, columnCount: 1 })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    await runAutoBackup()
+    const last = join(backupDir, autoFiles()[0]!)
+    const before = readFileSync(last)
+    t.db.pragma('busy_timeout = 0')
+    const reader = openTestDb(t.dbPath)
+    try {
+      reader.exec('BEGIN')
+      reader.prepare('SELECT COUNT(*) FROM rows').get()
+      t.db.prepare('INSERT INTO rows (grid_id, position) VALUES (?, 99)').run(gridId)
+      await expect(runAutoBackup()).rejects.toMatchObject({ code: 'WAL_BUSY' })
+      expect(getBackupInfo().lastAutoBackupFailed).toBe(true)
+      expect(autoFiles()).toEqual([basename(last)])
+      expect(readFileSync(last).equals(before)).toBe(true)
+    } finally { reader.close() }
+  })
+
+  it('does not publish a pre-migration copy when the checkpoint leaves pages behind', () => {
+    const pragma = vi.fn((sql: string) => sql.includes('wal_checkpoint')
+      ? [{ busy: 0, log: 12, checkpointed: 8 }] : t.db.pragma(sql))
+    expect(() => runPreMigrationBackup(55, 56, t.dbPath, {
+      pragma, exec: sql => t.db.exec(sql), prepare: sql => t.db.prepare(sql),
+    })).toThrow(/latest changes/)
+    expect(pragma).toHaveBeenCalledWith('locking_mode=NORMAL')
+    expect(readdirSync(backupDir)).toEqual([])
+  })
+
   it('fails cleanly when the WAL checkpoint throws: no partial file, failure recorded, lock released', async () => {
     seedGrid(t.db, { rowCount: 5, columnCount: 3 })
     const calls: string[] = []
@@ -293,6 +324,30 @@ describe('runAutoBackup', () => {
 // ── Layer 3: manual backup (.pulse-backup) ───────────────────────────────────
 
 describe('runManualBackup', () => {
+  it('reports a snapshot read error without replacing the destination or leaving a partial archive', async () => {
+    const dest = join(t.tmpDir, 'kept.pulse-backup')
+    writeFileSync(dest, 'old backup')
+    const addFile = yazl.ZipFile.prototype.addFile
+    const missing = vi.spyOn(yazl.ZipFile.prototype, 'addFile').mockImplementationOnce(function (this: yazl.ZipFile, path, name) {
+      addFile.call(this, path + '.missing', name)
+    })
+    try {
+      await expect(runManualBackup(dest)).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally { missing.mockRestore() }
+    expect(readFileSync(dest, 'utf8')).toBe('old backup')
+    expect(readdirSync(t.tmpDir).filter(f => f.endsWith('.pulse-backup.tmp'))).toEqual([])
+    expect(readdirSync(backupDir)).toEqual([])
+  })
+
+  it('keeps simultaneous backup snapshots separate', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    seedGrid(t.db, { rowCount: 3, columnCount: 1 })
+    const backups = ['first', 'second'].map(name => runManualBackup(join(t.tmpDir, name)))
+    expect(readdirSync(backupDir).filter(f => f.startsWith('pulse-snapshot-'))).toHaveLength(2)
+    const results = await Promise.all(backups)
+    expect(results.every(r => existsSync(r.destPath))).toBe(true)
+  })
+
   it('writes a .pulse-backup holding the database and matching metadata', async () => {
     const { gridId } = seedGrid(t.db, { rowCount: 10, columnCount: 2 })
     const dest = join(t.tmpDir, 'usb', 'my-backup')
@@ -302,9 +357,9 @@ describe('runManualBackup', () => {
     expect(destPath).toBe(dest + '.pulse-backup')
     expect(sizeBytes).toBeGreaterThan(0)
     const entries = await readZip(destPath)
-    expect([...entries.keys()].sort()).toEqual(['backup-meta.json', 'test.db'])
+    expect([...entries.keys()].sort()).toEqual(['backup-meta.json', 'key-envelope.json', 'test.db'])
     const meta = JSON.parse(entries.get('backup-meta.json')?.toString('utf8') ?? '{}')
-    expect(meta).toMatchObject({ backupType: 'manual', appVersion: '0.0.0-test', dbFilename: 'test.db', has_key_envelope: false })
+    expect(meta).toMatchObject({ backupType: 'manual', appVersion: '0.0.0-test', dbFilename: 'test.db', has_key_envelope: true })
     const dbData = entries.get('test.db') ?? Buffer.alloc(0)
     expect(createHash('sha256').update(dbData).digest('hex')).toBe(meta.dbSha256)
 
@@ -350,6 +405,18 @@ describe('Manual Backup into folders with apostrophes and accents (AUDIT-002)', 
 // ── Restore round trips through the real functions ───────────────────────────
 
 describe('Restore', () => {
+  it('does not swap files underneath a connection that failed to close', async () => {
+    const { gridId } = seedGrid(t.db, { rowCount: 2, columnCount: 1 })
+    const { destPath } = await runManualBackup(join(t.tmpDir, 'before'))
+    t.db.prepare('DELETE FROM rows WHERE grid_id = ?').run(gridId)
+    setDatabaseBridge({ getDb: () => t.db, closeDatabase: () => { throw new Error('close failed') } })
+    await expect(restoreFromPulseBackup(destPath)).rejects.toThrow('close failed')
+    expect(t.db.open).toBe(true)
+    t.db.close()
+    const stillHere = openTestDb(t.dbPath)
+    try { expect(countRows(stillHere, 'rows', 'grid_id = ?', gridId)).toBe(0) } finally { stillHere.close() }
+  })
+
   it('create 10 records → backup → delete 5 → restore → all 10 back, with a safety copy of the 5', async () => {
     const { gridId, columnIds, rowIds } = seedGrid(t.db, { rowCount: 10, columnCount: 1 })
     const ins = t.db.prepare('INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)')
@@ -486,6 +553,34 @@ describe('Restore', () => {
 })
 
 describe('restoreFromDb', () => {
+  it('leaves an unrelated temporary file next to the live database alone', async () => {
+    seedGrid(t.db, { rowCount: 2, columnCount: 1 })
+    await runAutoBackup()
+    writeFileSync(t.dbPath + '.tmp', 'keep this')
+    await restoreFromDb(join(backupDir, autoFiles()[0]!))
+    expect(readFileSync(t.dbPath + '.tmp', 'utf8')).toBe('keep this')
+  })
+
+  it.each(['20200101-120000', '20261218-120000'])('preserves the chosen safety copy %s despite retention and clock collisions', async stamp => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 18, 12))
+    const source = join(backupDir, `pulse-pre-restore-${stamp}.db`)
+    const { gridId } = seedGrid(t.db, { rowCount: 2, columnCount: 1 })
+    t.db.pragma('wal_checkpoint(TRUNCATE)')
+    copyFileSync(t.dbPath, source)
+    t.db.prepare('DELETE FROM rows WHERE grid_id = ?').run(gridId)
+    for (const day of ['01', '02', '03']) writeFileSync(join(backupDir, `pulse-pre-restore-202601${day}-120000.db`), 'old')
+    const safety = await restoreFromDb(source)
+    expect(safety).not.toBe(source)
+    expect(readdirSync(backupDir).filter(f => f.startsWith('pulse-pre-restore-'))).toHaveLength(3)
+    for (const file of [source, t.dbPath, safety]) {
+      const db = openTestDb(file)
+      try {
+        expect(db.prepare('SELECT COUNT(*) AS n FROM rows WHERE grid_id = ?').get(gridId)).toEqual({ n: file === safety ? 0 : 2 })
+      } finally { db.close() }
+    }
+  })
+
   it('restores database to exact state at backup time', async () => {
     // Seed 10 clients with cell data
     const { gridId, columnIds, rowIds } = seedGrid(t.db, { rowCount: 10, columnCount: 2 })
@@ -596,7 +691,29 @@ describe('restoreFromDb', () => {
     await expect(restoreFromDb(fakePath)).rejects.toThrow('Backup file not found')
   })
 
-  it('removes WAL/SHM files before overwriting to prevent journal replay', async () => {
+  it.each(['-wal', '-journal'])('refuses to replace a closed workspace with a nonempty %s', async suffix => {
+    const { destPath } = await runManualBackup(join(t.tmpDir, 'out', 'closed'))
+    t.db.close()
+    setDatabaseBridge({ closeDatabase: () => {}, getDb: () => { throw new Error('DB closed') } })
+    const raw = join(backupDir, 'previous.db')
+    copyFileSync(t.dbPath, raw)
+    writeFileSync(t.dbPath + suffix, 'recent changes')
+    await expect(restoreFromDb(raw)).rejects.toMatchObject({ code: 'WAL_BUSY' })
+    await expect(restoreFromPulseBackup(destPath)).rejects.toMatchObject({ code: 'WAL_BUSY' })
+    expect(readFileSync(t.dbPath + suffix, 'utf8')).toBe('recent changes')
+    expect(readdirSync(backupDir)).toEqual(['previous.db'])
+  })
+
+  it('does not install a raw backup that needs its own journal', async () => {
+    const source = join(backupDir, 'unfinished.db')
+    writeFileSync(source, 'older checkpoint')
+    writeFileSync(source + '-wal', 'newer edits')
+    await expect(restoreFromDb(source)).rejects.toMatchObject({ code: 'WAL_BUSY' })
+    expect(t.db.open).toBe(true)
+    expect(readdirSync(backupDir).sort()).toEqual(['unfinished.db', 'unfinished.db-wal'])
+  })
+
+  it('removes an empty WAL and stale SHM before overwriting to prevent journal replay', async () => {
     seedGrid(t.db, { rowCount: 3, columnCount: 1 })
     // Force WAL file creation by writing data
     t.db.prepare("INSERT INTO rows (grid_id, position, created_at, updated_at) VALUES (1, 99, datetime('now'), datetime('now'))").run()
@@ -608,7 +725,7 @@ describe('restoreFromDb', () => {
     copyFileSync(t.dbPath, backupPath)
 
     // Create fake WAL/SHM to simulate leftover journal
-    writeFileSync(t.dbPath + '-wal', Buffer.alloc(1024))
+    writeFileSync(t.dbPath + '-wal', Buffer.alloc(0))
     writeFileSync(t.dbPath + '-shm', Buffer.alloc(1024))
 
     expect(existsSync(t.dbPath + '-wal')).toBe(true)
@@ -635,6 +752,20 @@ describe('restoreFromDb', () => {
 // ── Verify (uses production-format databases: real key, real SQLCipher settings) ──
 
 describe('verifyBackup', () => {
+  it('isolates archive checks started in the same millisecond', async () => {
+    const { withBackupDbFile } = await import('../src/main/backup')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const first = join(t.tmpDir, 'first.pulse-backup')
+    const second = join(t.tmpDir, 'second.pulse-backup')
+    await writeZip(first, { 'pulse.db': 'first' })
+    await writeZip(second, { 'pulse.db': 'second' })
+    const previews = await Promise.all([first, second].map(path =>
+      withBackupDbFile(path, file => ({ file, content: readFileSync(file, 'utf8') }))))
+    expect(previews[0]!.file).not.toBe(previews[1]!.file)
+    expect(previews.map(p => p.content)).toEqual(['first', 'second'])
+    expect(readdirSync(backupDir)).toEqual([])
+  })
+
   it('a valid .db backup reports the app schema version and table count', async () => {
     const p = makeProdFormatBackupDb('verify-valid.db', 5)
     const result = await verifyBackup(p)
@@ -896,6 +1027,21 @@ describe('Auto-backup tiered retention', () => {
 })
 
 describe('crash leftovers in Pulse\'s own folders (A24-12)', () => {
+  it('cleans only the current portable folder, even before the saved database path refreshes', () => {
+    const previous = join(t.tmpDir, 'previous')
+    _currentDbPath = join(previous, 'pulse.db')
+    mkdirSync(join(previous, 'backups'), { recursive: true })
+    const local = join(backupDir, 'pulse.db.tmp')
+    const other = join(previous, 'backups', 'pulse.db.tmp')
+    for (const p of [local, other]) {
+      writeFileSync(p, 'old')
+      utimesSync(p, 1, 1)
+    }
+    expect(cleanCrashLeftovers()).toBe(1)
+    expect(existsSync(local)).toBe(false)
+    expect(existsSync(other)).toBe(true)
+  })
+
   it('removes extracted and half-copied databases over an hour old, and nothing newer or unrelated', () => {
     const now = Date.now()
     const old = (now - 2 * 60 * 60 * 1000) / 1000
@@ -1005,6 +1151,16 @@ describe('size limits on what is read from a backup file (security sweep L3)', (
 })
 
 describe('backup files are owner-only (security sweep L4)', () => {
+  it('leaves unrelated temporary files alone and removes the new temp on a failed rename', async () => {
+    const folder = join(t.tmpDir, 'Documents')
+    const path = join(folder, 'my-backup.pulse-backup')
+    mkdirSync(path, { recursive: true })
+    writeFileSync(path + '.tmp', 'unrelated')
+    await expect(runManualBackup(path)).rejects.toThrow()
+    expect(readFileSync(path + '.tmp', 'utf8')).toBe('unrelated')
+    expect(readdirSync(folder).sort()).toEqual([basename(path), basename(path) + '.tmp'])
+  })
+
   it('"Back up now…" writes the .pulse-backup with mode 0600 where the file system has modes', async () => {
     if (process.platform === 'win32') return
     const out = join(t.tmpDir, 'Documents')
@@ -1098,6 +1254,26 @@ describe('safety copies survive a clock that went back a little', () => {
     const made = readdirSync(backupDir).filter(f => f.startsWith('pulse-pre-migration-v55-to-v56-'))
     expect(made).toHaveLength(1)
     expect(readdirSync(backupDir).filter(f => f.startsWith('pulse-pre-migration-'))).toHaveLength(5)
+  })
+
+  it('keeps the original across partial upgrades and bounds copies even after many retries', () => {
+    runPreMigrationBackup(30, 56, t.dbPath, t.db)
+    const copies = (): string[] => readdirSync(backupDir).filter(f => f.startsWith('pulse-pre-migration-'))
+    const original = join(backupDir, copies()[0]!)
+    const bytes = readFileSync(original)
+    for (let retry = 0; retry < 8; retry++) {
+      t.db.prepare('UPDATE app_meta SET value = ? WHERE key = ?').run(String(40 + retry), 'schema_version')
+      runPreMigrationBackup(40 + retry, 56, t.dbPath, t.db)
+      expect(readFileSync(original).equals(bytes)).toBe(true)
+      expect(copies()).toHaveLength(2)
+      expect(copies().some(f => f.startsWith(`pulse-pre-migration-v${40 + retry}-to-v56-`))).toBe(true)
+    }
+    finishMigrationBackup(t.dbPath)
+    expect(copies().some(f => /-(pending|retry)\.db$/.test(f))).toBe(false)
+    expect(copies().some(f => readFileSync(join(backupDir, f)).equals(bytes))).toBe(true)
+    runPreMigrationBackup(56, 57, t.dbPath, t.db)
+    expect(copies()).toHaveLength(3)
+    expect(copies().find(f => f.endsWith('-pending.db'))).toMatch(/^pulse-pre-migration-v56-to-v57-/)
   })
 })
 

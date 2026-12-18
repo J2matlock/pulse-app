@@ -31,7 +31,7 @@ export const ContactRow = React.memo(function ContactRow({ provider, isSelected,
   return (
     <div
       onClick={onClick}
-      className={`flex items-center gap-3 px-4 rounded-lg cursor-pointer transition-colors ${
+      className={`flex flex-wrap items-center gap-3 px-4 py-1 rounded-lg cursor-pointer transition-colors ${
         isSelected
           ? 'bg-blue-50 dark:bg-blue-900/20 border border-blue-500'
           : isFocused
@@ -58,17 +58,18 @@ export const ContactRow = React.memo(function ContactRow({ provider, isSelected,
       </button>
 
       {/* Name + Org */}
-      <div className="min-w-0 flex-1">
+      <button type="button" data-open-contact={p.id} aria-label={p.name}
+        className="hit-44 min-w-[8rem] flex-1 text-left rounded-lg focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500">
         <span className="font-medium text-slate-900 dark:text-white truncate block">{p.name}</span>
         {p.org_name && p.org_name !== p.name && (
           <span className="text-sm text-slate-500 dark:text-slate-400 truncate block">{p.org_name}</span>
         )}
-      </div>
+      </button>
 
       {/* Category */}
       {p.category_name && (
         <span
-          className="px-2 py-0.5 rounded-sm text-sm font-medium flex-shrink-0"
+          className="px-2 py-0.5 rounded-sm text-sm font-medium flex-shrink-0 max-w-[22%] truncate"
           style={{
             backgroundColor: (p.category_color || '#64748b') + '20',
             color: p.category_color || '#64748b',
@@ -80,7 +81,7 @@ export const ContactRow = React.memo(function ContactRow({ provider, isSelected,
 
       {/* Phone */}
       {p.phone_main && (
-        <span className="text-sm text-slate-600 dark:text-slate-400 flex-shrink-0 hidden md:inline" style={{ fontSize: 15 }}>
+        <span className="text-sm text-slate-600 dark:text-slate-400 flex-shrink-0 max-w-[22%] truncate hidden @min-[620px]:inline" style={{ fontSize: 15 }}>
           {p.phone_main}
         </span>
       )}
@@ -92,7 +93,7 @@ export const ContactRow = React.memo(function ContactRow({ provider, isSelected,
       </div>
 
       {/* Last contacted */}
-      <span className="text-sm text-slate-500 dark:text-slate-400 flex-shrink-0 w-16 text-right hidden lg:inline">
+      <span className="text-sm text-slate-500 dark:text-slate-400 flex-shrink-0 w-16 text-right hidden @min-[740px]:inline">
         {relativeTime(p.last_interaction_at)}
       </span>
     </div>

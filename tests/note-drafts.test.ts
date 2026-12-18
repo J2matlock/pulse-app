@@ -52,7 +52,7 @@ type Result = { ok: true; data: unknown } | { ok: false; error: string }
 async function invoke(channel: string, ...args: unknown[]): Promise<Result> {
   const handler = handlers.get(channel)
   if (!handler) throw new Error(`No handler registered for channel: ${channel}`)
-  return await handler({ senderFrame: { parent: null } }, ...args) as Result
+  return await handler({ senderFrame: { parent: null, url: 'app://bundle/index.html' } }, ...args) as Result
 }
 
 function draft(content: string, more: Partial<NoteDraft> = {}): NoteDraft {

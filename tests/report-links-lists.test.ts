@@ -101,6 +101,40 @@ describe('in a report', () => {
   })
   afterEach(() => cleanupTestDb(t))
 
+  it('shows and filters tag labels from the list and a linked record, including in exported results', () => {
+    const tags = (id: number) => Number(t.db.prepare("INSERT INTO columns (grid_id, name, column_type, position) VALUES (?, 'Tags', 'tag', 8)")
+      .run(id).lastInsertRowid)
+    const jobTags = tags(jobs)
+    const customerTags = tags(customers)
+    const own = `col:${jobTags}`
+    const linked = `lnk:${customerLink}:${customerTags}`
+    cell(jobRows[0]!, jobTags, '["Roof","Repair"]')
+    cell(jobRows[1]!, jobTags, 'Roof,Repair')
+    cell(custRows[0]!, customerTags, '["Permit","Insurance"]')
+    cell(custRows[1]!, customerTags, '[]')
+    cell(custRows[2]!, customerTags, '["=sum(1)"]')
+    const listed = run(jobs, { columns: [own, linked] })
+    expect(listed.rows.map(row => [row[own], row[linked]])).toEqual([
+      ['Roof, Repair', 'Permit, Insurance'], ['Roof, Repair', null], [null, '=sum(1)'], [null, null],
+    ])
+    expect(run(jobs, { filters: [{ field: linked, operator: 'equals', value: 'Permit, Insurance' }] }).matched).toBe(1)
+    expect(run(jobs, { filters: [{ field: linked, operator: 'is_empty', value: '' }] }).matched).toBe(2)
+    expect(run(jobs, { groupBy: [{ field: own }] }).rows).toContainEqual({ g0: 'Roof, Repair', v0: 2 })
+    const csv = reportToCsv(listed, 'iso')
+    expect(csv).toContain('"Roof, Repair","Permit, Insurance"')
+    expect(csv).toContain("'=sum(1)")
+  })
+
+  it('calculates today on the report day for both the record and its linked record', () => {
+    const formula = (gridId: number, colId: number) => Number(t.db.prepare("INSERT INTO columns (grid_id, name, column_type, position, config) VALUES (?, 'Days elapsed', 'formula', 8, ?)")
+      .run(gridId, JSON.stringify({ formula: { expr: `today - [#${colId}]`, result: 'number', decimals: 0 } })).lastInsertRowid)
+    cell(jobRows[0]!, jobDue, '2024-02-28')
+    cell(custRows[0]!, since, '2024-02-27')
+    const own = `col:${formula(jobs, jobDue)}`
+    const linked = `lnk:${customerLink}:${formula(customers, since)}`
+    expect(run(jobs, { columns: [own, linked] }, new Date(2024, 2, 1, 12)).rows[0]).toEqual({ [own]: 2, [linked]: 3 })
+  })
+
   it('offers the columns of a record one link away when each line has at most one, and says why not otherwise', () => {
     const ids = reportFields(jobs, 'records').map(f => f.id)
     expect(ids).toEqual(expect.arrayContaining([`lnk:${customerLink}:${town}`, `lnk:${customerLink}:${custName}`, `lnk:${customerLink}:${since}`]))
@@ -214,6 +248,17 @@ describe('in a report', () => {
       // Ada's earliest job is due in 10 days, Ben's in 70 (outside the 60)
       expect(res.rows.map(r => [r['dl:list'], r['dl:rule'], r['dl:due']])).toEqual([['Jobs', 'Due', addDays(localDateString(), 10)], ['Customers', 'Next job', addDays(localDateString(), 10)], ['Customers', 'Renew', addDays(localDateString(), 20)]])
       expect(reportFields(jobs, 'deadlines', [customers]).find(f => f.id === 'dl:rule')!.options).toEqual(['Due', 'Renew', 'Next job'])
+    })
+
+    it('includes archived deadlines only on request with one or several lists, always excluding Trash', () => {
+      t.db.prepare('UPDATE rows SET is_active = 0 WHERE id = ?').run(jobRows[0])
+      t.db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now') WHERE id = ?").run(jobRows[1])
+      for (const lists of [[], [customers]]) {
+        const config = { source: 'deadlines' as const, lists }
+        const others = lists.length ? 2 : 0
+        expect(run(jobs, config).matched).toBe(others)
+        expect(run(jobs, { ...config, includeArchived: true }).matched).toBe(others + 1)
+      }
     })
 
     it('a list in the Trash, or the report\'s own list named again, is left out; only deadlines take other lists', () => {

@@ -119,9 +119,10 @@ describe('idArg', () => {
     expect(idArg().safeParse(value)).toMatchObject({ success: false, error: { issues: [{ message: 'Invalid ID' }] } })
   })
 
-  it('accepts positive integers, as validId does', () => {
+  it('accepts only positive safe integers, as validId does', () => {
     expect(idArg().safeParse(1)).toMatchObject({ success: true, data: 1 })
-    expect(idArg().safeParse(2 ** 60)).toMatchObject({ success: true })
+    expect(idArg().safeParse(Number.MAX_SAFE_INTEGER)).toMatchObject({ success: true })
+    expect(idArg().safeParse(2 ** 60)).toMatchObject({ success: false })
   })
 
   it('can say something else', () => {

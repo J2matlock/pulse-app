@@ -16,10 +16,13 @@ vi.mock('../../../../src/shared/directDriveBackup', async (importOriginal) => {
 })
 
 import { RestoreFromBackupForm } from '../../../../src/renderer/components/shared/RestoreFromBackupForm'
+import { useSettingsStore } from '../../../../src/renderer/stores/settingsStore'
+import toast from 'react-hot-toast'
 
 const PASSWORD = 'A-Strong-New-Pass-42'
 
 beforeEach(() => {
+  vi.clearAllMocks()
   invoke.mockReset()
   invoke.mockImplementation(async (channel: string) => {
     if (channel === 'app:show-file-dialog') return { ok: true, data: { canceled: false, filePaths: ['/home/me/Documents/old.pulse-backup'] } }
@@ -30,6 +33,30 @@ beforeEach(() => {
 })
 
 describe('RestoreFromBackupForm', () => {
+  it('returns to the lock screen with the new password after a committed restore fails to open', async () => {
+    const lock = vi.spyOn(useSettingsStore.getState(), 'lock').mockResolvedValue()
+    const onRestored = vi.fn()
+    const onCancel = vi.fn()
+    invoke.mockImplementation(async (channel: string) => channel === 'auth:restore-from-backup'
+      ? { ok: false, error: 'DB_OPEN_FAILED:migration' }
+      : { ok: true, data: { platform: 'linux' } })
+    try {
+      render(<RestoreFromBackupForm initialBackupPath="/backups/data.pulse-backup" onCancel={onCancel} onRestored={onRestored} />)
+      fireEvent.change(screen.getByLabelText(/Password or recovery key for this backup/), { target: { value: 'old password' } })
+      fireEvent.change(document.getElementById('restore-new-password')!, { target: { value: PASSWORD } })
+      fireEvent.change(document.getElementById('restore-confirm')!, { target: { value: PASSWORD } })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Restore backup' })) })
+      expect(lock).toHaveBeenCalledWith('forced')
+      expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/new password.*update didn't finish/), expect.objectContaining({ toasterId: 'locked' }))
+      expect(onCancel).not.toHaveBeenCalled()
+      expect(onRestored).not.toHaveBeenCalled()
+      expect((document.getElementById('restore-secret') as HTMLInputElement).value).toBe('')
+      expect((document.getElementById('restore-new-password') as HTMLInputElement).value).toBe('')
+    } finally {
+      lock.mockRestore()
+    }
+  })
+
   it('the Restore button says what is missing instead of sitting greyed out', async () => {
     render(<RestoreFromBackupForm onCancel={vi.fn()} onRestored={vi.fn()} />)
     const restore = screen.getByRole('button', { name: 'Restore backup' }) as HTMLButtonElement
@@ -38,40 +65,45 @@ describe('RestoreFromBackupForm', () => {
     expect(screen.getByRole('alert').textContent).toMatch(/Choose the backup file first/)
   })
 
-  it('reads what autofill put in the boxes, and shows the synced-folder advice before carrying on', async () => {
+  it('reads autofill and finishes signing in before showing synced-folder advice', async () => {
     const onRestored = vi.fn()
     render(<RestoreFromBackupForm onCancel={vi.fn()} onRestored={onRestored} />)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Choose a .pulse-backup file/ })) })
+    expect(invoke).toHaveBeenCalledWith('app:show-file-dialog', expect.objectContaining({
+      filters: [{ name: 'Pulse backup', extensions: ['pulse-backup'] }, { name: 'All files', extensions: ['*'] }],
+    }))
     // Filled without change events, as a password manager can
     ;(document.getElementById('restore-secret') as HTMLInputElement).value = 'old password'
     ;(document.getElementById('restore-new-password') as HTMLInputElement).value = PASSWORD
     ;(document.getElementById('restore-confirm') as HTMLInputElement).value = PASSWORD
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Restore backup' })) })
     expect(invoke).toHaveBeenCalledWith('auth:restore-from-backup', '/home/me/Documents/old.pulse-backup', 'old password', PASSWORD, '')
-    expect(screen.getByText(/inside OneDrive/)).toBeTruthy()
-    expect(onRestored).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(onRestored).toHaveBeenCalled()
+    expect(onRestored).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
+    expect(toast).toHaveBeenCalledWith(expect.stringMatching(/inside OneDrive/), expect.objectContaining({ duration: 20000 }))
+    expect(onRestored).toHaveBeenCalledBefore(vi.mocked(toast))
   })
 
-  it('turns an open-failure code into plain words, not "DB_OPEN_FAILED" (F-031)', async () => {
+  it('explains a committed Settings restore on the lock screen even after the form unmounts', async () => {
+    const reply = Promise.withResolvers<{ ok: false; error: string }>()
     invoke.mockImplementation(async (channel: string) => {
       if (channel === 'app:show-file-dialog') return { ok: true, data: { canceled: false, filePaths: ['/home/me/Documents/old.pulse-backup'] } }
-      if (channel === 'backup:restore-other') return { ok: false, error: 'DB_OPEN_FAILED:migration' }
+      if (channel === 'backup:restore-other') return reply.promise
       if (channel === 'app:get-info') return { ok: true, data: { platform: 'linux' } }
       return { ok: false, error: 'not in this test' }
     })
-    render(<RestoreFromBackupForm mode="replace" onCancel={vi.fn()} onRestored={vi.fn()} />)
+    const { unmount } = render(<RestoreFromBackupForm mode="replace" onCancel={vi.fn()} onRestored={vi.fn()} />)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Choose a .pulse-backup file/ })) })
     ;(document.getElementById('restore-secret') as HTMLInputElement).value = 'old password'
     ;(document.getElementById('restore-new-password') as HTMLInputElement).value = PASSWORD
     ;(document.getElementById('restore-confirm') as HTMLInputElement).value = PASSWORD
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Restore backup' })) })
     expect(invoke).toHaveBeenCalledWith('backup:restore-other', '/home/me/Documents/old.pulse-backup', 'old password', PASSWORD, '')
-    const text = document.body.textContent ?? ''
-    expect(text).not.toContain('DB_OPEN_FAILED')
-    expect(text).toContain("The backup was restored, but it couldn't be opened.")
-    expect(text).toContain("the update didn't finish")
+    // Main sends AUTH_FORCE_LOCK before answering the restore request.
+    unmount()
+    await act(async () => { reply.resolve({ ok: false, error: 'DB_OPEN_FAILED:migration' }) })
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/new password.*update didn't finish/), expect.objectContaining({ toasterId: 'locked' }))
+    expect(vi.mocked(toast.error).mock.calls[0][0]).not.toContain('DB_OPEN_FAILED')
   })
   it('removes a backup downloaded from Google Drive when the form closes, and nothing otherwise', async () => {
     invoke.mockImplementation(async (channel: string) => {

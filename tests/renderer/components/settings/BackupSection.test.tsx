@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 
 const mockInvoke = vi.fn()
 Object.defineProperty(window, 'api', { value: { invoke: mockInvoke, copyToClipboard: vi.fn() }, writable: true })
@@ -134,6 +134,123 @@ describe('BackupSection', () => {
     expect(await screen.findByText('Backup made')).toBeTruthy()
     expect(screen.getByText('Pulse 2.2.0')).toBeTruthy()
     expect(screen.queryByText('Schema version')).toBeNull()
+  })
+
+  it('directs someone who picked a ZIP to the original backup', async () => {
+    verify = { valid: false }
+    mockInvoke.mockImplementation(async (channel: string, ...args: unknown[]) =>
+      channel === 'app:show-file-dialog' ? { ok: true, data: { canceled: false, filePaths: ['/usb/files.zip'] } } : respond(channel, ...args))
+    render(<BackupSection saveSetting={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore from file…' }))
+    await waitFor(() => expect(toastFns.error).toHaveBeenCalledWith(expect.stringContaining('original .pulse-backup file'), expect.anything()))
+    expect(mockInvoke).not.toHaveBeenCalledWith('backup:preview', expect.anything())
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('only verifies one backup at a time and returns focus after cancel', async () => {
+    let finish!: (result: unknown) => void
+    const pending = new Promise(resolve => { finish = resolve })
+    mockInvoke.mockImplementation(async (name: string, ...args: unknown[]) => {
+      if (name === 'backup:verify') return pending
+      if (name === 'backup:auto-list') return { ok: true, data: [{ path: '/data/copy.db', timestamp: new Date(), sizeBytes: 1000 }] }
+      return respond(name, ...args)
+    })
+    render(<BackupSection saveSetting={vi.fn()} />)
+    const automatic = await screen.findByRole('button', { name: 'Restore' })
+    const file = screen.getByRole('button', { name: 'Restore from file…' })
+    fireEvent.click(automatic)
+    expect(screen.getByText('Checking backup…')).toBeTruthy()
+    expect(file.matches(':disabled')).toBe(true)
+    fireEvent.click(file)
+    expect(mockInvoke).not.toHaveBeenCalledWith('app:show-file-dialog', expect.anything())
+    await act(async () => { finish({ ok: true, data: { valid: true } }) })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(document.activeElement).toBe(automatic)
+    expect(file.matches(':enabled')).toBe(true)
+  })
+
+  async function beginRestore(other: boolean) {
+    if (other) verify = { valid: false, otherPulse: true }
+    const channel = other ? 'backup:restore-other' : 'backup:restore-file'
+    let finish!: (result: unknown) => void
+    const pending = new Promise(resolve => { finish = resolve })
+    const path = other ? '/usb/old-laptop.pulse-backup' : 'E:\\Backups\\My copy.PULSE-BACKUP'
+    mockInvoke.mockImplementation(async (name: string, ...args: unknown[]) => {
+      if (name === 'app:show-file-dialog') return { ok: true, data: { canceled: false, filePaths: [path] } }
+      return name === channel ? pending : respond(name, ...args)
+    })
+    const outside = vi.fn()
+    const view = render(<><button onClick={outside}>Go elsewhere</button><BackupSection saveSetting={vi.fn()} /></>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore from file…' }))
+    if (other) {
+      fireEvent.change(await screen.findByLabelText(/Password or recovery key for this backup/), { target: { value: 'old laptop pass' } })
+      fireEvent.change(screen.getByLabelText(/Your Pulse password from now on/), { target: { value: 'A-Strong-New-Pass-42' } })
+      fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: 'A-Strong-New-Pass-42' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Restore backup' }))
+    } else {
+      const phrase = await screen.findByLabelText(/Type RESTORE to confirm/)
+      const replace = screen.getByRole('button', { name: 'Replace my data with this backup' })
+      // The dialog resets its phrase on opening. Wait for it to take focus before typing.
+      await waitFor(() => expect(document.activeElement).toBe(phrase))
+      expect(replace.matches(':disabled')).toBe(true)
+      fireEvent.change(phrase, { target: { value: 'RESTORE' } })
+      expect(replace.matches(':enabled')).toBe(true)
+      fireEvent.click(replace)
+      expect(mockInvoke).toHaveBeenCalledWith(channel, path)
+    }
+    await waitFor(() => expect(mockInvoke.mock.calls.filter(c => c[0] === channel)).toHaveLength(1))
+    return { finish, outside, view }
+  }
+
+  it.each([true, false])('keeps restore and restart modal, with manual lock still available (other Pulse %s)', async other => {
+    const { finish, outside, view } = await beginRestore(other)
+    const busy = screen.getByRole('dialog')
+    expect(within(busy).queryByRole('button', { name: 'Close' })).toBeNull()
+    expect(document.activeElement).toBe(busy)
+    if (other) {
+      expect(busy.querySelectorAll('button:enabled, input:enabled')).toHaveLength(0)
+      expect(within(busy).getByRole('button', { name: 'old-laptop.pulse-backup' }).matches(':disabled')).toBe(true)
+    }
+    expect(fireEvent.keyDown(window, { key: 'Escape' })).toBe(false)
+    fireEvent.click(document.querySelector('[data-dialog-backdrop]')!)
+    expect(screen.getByRole('dialog')).toBe(busy)
+    expect(fireEvent.keyDown(window, { key: 'd', ctrlKey: true, shiftKey: true })).toBe(false)
+    expect(fireEvent.keyDown(window, { key: 'l', ctrlKey: true })).toBe(true)
+    expect(fireEvent.mouseUp(window, { button: 3 })).toBe(false)
+    const url = window.location.href
+    window.history.replaceState({}, '', '#/grid')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    expect(window.location.href).toBe(url)
+    fireEvent.click(screen.getByRole('button', { name: 'Go elsewhere' }))
+    expect(outside).not.toHaveBeenCalled()
+
+    await act(async () => { finish({ ok: true, data: { safetyPath: '/data/safety.pulse-backup' } }) })
+    const restart = screen.getByRole('button', { name: 'Restart now' })
+    expect(document.activeElement).toBe(restart)
+    expect(fireEvent.keyDown(window, { key: 'k', ctrlKey: true })).toBe(false)
+    expect(fireEvent.keyDown(window, { key: 'l', ctrlKey: true })).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Go elsewhere' }))
+    expect(outside).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(restart) })
+    expect(mockInvoke).toHaveBeenCalledWith('app:relaunch')
+    expect(toastFns.error).toHaveBeenCalledWith(expect.stringContaining('Close and reopen Pulse'))
+    expect(document.activeElement).toBe(restart)
+    view.unmount()
+    expect(fireEvent.keyDown(window, { key: 'k', ctrlKey: true })).toBe(true)
+  })
+
+  it.each([true, false])('allows recovery after a failed restore (other Pulse %s)', async other => {
+    const { finish, outside } = await beginRestore(other)
+    await act(async () => { finish({ ok: false, error: 'Incorrect password' }) })
+    expect(fireEvent.keyDown(window, { key: 'k', ctrlKey: true })).toBe(true)
+    if (other) {
+      const form = screen.getByRole('dialog')
+      expect(within(form).getByRole('button', { name: 'Restore backup' }).matches(':enabled')).toBe(true)
+      fireEvent.click(within(form).getByRole('button', { name: 'Close' }))
+    }
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Go elsewhere' }))
+    expect(outside).toHaveBeenCalledOnce()
   })
 
   it('offers to unlock a backup from another Pulse instead of calling it invalid', async () => {

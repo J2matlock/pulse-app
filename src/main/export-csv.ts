@@ -22,10 +22,15 @@ import { LIVE_GRID, NOT_TRASHED_ROW } from '../shared/liveRecords'
 function manualContactsByRow(rowIds: number[]): Map<number, string> {
   const out = new Map<number, string>()
   if (rowIds.length === 0) return out
-  const stmt = getDb().prepare('SELECT manual_contacts FROM rows WHERE id = ?')
-  for (const id of rowIds) {
-    const raw = (stmt.get(id) as { manual_contacts: string | null } | undefined)?.manual_contacts
-    if (!raw) continue
+  // Preserve pickRows' archived selections. Bind one JSON array so even a
+  // full export stays below SQLite's parameter limit.
+  const contacts = getDb().prepare(`
+    SELECT r.id, r.manual_contacts FROM rows r
+    JOIN grids g ON g.id = r.grid_id AND ${LIVE_GRID}
+    WHERE r.id IN (SELECT value FROM json_each(?)) AND ${NOT_TRASHED_ROW}
+      AND r.manual_contacts IS NOT NULL
+  `).all(JSON.stringify(rowIds)) as Array<{ id: number; manual_contacts: string }>
+  for (const { id, manual_contacts: raw } of contacts) {
     try {
       const list = JSON.parse(raw) as Array<{ type?: string; label?: string; value?: string }>
       const text = Array.isArray(list) ? list.filter(c => c?.value?.trim()).map(c => `${c.label || c.type || 'Contact'}: ${c.value}`).join('; ') : ''

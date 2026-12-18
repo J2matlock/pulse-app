@@ -2,6 +2,7 @@ import React, { useRef, useEffect, useState, useId } from 'react'
 import toast from 'react-hot-toast'
 import type { Column } from '../../../shared/types'
 import type { ColumnType } from '../../../shared/columnTraits'
+import { numberInputOk, parseNumberCell } from '../../../shared/numbers'
 import type { NavDirection } from '../../hooks/useGridCellNavigation'
 import { DateField, DATE_FIELD_TEXT } from '../ui/DateField'
 
@@ -25,6 +26,13 @@ interface Props {
 
 /** The kinds whose typing Escape can put back. A date's old value is never lost, so it has nothing to put back */
 const DISCARDABLE: ReadonlySet<ColumnType> = new Set<ColumnType>(['text', 'notes', 'address', 'phone', 'email', 'url', 'number', 'currency'])
+
+const NUMBER_HINT = 'Enter a complete number, like 12.50 or 1,200.50.'
+
+/** Native number inputs reject formatted amounts. Keep the digits, including trailing zeros. */
+function numberEditText(text: string): string {
+  return text.replace(/[$,\s]/g, '').replace(/^\+/, '').replace(/\.(?=[eE]|$)/, '')
+}
 
 const BASE_STYLE: React.CSSProperties = {
   width: '100%',
@@ -56,14 +64,54 @@ const TEXTAREA_ADDRESS_STYLE: React.CSSProperties = { ...BASE_STYLE, resize: 'no
  */
 export function CellEditor({ column, value, onSave, onCancel, onDiscard, placeholder, initialChar }: Props): React.ReactElement {
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(null)
-  const [localValue, setLocalValue] = useState(initialChar !== undefined ? initialChar : (value ?? ''))
+  const kind = column.column_type
+  const numeric = kind === 'number' || kind === 'currency'
+  // Keep ambiguous old imports visible exactly as entered until corrected.
+  const legacy = numeric && !!value && !numberInputOk(value)
+  const original = numeric && !legacy ? numberEditText(value ?? '') : (value ?? '')
+  const [localValue, setLocalValue] = useState(initialChar ?? original)
   const savedRef = useRef(false)
+  const [numberError, setNumberError] = useState(false)
+  const partialRef = useRef(false)
+  const hintId = useId()
+
+  function warnNumber(message: string) {
+    setNumberError(true)
+    toast.error(message, { id: hintId, ariaProps: { role: 'alert', 'aria-live': 'assertive' } })
+  }
+
+  function resumeNumber(badInput: boolean) {
+    partialRef.current = badInput
+    if (numberError) {
+      toast.dismiss(hintId)
+      setNumberError(false)
+    }
+  }
 
   const guardedSave = (val: string | null, navDirection?: NavDirection) => {
     if (savedRef.current) return
-    // Reject non-finite numbers (NaN, Infinity, -Infinity) for numeric columns
-    if (val && (column.column_type === 'number' || column.column_type === 'currency')) {
-      if (!isFinite(Number(val))) return
+    if (numeric) {
+      // Chromium reads both a deliberate clear and unfinished typing ("1e", "-")
+      // as an empty string. Only the former can erase a stored amount.
+      const el = inputRef.current
+      const partial = partialRef.current || (el instanceof HTMLInputElement && el.validity.badInput)
+      const unchanged = (val ?? '') === original
+      if (partial || numberError || (!unchanged && val !== null && !numberInputOk(val))) {
+        if (navDirection) warnNumber(NUMBER_HINT)
+        else {
+          savedRef.current = true
+          warnNumber("That number wasn't saved. " + NUMBER_HINT)
+          onCancel()
+        }
+        return
+      }
+      if (unchanged && legacy) {
+        savedRef.current = true
+        onCancel()
+        return
+      }
+      if (unchanged) val = value
+      else if (val !== null) val = numberEditText(val)
     }
     savedRef.current = true
     onSave(val, navDirection)
@@ -92,8 +140,6 @@ export function CellEditor({ column, value, onSave, onCancel, onDiscard, placeho
   }, [])
 
   // Screen readers hear the column's name and how to finish, not just "edit text" (AUDIT-043)
-  const hintId = useId()
-  const kind = column.column_type
   const hint = kind === 'checkbox' ? 'Space ticks or unticks. Escape goes back.'
     : kind === 'dropdown' || kind === 'status' ? 'Pick one to save. Escape cancels.'
     : kind === 'notes' || kind === 'address' ? 'Tab saves. Escape cancels, and you can put it back. Enter starts a new line.'
@@ -105,7 +151,7 @@ export function CellEditor({ column, value, onSave, onCancel, onDiscard, placeho
   function cancelEdit() {
     if (savedRef.current) return
     savedRef.current = true
-    if (onDiscard && DISCARDABLE.has(kind) && localValue.trim() !== '' && localValue !== (value ?? '')) onDiscard(localValue)
+    if (onDiscard && DISCARDABLE.has(kind) && localValue.trim() !== '' && localValue !== original && (!numeric || numberInputOk(localValue))) onDiscard(localValue)
     onCancel()
   }
 
@@ -114,6 +160,7 @@ export function CellEditor({ column, value, onSave, onCancel, onDiscard, placeho
       e.stopPropagation()
       cancelEdit()
     } else if (e.key === 'Enter' && !e.shiftKey) {
+      if (numeric) e.preventDefault()
       e.stopPropagation()
       guardedSave(localValue === '' ? null : localValue, 'next-row')
     } else if (e.key === 'Tab') {
@@ -126,7 +173,7 @@ export function CellEditor({ column, value, onSave, onCancel, onDiscard, placeho
   return (
     <>
       {renderEditor()}
-      <span id={hintId} className="sr-only">{hint}</span>
+      <span id={hintId} className="sr-only">{numberError && NUMBER_HINT + ' '}{hint}</span>
     </>
   )
 
@@ -174,16 +221,44 @@ export function CellEditor({ column, value, onSave, onCancel, onDiscard, placeho
           />
         )
 
-      case 'number': {
+      case 'number':
+      case 'currency': {
+        // The grid can open directly on a typed minus or decimal point. Assigning
+        // either as the value of a number input silently drops that first key.
+        const text = initialChar === undefined ? legacy : parseNumberCell(initialChar) === null
         return (
           <input
             {...a11y}
+            aria-invalid={numberError || undefined}
             ref={inputRef as React.RefObject<HTMLInputElement>}
-            type="number"
+            type={text ? 'text' : 'number'}
+            inputMode={text ? 'decimal' : undefined}
+            step={kind === 'currency' ? '0.01' : undefined}
             className={EDITOR_CLASS}
             style={BASE_STYLE}
             value={localValue}
-            onChange={e => setLocalValue(e.target.value)}
+            onInput={e => {
+              // Clearing an incomplete number fires input even when the exposed
+              // value stays '' and React has no change to report.
+              resumeNumber(e.currentTarget.validity.badInput)
+            }}
+            onChange={e => {
+              resumeNumber(e.currentTarget.validity.badInput)
+              setLocalValue(e.target.value)
+            }}
+            onPaste={e => {
+              const raw = e.clipboardData.getData('text/plain')
+              if (!numberInputOk(raw)) {
+                e.preventDefault()
+                warnNumber("That number couldn't be pasted. " + NUMBER_HINT)
+                return
+              }
+              const plain = numberEditText(raw)
+              if (raw === plain) return
+              e.preventDefault()
+              resumeNumber(false)
+              setLocalValue(plain)
+            }}
             onKeyDown={handleKeyDown}
             onBlur={() => guardedSave(localValue === '' ? null : localValue)}
           />
@@ -230,22 +305,6 @@ export function CellEditor({ column, value, onSave, onCancel, onDiscard, placeho
             {...a11y}
             ref={inputRef as React.RefObject<HTMLInputElement>}
             type={column.column_type === 'email' ? 'email' : column.column_type === 'url' ? 'url' : 'tel'}
-            className={EDITOR_CLASS}
-            style={BASE_STYLE}
-            value={localValue}
-            onChange={e => setLocalValue(e.target.value)}
-            onKeyDown={handleKeyDown}
-            onBlur={() => guardedSave(localValue === '' ? null : localValue)}
-          />
-        )
-
-      case 'currency':
-        return (
-          <input
-            {...a11y}
-            ref={inputRef as React.RefObject<HTMLInputElement>}
-            type="number"
-            step="0.01"
             className={EDITOR_CLASS}
             style={BASE_STYLE}
             value={localValue}

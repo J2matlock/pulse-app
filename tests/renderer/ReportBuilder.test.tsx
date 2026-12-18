@@ -32,6 +32,8 @@ const invoke = vi.fn(async (channel: string, ...args: unknown[]) => {
 Object.defineProperty(window, 'api', { value: { invoke, on: () => () => {} }, writable: true, configurable: true })
 
 import { ReportBuilder, forgetReportDraft } from '../../src/renderer/components/reports/ReportBuilder'
+import { ReportChart } from '../../src/renderer/components/reports/ReportChart'
+import { ReportTable } from '../../src/renderer/components/reports/ReportTable'
 import { SavedReportCard } from '../../src/renderer/views/dashboard/cards/SavedReportCard'
 import ReportsView from '../../src/renderer/views/ReportsView'
 import { useGridStore } from '../../src/renderer/stores/gridStore'
@@ -85,9 +87,89 @@ describe('report builder', () => {
     fireEvent.change(screen.getByLabelText('Filter 1 field'), { target: { value: 'col:3' } })
     fireEvent.change(screen.getByLabelText('Filter 1 condition'), { target: { value: 'gt' } })
     fireEvent.change(screen.getByLabelText('Filter 1 value'), { target: { value: '500' } })
+    expect(screen.queryByText('Honda')).toBeNull()
+    expect((screen.getByRole('button', { name: /Print/ }) as HTMLButtonElement).disabled).toBe(true)
     await wait()
     const last = calls('reports:run').at(-1)!
     expect((last[2] as { filters: unknown[] }).filters).toEqual([{ field: 'col:3', operator: 'gt', value: '500' }])
+  })
+
+  it('keeps a keyboard sort on its heading and leaves the old order out of Print', async () => {
+    render(<ReportBuilder initial={saved as never} onSaved={vi.fn()} onDeleted={vi.fn()} />)
+    const heading = await screen.findByRole('button', { name: 'How many' }, { timeout: 3000 })
+    const table = heading.closest('table')!
+    const scroller = table.parentElement!
+    const print = screen.getByRole('button', { name: /Print/ }) as HTMLButtonElement
+    scroller.scrollLeft = 315
+    heading.focus()
+    for (const [order, direction] of [['ascending', 'asc'], ['descending', 'desc']]) {
+      fireEvent.click(heading)
+      expect(document.activeElement).toBe(heading)
+      expect(screen.getByText(/Sorting…/)).toBeTruthy()
+      expect(table.querySelector('tbody')?.getAttribute('aria-hidden')).toBe('true')
+      expect(print.disabled).toBe(true)
+      await waitFor(() => expect(print.disabled).toBe(false), { timeout: 3000 })
+      expect(document.activeElement).toBe(heading)
+      expect(heading.closest('th')?.getAttribute('aria-sort')).toBe(order)
+      expect(screen.getByRole('table').parentElement).toBe(scroller)
+      expect(scroller.scrollLeft).toBe(315)
+      expect(table.querySelector('tbody')?.hasAttribute('aria-hidden')).toBe(false)
+      expect(calls('reports:run').at(-1)?.[2]).toMatchObject({ sort: { field: 'v0', dir: direction } })
+    }
+    fireEvent.click(heading)
+    fireEvent.click(screen.getByRole('button', { name: /Add a filter/ }))
+    expect(screen.queryByText(/Sorting…/)).toBeNull()
+    expect(screen.queryByText('Honda')).toBeNull()
+    expect(print.disabled).toBe(true)
+  })
+
+  it('selects and removes a total for a listed column without changing its source or other values', async () => {
+    render(<ReportBuilder initial={null} onSaved={vi.fn()} onDeleted={vi.fn()} />)
+    await screen.findByText('Honda')
+    const picker = screen.getByLabelText('Add a column')
+    fireEvent.change(picker, { target: { value: 'col:2' } })
+    expect(screen.queryByRole('checkbox', { name: 'Total Make' })).toBeNull()
+    fireEvent.change(picker, { target: { value: 'col:3' } })
+    const total = screen.getByRole('checkbox', { name: 'Total Cost' }) as HTMLInputElement
+    expect(total.checked).toBe(false)
+    fireEvent.click(total)
+    await wait()
+    expect(calls('reports:run').at(-1)?.[2]).toMatchObject({
+      columns: ['col:2', 'col:3'], values: [{ fn: 'count' }, { fn: 'sum', field: 'col:3' }],
+    })
+    expect(total.checked).toBe(true)
+    fireEvent.click(total)
+    await wait()
+    expect(calls('reports:run').at(-1)?.[2]).toMatchObject({
+      columns: ['col:2', 'col:3'], values: [{ fn: 'count' }],
+    })
+  })
+
+  it('shows a detail sum in the full table and keeps it off the short dashboard sample', () => {
+    const detail = {
+      columns: [{ key: 'col:1', label: 'Item', kind: 'text' as const }, { key: 'col:2', label: 'Price', kind: 'currency' as const, sumKey: 'v1' }],
+      rows: [{ 'col:1': 'A', 'col:2': 120 }, { 'col:1': 'B', 'col:2': 80 }],
+      totals: { v0: 2, v1: 200 }, matched: 2, truncated: null,
+    }
+    const { rerender } = render(<ReportTable result={detail} />)
+    expect(screen.getByRole('cell', { name: '$200.00' }).closest('tfoot')).toBeTruthy()
+    rerender(<ReportTable result={detail} maxRows={1} />)
+    expect(screen.getByText('$120.00')).toBeTruthy()
+    expect(screen.queryByText('$200.00')).toBeNull()
+    rerender(<ReportTable result={{ ...detail, rows: [], matched: 0, truncated: 'Only part was checked.' }} />)
+    expect(screen.getByText(/Only part was checked/)).toBeTruthy()
+  })
+
+  it('offers a retry instead of showing fields from a different report', async () => {
+    render(<ReportBuilder initial={null} onSaved={vi.fn()} onDeleted={vi.fn()} />)
+    await screen.findByText('Honda')
+    invoke.mockResolvedValueOnce({ ok: false, error: 'Busy' })
+    fireEvent.click(screen.getByLabelText(/notes/i))
+    await screen.findByRole('alert')
+    expect(screen.queryByText('Honda')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await screen.findByText('Honda')
+    expect(calls('reports:fields').at(-1)).toEqual(['reports:fields', 1, 'activities'])
   })
 
   it('switching what to count asks for that source’s fields', async () => {
@@ -151,6 +233,46 @@ describe('report builder', () => {
 })
 
 describe('reports view and dashboard card', () => {
+  it('shows a failed list request with a way to retry on the home screen and on direct open', async () => {
+    const usual = invoke.getMockImplementation()!
+    try {
+      for (const url of ['/reports', '/reports?id=5']) {
+        let first = true
+        invoke.mockImplementation(async (channel, ...args) => {
+          if (channel === 'reports:list' && first) {
+            first = false
+            return { ok: false, error: 'Busy' } as never
+          }
+          return usual(channel, ...args)
+        })
+        const view = render(<MemoryRouter initialEntries={[url]}><ReportsView /></MemoryRouter>)
+        expect((await screen.findByRole('alert')).textContent).toMatch(/saved reports/)
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+        if (url === '/reports') await screen.findByRole('button', { name: /By make.*Honda/ })
+        else await screen.findByRole('cell', { name: 'Honda' })
+        expect(screen.queryByRole('alert')).toBeNull()
+        view.unmount()
+      }
+    } finally { invoke.mockImplementation(usual) }
+  })
+
+  it('keeps zeros and negative groups readable on a card and draws opposite directions around zero', () => {
+    const chart = {
+      columns: [{ key: 'g0', label: 'Day', kind: 'text' as const }, { key: 'v0', label: 'Change', kind: 'currency' as const }],
+      rows: [{ g0: 'Monday', v0: -30 }, { g0: 'Tuesday', v0: 0 }],
+      totals: { v0: -30 }, matched: 2, truncated: null,
+    }
+    const { rerender } = render(<ReportChart result={chart} maxBars={10} />)
+    expect(screen.getByText('-$30.00').closest('[aria-hidden="true"]')).toBeNull()
+    expect(screen.getByText('$0.00')).toBeTruthy()
+    rerender(<ReportChart result={{ ...chart, rows: [...chart.rows, { g0: 'Wednesday', v0: 70 }] }} maxBars={10} />)
+    const bar = (label: string) => screen.getByText(label).nextElementSibling!.firstElementChild as HTMLElement
+    expect(bar('Monday').style.left).toBe('0%')
+    expect(bar('Monday').style.width).toBe('30%')
+    expect(bar('Wednesday').style.left).toBe('30%')
+    expect(bar('Wednesday').style.width).toBe('70%')
+  })
+
   it('opens a newly saved report straight away, without "no longer available" while the list reloads', async () => {
     render(<MemoryRouter initialEntries={['/reports']}><ReportsView /></MemoryRouter>)
     await wait()

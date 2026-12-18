@@ -21,9 +21,10 @@ vi.mock('react-hot-toast', () => {
 })
 
 // Mock undoStore
+const pushUndo = vi.hoisted(() => vi.fn())
 vi.mock('../../../../src/renderer/stores/undoStore', () => ({
   useUndoStore: Object.assign(() => ({}), {
-    getState: () => ({ push: vi.fn(), pushWithToast: vi.fn() }),
+    getState: () => ({ push: pushUndo, pushWithToast: vi.fn() }),
   }),
 }))
 
@@ -99,11 +100,74 @@ describe('CaseLog', () => {
     fireEvent.change(screen.getByLabelText('Seen'), { target: { value: 'At home' } })
     fireEvent.change(screen.getByLabelText('Next'), { target: { value: 'Call Friday' } })
     fireEvent.click(screen.getByTitle('Add a case note'))
-    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('case-log:create', 10, 'Seen: At home\n\nNext: Call Friday', 'note', null, { minutes: null, miles: null, extra: {} }, null))
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('case-log:create', 10, 'Seen: At home\n\nNext: Call Friday', 'note', null, { minutes: null, miles: null, extra: {} }, null, true))
     // The format isn't remembered across records (C-06): nothing is saved, and another record's box is free text
     expect(mockInvoke).not.toHaveBeenCalledWith('settings:update', 'note_format_last', expect.anything())
     await renderSettled(<CaseLog rowId={11} />)
     expect(screen.getAllByPlaceholderText(/Add a note entry/).length).toBeGreaterThan(0)
+  })
+
+  it('keeps earlier text and its headings when changing formats, including back to free text', async () => {
+    const original = mockInvoke.getMockImplementation()!
+    mockInvoke.mockImplementation(async (ch: string, key: unknown) => {
+      if (ch === 'settings:get' && key === 'note_formats') return { ok: true, data: JSON.stringify([
+        { id: 'visit', name: 'Visit', fields: ['Seen', 'Next'] },
+        { id: 'call', name: 'Call', fields: ['Caller'] },
+      ]) }
+      if (ch === 'case-log:create') return { ok: true, data: makeEntry({ id: 90 }) }
+      return original(ch)
+    })
+    await renderSettled(<CaseLog rowId={100} />)
+    fireEvent.change(screen.getByPlaceholderText(/Add a note entry/), { target: { value: 'Met Friday' } })
+    fireEvent.click(screen.getByRole('button', { name: /More options/ }))
+    const picker = screen.getByLabelText('Format')
+    fireEvent.change(picker, { target: { value: 'visit' } })
+    expect(screen.getByDisplayValue('Met Friday')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Next'), { target: { value: 'Check Monday' } })
+    fireEvent.change(picker, { target: { value: 'call' } })
+    expect((screen.getByLabelText('Text before the headings') as HTMLTextAreaElement).value).toBe('Met Friday\n\nNext: Check Monday')
+    fireEvent.change(screen.getByLabelText('Caller'), { target: { value: 'Lee' } })
+    fireEvent.change(picker, { target: { value: '' } })
+    const content = 'Met Friday\n\nNext: Check Monday\n\nCaller: Lee'
+    expect((screen.getByPlaceholderText(/Add a note entry/) as HTMLTextAreaElement).value).toBe(content)
+    fireEvent.click(screen.getByTitle('Add a case note'))
+    await waitFor(() => expect(mockInvoke.mock.calls.find(([ch]) => ch === 'case-log:create')?.[2]).toBe(content))
+  })
+
+  it('keeps a draft editable after its format is removed', async () => {
+    setNoteDraft(101, { format: 'removed', content: '', fieldValues: ['', 'Check Monday'], followUp: '', minutes: '', miles: '', extra: {} })
+    await renderSettled(<CaseLog rowId={101} />)
+    const input = screen.getByDisplayValue('Check Monday') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: 'Check Friday' } })
+    expect(input.value).toBe('Check Friday')
+    clearAllNoteDrafts()
+  })
+
+  it('replays an added note across the delete window and never voids on an ordinary error', async () => {
+    let removed = 0
+    mockInvoke.mockImplementation(async (channel: string) => {
+      if (channel === 'case-log:get') return { ok: true, data: [] }
+      if (channel === 'case-log:create') return { ok: true, data: makeEntry({ id: 99 }) }
+      if (channel === 'case-log:delete') {
+        if (++removed === 1) return { ok: false, error: 'Busy' }
+        return { ok: true, data: { reverted_dates: [], voided: removed > 2 } }
+      }
+      return { ok: true, data: null }
+    })
+    await renderSettled(<CaseLog rowId={10} />)
+    fireEvent.change(screen.getByPlaceholderText(/Add a note entry/), { target: { value: 'Follow up' } })
+    fireEvent.click(screen.getByTitle('Add a case note'))
+    await waitFor(() => expect(pushUndo).toHaveBeenCalledOnce())
+    const step = pushUndo.mock.calls[0]![0] as { undo(): Promise<void>; redo(): Promise<void> }
+    await expect(step.undo()).rejects.toThrow('Busy')
+    await step.undo()
+    await step.redo()
+    await step.undo()
+    await step.redo()
+    expect(mockInvoke.mock.calls.filter(([channel]) => ['case-log:restore', 'case-log:void', 'case-log:unvoid'].includes(channel))).toEqual([
+      ['case-log:restore', expect.objectContaining({ id: 99 })],
+      ['case-log:unvoid', 99, { undoOnly: true }],
+    ])
   })
 
   it('snippets expand in the headed fields of a note format too', async () => {

@@ -2,7 +2,7 @@
  * A form question's "Start this from a linked record" setting (forms, second
  * round): the question starts with a column's value from the record linked
  * through one of the list's links (a summary or calculated column too), and
- * the person filling in the form can change it.
+ * the person filling in the form can usually change it.
  */
 import React, { useEffect } from 'react'
 import { startFits, startPhrase, type FormStart } from '../../../shared/forms'
@@ -53,9 +53,18 @@ export function FormStartSettings({ label, title, start, column, links, otherCol
           </label>
         )}
         {link && sources && choices.length === 0 && <p className="text-base text-slate-600 dark:text-slate-300">Nothing on {link.info.otherGridName} holds this kind of answer.</p>}
+        {link && start && source?.column_type === 'currency' && column.column_type === 'currency' && (
+          <label className="flex items-center gap-2 text-base text-slate-700 dark:text-slate-200 cursor-pointer" style={{ minHeight: 44 }}>
+            <input type="checkbox" className="w-5 h-5" checked={!!start.fullAmount}
+              onChange={e => onChange(e.target.checked ? { ...start, fullAmount: true } : { linkColumnId, columnId: source.id })} />
+            Require the full amount when adding
+          </label>
+        )}
         {link && source && (
           <p className="text-base text-slate-600 dark:text-slate-300" data-testid="form-start-sentence">
-            {startPhrase(source.name, tFor(link.info.otherGridId)('record'))}. It fills in when the form is opened from that {tFor(link.info.otherGridId)('record')} or when one is picked, and only while the box is empty.
+            {startPhrase(source.name, tFor(link.info.otherGridId)('record'), start?.fullAmount)}
+            {start?.fullAmount ? ' Pulse fills it in and checks it again before saving. You can still edit an existing entry.' :
+              `. It fills in when the form is opened from that ${tFor(link.info.otherGridId)('record')} or when one is picked, and only while the box is empty.`}
           </p>
         )}
         {(start || linkColumnId !== 0) && <SecondaryButton size="compact" onClick={() => { setLinkColumnId(0); onChange(undefined) }}>Remove this setting</SecondaryButton>}

@@ -13,6 +13,8 @@ import { PrimaryButton, SecondaryButton } from '../../components/ui/Button'
 import { rlog } from '../../utils/rendererLogger'
 import { noteUnencryptedExport } from '../../utils/exportNotice'
 import { useVocab } from '../../hooks/useVocab'
+import { useLetterReview } from '../../components/documents/useLetterReview'
+import { useLetterDraftLayout, LetterDraft } from '../../components/documents/LetterDraft'
 import { UnknownPlaceholders, fillProfileHoles, type EmptyProfileField, type PlaceholderProblem } from '../../components/shared/UnknownPlaceholders'
 import type { LetterTable } from '../../../shared/letterTable'
 import { useGridStore } from '../../stores/gridStore'
@@ -75,6 +77,8 @@ export function GenerateLetterModal({ template, grids, onClose }: GenerateModalP
   const [missingProfile, setMissingProfile] = useState<string[]>([])
   const { copied, copyToClipboard: doCopy, resetCopied } = useCopyFeedback()
   const resultRef = useRef<HTMLTextAreaElement>(null)
+  const layout = useLetterDraftLayout(result, tables)
+  const review = useLetterReview(template.content, result, resultRef, unknown, empty, problems)
 
   // On open, query list fit across grids and preselect the first grid where this template fits cleanly
   useEffect(() => {
@@ -156,7 +160,7 @@ export function GenerateLetterModal({ template, grids, onClose }: GenerateModalP
       if (!res.ok) {
         setError(friendlyError(res.error, `We couldn't make the letter — check the ${t('record')} and try again`))
       } else {
-        setResult(res.data.text)
+        setResult(res.data.text.replace(/\r\n?/g, '\n'))
         setUnknown(res.data.unknown)
         setEmpty(res.data.empty ?? [])
         setTables(res.data.tables ?? [])
@@ -171,7 +175,7 @@ export function GenerateLetterModal({ template, grids, onClose }: GenerateModalP
 
   async function handleCopy(text: string) {
     try {
-      await doCopy(text)
+      if (!await doCopy(text)) resultRef.current?.select()
     } catch (err) {
       rlog.error('GenerateLetterModal', 'Copy to clipboard failed', err)
       // Fallback: select the textarea
@@ -180,7 +184,7 @@ export function GenerateLetterModal({ template, grids, onClose }: GenerateModalP
   }
 
   return (
-    <Dialog open onClose={onClose} size="xl" title={<>Generate: {template.name}</>}
+    <Dialog open onClose={onClose} size="xl" style={{ maxWidth: layout.maxWidth }} title={<>Generate: {template.name}</>}
       icon={<FileText className="w-5 h-5 mt-3 text-blue-500" aria-hidden="true" />}
       footer={<>
         {result !== null && (
@@ -212,11 +216,11 @@ export function GenerateLetterModal({ template, grids, onClose }: GenerateModalP
           </div>
         )}
 
-        {missingProfile.length > 0 && (
+        {result === null && missingProfile.length > 0 && (
           <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-700">
             <AlertTriangle className="w-5 h-5 text-amber-700 dark:text-amber-400 flex-shrink-0" aria-hidden="true" />
             <p className="flex-1 min-w-0 text-base text-amber-900 dark:text-amber-100">
-              Your {listWords(missingProfile)} {missingProfile.length === 1 ? "isn't" : "aren't"} set, so the letter will have a blank where {missingProfile.length === 1 ? 'it goes' : 'they go'}.
+              Your {listWords(missingProfile)} {missingProfile.length === 1 ? "isn't" : "aren't"} set. You can fill in the missing details when you review the letter.
             </p>
             <button type="button" onClick={openProfileSettings}
               className="text-base font-medium text-blue-700 dark:text-blue-300 underline min-h-[44px] focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500 rounded-sm">
@@ -296,29 +300,20 @@ export function GenerateLetterModal({ template, grids, onClose }: GenerateModalP
 
         {result !== null && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label htmlFor="generated-letter-text" className="text-base font-medium text-slate-700 dark:text-slate-200">Generated letter:</label>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => { printLetterText(template.name, result, tables) }}
-                  className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600
-                             text-base text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700
-                             focus:outline-hidden focus:ring-3 focus:ring-blue-500 min-h-[44px]"
-                >
-                  <Printer className="w-4 h-4" />
+              <div className="flex flex-wrap items-center gap-2">
+                <SecondaryButton disabled={review.blocked} icon={<Printer className="w-4 h-4" />}
+                  onClick={() => {
+                    if (!printLetterText(template.name, result, tables)) toast.error("We couldn't open the print dialog. Try saving as a PDF.")
+                  }}>
                   Print…
-                </button>
-                <button
-                  onClick={() => handleCopy(result)}
-                  className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600
-                             text-base text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700
-                             focus:outline-hidden focus:ring-3 focus:ring-blue-500 min-h-[44px]"
-                >
-                  {copied ? <Check className="w-4 h-4 text-green-500" /> : <Copy className="w-4 h-4" />}
+                </SecondaryButton>
+                <SecondaryButton disabled={review.blocked} onClick={() => handleCopy(result)}
+                  icon={copied ? <Check className="w-4 h-4 text-green-500" /> : <Copy className="w-4 h-4" />}>
                   {copied ? 'Copied' : 'Copy'}
-                </button>
-                <button
+                </SecondaryButton>
+                <SecondaryButton disabled={review.blocked} icon={<FileDown className="w-4 h-4" />}
                   onClick={async () => {
                     try {
                       const res = await safeInvoke(IPC.LETTER_TEMPLATE_EXPORT_PDF, { text: result, ...(tables.length ? { tables } : {}) })
@@ -330,26 +325,22 @@ export function GenerateLetterModal({ template, grids, onClose }: GenerateModalP
                       }
                     } catch (err) { rlog.error('GenerateLetterModal', 'PDF export failed', err) }
                   }}
-                  className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600
-                             text-base text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700
-                             focus:outline-hidden focus:ring-3 focus:ring-blue-500 min-h-[44px]"
                 >
-                  <FileDown className="w-4 h-4" />
                   Save as PDF…
-                </button>
+                </SecondaryButton>
               </div>
             </div>
             <UnknownPlaceholders
-              unknown={unknown}
-              empty={empty}
-              problems={problems}
+              {...review.pending}
               onProfileSaved={saved => {
                 setMissingProfile([])
                 setResult(r => r === null ? r : fillProfileHoles(r, saved))
                 setEmpty(e => e.filter(field => !saved[field]))
               }}
             />
-            <textarea
+            {review.notice}
+            <LetterDraft
+              layout={layout}
               id="generated-letter-text"
               ref={resultRef}
               value={result}

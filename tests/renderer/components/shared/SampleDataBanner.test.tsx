@@ -8,16 +8,17 @@ import { MemoryRouter } from 'react-router-dom'
 vi.mock('lucide-react', async () => (await import('../../lucideMock')).lucideMock)
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }))
 vi.mock('react-hot-toast', () => ({ default: toast }))
+const preview = { token: 'review', gridId: null, remove: 10, keep: 2, ownInSampleList: 0 }
 const invoke = vi.fn(async (channel: string, ..._args: unknown[]) => {
   if (channel === 'sample-data:status') return { ok: true, data: { gridId: null, sampleRows: 12 } }
-  if (channel === 'sample-data:preview') return { ok: true, data: { remove: 10, keep: 2, ownInSampleList: 0 } }
+  if (channel === 'sample-data:preview') return { ok: true, data: preview }
   if (channel === 'sample-data:remove') return { ok: true, data: { removed: 10, kept: 2, keptListName: null } }
   if (channel === 'sample-data:answer') return { ok: true, data: true }
   return { ok: false, error: 'not in tests' }
 })
 Object.defineProperty(window, 'api', { value: { invoke, on: () => () => {} }, writable: true, configurable: true })
 
-import { SampleDataBanner, SampleKeepPrompt, samplePlacement } from '../../../../src/renderer/components/shared/SampleDataBanner'
+import { RemoveSampleDataDialog, SampleDataBanner, SampleKeepPrompt, samplePlacement } from '../../../../src/renderer/components/shared/SampleDataBanner'
 import { useGridStore } from '../../../../src/renderer/stores/gridStore'
 import { DataSection } from '../../../../src/renderer/components/settings/DataSection'
 import { setWords } from '../../vocabFixture'
@@ -39,19 +40,41 @@ describe('remove sample data', () => {
     expect(text.getAttribute('title')).toMatch(/Add your own clients any time/)
     fireEvent.click(screen.getByRole('button', { name: 'Remove sample data' }))
     await tick()
-    expect(screen.getByText(/10 untouched made-up clients will move to the Trash/)).toBeTruthy()
-    expect(screen.getByText(/2 sample clients you changed or added to will stay/)).toBeTruthy()
+    expect(screen.getByText(/10 sample clients will move to the Trash/)).toBeTruthy()
+    expect(screen.getByText(/include edited samples if you chose "No, it's just a sample"/)).toBeTruthy()
+    expect(screen.getByText(/2 sample clients you changed, added to or moved will stay/)).toBeTruthy()
+    expect(screen.getByText(/also clears your Undo history/)).toBeTruthy()
     await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Remove sample data' }).at(-1)!) })
     await tick()
-    expect(invoke).toHaveBeenCalledWith('sample-data:remove')
+    expect(invoke).toHaveBeenCalledWith('sample-data:remove', 'review')
     expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/We kept 2 you changed/), expect.anything())
+  })
+
+  it('cannot remove anything after a failed preview and offers a fresh check', async () => {
+    invoke.mockResolvedValueOnce({ ok: false, error: 'Unavailable' })
+    render(<RemoveSampleDataDialog open onClose={vi.fn()} />)
+    expect(await screen.findByText(/Nothing was removed/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Remove sample data' })).toBeNull()
+    expect(screen.queryByText(/clears your Undo history/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText(/10 sample clients will move to the Trash/)).toBeTruthy()
+    expect(invoke.mock.calls.some(([channel]) => channel === 'sample-data:remove')).toBe(false)
+  })
+
+  it('does not show results from before a lock', async () => {
+    const { pulseEvents } = await import('../../../../src/renderer/events')
+    const { removeSampleData } = await import('../../../../src/renderer/components/shared/SampleDataBanner')
+    const removal = removeSampleData(preview)
+    pulseEvents.emit('app:locking')
+    expect(await removal).toBe(false)
+    expect(toast.success).not.toHaveBeenCalled()
   })
 
   it('asks once whether an edited sample entry is real now (audit 2.6)', async () => {
     useGridStore.setState({ sampleRows: { 4: 0 }, sampleKeepPrompt: 4 })
     render(<SampleKeepPrompt />)
     expect(screen.getByRole('dialog', { name: /Keep this as a real \w+\?/ })).toBeTruthy()
-    expect(screen.getByText(/You changed a made-up sample client/)).toBeTruthy()
+    expect(screen.getByText(/You changed a made-up sample client.*even after you edit it/)).toBeTruthy()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes, keep it' })) })
     expect(invoke).toHaveBeenCalledWith('sample-data:answer', 4, 'keep')
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -71,10 +94,10 @@ describe('remove sample data', () => {
     const opened = vi.fn()
     const off = pulseEvents.on('setup:open', opened)
     useGridStore.setState({ grids: [{ id: 3, name: 'Real' }] as never })
-    await removeSampleData()
+    await removeSampleData(preview)
     expect(opened).not.toHaveBeenCalled()
     useGridStore.setState({ grids: [] })
-    await removeSampleData()
+    await removeSampleData(preview)
     expect(opened).toHaveBeenCalledWith({ step: 'start' })
     off()
   })
@@ -87,7 +110,7 @@ describe('remove sample data', () => {
     useAlertStore.setState({ loadRules })
     useTaskStore.setState({ loadTasks })
     useGridStore.setState({ grids: [{ id: 3, name: 'Real' }] as never })
-    await removeSampleData()
+    await removeSampleData(preview)
     expect(loadRules).toHaveBeenCalled()
     expect(loadTasks).toHaveBeenCalled()
   })
@@ -107,7 +130,7 @@ describe('remove sample data', () => {
     await tick()
     fireEvent.click(screen.getByRole('button', { name: 'Remove sample data' }))
     await tick()
-    expect(invoke).not.toHaveBeenCalledWith('sample-data:remove')
+    expect(invoke.mock.calls.some(([channel]) => channel === 'sample-data:remove')).toBe(false)
     expect(screen.getByText(/will move to the Trash/)).toBeTruthy()
   })
 })

@@ -16,7 +16,7 @@ vi.mock('../src/main/database', async () => {
 vi.mock('../src/main/logger', () => ({ logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } }))
 
 import { runReport, validateReportConfig, ReportError, reportFields } from '../src/main/report-builder'
-import { presetRange, presetWords, passesFilters, rangeGroupLabel, rangeGroupLabels, reportConfigSchema, explainReport, type ReportConfig } from '../src/shared/reports'
+import { presetRange, presetWords, passesFilters, rangeGroupLabel, rangeGroupLabels, reportConfigSchema, describeReport, explainReport, type ReportConfig } from '../src/shared/reports'
 import { parseFormula } from '../src/shared/formula'
 import { localDateString } from '../src/shared/dates'
 import { addDays } from '../src/shared/ymd'
@@ -59,12 +59,42 @@ describe('all of these, and any of those', () => {
     // An empty second group isn't kept
     expect(validateReportConfig(g.gridId, { source: 'records', anyOf: [] }).config.anyOf).toBeUndefined()
     const fields = reportFields(g.gridId, 'records')
+    const printable = (settings: Partial<ReportConfig>) => describeReport(reportConfigSchema.parse({ source: 'records', ...settings }), fields, 'Drivers', 'Drivers')
+    expect(printable(config)).toBe('Drivers · Column 2 is Active · (Column 3 is empty or Column 4 is empty)')
+    expect(printable({ anyOf: config.anyOf })).toBe('Drivers · (Column 3 is empty or Column 4 is empty)')
+    expect(printable({ anyOf: [...config.anyOf.slice(0, 1), { field: `col:${status}`, operator: 'equals', value: '' }] }))
+      .toBe('Drivers · Column 3 is empty')
     expect(explainReport(reportConfigSchema.parse({ source: 'records', ...config }), fields, { one: 'driver', many: 'drivers' }, 'Drivers'))
       .toMatch(/where Column 2 is Active, and Column 3 is empty or Column 4 is empty \(any of these\)/)
   })
 })
 
+describe('calendar days in reports', () => {
+  it('excludes retained impossible dates from filters and ranges while keeping them visible in groups', () => {
+    const g = seedGrid(t.db, { rowCount: 2, columnCount: 2, columnTypes: ['text', 'date'] })
+    const due = g.columnIds[1]!
+    const field = `col:${due}`
+    cell(g.rowIds[0]!, due, '2026-02-30')
+    cell(g.rowIds[1]!, due, '2026-02-28')
+    expect(run(g.gridId, { filters: [{ field, operator: 'before', value: '2026-03-01' }] }).matched).toBe(1)
+    expect(run(g.gridId, { dateRange: { field, from: '2026-01-01', to: '2026-12-31' } }).matched).toBe(1)
+    expect(run(g.gridId, { groupBy: [{ field, bucket: 'month' }] }).rows.map(r => r.g0)).toEqual(['2026-02', '2026-02-30'])
+  })
+})
+
 describe('overdue and the next N days', () => {
+  it('includes an already exhausted allowance even when its end date is beyond the window', () => {
+    const g = seedGrid(t.db, { name: 'Lessons', rowCount: 2, columnTypes: ['text', 'date', 'date', 'deadline', 'number'] })
+    const [, start, end, due, count] = g.columnIds as [number, number, number, number, number]
+    const rule = Number(t.db.prepare("INSERT INTO alert_rules (name, thresholds, kind, rule_config) VALUES ('Sessions', '[]', 'quota', ?)")
+      .run(JSON.stringify({ kind: 'quota', activityTypes: [], countColumnId: count, startColumnId: start, endColumnId: end, limit: 3, warnRemaining: 1, warnDaysBeforeEnd: 7 })).lastInsertRowid)
+    t.db.prepare('UPDATE columns SET config = ? WHERE id = ?').run(JSON.stringify({ alert_rule_id: rule }), due)
+    for (const r of g.rowIds) { cell(r, start, '2026-09-01'); cell(r, end, '2026-12-31') }
+    cell(g.rowIds[0]!, count, '3')
+    const report = run(g.gridId, { source: 'deadlines', columns: ['dl:due', 'dl:state'], dateRange: { field: 'dl:due', preset: 'due_n_days', days: 7 } })
+    expect(report.rows).toEqual([{ 'dl:due': '2026-12-31', 'dl:state': 'Overdue' }])
+  })
+
   it('runs from anything already late to N days ahead, on due dates only', () => {
     expect(presetRange('due_n_days', NOW, 60)).toEqual({ from: '0000-01-01', to: '2026-12-14' })
     expect(presetWords({ preset: 'due_n_days', days: 60 })).toBe('overdue or in the next 60 days')

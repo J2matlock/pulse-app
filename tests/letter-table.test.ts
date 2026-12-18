@@ -14,6 +14,8 @@ import { LetterTableLoader } from '../src/main/letter-table'
 import { letterTemplateFits } from '../src/main/letter-fit'
 import { buildBatchPdf } from '../src/main/export-documents'
 import { exportLetterPdf } from '../src/main/export-pdf'
+import { drawLetter } from '../src/main/letter-pdf'
+import { jsPDF } from '../src/main/export-shared'
 import { parseTableBlock, writeTableBlock, type TableBlock } from '../src/shared/letterTable'
 
 const today = new Date(2026, 2, 20) // March 20, 2026
@@ -194,6 +196,33 @@ describe('PDF', () => {
   /** jsPDF's text runs: "x y Td (text) Tj", y counted from the bottom of the page */
   const runs = (pdf: string) => [...pdf.matchAll(/([\d.]+) ([\d.]+) Td\s*\(((?:\\.|[^\\)])*)\) Tj/g)].map(m => ({ x: Number(m[1]), y: Number(m[2]), text: m[3]! }))
 
+  it('keeps a digit appended to the last value with the value in the PDF', async () => {
+    const r = fill('{{table: Charges | show Item, Amount}}', 1)
+    const path = join(tmpdir(), `letter-edit-${process.pid}.pdf`)
+    expect(r.text).toMatch(/\$999\.00$/)
+    await exportLetterPdf(r.text + '1', path, r.tables)
+    const all = runs(readFileSync(path, 'latin1'))
+    expect(all.some(run => run.text.endsWith('$999.001'))).toBe(true)
+    expect(all.some(run => run.text === '$999.00' || run.text === '1')).toBe(false)
+  })
+
+  it.each([20, 25.4])('keeps dates and amounts together in a nine-column statement with %s mm letter margins', margin => {
+    const doc = new jsPDF({ unit: 'mm', format: 'letter' })
+    const head = ['Date', 'Location', 'Reason', 'Notes', 'Charge', 'Tax', 'Amount due', 'Payment', 'Balance']
+    const amounts = ['$5,500.50', '$225.10', '$5,725.60', '$1,300.30', '$4,425.30']
+    const date = '11/25/2026'
+    const row = [date, 'South Building Annex', 'Workshop orientation', 'dispatched at 11:30 in the afternoon', ...amounts]
+    const text = head.join('  ') + '\n' + row.join('  ')
+    drawLetter(doc, text, [{
+      text, head, body: [row], align: head.map((_, i) => i < 4 ? 'left' : 'right'),
+      empty: false, lines: [], totals: null,
+    }], margin, { margin, fontSize: 12, lineH: 6 })
+    const all = runs(doc.output())
+    const positions = [date, ...amounts].map(value => all.find(run => run.text === value)?.y)
+    expect(positions[0]).toBeGreaterThan(0)
+    expect(positions).toEqual(Array(6).fill(positions[0]))
+  })
+
   it('draws a real table that breaks across pages with its header repeated, money right-aligned', async () => {
     const many = Array.from({ length: 70 }, (_, i) => i)
     const ids = many.map(i => {
@@ -215,6 +244,9 @@ describe('PDF', () => {
     // Right-aligned: a short amount starts further right than a long one, and both end at the same place
     const long = all.find(x => x.text === '$1,234.50')!, short = all.find(x => x.text === '$7.00')!
     expect(short.x).toBeGreaterThan(long.x)
+    for (const heading of all.filter(x => x.text === 'Amount')) {
+      expect(Math.abs(heading.x - long.x)).toBeLessThan(14)
+    }
     expect(all.some(x => x.text === 'Total')).toBe(true)
     expect(all.some(x => x.text === 'END-OF-LETTER')).toBe(true)
     // Text that was edited away from the table's form prints as text
@@ -293,6 +325,19 @@ describe('a column one link away, and a balance carried forward', () => {
 })
 
 describe('a batch of letters', () => {
+  it('fits a short table on a postcard without moving the amounts out of their column', () => {
+    const target = { gridId: members.gridId, rowIds: [members.rowIds[0]!] }
+    const statement = '{{table: Charges | show Item, Amount}}'
+    const id = Number(t.db.prepare("INSERT INTO letter_templates (name, content) VALUES ('Short', ?)").run(statement).lastInsertRowid)
+    const pdf = buildBatchPdf(id, target, 'postcard').pdf.output()
+    const lines = fill(statement).text.split('\n')
+    for (const line of lines) expect(pdf).toContain(`(${line}) Tj`)
+    const wide = '{{table: Charges | show Date, Item, Amount, Kind, Line total | running total Amount}}'
+    t.db.prepare('UPDATE letter_templates SET content = ? WHERE id = ?').run(wide, id)
+    expect(() => buildBatchPdf(id, target, 'postcard')).toThrow(/table on postcard 1 won't fit.*Choose Letter/)
+    expect(buildBatchPdf(id, target, 'letter').pdf.output()).toContain('Line total')
+  })
+
   it('reads each table once for every record, not once per letter', () => {
     const loader = new LetterTableLoader(members.gridId, members.rowIds, '2026-03-20')
     const content = '{{table: Charges | show Item, Amount | then Amount owed}} {{table: Charges | show Date}}'

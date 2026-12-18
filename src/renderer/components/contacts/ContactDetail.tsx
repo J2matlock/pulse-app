@@ -24,6 +24,8 @@ import { useVocab } from '../../hooks/useVocab'
 
 interface Props {
   provider: Provider
+  compact?: boolean
+  editRef?: React.Ref<HTMLButtonElement>
   onEdit: () => void
   onDeleted: () => void
 }
@@ -63,7 +65,7 @@ function CopyField({ label, value, icon }: { label: string; value: string; icon:
   )
 }
 
-export function ContactDetail({ provider, onEdit, onDeleted }: Props) {
+export function ContactDetail({ provider, onEdit, onDeleted, compact = false, editRef }: Props) {
   const { t } = useVocab(null)
   const {
     deleteProvider,
@@ -166,12 +168,12 @@ export function ContactDetail({ provider, onEdit, onDeleted }: Props) {
   ].filter(ph => ph.value)
 
   return (
-    <div className="h-full flex flex-col">
+    <div className={`wrap-anywhere ${compact ? '' : 'h-full flex flex-col overflow-y-auto'}`}>
       {/* Header */}
       <div className="p-4 border-b border-slate-200 dark:border-slate-700">
         <div className="flex flex-wrap items-start gap-3">
-          <div className="flex-1 min-w-0">
-            <div className="font-semibold text-slate-900 dark:text-white" style={{ fontSize: 18 }}>{p.name}</div>
+          <div className="flex-[1_1_10rem] min-w-0">
+            <h2 id="contact-detail-name" className="font-semibold text-slate-900 dark:text-white" style={{ fontSize: 18 }}>{p.name}</h2>
             {p.org_name && p.org_name !== p.name && (
               <div className="text-sm text-slate-500 dark:text-slate-400">{p.org_name}</div>
             )}
@@ -197,7 +199,7 @@ export function ContactDetail({ provider, onEdit, onDeleted }: Props) {
             </div>
           </div>
           {/* Edit and Delete in words; the rest under More (E-24). More comes first so its menu opens over the panel */}
-          <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+          <div className="flex flex-wrap items-center gap-2 max-w-full">
             <ProfileMoreMenu items={[
               { label: p.is_starred ? 'Remove star' : `Star this ${t('contact')}`, onSelect: handleToggleStar },
               { label: 'Save as PDF…', onSelect: () => void (async () => {
@@ -209,7 +211,7 @@ export function ContactDetail({ provider, onEdit, onDeleted }: Props) {
                 if (!res.ok) toast.error(friendlyError(res.error, "We couldn't export the vCard — try again"))
               })() },
             ]} />
-            <button type="button" onClick={onEdit} aria-label={`Edit ${t('contact')}`}
+            <button type="button" ref={editRef} onClick={onEdit} aria-label={`Edit ${t('contact')}`}
               className="btn-secondary inline-flex items-center gap-1.5" style={{ minHeight: 44 }}>
               <Pencil size={16} aria-hidden="true" /> Edit
             </button>
@@ -222,7 +224,7 @@ export function ContactDetail({ provider, onEdit, onDeleted }: Props) {
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-slate-200 dark:border-slate-700 px-4" role="tablist" onKeyDown={onTabListKeyDown}>
+      <div className="flex flex-wrap border-b border-slate-200 dark:border-slate-700 px-4" role="tablist" onKeyDown={onTabListKeyDown}>
         {([
           { key: 'info' as DetailTab, label: 'Info' },
           { key: 'interactions' as DetailTab, label: 'History' },
@@ -246,7 +248,7 @@ export function ContactDetail({ provider, onEdit, onDeleted }: Props) {
       </div>
 
       {/* Tab content */}
-      <div className="flex-1 overflow-y-auto p-4">
+      <div className={`p-4 ${compact ? '' : 'flex-1 min-h-[120px] overflow-y-auto'}`}>
         {tab === 'info' && (
           <div role="tabpanel" id="panel-info" aria-labelledby="tab-info" tabIndex={0} className="space-y-4">
             {/* Contact info */}

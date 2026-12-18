@@ -36,7 +36,10 @@ const FORBIDDEN: Array<{ label: string; pattern: RegExp }> = [
 const HOME_PATH = /(?:\/home\/|\/[Uu]sers\/|[A-Za-z]:\\{1,2}[Uu]sers\\{1,2})([A-Za-z0-9._-]+)/g
 
 /** Third-party notices quote their authors' own addresses */
-const THIRD_PARTY = new Set(['THIRD_PARTY_LICENSES.txt', 'licenses.txt', 'scripts/native-notices.txt', 'sbom.json'])
+const THIRD_PARTY = new Set([
+  'THIRD_PARTY_LICENSES.txt', 'licenses.txt', 'scripts/native-notices.txt', 'sbom.json',
+  'scripts/notices/react-remove-scroll-bar-MIT.txt', 'scripts/notices/type-fest-2.19.0-MIT.txt',
+])
 
 const EXCLUDED_FILES = new Set([
   'tests/release-hygiene.test.ts',
@@ -160,7 +163,7 @@ describe('release hygiene: what the documents say about the network matches the 
     'README.md', 'TERMS.md', 'PRIVACY.md', 'SECURITY.md', 'AGENTS.md',
     'plans/SECURITY_ARCHITECTURE_BRIEF.md', 'plans/security-review/security-at-a-glance.md',
     'src/renderer/views/help/faqData.tsx', 'src/renderer/views/PasswordSetupView.tsx',
-    'src/renderer/components/shared/WhatsNewModal.tsx',
+    'src/renderer/components/shared/WhatsNewModal.tsx', 'src/renderer/components/settings/AboutSection.tsx',
   ]
   const claimTexts = (): Array<{ rel: string; content: string }> => [
     ...CLAIM_FILES.map(rel => ({ rel, content: readFileSync(join(ROOT, rel), 'utf8') })),
@@ -170,7 +173,8 @@ describe('release hygiene: what the documents say about the network matches the 
 
   it('never says the update check is the only connection, or that Pulse sends nothing over the internet', () => {
     const untrue = [
-      /only time Pulse goes online is/i,
+      /only time Pulse goes online (?:by itself|is)/i,
+      /nothing goes to the internet|nothing about you .* is sent/i,
       /never sends?\b[^.\n]{0,40}\bover the internet/i,
       /update check is (?:the|its) only network/i,
       /only (?:automatic )?network (?:call|request)\b/i,
@@ -271,10 +275,15 @@ describe('release hygiene: signing wording follows WINDOWS_BUILD_SIGNED', () => 
         if (m) falseClaims.push(`${rel} (${m[0]})`)
       }
       expect(falseClaims).toEqual([])
-      expect(winSteps).toMatch(/More info.*Run anyway/i)
+      for (const copy of [winSteps, setUpdates, readme, terms, security, atAGlance, SECURITY_SUMMARY_TEXT]) {
+        expect(copy).not.toMatch(/Run anyway/i)
+        expect(copy).toMatch(/SmartScreen/i)
+        expect(copy).toMatch(/verify.{0,70}checksum/i)
+      }
+      expect(winSteps).toMatch(/unsigned/i)
       expect(SECURITY_SUMMARY_TEXT).toMatch(/not signed with a paid Microsoft certificate/i)
-      expect(setUpdates).toMatch(/More info.*Run anyway/i)
-      expect(readme).toMatch(/More info.*Run anyway/i)
+      expect(setUpdates).toMatch(/unsigned/i)
+      expect(readme).toMatch(/unsigned/i)
       expect(terms).toMatch(/without a paid Microsoft code-signing certificate/i)
       expect(security).toMatch(/Windows builds are distributed without a paid Microsoft Authenticode certificate/)
       expect(atAGlance).toMatch(/not signed with a paid Microsoft certificate/i)

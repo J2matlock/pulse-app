@@ -23,6 +23,26 @@ function fillForm(current: string, next: string, confirm = next) {
   fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: confirm } })
 }
 
+describe('SecuritySection — password vault', () => {
+  it.each([
+    ['linux', false, 'vault is unavailable'],
+    ['darwin', null, "couldn't check"],
+    ['win32', true, 'vault is available for extra protection when Pulse saves sign-in details'],
+  ] as const)('shows capability on %s without claiming how existing details were saved', async (platform, available, advice) => {
+    mockInvoke.mockImplementation(async channel => channel === 'app:get-info'
+      ? { ok: true, data: { platform, passwordVaultAvailable: available } }
+      : { ok: false, error: 'not needed' })
+    render(<SecuritySection saveSetting={vi.fn()} />)
+    const message = await screen.findByText((text) => text.includes(advice))
+    expect(mockInvoke).toHaveBeenCalledWith('app:get-info', 'password-vault')
+    expect(message.textContent?.includes('keyring')).toBe(platform === 'linux')
+    expect(message.textContent?.includes('plain text')).toBe(!available)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByText('Change…'))
+    expect(screen.getByLabelText('Current password')).toBeTruthy()
+  })
+})
+
 describe('SecuritySection — change password', () => {
   beforeEach(() => {
     mockInvoke.mockReset()
@@ -130,8 +150,9 @@ describe('SecuritySection — change password', () => {
     expect(screen.getByLabelText('Current password').getAttribute('aria-invalid')).toBeNull()
   })
 
-  it('keeps Save disabled while the two new passwords differ', () => {
+  it('keeps Save disabled while the two new passwords differ', async () => {
     render(<SecuritySection saveSetting={vi.fn().mockResolvedValue(undefined)} />)
+    await screen.findByText('Recovery key active')
     fireEvent.click(screen.getByText('Change…'))
     fillForm('old', 'a much stronger passphrase 42!', 'something else')
     expect((screen.getByRole('button', { name: 'Save new password' }) as HTMLButtonElement).disabled).toBe(true)
@@ -189,6 +210,7 @@ describe('SecuritySection — also re-encrypt my data (P-001)', () => {
 
   it('is off by default, and explains in plain words what old backups still open with', async () => {
     render(<SecuritySection saveSetting={vi.fn().mockResolvedValue(undefined)} />)
+    await screen.findByText('Recovery key active')
     fireEvent.click(screen.getByText('Change…'))
     const box = screen.getByLabelText(/Also give my data a new key/) as HTMLInputElement
     expect(box.type).toBe('checkbox')

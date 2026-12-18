@@ -5,7 +5,7 @@
  * (history, undo, change notes and alerts as for any edit). Rules that can't
  * be worked backwards are listed but can't be chosen, with the reason.
  */
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { CalendarCheck } from 'lucide-react'
 import { IPC } from '../../../shared/ipc-channels'
@@ -36,6 +36,7 @@ export function DeadlineForRecordDialog({ date, onClose, onSaved }: DeadlineForR
   const { t } = useVocab(null)
   const [record, setRecord] = useState<PickedRecord | null>(null)
   const [due, setDue] = useState(date)
+  const dueInput = useRef<HTMLInputElement>(null)
   const [options, setOptions] = useState<DeadlineDayOption[] | null>(null)
   const [columnId, setColumnId] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
@@ -61,6 +62,14 @@ export function DeadlineForRecordDialog({ date, onClose, onSaved }: DeadlineForR
 
   const chosen = options?.find(o => o.columnId === columnId && changes(o)) ?? null
 
+  // The value to save belongs to the day the options were computed for.
+  // Do not let the previous day's result be saved during the next lookup.
+  function changeDue(day: string) {
+    if (day === due) return
+    setOptions(null)
+    setDue(day)
+  }
+
   async function save() {
     if (!record || !chosen?.value) return
     setSaving(true)
@@ -80,7 +89,7 @@ export function DeadlineForRecordDialog({ date, onClose, onSaved }: DeadlineForR
         <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
         <PrimaryButton disabled={saving || !chosen} onClick={() => void save()}>Set deadline</PrimaryButton>
       </>}>
-      <div className="space-y-4">
+      <div className="space-y-4 [overflow-wrap:anywhere]">
         <div>
           <span className={label}>{t('record', { cap: true })}</span>
           <RecordSearchField value={record} onChange={r => { setRecord(r); setColumnId(null) }} autoFocus />
@@ -88,7 +97,7 @@ export function DeadlineForRecordDialog({ date, onClose, onSaved }: DeadlineForR
 
         <label className="block">
           <span className={label}>Due on</span>
-          <input type="date" className="input w-auto" value={due} onChange={e => setDue(e.target.value)} />
+          <input ref={dueInput} type="date" className="input w-auto max-w-full" value={due} onChange={e => changeDue(e.target.value)} />
         </label>
 
         {/* The shape of the form shows before a record is picked (UX D-30) */}
@@ -104,7 +113,7 @@ export function DeadlineForRecordDialog({ date, onClose, onSaved }: DeadlineForR
           options.length === 0 && !error ? (
             <p className="text-base text-slate-600 dark:text-slate-300">{record.gridName ?? `This ${t('list')}`} has no deadline columns.</p>
           ) : (
-            <fieldset className="space-y-2">
+            <fieldset className="space-y-2 min-w-0">
               <legend className={label}>Which deadline</legend>
               {options.map(o => (
                 <div key={o.columnId} className={`rounded-lg border px-3 py-2 ${changes(o) ? 'border-slate-300 dark:border-slate-600' : 'border-dashed border-slate-300 dark:border-slate-600'}`}>
@@ -125,7 +134,7 @@ export function DeadlineForRecordDialog({ date, onClose, onSaved }: DeadlineForR
                     <div className="flex flex-wrap items-center gap-2 pl-8 pb-1">
                       <span className="text-sm text-slate-600 dark:text-slate-300">It can be due:</span>
                       {o.nearest.map(d => (
-                        <SecondaryButton key={d} size="compact" onClick={() => { setDue(d); setColumnId(o.columnId) }}>{formatDue(d)}</SecondaryButton>
+                        <SecondaryButton key={d} size="compact" onClick={() => { changeDue(d); setColumnId(o.columnId); dueInput.current?.focus() }}>{formatDue(d)}</SecondaryButton>
                       ))}
                     </div>
                   )}

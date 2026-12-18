@@ -64,13 +64,14 @@ describe('GuidedBlankStart', () => {
     fireEvent.change(screen.getByLabelText('How many'), { target: { value: '6' } })
     fireEvent.change(screen.getByLabelText('Unit'), { target: { value: 'months' } })
     next()
-    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith(IPC.ONBOARDING_DATE_RULES, 5, [{ columnId: 103, repeat: 'every', n: 6, unit: 'months' }]))
+    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.ONBOARDING_DATE_RULES, expect.anything(), expect.anything())
 
     // 6. Quick questions
     await screen.findByText('A few quick questions')
     fireEvent.click(screen.getByRole('checkbox', { name: /claim mileage/ }))
     next(/Finish/)
     await waitFor(() => expect(onFinished).toHaveBeenCalled())
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.ONBOARDING_DATE_RULES, 5, [{ columnId: 103, repeat: 'every', n: 6, unit: 'months' }])
     const term = { one: 'vehicle', many: 'vehicles', article: 'a' }
     expect(mockInvoke).toHaveBeenCalledWith(IPC.GRID_SETTINGS_UPDATE, 5, { record_kind: 'thing', vocab: { record: term } })
     expect(mockInvoke).toHaveBeenCalledWith(IPC.WORKSPACE_UPDATE, { vocab: { record: term }, features: { checklists: true, tasks: true, timeTracking: false, mileage: true } })
@@ -158,11 +159,63 @@ describe('GuidedBlankStart', () => {
     expect(mockInvoke).not.toHaveBeenCalledWith(IPC.ONBOARDING_SETUP_GRID, expect.anything())
   })
 
+  it('asks about a duplicate instead of silently dropping a custom column', async () => {
+    render(<GuidedBlankStart onBack={vi.fn()} onFinished={onFinished} />)
+    next(); next(); next()
+    next(/Add a column/)
+    const name = screen.getByLabelText('Column name')
+    expect(document.activeElement).toBe(name)
+    fireEvent.change(name, { target: { value: ' Phone ' } })
+    fireEvent.change(screen.getByLabelText('Kind of column'), { target: { value: 'date' } })
+    next(/Create list/)
+    expect(screen.getByRole('alert').textContent).toContain('already a column')
+    expect(document.activeElement).toBe(name)
+    expect(name.getAttribute('aria-invalid')).toBe('true')
+    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.ONBOARDING_SETUP_GRID, expect.anything())
+    fireEvent.change(name, { target: { value: 'Phone review' } })
+    next(/Create list/)
+    expect(await screen.findByLabelText('Phone review')).toBeTruthy()
+  })
+
+  it('Back lets someone change their mind about a reminder', async () => {
+    render(<GuidedBlankStart onBack={vi.fn()} onFinished={onFinished} />)
+    next(); next(); next()
+    fireEvent.click(screen.getByLabelText('Due date'))
+    next(/Create list/)
+    expect((await screen.findByRole('combobox', { name: 'Due date' }) as HTMLSelectElement).value).toBe('due')
+    next()
+    fireEvent.click(screen.getByRole('checkbox', { name: /claim mileage/ }))
+    next(/Back/)
+    expect((screen.getByLabelText('Due date') as HTMLSelectElement).value).toBe('due')
+    fireEvent.change(screen.getByLabelText('Due date'), { target: { value: 'no' } })
+    next()
+    expect((screen.getByRole('checkbox', { name: /claim mileage/ }) as HTMLInputElement).checked).toBe(true)
+    next(/Finish/)
+    await waitFor(() => expect(onFinished).toHaveBeenCalled())
+    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.ONBOARDING_DATE_RULES, expect.anything(), expect.anything())
+  })
+
+  it('keeps the created list after a failed workspace update and retries from Finish', async () => {
+    const base = mockInvoke.getMockImplementation()!
+    let fail = true
+    mockInvoke.mockImplementation((ch: string, ...args: unknown[]) =>
+      fail && ch === IPC.WORKSPACE_UPDATE ? Promise.resolve({ ok: false, error: 'Failed' }) : base(ch, ...args))
+    const progress = vi.fn()
+    render(<GuidedBlankStart onBack={vi.fn()} onFinished={onFinished} onProgress={progress} />)
+    next(); next(); next(); next(/Create list/)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/list is ready/)
+    expect(progress).toHaveBeenCalledWith(expect.objectContaining({ gridId: 5 }))
+    fail = false
+    next(/Finish/)
+    await waitFor(() => expect(onFinished).toHaveBeenCalled())
+    expect(mockInvoke.mock.calls.filter(([ch]) => ch === IPC.ONBOARDING_SETUP_GRID)).toHaveLength(1)
+  })
+
   it('goes back through the steps before the list exists', () => {
     const onBack = vi.fn()
     render(<GuidedBlankStart onBack={onBack} onFinished={onFinished} />)
     next()
-    expect(screen.getByRole('heading', { name: 'What does it hold?' })).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'What does it hold?' }))
     fireEvent.click(screen.getByRole('button', { name: /Back/ }))
     expect(screen.getByText("What's your first list called?")).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Back/ }))

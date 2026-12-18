@@ -39,7 +39,7 @@ vi.mock('../src/main/attachments', async () => {
   }
 })
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 let rowId: number
 
 beforeAll(async () => {

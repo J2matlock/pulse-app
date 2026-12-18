@@ -36,6 +36,30 @@ afterEach(() => cleanup())
 const WORDS = ['Check for damage', 'Clear the due date', 'Put it back on its shelf']
 
 describe('a checklist template that came from a template file', () => {
+  it('opens with the saved items on the first render and preserves an immediate edit', async () => {
+    const firstValues: string[] = []
+    const item = () => screen.getByLabelText<HTMLInputElement>('Item 1 title')
+    function Session({ open, items }: { open: boolean; items: string }) {
+      React.useLayoutEffect(() => {
+        if (open) firstValues.push(item().value)
+      }, [open, items])
+      return <ChecklistTemplateEditor open={open} template={{ ...FROM_FILE, items }} onClose={() => {}} onSaved={() => {}} />
+    }
+    const { rerender } = render(<Session open items={FROM_FILE.items} />)
+    fireEvent.change(item(), { target: { value: 'Unsaved draft' } })
+    rerender(<Session open={false} items={FROM_FILE.items} />)
+    const saved = JSON.stringify([{ title: 'Open windows' }])
+    rerender(<Session open items={saved} />)
+    expect(firstValues).toEqual(['Check for damage', 'Open windows'])
+    fireEvent.change(item(), { target: { value: 'Open all windows' } })
+    rerender(<Session open items={saved} />)
+    expect(item().value).toBe('Open all windows')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save changes' })) })
+    expect(invoke).toHaveBeenCalledWith('cl-template:update', FROM_FILE.id, expect.objectContaining({
+      items: JSON.stringify([{ title: 'Open all windows' }]),
+    }))
+  })
+
   it('opens in the Templates page editor with its items filled in', async () => {
     await act(async () => { render(<ChecklistTemplateEditor open template={FROM_FILE} onClose={() => {}} onSaved={() => {}} />) })
     for (const [i, word] of WORDS.entries()) {

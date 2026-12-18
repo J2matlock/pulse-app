@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
 import { render, screen, fireEvent, act } from '@testing-library/react'
+import toast from 'react-hot-toast'
 import { MemoryRouter } from 'react-router-dom'
 
 // ── Global mocks ─────────────────────────────────────────────────────────────
@@ -80,6 +81,32 @@ describe('PasswordSetupView', () => {
     await flushEffects()
     const passwordInputs = document.querySelectorAll('input[type="password"]')
     expect(passwordInputs.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it.each([false, null, true])('keeps setup usable with vault availability %s', async available => {
+    vi.mocked(safeInvoke).mockResolvedValueOnce({
+      ok: true, data: { version: '4', platform: 'linux', dbExists: false, isPortable: false, backupDir: '', passwordVaultAvailable: available },
+    })
+    render(<MemoryRouter><PasswordSetupView /></MemoryRouter>)
+    await flushEffects()
+    expect(safeInvoke).toHaveBeenCalledWith(IPC.APP_GET_INFO, 'password-vault')
+    const hint = screen.getByPlaceholderText("Something only you'd understand")
+    const advice = document.getElementById(hint.getAttribute('aria-describedby')!)!
+    if (available) expect(advice.textContent).toBe('')
+    else {
+      expect(advice.textContent).toContain(available === false ? 'vault is unavailable' : "couldn't check")
+      expect(advice.textContent).toContain('Your data stays encrypted')
+      expect(advice.textContent).toContain('plain text')
+    }
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('checkbox'))
+    for (const box of document.querySelectorAll('input[type=password]')) {
+      fireEvent.change(box, { target: { value: 'a long enough passphrase' } })
+    }
+    vi.mocked(safeInvoke).mockResolvedValueOnce({ ok: true, data: {} })
+    fireEvent.click(screen.getByRole('button', { name: 'Create password & continue' }))
+    expect(await screen.findByText('Set up a recovery key?')).toBeTruthy()
   })
 
   it('renders a submit button', async () => {
@@ -174,6 +201,60 @@ describe('PasswordSetupView', () => {
       fireEvent.change(confirm!, { target: { value: 'Silverado240k-trucks' } })
       fireEvent.click(screen.getByRole('button', { name: 'Create password & continue' }))
       expect((await screen.findByRole('alert')).textContent).toBe("The two passwords don't match. Type the same password in both boxes.")
+    })
+
+    it('keeps a copy of the password out of the visible hint, including a case change', async () => {
+      render(<MemoryRouter><PasswordSetupView /></MemoryRouter>)
+      await flushEffects()
+      const [pw, confirm] = boxes()
+      const hint = screen.getByPlaceholderText("Something only you'd understand")
+      fireEvent.click(screen.getByRole('checkbox'))
+      for (const box of [pw!, confirm!]) fireEvent.change(box, { target: { value: 'a long enough passphrase' } })
+      fireEvent.change(hint, { target: { value: ' A LONG ENOUGH PASSPHRASE ' } })
+      fireEvent.submit(confirm!.form!)
+      expect((await screen.findByRole('alert')).textContent).toContain('leaves your password a secret')
+      expect(document.activeElement).toBe(hint)
+      expect(hint.getAttribute('aria-invalid')).toBe('true')
+      expect(vi.mocked(safeInvoke).mock.calls.some(([channel]) => channel === IPC.AUTH_SETUP_PASSWORD)).toBe(false)
+    })
+
+    it('guards both recovery choices during generation and allows retry after a failed request', async () => {
+      const invoke = vi.mocked(safeInvoke)
+      let release!: () => void
+      const waiting = new Promise<void>(resolve => { release = resolve })
+      let attempts = 0
+      invoke.mockImplementation(async (channel: string) => {
+        if (channel === IPC.AUTH_SETUP_PASSWORD) return { ok: true, data: {} }
+        if (channel === IPC.AUTH_GENERATE_RECOVERY_KEY) {
+          attempts++
+          await waiting
+          if (attempts > 1) return { ok: true, data: 'ABCD-EFGH' }
+        }
+        return { ok: false, error: 'test-mock' }
+      })
+      try {
+        render(<MemoryRouter><PasswordSetupView /></MemoryRouter>)
+        await flushEffects()
+        const [pw, confirm] = boxes()
+        fireEvent.click(screen.getByRole('checkbox'))
+        for (const box of [pw!, confirm!]) fireEvent.change(box, { target: { value: 'a long enough passphrase' } })
+        fireEvent.submit(confirm!.form!)
+        const generate = await screen.findByRole('button', { name: 'Show my recovery key' })
+        fireEvent.click(generate)
+        expect(generate.hasAttribute('disabled')).toBe(true)
+        expect(screen.getByRole('button', { name: /skip recovery key/i }).hasAttribute('disabled')).toBe(true)
+        fireEvent.click(generate)
+        expect(attempts).toBe(1)
+        await act(async () => { release() })
+        expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/make a recovery key/i))
+        fireEvent.click(await screen.findByRole('button', { name: 'Show my recovery key' }))
+        await flushEffects()
+        expect(attempts).toBe(2)
+        expect(invoke).toHaveBeenLastCalledWith(IPC.AUTH_GENERATE_RECOVERY_KEY, 'a long enough passphrase')
+        expect(screen.queryByText('Show my recovery key')).toBeNull()
+      } finally {
+        invoke.mockReset().mockResolvedValue({ ok: false, error: 'test-mock' })
+      }
     })
 
     it('Enter in the confirm box submits the form', async () => {

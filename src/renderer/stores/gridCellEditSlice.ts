@@ -160,9 +160,9 @@ export const createCellEditSlice = (set: Set, get: Get) => ({
     }
     try {
       set({ isSaving: _savesInFlight > 0 })
-      // A record not in the open list (archived, shown on its own page) has no copy here:
-      // the value it replaced comes from the database, or Undo would blank the field (F-016)
-      const prevValue = idx !== -1 ? listValue : (result?.previous ?? null)
+      // Another optimistic edit can still be on screen after its save failed.
+      // Undo needs the value actually replaced in main, including a stored blank.
+      const prevValue = result?.previous === undefined ? listValue : result.previous
       // Lets a page showing a record that isn't in the list keep its copy current, Undo included
       pulseEvents.emit('cell:saved', { rowId, columnId, value })
       // A calculation that uses this column is worked out again (main works it out; nothing is stored)

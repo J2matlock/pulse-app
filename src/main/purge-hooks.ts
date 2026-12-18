@@ -35,7 +35,10 @@ export function purgeRecordLeftovers(db: Database, rowIds: number[]): void {
   const delUsed = db.prepare('DELETE FROM settings WHERE key = ?')
   for (const r of used) delUsed.run(r.key)
   // What a record's answers carried elsewhere ("form_carry:<rowId>", form-carry.ts): nothing more happens once it's gone
-  for (const id of rowIds) delUsed.run(`form_carry:${id}`)
+  for (const id of rowIds) {
+    delUsed.run(`form_carry:${id}`)
+    delUsed.run(`form_carry_reset:${id}`)
+  }
   // An unsent note ("note_draft:<rowId>", note-drafts.ts): its text mustn't outlive the record
   for (const id of rowIds) delUsed.run(`note_draft:${id}`)
 }

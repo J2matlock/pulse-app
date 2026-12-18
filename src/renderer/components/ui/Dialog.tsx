@@ -98,7 +98,9 @@ export function Dialog({
   useEffect(() => {
     if (!open || !initialFocus) return
     // After the trap's own first focus (next frame), so this choice wins
-    const timer = setTimeout(() => initialFocus.current?.focus(), 50)
+    const timer = setTimeout(() => {
+      if (!hasLayerAbove(panelRef.current)) initialFocus.current?.focus()
+    }, 50)
     return () => clearTimeout(timer)
   }, [open, initialFocus])
 
@@ -150,11 +152,12 @@ export function Dialog({
       />
       <motion.div
         ref={panelRef}
+        tabIndex={-1}
         role={role}
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description !== undefined ? descriptionId : undefined}
-        className={`relative flex w-full ${WIDTH[size]} max-h-[calc(100vh-2rem)] flex-col rounded-lg border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-800 ${className ?? ''}`}
+        className={`relative flex w-full ${WIDTH[size]} max-h-[calc(100vh-2rem)] flex-col overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-800 ${className ?? ''}`}
         variants={modalPanelVariants}
         initial="hidden"
         animate="visible"
@@ -163,13 +166,13 @@ export function Dialog({
       >
         <div className={`flex flex-shrink-0 items-start gap-3 pl-6 ${dismissible ? 'pr-16' : 'pr-6'} pt-6 ${hasBody ? 'pb-3' : 'pb-6'}`}>
           {icon && <div className="flex-shrink-0">{icon}</div>}
-          <h2 id={titleId} className={`min-w-0 flex-1 ${icon ? 'pt-2' : 'pt-0.5'} text-xl font-semibold text-slate-800 dark:text-slate-100`}>
+          <h2 id={titleId} className={`min-w-0 flex-1 [overflow-wrap:anywhere] ${icon ? 'pt-2' : 'pt-0.5'} text-xl font-semibold text-slate-800 dark:text-slate-100`}>
             {title}
           </h2>
         </div>
 
         {hasBody && (
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 [@media(max-height:420px)]:min-h-fit">
             {description !== undefined && (
               <p id={descriptionId} className="text-base text-slate-600 dark:text-slate-300">{description}</p>
             )}

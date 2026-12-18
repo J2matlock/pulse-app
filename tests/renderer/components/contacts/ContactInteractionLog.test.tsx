@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, act } from '@testing-library/react'
 import React from 'react'
 
 // Mock window.api
@@ -43,6 +43,20 @@ describe('ContactInteractionLog', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockInteractions = []
+  })
+
+  it('retains both drafts when a save is rejected', async () => {
+    mockInteractions = [{ id: 3, provider_id: 1, created_at: '2026-01-01', contact_type: 'note', content: 'Original' }]
+    mockAddInteraction.mockResolvedValueOnce(false)
+    mockUpdateInteraction.mockResolvedValueOnce(false)
+    render(<ContactInteractionLog providerId={1} />)
+    fireEvent.change(screen.getByPlaceholderText('What happened?'), { target: { value: 'New note' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add' })) })
+    expect(screen.getByDisplayValue('New note')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByDisplayValue('Original'), { target: { value: 'Updated' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })) })
+    expect(screen.getByDisplayValue('Updated')).toBeTruthy()
   })
 
   it('shows empty state message when no interactions', () => {

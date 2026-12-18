@@ -13,6 +13,7 @@ import { useVocab } from '../../hooks/useVocab'
 import { Dialog } from '../ui/Dialog'
 import { PrimaryButton, SecondaryButton } from '../ui/Button'
 import { Toggle } from '../ui/Toggle'
+import { SetupReviewNotice } from './SetupReviewNotice'
 import { ExplainOptions } from '../help/ExplainOptions'
 
 interface Props {
@@ -58,16 +59,29 @@ const ACTION_TONE: Record<UpdateAction, string> = {
  * which one it thinks it is, but pairs nothing without a yes; the plan is
  * read again with each pairing, so what it shows is what the update does.
  */
-export function UpdateSetupDialog({ source, templateName, variant, madeFor, terms, onClose }: Props): React.ReactElement {
+export function UpdateSetupDialog(props: Props): React.ReactElement {
+  return <UpdateReview key={`${props.source.fileToken}:${props.variant ?? ''}`} {...props} />
+}
+
+function UpdateReview({ source, templateName, variant, madeFor, terms, onClose }: Props): React.ReactElement {
   const { t } = useVocab(null)
   const [plan, setPlan] = useState<UpdatePlan | null>(null)
   const [take, setTake] = useState<Set<string>>(new Set())
   // "This is the same as…": the file's item → the one here; the plan is read again for each change
   const [pairs, setPairs] = useState<Record<string, number>>({})
+  const [reviewed, setReviewed] = useState<string>()
+  const [checkedMatches, setCheckedMatches] = useState(false)
   const [replanning, setReplanning] = useState(false)
   const [working, setWorking] = useState(false)
-  const [result, setResult] = useState<UpdateResult | null>(null)
+  const [result, setResult] = useState<(UpdateResult & { undoId: string }) | null>(null)
   const [undone, setUndone] = useState(false)
+  const undoing = useUndoStore(state => state.isUndoing)
+  const canUndo = useUndoStore(state => !!result && state.undoStack.at(-1)?.id === result.undoId)
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   const KIND_LABEL: Record<UpdateKind, string> = {
     list: t('list', { cap: true }), column: 'Column', link: 'Link', rule: 'Deadline rule', stage: 'Stage', form: 'Form', letter: 'Letter',
@@ -78,26 +92,29 @@ export function UpdateSetupDialog({ source, templateName, variant, madeFor, term
   // The plan is read once per file; closing on a bad file uses whichever onClose is current
   const closeRef = useRef(onClose)
   useEffect(() => { closeRef.current = onClose }, [onClose])
-  const firstPlan = useRef(true)
+  const { fileToken } = source
   useEffect(() => {
     let live = true
-    const first = firstPlan.current
-    firstPlan.current = false
-    if (!first) setReplanning(true)
-    void safeInvoke(IPC.STARTER_UPDATE_PLAN, source, variant, pairs).then(r => {
+    void safeInvoke(IPC.STARTER_UPDATE_PLAN, { fileToken }, variant, pairs).then(r => {
       if (!live) return
       setReplanning(false)
       if (!r.ok) {
         toast.error(friendlyError(r.error, "We couldn't read that template file."))
-        if (first) closeRef.current()
+        // The displayed plan no longer describes these pair selections.
+        closeRef.current()
         return
       }
       setPlan(r.data)
     })
     return () => { live = false }
-  }, [source, variant, pairs])
+  }, [fileToken, variant, pairs])
 
   function pair(item: string, id: number | null) {
+    // The same file item can now refer to a different existing column or rule.
+    setReplanning(true)
+    setReviewed(undefined)
+    setCheckedMatches(false)
+    setTake(new Set())
     setPairs(prev => {
       const next = { ...prev }
       if (id === null) delete next[item]
@@ -106,46 +123,46 @@ export function UpdateSetupDialog({ source, templateName, variant, madeFor, term
     })
   }
 
-  async function runUndo(token: string): Promise<void> {
-    await mustInvoke(IPC.STARTER_UPDATE_UNDO, token)
-    await reloadAfterApply()
-  }
+  const ready = plan && !working && !undoing && !replanning && reviewed === plan.review?.token && (!plan.byName || checkedMatches)
 
   async function update() {
-    if (!plan) return
+    if (!ready) return
     setWorking(true)
     try {
-      const r = await safeInvoke(IPC.STARTER_UPDATE_APPLY, source, { take: [...take], ...(variant ? { variant } : {}), ...(Object.keys(pairs).length ? { pairs } : {}) })
+      const r = await safeInvoke(IPC.STARTER_UPDATE_APPLY, source, { take: [...take], ...(reviewed ? { reviewed } : {}), ...(variant ? { variant } : {}), ...(Object.keys(pairs).length ? { pairs } : {}) })
+      if (!mounted.current) return
       if (!r.ok) { toast.error(r.error === IPC_READ_ONLY ? "Your setup can't be updated right now." : friendlyError(r.error, "We couldn't update your setup. Nothing was changed.")); return }
       await reloadAfterApply()
+      if (!mounted.current) return
       const token = r.data.undoToken
+      const undoId = crypto.randomUUID()
       useUndoStore.getState().pushWithToast({
-        id: crypto.randomUUID(),
+        id: undoId,
         description: `Updated the setup from “${plan.templateName}”`,
         timestamp: Date.now(),
         category: 'structural',
         icon: 'refresh-cw',
-        undo: () => runUndo(token),
-        redo: async () => { await mustInvoke(IPC.STARTER_UPDATE_REDO, token); await reloadAfterApply() },
-      })
-      setResult(r.data)
+        undo: async () => {
+          await mustInvoke(IPC.STARTER_UPDATE_UNDO, token)
+          await reloadAfterApply()
+          setUndone(true)
+        },
+        redo: async () => {
+          await mustInvoke(IPC.STARTER_UPDATE_REDO, token)
+          await reloadAfterApply()
+          setUndone(false)
+        },
+      }, { evenWhileUndoing: true })
+      setResult({ ...r.data, undoId })
     } finally {
       setWorking(false)
     }
   }
 
-  async function undoNow() {
-    if (!result) return
-    setWorking(true)
-    try {
-      await runUndo(result.undoToken)
-      setUndone(true)
-      toast.success('The update was undone. Your setup is as it was.')
-    } catch (err) {
-      toast.error(friendlyError(err instanceof Error ? err.message : String(err), "We couldn't undo the update."))
-    } finally {
-      setWorking(false)
-    }
+  function undoNow() {
+    // The toast and this button share one history item. Never undo a newer step.
+    const history = useUndoStore.getState()
+    if (result && !history.isUndoing && history.undoStack.at(-1)?.id === result.undoId) void history.undo()
   }
 
   const versions = plan
@@ -155,10 +172,10 @@ export function UpdateSetupDialog({ source, templateName, variant, madeFor, term
 
   if (result) {
     return (
-      <Dialog open onClose={onClose} title={undone ? 'Update undone' : 'Your setup is updated'} size="xl"
+      <Dialog open onClose={onClose} dismissible={!undoing} title={undone ? 'Update undone' : 'Your setup is updated'} size="xl"
         footer={<>
-          {!undone && <SecondaryButton onClick={() => void undoNow()} busy={working}>Undo the update</SecondaryButton>}
-          <PrimaryButton onClick={onClose}>Done</PrimaryButton>
+          {!undone && <SecondaryButton onClick={undoNow} disabled={!canUndo || undoing}>Undo the update</SecondaryButton>}
+          <PrimaryButton onClick={onClose} disabled={undoing}>Done</PrimaryButton>
         </>}>
         <div className="space-y-4" data-testid="update-done">
           {!undone && (
@@ -180,40 +197,53 @@ export function UpdateSetupDialog({ source, templateName, variant, madeFor, term
               {result.warnings.map((w, i) => <li key={i}>{w}</li>)}
             </ul>
           )}
-          {!undone && <p className="text-base text-slate-600 dark:text-slate-300">Changed your mind? "Undo the update" puts your setup back exactly as it was, as long as nothing has been added to it since.</p>}
+          <p role="status" className="text-base text-slate-600 dark:text-slate-300">
+            {undoing ? 'Updating your workspace…' : undone ? 'The update was undone. Your setup is as it was.'
+              : canUndo ? 'Changed your mind? You can undo the update before making other changes.'
+                : 'This update is no longer the latest change you can undo.'}
+          </p>
         </div>
       </Dialog>
     )
   }
 
   return (
-    <Dialog open onClose={() => { if (!working) onClose() }} title="Update this setup" description={versions} size="xl" closeOnBackdrop={false}
+    <Dialog open onClose={onClose} dismissible={!working} title="Update this setup" description={versions} size="xl" closeOnBackdrop={false}
       footer={<>
         <SecondaryButton onClick={onClose} disabled={working}>Cancel</SecondaryButton>
-        <PrimaryButton onClick={() => void update()} busy={working} disabled={plan === null || replanning}>{working ? 'Updating…' : 'Update'}</PrimaryButton>
+        <PrimaryButton onClick={() => void update()} busy={working} disabled={!ready}>{working ? 'Updating…' : 'Update'}</PrimaryButton>
       </>}>
       {(madeFor || terms) && (
         <div className="mb-3 space-y-1">
           {madeFor && <p className="text-base font-medium text-slate-700 dark:text-slate-200" data-testid="update-made-for">Made for {madeFor}</p>}
           {terms && (
             <details data-testid="update-terms">
-              <summary className="cursor-pointer text-base text-blue-700 dark:text-blue-300 rounded-lg focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500">License terms for this setup</summary>
-              <p className="mt-1 max-h-40 overflow-y-auto pr-2 whitespace-pre-line text-base text-slate-600 dark:text-slate-300">{terms}</p>
+              <summary className="cursor-pointer min-h-11 py-2 text-base text-blue-700 dark:text-blue-300 rounded-lg focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500">License terms for this setup</summary>
+              <p tabIndex={0} className="mt-1 max-h-40 break-words focus-visible:outline-3 overflow-y-auto pr-2 whitespace-pre-line text-base text-slate-600 dark:text-slate-300">{terms}</p>
             </details>
           )}
         </div>
       )}
       <ExplainOptions topic="tpl-update" className="mb-3" />
-      {plan === null ? <p className="text-base text-slate-600 dark:text-slate-300">Loading…</p> : (
-        <div className="space-y-6" data-testid="update-plan">
+      {(plan === null || replanning) && <p role="status" className="text-base text-slate-600 dark:text-slate-300">Loading…</p>}
+      {plan && (
+        <fieldset disabled={replanning || working} className="min-w-0 space-y-6" data-testid="update-plan">
           <p className="text-base text-slate-700 dark:text-slate-200">
             This only adds to your setup or adjusts it. Nothing you entered changes: no {t('record', { many: true })}, {t('activity', { many: true })}, files, links or dates.
-            Nothing is deleted or renamed. Pulse makes a backup first, and you can undo the whole update in one step.
+            Nothing is deleted or renamed. Updated rules can change calculated deadlines. Pulse makes a backup first, and you can undo the whole update in one step.
           </p>
+          {plan.review && (
+            <SetupReviewNotice review={plan.review} madeFor={madeFor} terms={terms} reviewed={reviewed} onReview={setReviewed} />
+          )}
           {plan.byName && (
-            <p className="rounded-lg border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-amber-900/30 px-4 py-3 text-base text-amber-900 dark:text-amber-100" data-testid="update-by-name">
-              Your setup was made before Pulse kept track of templates, so it matched your {t('list', { many: true })} and columns by their names. Check the matches below. Anything it couldn't match is left alone.
-            </p>
+            <div className="rounded-lg border border-amber-300 dark:border-amber-600 bg-amber-50 dark:bg-amber-900/30 px-4 py-3 text-base text-amber-900 dark:text-amber-100" data-testid="update-by-name">
+              <p id="update-match-warning">Pulse couldn't confirm this file came from your setup. It matched your {t('list', { many: true })} and columns by their names. Names can match across different setups. If you're unsure, cancel and check the file.</p>
+              <label className="mt-2 flex items-center min-h-11 gap-3 font-medium cursor-pointer">
+                <input type="checkbox" aria-describedby="update-match-warning" checked={checkedMatches} onChange={e => setCheckedMatches(e.target.checked)}
+                  className="w-5 h-5 shrink-0 rounded-sm focus-visible:outline-3 focus-visible:outline-offset-2" />
+                I checked the matches below and want to update this setup.
+              </label>
+            </div>
           )}
           {plan.changes.length > 0 && (
             <section aria-labelledby="update-whats-new">
@@ -232,6 +262,7 @@ export function UpdateSetupDialog({ source, templateName, variant, madeFor, term
               <p className="text-base text-slate-700 dark:text-slate-200">
                 These are in the template, but nothing here has the same name. If you renamed one, say which it is: it keeps your name and everything in it,
                 takes the template&apos;s newer settings like the rest, and later updates will know it. Anything left as new is added beside what you have.
+                {' '}Changing a match resets the choices below. Review them again before updating.
               </p>
               <ul className="space-y-4">
                 {plan.pairs.map(p => <PairRow key={p.item} p={p} kindLabel={KIND_LABEL[p.kind]} chosen={pairs[p.item] ?? null} busy={replanning || working} onPair={id => pair(p.item, id)} />)}
@@ -263,7 +294,7 @@ export function UpdateSetupDialog({ source, templateName, variant, madeFor, term
               </ul>
             </section>
           ))}
-        </div>
+        </fieldset>
       )}
     </Dialog>
   )
@@ -271,17 +302,17 @@ export function UpdateSetupDialog({ source, templateName, variant, madeFor, term
 
 /** One thing from the file that found no match: "This is the same as…", and Pulse's guess with a yes */
 function PairRow({ p, kindLabel, chosen, busy, onPair }: { p: PairChoice; kindLabel: string; chosen: number | null; busy: boolean; onPair: (id: number | null) => void }): React.ReactElement {
-  const id = `pair-${p.item.replace(/[^a-z0-9]+/gi, '-')}`
+  const id = React.useId()
   const nameOf = (x: number) => p.candidates.find(c => c.id === x)?.name ?? ''
   const guess = p.suggested && chosen !== p.suggested.id ? p.suggested : null
   return (
     <li className="space-y-2" data-testid="update-pair">
-      <p className="text-base font-medium text-slate-800 dark:text-slate-100">
+      <p id={`${id}-item`} className="text-base font-medium text-slate-800 dark:text-slate-100">
         {kindLabel} “{p.name}”{p.listName ? ` in ${p.listName}` : ''}{p.stage ? ' (the board\'s stages)' : ''}
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <label htmlFor={id} className="text-base text-slate-700 dark:text-slate-200">This is the same as…</label>
-        <select id={id} className="input" style={{ minHeight: 44 }} value={chosen ?? ''} disabled={busy}
+        <select id={id} aria-describedby={`${id}-item`} className="input" style={{ minHeight: 44 }} value={chosen ?? ''} disabled={busy}
           onChange={e => onPair(e.target.value === '' ? null : Number(e.target.value))}>
           <option value="">Nothing here: add it as new</option>
           {p.candidates.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}

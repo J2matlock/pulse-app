@@ -30,6 +30,11 @@ vi.mock('electron-store', () => ({
       if (typeof k === 'object') for (const [key, val] of Object.entries(k)) store.data.set(key, val)
       else store.data.set(k, v)
     }
+    get store() { return Object.fromEntries(store.data) }
+    set store(v: Record<string, unknown>) {
+      if (store.failNextSet) { store.failNextSet = false; throw new Error('ENOSPC') }
+      this.clear(); this.set(v)
+    }
     has(k: string) { return store.data.has(k) }
     delete(k: string) { store.data.delete(k) }
     clear() { store.data.clear() }
@@ -161,10 +166,10 @@ describe('A password change that fails partway', () => {
   ])('a throw while %s leaves the old password working', async (_step, inject) => {
     await setupPassword(OLD, 'old hint', DB_PATH)
     const key = getDbKey().toString('hex')
-    lockApp()
     const spy = inject()
     try {
-      await expect(changePassword(OLD, NEW, 'new hint')).rejects.toThrow()
+      await expect(changePassword(OLD, NEW, 'new hint')).rejects.toThrow(/out of memory|ENOSPC/)
+      expect(spy).toHaveBeenCalled()
     } finally { spy.mockRestore() }
     await onePasswordStillWorks(key, 'old')
   })
@@ -202,4 +207,17 @@ describe('The recovery key after a password reset', () => {
     await verifyAndUnlock('Some-Password-789')
     await expect(resetPasswordAfterRecovery('Reset-Password-456', '')).rejects.toThrow(/only available after unlocking with your recovery key/)
   })
+})
+
+it('a failure storing the replacement recovery key keeps the previously issued one', async () => {
+  await setupPassword('Old-Password-1234', '', DB_PATH)
+  const original = await generateRecoveryKey()
+  lockApp()
+  await verifyAndUnlockRecovery(original)
+  const before = new Map(store.data)
+  store.failNextSet = true
+  await expect(generateRecoveryKey()).rejects.toThrow(/ENOSPC/)
+  expect(store.data).toEqual(before)
+  lockApp()
+  await verifyAndUnlockRecovery(original)
 })

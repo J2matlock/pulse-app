@@ -2,12 +2,13 @@
  * contacts-interactions.ts — Provider interaction CRUD.
  */
 
+import { CONTACT_TEXT_LIMIT, CONTACT_TEXT_TOO_LONG } from '../shared/contactLimits'
 import { getDb, cachedStmt } from './database'
 import { logger } from './logger'
 import { PROVIDER_CONTACT_TYPES } from '../shared/types'
 import type { ProviderInteraction } from '../shared/types'
 
-const MAX_STRING_LENGTH = 10_000
+
 const VALID_INTERACTION_TYPES = new Set<string>(PROVIDER_CONTACT_TYPES)
 
 export function getInteractions(providerId: number, limit = 500): ProviderInteraction[] {
@@ -23,14 +24,14 @@ export function addInteraction(
   createdAt?: string
 ): ProviderInteraction {
   if (!VALID_INTERACTION_TYPES.has(contactType)) throw new Error(`Invalid interaction type: ${contactType}`)
-  const safeContent = content.length > MAX_STRING_LENGTH ? content.slice(0, MAX_STRING_LENGTH) : content
+  if (content.length > CONTACT_TEXT_LIMIT) throw new Error(CONTACT_TEXT_TOO_LONG)
   const result = createdAt
     ? cachedStmt('interaction_insert_dated',
         'INSERT INTO provider_interactions (provider_id, contact_type, content, created_at) VALUES (?, ?, ?, ?)'
-      ).run(providerId, contactType, safeContent, createdAt)
+      ).run(providerId, contactType, content, createdAt)
     : cachedStmt('interaction_insert',
         'INSERT INTO provider_interactions (provider_id, contact_type, content) VALUES (?, ?, ?)'
-      ).run(providerId, contactType, safeContent)
+      ).run(providerId, contactType, content)
   logger.info('contacts', 'Interaction added', { providerId, type: contactType })
   return cachedStmt('interaction_get_by_id',
     'SELECT * FROM provider_interactions WHERE id = ?'
@@ -46,7 +47,11 @@ export function updateInteraction(
   }
   const sets: string[] = []
   const vals: unknown[] = []
-  if (data.content !== undefined) { sets.push('content = ?'); vals.push(data.content.length > MAX_STRING_LENGTH ? data.content.slice(0, MAX_STRING_LENGTH) : data.content) }
+  if (data.content !== undefined) {
+    if (data.content.length > CONTACT_TEXT_LIMIT) throw new Error(CONTACT_TEXT_TOO_LONG)
+    sets.push('content = ?')
+    vals.push(data.content)
+  }
   if (data.contact_type !== undefined) { sets.push('contact_type = ?'); vals.push(data.contact_type) }
   if (sets.length === 0) return
   vals.push(id)

@@ -57,17 +57,18 @@ export function RecentlyArchivedTab({
 
   return (
     <div>
-      <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-700">
+      <div className="flex flex-wrap items-center gap-2 justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-700">
         <span className="text-base font-medium text-slate-600 dark:text-slate-300">
           {rows.length} archived {t('record', { count: rows.length })}
         </span>
         <input
           type="search"
           placeholder="Search archived…"
+          aria-label="Search archived"
           value={search}
           onChange={e => onSearchChange(e.target.value)}
-          className="input w-52 py-1.5 text-base"
-          style={{ minHeight: 36 }}
+          className="input w-52 max-w-full py-1.5 text-base"
+          style={{ minHeight: 44 }}
         />
       </div>
       {isLoading ? (
@@ -93,18 +94,18 @@ export function RecentlyArchivedTab({
               <div
                 key={row.id}
                 role="listitem"
-                className="flex items-center gap-4 px-4 border-b border-slate-100 dark:border-slate-700/50 last:border-0 hover:bg-slate-50 dark:hover:bg-slate-700/30"
+                className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-1 border-b border-slate-100 dark:border-slate-700/50 last:border-0 hover:bg-slate-50 dark:hover:bg-slate-700/30"
                 style={{ minHeight: 56 }}
               >
                 <Archive className="w-4 h-4 text-slate-500 dark:text-slate-400 flex-shrink-0" />
-                <div className="flex-1 min-w-0">
+                <div className="flex-[1_1_12rem] min-w-0">
                   <button
                     onClick={() => navigate(`/profile/${row.id}?gridId=${row.grid_id}`)}
-                    className="hit-44 font-medium text-slate-800 dark:text-slate-100 truncate hover:underline text-left focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500 rounded-sm"
+                    className="hit-44 font-medium text-slate-800 dark:text-slate-100 max-w-full hover:underline text-left focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500 rounded-sm"
                   >
                     {row.client_name ?? `Unnamed ${tFor(row.grid_id)('record')}`}
                   </button>
-                  <div className="text-sm text-slate-500 dark:text-slate-400 truncate">
+                  <div className="text-sm text-slate-500 dark:text-slate-400">
                     {row.grid_name}
                     {row.archived_reason && (
                       <span className="ml-2 text-slate-500 dark:text-slate-400">· {row.archived_reason}</span>
@@ -115,7 +116,7 @@ export function RecentlyArchivedTab({
                 <button
                   onClick={() => void handleUnarchive(row)}
                   className="hit-44 flex items-center gap-1.5 text-base text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-200 flex-shrink-0 focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500 rounded-sm px-2 py-1"
-                  style={{ minHeight: 36 }}
+                  style={{ minHeight: 44 }}
                   title={`Unarchive this ${tFor(row.grid_id)('record')}`}
                   aria-label={`Unarchive this ${tFor(row.grid_id)('record')}`}
                 >
@@ -124,7 +125,7 @@ export function RecentlyArchivedTab({
                 </button>
                 <button
                   onClick={() => navigate(`/profile/${row.id}?gridId=${row.grid_id}`)}
-                  className="hit-44 text-slate-500 dark:text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex-shrink-0 focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500 rounded-sm"
+                  className="size-[44px] flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex-shrink-0 focus:outline-hidden focus-visible:ring-3 focus-visible:ring-blue-500 rounded-sm"
                   title={`Open ${tFor(row.grid_id)('record')}'s page`}
                   aria-label={`Open ${tFor(row.grid_id)('record')}'s page`}
                 >

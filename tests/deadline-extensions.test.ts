@@ -43,6 +43,16 @@ describe('extensions in the engine', () => {
     const moved = applyExtension(res, { newDue: '2026-11-30', reason: 'Waiting on renewal' }, '2026-10-02')
     expect(moved).toMatchObject({ due: '2026-11-30', state: 'overdue', label: 'All 12 used', daysUntil: 0 })
   })
+
+  it('keeps the count when the original end passes, and only an exhausted allowance stays overdue', () => {
+    const today = '2026-11-01'
+    const extended = (activityCount: number) => evaluate(quota, {
+      today, columnDate: null, values: { 2: '2026-01-01', 3: '2026-10-31' }, activityCount,
+      extension: { newDue: '2026-11-30', reason: 'Waiting on renewal' },
+    })
+    expect(extended(12)).toMatchObject({ state: 'overdue', daysUntil: 0, progress: { used: 12, limit: 12 } })
+    expect(extended(3)).toMatchObject({ state: 'ok', daysUntil: 29, progress: { used: 3, limit: 12 } })
+  })
 })
 
 describe('extensions in main', () => {

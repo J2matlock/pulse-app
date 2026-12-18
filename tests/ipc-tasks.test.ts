@@ -63,7 +63,7 @@ vi.mock('../src/main/logger', () => ({
   logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
 }))
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 
 async function invoke(channel: string, ...args: unknown[]): Promise<any> {
   const handler = handlers.get(channel)
@@ -551,6 +551,12 @@ describe('IPC Tasks', () => {
 
   // ── TASK_RESTORE ──────────────────────────────────────────────────────────
   describe('TASK_RESTORE', () => {
+    it('checks task and parent IDs before accepting a snapshot', async () => {
+      for (const task of [{ id: 0 }, { id: 9, grid_id: -1 }, { id: 9, group_id: 1.5 }]) {
+        expect(await invoke(IPC.TASK_RESTORE, task)).toEqual({ ok: false, error: 'Invalid task format' })
+      }
+    })
+
     it('restores a task from undo data', async () => {
       const result = await invoke(IPC.TASK_RESTORE, {
         id: 9999, grid_id: null, title: 'Restored', description: null,

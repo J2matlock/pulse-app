@@ -8,7 +8,7 @@ import { Dialog } from '../ui/Dialog'
 import { PrimaryButton } from '../ui/Button'
 import { PasswordStrength } from './PasswordStrength'
 import { FieldError, fieldErrorProps } from './FieldError'
-import { checkNewPassword, MIN_PASSWORD_LENGTH } from '../../../shared/passwordPolicy'
+import { checkNewPassword, checkPasswordHint, MIN_PASSWORD_LENGTH } from '../../../shared/passwordPolicy'
 
 interface ResetPasswordAfterRecoveryDialogProps {
   open: boolean
@@ -30,6 +30,8 @@ export function ResetPasswordAfterRecoveryDialog({ open, onComplete }: ResetPass
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!isValid || isSubmitting) return
+    const hintProblem = checkPasswordHint(password, hint)
+    if (hintProblem) { setError(hintProblem); return }
 
     setIsSubmitting(true)
     setError(null)

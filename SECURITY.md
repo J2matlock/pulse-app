@@ -3,7 +3,7 @@
 ## Supported Versions
 
 | Version | Supported |
-| :--- | :--- |
+|-|-|
 | `4.0.x` | Yes |
 | `< 4.0` | No (please upgrade to `4.0.0+`) |
 
@@ -13,7 +13,7 @@ Pulse 3 can't open backups made by Pulse 4, or a computer's sign-in once Pulse 4
 
 Please **do not** report security vulnerabilities in public GitHub issues.
 
-Instead, email **baringasoft@tuta.com** with:
+Please email **baringasoft@tuta.com** with **SECURITY** in the subject. Include the following details.
 
 1. A clear description of the issue and its impact
 2. Steps to reproduce (using synthetic/sample data only — never attach real customer, client, tenant, or staff records)
@@ -23,13 +23,30 @@ We acknowledge security reports within 72 hours and coordinate fixes before publ
 
 ---
 
-## Cryptographic & Process Isolation Summary
+## What Pulse protects
 
-Pulse is an offline-first desktop application licensed under `GPL-3.0-only`. User records stay on the local machine unless the user explicitly exports them or configures offsite encrypted backups.
+Pulse is an offline-first desktop application licensed under `GPL-3.0-only`. Anyone using an unlocked window can access the whole workspace. Press **Ctrl+L** before stepping away.
 
-- **Encryption at rest (database & attached files):** SQLCipher 4 (`AES-256`, `HMAC-SHA512`) keyed with a cryptographically random 256-bit key (`crypto.randomBytes(32)`). Attached documents and images live inside the encrypted database rather than loose files on disk; temporary copies opened in external viewers are wiped on lock, quit, and startup.
-- **Key wrapping & portable `.pulse-backup` envelopes:** The 256-bit database key is never stored in plaintext. New credentials and `.pulse-backup` envelopes wrap the database key with `AES-256-GCM` under a 256-bit key derived via **memory-hard `scrypt`** (`N = 65536, r = 8, p = 1` — `64 MiB` working memory) plus a `28-character` high-entropy recovery key (`~134 bits`). Local credential files are additionally wrapped with the operating system keychain (`Electron safeStorage`) when available. Legacy `v1–v3` `PBKDF2-HMAC-SHA256` (`600,000` rounds) slots continue unlocking; the password slot is re-wrapped with `scrypt` at the next password unlock, and the recovery slot when a new recovery key is made. A key envelope or slot written by a later Pulse version is reported as "made by a newer version of Pulse", not as a wrong password.
-- **Auto-lock & memory hygiene:** Pulse locks automatically on inactivity, sleep, or OS screen lock, clears the clipboard on lock, and zeroes unwrapped key buffers in memory (`crypto.randomFillSync`) when locking or rotating keys.
-- **Network surface & TLS:** No accounts, analytics, or telemetry. On its own Pulse makes one kind of outbound connection: the GitHub `latest.json` update check (read-only, nothing sent; can be disabled in **Settings → About**). Direct Google Drive backup is not in Pulse 4.0: the code stays in the repository, but the `DIRECT_DRIVE_BACKUP` build constant (`src/shared/directDriveBackup.ts`) is false, so no sign-in is offered, nothing uploads, and its IPC handlers refuse. Off-site copies go through a folder a sync app (Google Drive, OneDrive, Dropbox) keeps in sync: Pulse only writes the encrypted `.pulse-backup` file there. If an earlier test build stored a Google Drive sign-in, Pulse 4.0 forgets it at the next unlock (or on **Erase everything**) and asks Google to revoke that token (best effort); that revoke is the only request to Google a 4.0 build can make. Record data never leaves the device unencrypted. The update check uses Chromium's `net.fetch` with TLS 1.3; post-quantum key exchange is used only when the server supports it (the server decides; Pulse doesn't enforce it).
-- **Electron renderer sandboxing:** Renderer windows run with `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, a strict preload channel allowlist, and main-process sender-origin + top-frame verification on every IPC handler.
-- **Release verification:** Every release publishes SHA-256 checksums (`SHA256SUMS.txt`) alongside the public `GPL-3.0-only` source code. Windows builds are distributed without a paid Microsoft Authenticode certificate, so Windows Defender SmartScreen may prompt on first launch (**More info → Run anyway**). This sentence follows `WINDOWS_BUILD_SIGNED` in `src/shared/buildSigning.ts`, which `scripts/build-win.js` checks against the build and `tests/release-hygiene.test.ts` checks against this file.
+- **Records and attachments** live in a local database encrypted with SQLCipher 4 (`AES-256`, `HMAC-SHA512`). Pulse generates a random 256-bit database key and keeps SQLite temporary tables in memory.
+- **Opened attachments** need a readable copy for the external viewer. Pulse tries to remove that copy after ten minutes and on lock, quit and startup. A viewer may keep the file open or save its own copy. Protect exports, printouts and copied text separately. See [Privacy](PRIVACY.md).
+- **Automatic locking** defaults to 15 minutes of inactivity and cannot be switched off. Pulse also locks when the system reports sleep or a screen lock. A restore in progress can delay locking briefly. Locking closes the database, clears the active key and attempts to clear the clipboard. Clipboard history may remain.
+
+## Passwords and recovery
+
+Your password and optional 28-character recovery key can each unlock the database key. A password hint is visible before sign-in. Keep secrets and identifying details out of it. BaringaSoft cannot reset your password or retrieve your records.
+
+Pulse uses `AES-256-GCM` to wrap the database key. New credentials use `scrypt` (`N = 65536`, `r = 8`, `p = 1`, 64 MiB of working memory). Older credentials using `PBKDF2-HMAC-SHA256` (600,000 rounds) still work. Pulse upgrades the password wrapping on successful password unlock and the recovery wrapping when you make a new recovery key.
+
+When available, the operating system password vault adds protection to local sign-in details through Electron’s `safeStorage`. Without it, the hint may be stored in plain text. The database remains encrypted. If the vault protected an existing sign-in, try the original computer and user account and check that the vault is unlocked.
+
+A portable `.pulse-backup` includes a copy of the wrapped key. Keep older backups secure because the password or recovery key in use when you made them still works on those files. After changing either, save and test a fresh backup.
+
+## Network and app isolation
+
+- **Update checks** request `latest.json` from GitHub. GitHub receives connection details including your IP address. Pulse sends no workspace contents. Turn off automatic checks in **Settings → About**. Pulse uses Chromium’s TLS settings. There are no Pulse accounts, analytics or telemetry.
+- **Cloud copies** use an encrypted `.pulse-backup` file in a folder your own sync app uploads. Direct Google Drive backup is not in Pulse 4.0. If an earlier test build stored a Google Drive sign-in, Pulse forgets it on the next unlock or **Erase everything** and tries to revoke the token with Google.
+- **Renderer windows** run with `contextIsolation: true`, `sandbox: true` and `nodeIntegration: false`. The preload bridge restricts which channels the window can use. The main process checks the sender’s origin and frame.
+
+## Release verification
+
+Releases include SHA-256 checksums in `SHA256SUMS.txt`. Windows builds are distributed without a paid Microsoft Authenticode certificate. If SmartScreen warns you, stop and verify the source and checksum before opening the file. Ask your IT team if unsure.

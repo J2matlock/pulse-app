@@ -5,12 +5,16 @@
 ;   - Subsequent runs: detects existing extraction, launches directly (~1 sec)
 ;   - Updates: detects version mismatch, re-extracts automatically
 ;
-; Build: ISCC /DAppVersion=1.0.0 /DSourcePath=...\win-unpacked pulse-launcher.iss
+; Build with scripts/build-win.js so the stamp matches the packaged files.
 
 ; ── Configurable defines (passed from build script) ──────────────────────────
 
 #ifndef AppVersion
   #define AppVersion "1.0.0-preview"
+#endif
+
+#ifndef PayloadHash
+  #error "Build with scripts/build-win.js to provide PayloadHash"
 #endif
 
 #ifndef SourcePath
@@ -86,8 +90,9 @@ VersionInfoOriginalFileName=PULSE.exe
 OutputBaseFilename=PULSE
 OutputDir={#OutputDir}
 
-; Close running instance before extracting (Restart Manager API)
-CloseApplications=force
+; Never interrupt a restore or a quit backup. Only one launcher may unpack at once.
+CloseApplications=no
+SetupMutex=BaringaSoftPulseUnpacking
 
 ; Compression
 Compression=lzma2/ultra64
@@ -149,16 +154,26 @@ end;
 
 // ── Version check ─────────────────────────────────────────────────────────
 
+function HasAppFiles: Boolean;
+var
+  Resources: String;
+begin
+  Resources := GetAppDir + '\resources\';
+  Result := FileExists(GetInnerExePath) and FileExists(Resources + 'app.asar') and
+    FileExists(Resources + 'app.asar.unpacked\node_modules\better-sqlite3-multiple-ciphers\prebuilds\win32-x64.node') and
+    FileExists(Resources + 'TERMS.txt') and FileExists(Resources + 'PRIVACY.txt');
+end;
+
 function IsAlreadyExtracted: Boolean;
 var
   StoredVersion: AnsiString;
 begin
   Result := False;
-  if FileExists(GetVersionFilePath) and FileExists(GetInnerExePath) then
+  if FileExists(GetVersionFilePath) and HasAppFiles then
   begin
     if LoadStringFromFile(GetVersionFilePath, StoredVersion) then
     begin
-      if Trim(StoredVersion) = '{#AppVersion}' then
+      if Trim(StoredVersion) = '{#AppVersion}-{#PayloadHash}' then
         Result := True;
     end;
   end;
@@ -201,44 +216,29 @@ begin
   SetEnvironmentVariableW('PORTABLE_EXECUTABLE_DIR', LauncherDir);
   SetEnvironmentVariableW('PORTABLE_EXECUTABLE_FILE', ExpandConstant('{srcexe}'));
 
-  Exec(ExePath, Args, LauncherDir, SW_SHOW, ewNoWait, ResultCode);
-end;
-
-// ── Close running instance before extraction ─────────────────────────────
-
-function IsPulseRunning: Boolean;
-var
-  ResultCode: Integer;
-begin
-  // findstr exits 0 only when tasklist lists the process
-  Result := Exec(ExpandConstant('{cmd}'),
-       '/C %SystemRoot%\System32\tasklist.exe /NH /FI "IMAGENAME eq Pulse by BaringaSoft.exe" | %SystemRoot%\System32\findstr.exe /I /C:"Pulse by BaringaSoft.exe" >NUL',
-       '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
-end;
-
-procedure CloseRunningInstance;
-var
-  ResultCode, Waited: Integer;
-begin
-  if not IsPulseRunning then
-    Exit;
-  // Ask first: taskkill without /F sends the window a normal close, so Pulse
-  // saves edits still being typed and makes its quit backup.
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM "Pulse by BaringaSoft.exe"',
-       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Waited := 0;
-  while IsPulseRunning and (Waited < 20000) do
+  if not Exec(ExePath, Args, LauncherDir, SW_SHOW, ewNoWait, ResultCode) then
   begin
-    Sleep(500);
-    Waited := Waited + 500;
+    DeleteFile(GetVersionFilePath);
+    MsgBox('Windows could not start Pulse. ' + SysErrorMessage(ResultCode) + #13#10 +
+           'Open PULSE.exe again to unpack a fresh copy. Keep the PulseData folder in place.', mbError, MB_OK);
   end;
-  // Still running after 20 seconds (stuck, or kept open in the background):
-  // force it so the files can be replaced. /T = child processes too.
-  if IsPulseRunning then
-    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "Pulse by BaringaSoft.exe" /T',
-         '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  // Brief pause to let Windows release file locks
-  Sleep(500);
+end;
+
+// Probe only the executable we would replace. Windows denies write access to
+// a running executable. Opening an existing file this way changes no bytes.
+function CanReplaceApp: Boolean;
+var
+  Probe: TFileStream;
+begin
+  Result := True;
+  if not FileExists(GetInnerExePath) then
+    Exit;
+  try
+    Probe := TFileStream.Create(GetInnerExePath, fmOpenReadWrite or fmShareExclusive);
+    Probe.Free;
+  except
+    Result := False;
+  end;
 end;
 
 // ── Write-permission probe ────────────────────────────────────────────────
@@ -247,7 +247,11 @@ function IsDirWritable(Dir: String): Boolean;
 var
   TestFile: String;
 begin
-  TestFile := Dir + '\.pulse-write-test';
+  // Use this launcher's private temp folder name. Never replace an existing file.
+  TestFile := Dir + '\.pulse-write-test-' + ExtractFileName(ExpandConstant('{tmp}'));
+  Result := False;
+  if FileExists(TestFile) then
+    Exit;
   Result := SaveStringToFile(TestFile, 'test', False);
   if Result then
     DeleteFile(TestFile);
@@ -258,16 +262,12 @@ var
   LauncherDir, PulseDataDir: String;
 begin
   LauncherDir := GetLauncherDir;
-  if AlreadyExtracted then
-  begin
-    PulseDataDir := LauncherDir + '\PulseData';
-    if DirExists(PulseDataDir) and IsDirWritable(PulseDataDir) then
-    begin
-      Result := True;
-      Exit;
-    end;
-  end;
-  Result := IsDirWritable(LauncherDir);
+  PulseDataDir := LauncherDir + '\PulseData';
+  // A writable parent does not mean we can save into an existing data folder.
+  if DirExists(PulseDataDir) then
+    Result := IsDirWritable(PulseDataDir) and (AlreadyExtracted or IsDirWritable(LauncherDir))
+  else
+    Result := IsDirWritable(LauncherDir);
 end;
 
 // ── Entry point: decide whether to extract or just launch ─────────────────
@@ -280,8 +280,8 @@ begin
   if not HasWritableDataLocation(Extracted) then
   begin
     MsgBox(
-      'Pulse cannot save data in this folder (' + GetLauncherDir + ') because it is not writable.' + #13#10 + #13#10 +
-      'Please move PULSE.exe to a writable folder such as your Desktop or C:\Pulse, and run it again.',
+      'Pulse cannot save files in ' + GetLauncherDir + ' or its PulseData folder.' + #13#10 + #13#10 +
+      'Check the free space and folder permissions. If you move PULSE.exe, keep its PulseData folder beside it so your work opens.',
       mbError, MB_OK
     );
     Result := False;
@@ -296,9 +296,11 @@ begin
   end
   else
   begin
-    // Version update — close the running instance before extraction
-    CloseRunningInstance;
-    Result := True;
+    Result := CanReplaceApp;
+    if not Result then
+      MsgBox('Pulse cannot replace its app files yet. Wait for any backup or restore to finish, then close Pulse.' + #13#10 +
+             'If Pulse stays open in the background, right-click its icon near the clock and choose Quit.' + #13#10 +
+             'Open PULSE.exe again. If this keeps happening, check that you can save files in this folder.', mbError, MB_OK);
   end;
 end;
 
@@ -329,7 +331,12 @@ begin
   if CurStep = ssPostInstall then
   begin
     // Write version stamp so subsequent launches skip extraction
-    SaveStringToFile(GetVersionFilePath, '{#AppVersion}', False);
+    if not HasAppFiles then
+    begin
+      MsgBox('Some Pulse files are missing. Check that you have enough free space, then open PULSE.exe again.', mbError, MB_OK);
+      Exit;
+    end;
+    SaveStringToFile(GetVersionFilePath, '{#AppVersion}-{#PayloadHash}', False);
 
     // Hide .pulse-app folder (Windows hidden attribute)
     Exec('cmd.exe', '/c attrib +h "' + GetAppDir + '"',

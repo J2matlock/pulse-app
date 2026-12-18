@@ -53,6 +53,13 @@ describe('AboutSection licenses', () => {
 })
 
 describe('AboutSection update check (F-036)', () => {
+  it('explains the update connection and who uploads synced backups', async () => {
+    render(<AboutSection />)
+    expect(await screen.findByText(/GitHub sees your IP address/)).toBeTruthy()
+    expect(screen.getByText(/your sync app can upload the encrypted copy/)).toBeTruthy()
+    expect(screen.queryByText(/nothing goes to the internet/i)).toBeNull()
+  })
+
   it('says it couldn\'t reach the update page instead of "You have the latest version"', async () => {
     mockInvoke.mockImplementation(async (channel: string) => channel === IPC.APP_CHECK_FOR_UPDATES
       ? { ok: true, data: { available: false, unreachable: true } } : { ok: true, data: {} })

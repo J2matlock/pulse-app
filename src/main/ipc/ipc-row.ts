@@ -4,18 +4,22 @@
 
 import { copyForwardLinks, dropLinksThatWontFit, putBackLinks } from '../links'
 import { z } from 'zod'
+import { TRANSFER_BATCH_SIZE } from '../../shared/constants'
 import { IPC } from '../../shared/ipc-channels'
 import type { RowLocation, MovedAway } from '../../shared/ipc-contract'
-import { logNonFatal, ok, fail, buildSafeSetClause, notifyCaseLogChanged } from './ipc-utils'
+import { replayStore } from './replay'
+import { logNonFatal, ok, fail, validId, notifyCaseLogChanged } from './ipc-utils'
+import { gridForRead, gridUnavailable } from './grid-read'
 import { handlersFor, idArg, idListArg, textArg, schemaArg } from './ipc-define'
 import { getDb, getRow, cachedStmt } from '../database'
 import { word } from '../vocab'
 import { refreshDisplayNames } from '../display-names'
 import { assignAutoNumbers } from '../auto-number'
 import { forgetPurgedRows } from '../list-trash'
+import { numberRestored, recordWord, trashRecord, restoreRecord } from '../record-trash'
 import { carryChanged } from '../carry-hooks'
 import { purgeRecordLeftovers, pruneAfterPurge } from '../purge-hooks'
-import { LIVE_GRID, LIVE_ROW, archivedRow, notTrashedRow } from '../../shared/liveRecords'
+import { LIVE_GRID, LIVE_ROW, archivedRow, notTrashedRow, liveGrid } from '../../shared/liveRecords'
 import { COLUMN_TYPES, COLUMN_TRAITS } from '../../shared/columnTraits'
 import { isStartingValue } from '../../shared/columnDefault'
 import { localDateString, parseDbTimestamp } from '../../shared/dates'
@@ -161,6 +165,11 @@ function transferCellFormats(
   }
 }
 
+// Remember only values rewritten by a grouped move. Replay can put the exact
+// original spelling back until the cell, its destination or its type changes.
+type Conversions = Map<number, { source: number; target: number; from: string; to: string; original: string; converted: string }>
+interface MoveConversions { save: Conversions; previous?: Conversions }
+
 interface ParkedHistory { old_value: string | null; new_value: string | null; changed_at: string }
 
 /** Keep a cell (and its edit history) aside under its own column, to come back on a return move (G-18, L-11). */
@@ -181,6 +190,7 @@ function parkCell(rowId: number, columnId: number, cellId: number, value: string
 function remapCellsForMove(
   rowId: number,
   mapping: ColumnMapping,
+  conversions?: MoveConversions,
 ): void {
   const autoSrc = new Set((cachedStmt('row_move_auto_cols', "SELECT c.id FROM columns c JOIN rows r ON r.grid_id = c.grid_id WHERE r.id = ? AND c.column_type = 'auto_number'")
     .all(rowId) as Array<{ id: number }>).map(c => c.id))
@@ -193,7 +203,13 @@ function remapCellsForMove(
   for (const cell of srcCells) {
     const colName = mapping.srcColMap.get(cell.column_id)
     const tgtColId = mapping.toTarget.get(cell.column_id)
-    const value = tgtColId === undefined ? null : carriedValue(mapping, cell.column_id, cell.value)
+    const prior = conversions?.previous?.get(cell.id)
+    const type = mapping.convert.get(cell.column_id)
+    const value = prior && type && prior.target === cell.column_id && prior.source === tgtColId &&
+        type.from === prior.to && type.to === prior.from && cell.value === prior.converted &&
+        (!type.choices || type.choices.includes(prior.original))
+      ? prior.original
+      : tgtColId === undefined ? null : carriedValue(mapping, cell.column_id, cell.value)
     if (tgtColId === undefined || (value === null && cell.value !== null)) {
       // A value for a column the target doesn't have, or one that doesn't fit the target's kind of
       // column: park it with its history (history cascades with the cell)
@@ -209,6 +225,12 @@ function remapCellsForMove(
     if (value !== cell.value) {
       setValue.run(value, cell.id)
       addHist.run(cell.id, rowId, tgtColId, cell.value, value)
+      if (type && cell.value !== null && value !== null) {
+        conversions?.save.set(cell.id, {
+          source: cell.column_id, target: tgtColId, from: type.from, to: type.to,
+          original: cell.value, converted: value,
+        })
+      }
     }
   }
   // A deadline's finished marks, done steps and extensions follow it to the same-named column.
@@ -253,16 +275,6 @@ function unparkCells(rowId: number, gridId: number): Set<number> {
   return restoredAuto
 }
 
-function gridOfRow(rowId: number): number | null {
-  const row = cachedStmt('row_grid_of', 'SELECT grid_id FROM rows WHERE id = ?').get(rowId) as { grid_id: number } | undefined
-  return row?.grid_id ?? null
-}
-
-/** "Client" / "Vehicle"… for this row's list, for system entries in its activity log */
-function recordWord(rowId: number): string {
-  return word('record', { cap: true }, gridOfRow(rowId))
-}
-
 /**
  * Archive, unarchive, delete and restore only change a record that's in the state
  * they expect (AUDIT-101): a stale screen could otherwise bring a trashed record back
@@ -297,18 +309,101 @@ const MOVED_AWAY = z.object({
   acuityLevelId: z.number().int().positive().nullable(),
 })
 
-/**
- * Records back from the Trash get a number in any auto-number column added
- * while they were there ("Number the ones already here" skips the Trash);
- * a record that has its number keeps it.
- */
-function numberRestored(rowIds: number[]): void {
-  const byList = new Map<number, number[]>()
-  for (const id of rowIds) {
-    const row = cachedStmt('row_grid_of', 'SELECT grid_id FROM rows WHERE id = ?').get(id) as { grid_id: number } | undefined
-    if (row) byList.set(row.grid_id, [...(byList.get(row.grid_id) ?? []), id])
+type TransferMove = MovedAway & { conversions: Conversions }
+type Transfer = { mode: 'move' | 'copy'; source: number; target: number; ids: number[]; away: TransferMove[] }
+const transfers = replayStore<Transfer>()
+
+function moveOne(rowId: number, targetGridId: number, mapping: ColumnMapping, maxPos: number, prior: number | null, restorePriority?: number | null, conversions?: MoveConversions): MovedAway {
+  // 0. Links whose type doesn't connect the target list go (the move dialog warned); Undo puts them back.
+  // First, so amounts a form carried over them go back while every value is still in its own list
+  const links = dropLinksThatWontFit(rowId, targetGridId)
+
+  // 1. Re-map cells and cell_history to target column IDs by matching column names
+  remapCellsForMove(rowId, mapping, conversions)
+
+  // 2. Re-map cell_formats entries — only carry rules that originated from this row
+  transferCellFormats(rowId, mapping)
+
+  // "All rows" highlights are column rules now (L-19), so nothing is stamped on other records
+
+  // 5. Update provider_client_links to reflect new grid
+  cachedStmt('row_move_provider_links', 'UPDATE provider_client_links SET grid_id = ? WHERE row_id = ?')
+    .run(targetGridId, rowId)
+
+  // 6. Clear acuity_level_id — acuity levels are grid-specific, old ID is invalid in target grid
+  cachedStmt('row_move_clear_acuity', 'UPDATE rows SET acuity_level_id = NULL WHERE id = ?').run(rowId)
+
+  // 7. Move the row itself — preserves row_id so all profile data stays
+  cachedStmt('row_move_grid', 'UPDATE rows SET grid_id = ?, position = ?, updated_at = datetime(\'now\') WHERE id = ?').run(targetGridId, maxPos, rowId)
+
+  // 8. Values parked on an earlier move out of this list come back, number included
+  const restoredAuto = unparkCells(rowId, targetGridId)
+
+  // 9. Number and name it the way the target list does (keeping a number it had here before)
+  assignAutoNumbers(targetGridId, [rowId], { overwrite: true, keep: restoredAuto })
+  refreshDisplayNames(targetGridId, [rowId])
+
+  if (restorePriority != null) {
+    cachedStmt('row_move_put_back_acuity', 'UPDATE rows SET acuity_level_id = ? WHERE id = ? AND EXISTS (SELECT 1 FROM acuity_levels WHERE id = ? AND grid_id = ?)')
+      .run(restorePriority, rowId, restorePriority, targetGridId)
   }
-  for (const [gridId, ids] of byList) assignAutoNumbers(gridId, ids)
+  return { rowId, links, acuityLevelId: prior }
+}
+
+function copyOne(rowId: number, targetGridId: number, mapping: ColumnMapping, maxPos: number): number {
+  const result = cachedStmt('row_copy_insert', `
+    INSERT INTO rows (grid_id, position, is_active, is_starred, created_at, updated_at)
+    VALUES (?, ?, 1, 0, datetime('now'), datetime('now'))
+  `).run(targetGridId, maxPos)
+  const newRowId = result.lastInsertRowid as number
+  copyCellsToGrid(rowId, newRowId, mapping)
+  assignAutoNumbers(targetGridId, [newRowId], { overwrite: true })
+  refreshDisplayNames(targetGridId, [newRowId])
+  return newRowId
+}
+
+function nextPosition(gridId: number): number {
+  return (cachedStmt('row_next_position', 'SELECT COALESCE(MAX(position)+1, 0) as p FROM rows WHERE grid_id = ?').get(gridId) as { p: number }).p
+}
+
+class TransferError extends Error {}
+
+/** Read membership and priority once. Restoring a link between two selected
+ * records has to wait until both ends have reached their original list. */
+function transfer(mode: Transfer['mode'], source: number, target: number, ids: number[], putBack: TransferMove[] = []): Transfer {
+  const db = getDb()
+  const rows = db.prepare(`SELECT r.id, r.acuity_level_id FROM rows r JOIN grids g ON r.grid_id = g.id
+    WHERE r.grid_id = ? AND ${notTrashedRow('r')} AND ${liveGrid('g')} AND r.id IN (SELECT value FROM json_each(?))`)
+    .all(source, JSON.stringify(ids)) as Array<{ id: number; acuity_level_id: number | null }>
+  if (source === target || rows.length !== ids.length || !db.prepare(`SELECT 1 FROM grids WHERE id = ? AND ${liveGrid('')}`).get(target)) {
+    throw new TransferError('The selection or its destination has changed. Choose again.')
+  }
+  const mapping = buildColumnMapping(source, target)
+  const start = nextPosition(target)
+  if (mode === 'copy') return { mode, source, target, ids: ids.map((id, i) => copyOne(id, target, mapping, start + i)), away: [] }
+  const priority = new Map(rows.map(r => [r.id, r.acuity_level_id]))
+  const away = ids.map((id, i) => {
+    const conversions: Conversions = new Map()
+    const moved = moveOne(id, target, mapping, start + i, priority.get(id) ?? null, putBack[i]?.acuityLevelId,
+      { save: conversions, previous: putBack[i]?.conversions })
+    return { ...moved, conversions }
+  })
+  if (putBack.length) putBackLinks(putBack.flatMap(r => r.links))
+  return { mode, source, target, ids, away }
+}
+
+function replayTransfer(step: Transfer, direction: 'undo' | 'redo'): TransferMove[] {
+  const { mode, source, target, ids, away } = step
+  if (mode === 'copy') {
+    const { n } = getDb().prepare(`SELECT COUNT(*) AS n FROM rows r JOIN grids g ON r.grid_id = g.id
+      WHERE r.grid_id = ? AND ${liveGrid('g')} AND r.id IN (SELECT value FROM json_each(?))`).get(target, JSON.stringify(ids)) as { n: number }
+    if (n !== ids.length) throw new TransferError('One of the copies is no longer available.')
+    for (const id of ids) {
+      if (!(direction === 'undo' ? trashRecord(id) : restoreRecord(id))) throw new TransferError('One of the copies is no longer available.')
+    }
+    return []
+  }
+  return direction === 'undo' ? transfer(mode, target, source, ids, away).away : transfer(mode, source, target, ids, away).away
 }
 
 export function registerRowHandlers(): void {
@@ -317,7 +412,7 @@ export function registerRowHandlers(): void {
     if (!ALLOWED_BULK_ACTIONS.has(action)) return fail(`Invalid bulk action: ${action}`)
     if (!Array.isArray(rowIds) || rowIds.length === 0) return fail(`Choose at least one ${word('record')}.`)
     if (rowIds.length > MAX_BULK_ROW_ACTION) return fail(`You can change up to ${MAX_BULK_ROW_ACTION.toLocaleString('en-US')} ${word('record', { many: true })} at once.`)
-    if (!rowIds.every(id => Number.isInteger(id) && id > 0)) return fail('Invalid row IDs')
+    if (!rowIds.every(validId)) return fail('Invalid row IDs')
     const db = getDb()
     const logStmt = cachedStmt('row_sys_log', `INSERT INTO case_log (row_id, content, log_type, created_at, updated_at) VALUES (?, ?, 'system', datetime('now'), datetime('now'))`)
     const run = db.transaction(() => {
@@ -365,6 +460,7 @@ export function registerRowHandlers(): void {
   }, { write: true })
 
   define(IPC.ROW_GET, [idArg(), idArg()], (gridId, rowId) => {
+    if (!gridForRead(gridId)) return gridUnavailable()
     const row = getRow(gridId, rowId)
     if (!row) return fail('Row not found')
     return ok(row)
@@ -399,16 +495,7 @@ export function registerRowHandlers(): void {
   // ROW_SNAPSHOT_GET + ROW_RESTORE: removed — undo uses ROW_RESTORE_DELETED / ROW_HARD_DELETE
 
   define(IPC.ROW_DELETE, [idArg()], (rowId) => {
-    const db = getDb()
-    const moved = db.transaction(() => {
-      // Soft-delete: move to trash instead of hard delete. Already there: leave its 30 days alone.
-      if (cachedStmt('row_soft_delete_v2', `UPDATE rows SET is_active = 0, deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`).run(rowId).changes === 0) return false
-      // Pulse's own entry in the record's notes log
-      cachedStmt('row_sys_log', `INSERT INTO case_log (row_id, content, log_type, created_at, updated_at) VALUES (?, ?, 'system', datetime('now'), datetime('now'))`).run(rowId, `${recordWord(rowId)} moved to the Trash`)
-      // What its answers added on or took off elsewhere is taken back (form-carry.ts)
-      carryChanged([rowId], { kind: 'trash' })
-      return true
-    })()
+    const moved = trashRecord(rowId)
     if (!moved) return rowState(rowId) === 'missing' ? rowGone() : ok(true)
     notifyCaseLogChanged(rowId)
     return ok(true)
@@ -432,16 +519,7 @@ export function registerRowHandlers(): void {
   }, { write: true })
 
   define(IPC.ROW_RESTORE_DELETED, [idArg()], (rowId) => {
-    const db = getDb()
-    const restored = db.transaction(() => {
-      // An archived record comes back archived (audit L-12)
-      if (cachedStmt('row_restore_v3', `UPDATE rows SET is_active = CASE WHEN archived_at IS NULL THEN 1 ELSE 0 END, deleted_at = NULL, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NOT NULL`).run(rowId).changes === 0) return false
-      cachedStmt('row_sys_log', `INSERT INTO case_log (row_id, content, log_type, created_at, updated_at) VALUES (?, ?, 'system', datetime('now'), datetime('now'))`).run(rowId, `${recordWord(rowId)} restored from the Trash`)
-      carryChanged([rowId], { kind: 'restore' })
-      numberRestored([rowId])
-      return true
-    })()
-    // Removed for good meanwhile: say so, rather than a confusing database error
+    const restored = restoreRecord(rowId)
     if (!restored) return rowState(rowId) === 'missing' ? rowGone() : ok(true)
     notifyCaseLogChanged(rowId)
     return ok(true)
@@ -581,82 +659,56 @@ export function registerRowHandlers(): void {
     return ok(newRowId)
   }, { write: true })
 
+  define(IPC.ROW_TRANSFER_MANY, [
+    z.enum(['move', 'copy'], 'Invalid request'), idArg(), idArg(),
+    idListArg('Invalid request', 'Invalid ID', { min: 1, max: TRANSFER_BATCH_SIZE }),
+  ], (mode, source, target, ids) => {
+    try {
+      const step = getDb().transaction(() => transfer(mode, source, target, ids))()
+      return ok(transfers.keep(step))
+    } catch (err) {
+      if (err instanceof TransferError) return fail(err.message)
+      throw err
+    }
+  }, { write: true })
+
+  define(IPC.ROW_TRANSFER_REPLAY, [
+    textArg('Invalid request', { min: 36, max: 36 }), z.enum(['undo', 'redo'], 'Invalid request'),
+    textArg('Invalid request', { min: 36, max: 36 }).optional(),
+  ], (token, direction, oldest) => {
+    try {
+      // Undo starts with the newest group. Check the oldest first so FIFO
+      // eviction cannot leave a selection only partly undone.
+      if (oldest && !transfers.has(oldest)) return fail(`That Undo step expired. Check both ${word('list', { many: true })} and move ${word('record', { many: true })} back or remove extra copies.`)
+      const replay = transfers.run(token, direction, step => ({ step, away: replayTransfer(step, direction) }))
+      if (!replay) return fail("That change can't be replayed any more.")
+      // Never swap the remembered links or priority until the entire batch has committed.
+      replay.step.away = replay.away
+      if (replay.step.mode === 'copy') notifyCaseLogChanged(0)
+      return ok(true)
+    } catch (err) {
+      if (err instanceof TransferError) return fail(err.message)
+      throw err
+    }
+  }, { write: true })
+
   define(IPC.ROW_MOVE_TO_GRID, [idArg(), idArg(), schemaArg(MOVED_AWAY.optional(), 'Invalid move details')], (rowId, targetGridId, putBack) => {
-    const db = getDb()
-    const srcRow = cachedStmt('row_select_by_id', 'SELECT * FROM rows WHERE id = ?').get(rowId) as { id: number; grid_id: number; acuity_level_id: number | null } | undefined
+    const srcRow = cachedStmt('row_select_by_id', 'SELECT * FROM rows WHERE id = ?').get(rowId) as { grid_id: number; acuity_level_id: number | null } | undefined
     if (!srcRow) return fail('Row not found')
     if (srcRow.grid_id === targetGridId) return ok({ rowId, links: [], acuityLevelId: null } satisfies MovedAway)
-
     const mapping = buildColumnMapping(srcRow.grid_id, targetGridId)
-
-    const maxPos = (cachedStmt('row_next_position', 'SELECT COALESCE(MAX(position)+1, 0) as p FROM rows WHERE grid_id = ?').get(targetGridId) as { p: number }).p
-
-    const run = db.transaction(() => {
-      // 0. Links whose type doesn't connect the target list go (the move dialog warned); Undo puts them back.
-      // First, so amounts a form carried over them go back while every value is still in its own list
-      const links = dropLinksThatWontFit(rowId, targetGridId)
-
-      // 1. Re-map cells and cell_history to target column IDs by matching column names
-      remapCellsForMove(rowId, mapping)
-
-      // 2. Re-map cell_formats entries — only carry rules that originated from this row
-      transferCellFormats(rowId, mapping)
-
-      // "All rows" highlights are column rules now (L-19), so nothing is stamped on other records
-
-      // 5. Update provider_client_links to reflect new grid
-      cachedStmt('row_move_provider_links', 'UPDATE provider_client_links SET grid_id = ? WHERE row_id = ?')
-        .run(targetGridId, rowId)
-
-      // 6. Clear acuity_level_id — acuity levels are grid-specific, old ID is invalid in target grid
-      cachedStmt('row_move_clear_acuity', 'UPDATE rows SET acuity_level_id = NULL WHERE id = ?').run(rowId)
-
-      // 7. Move the row itself — preserves row_id so all profile data stays
-      cachedStmt('row_move_grid', 'UPDATE rows SET grid_id = ?, position = ?, updated_at = datetime(\'now\') WHERE id = ?').run(targetGridId, maxPos, rowId)
-
-      // 8. Values parked on an earlier move out of this list come back, number included
-      const restoredAuto = unparkCells(rowId, targetGridId)
-
-      // 9. Number and name it the way the target list does (keeping a number it had here before)
-      assignAutoNumbers(targetGridId, [rowId], { overwrite: true, keep: restoredAuto })
-      refreshDisplayNames(targetGridId, [rowId])
-
-      // 10. Undo of an earlier move: its links and priority come back, where they fit this list
-      if (putBack) {
-        putBackLinks(putBack.links)
-        if (putBack.acuityLevelId != null) {
-          cachedStmt('row_move_put_back_acuity', 'UPDATE rows SET acuity_level_id = ? WHERE id = ? AND EXISTS (SELECT 1 FROM acuity_levels WHERE id = ? AND grid_id = ?)')
-            .run(putBack.acuityLevelId, rowId, putBack.acuityLevelId, targetGridId)
-        }
-      }
-
-      return { rowId, links, acuityLevelId: srcRow.acuity_level_id ?? null } satisfies MovedAway
-    })
-
-    return ok(run())
+    return ok(getDb().transaction(() => {
+      const result = moveOne(rowId, targetGridId, mapping, nextPosition(targetGridId), srcRow.acuity_level_id, putBack?.acuityLevelId)
+      if (putBack) putBackLinks(putBack.links)
+      return result
+    })())
   }, { write: true })
 
   define(IPC.ROW_COPY_TO_GRID, [idArg(), idArg()], (rowId, targetGridId) => {
-    // Same as move but always keeps source row
-    const db = getDb()
-    const srcRow = cachedStmt('row_select_by_id', 'SELECT * FROM rows WHERE id = ?').get(rowId) as { id: number; grid_id: number } | undefined
+    const srcRow = cachedStmt('row_select_by_id', 'SELECT * FROM rows WHERE id = ?').get(rowId) as { grid_id: number } | undefined
     if (!srcRow) return fail('Row not found')
     const mapping = buildColumnMapping(srcRow.grid_id, targetGridId)
-
-    const maxPos = (cachedStmt('row_next_position', 'SELECT COALESCE(MAX(position)+1, 0) as p FROM rows WHERE grid_id = ?').get(targetGridId) as { p: number }).p
-    const run = db.transaction(() => {
-      const result = cachedStmt('row_copy_insert', `
-        INSERT INTO rows (grid_id, position, is_active, is_starred, created_at, updated_at)
-        VALUES (?, ?, 1, 0, datetime('now'), datetime('now'))
-      `).run(targetGridId, maxPos)
-      const newRowId = result.lastInsertRowid as number
-      copyCellsToGrid(rowId, newRowId, mapping)
-      assignAutoNumbers(targetGridId, [newRowId], { overwrite: true })
-      refreshDisplayNames(targetGridId, [newRowId])
-      return newRowId
-    })
-    const newRowId = run()
-    return ok(newRowId)
+    return ok(getDb().transaction(() => copyOne(rowId, targetGridId, mapping, nextPosition(targetGridId)))())
   }, { write: true })
 
   define(IPC.ROW_REORDER, [
@@ -674,12 +726,10 @@ export function registerRowHandlers(): void {
     return ok(true)
   }, { write: true })
 
-  define(IPC.ROW_UPDATE, [idArg(), z.custom<Partial<{ is_starred: number }>>()], (rowId, updates) => {
-    const db = getDb()
-    const allowed = ['is_starred'] as const
-    const result = buildSafeSetClause(updates as Record<string, unknown>, allowed, ["updated_at = datetime('now')"])
-    if (!result) return fail('No valid fields to update')
-    db.prepare(`UPDATE rows SET ${result.setClause} WHERE id = ?`).run(...result.values, rowId)
+  define(IPC.ROW_UPDATE, [
+    idArg(), schemaArg(z.object({ is_starred: z.literal([0, 1]) }), 'No valid fields to update'),
+  ], (rowId, updates) => {
+    getDb().prepare("UPDATE rows SET is_starred = ?, updated_at = datetime('now') WHERE id = ?").run(updates.is_starred, rowId)
     return ok(true)
   }, { write: true })
 

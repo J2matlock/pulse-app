@@ -22,7 +22,7 @@ const saveDialog = vi.hoisted(() => vi.fn(async (_opts: { defaultPath?: string }
 vi.mock('electron', () => ({
   app: {
     isPackaged: false,
-    getPath: (name: string) => (name === 'userData' ? '/tmp/pulse-test-ipc-validation' : '/tmp'),
+    getPath: (name: string) => (name === 'userData' ? join(tmpdir(), 'pulse-test-ipc-validation') : tmpdir()),
     getName: () => 'Pulse Test', getVersion: () => '0.0.0-test', commandLine: { appendSwitch: () => {} }, on: () => {},
   },
   ipcMain: { handle: (channel: string, h: (...args: unknown[]) => unknown) => { handlers.set(channel, h) }, on: () => {}, removeHandler: () => {} },
@@ -39,7 +39,10 @@ vi.mock('electron', () => ({
 let testDb: TestDb
 vi.mock('../src/main/database', async () => {
   const actual = await vi.importActual<typeof import('../src/main/database')>('../src/main/database')
-  return { ...actual, getDb: () => testDb.db, cachedStmt: (_k: string, sql: string) => testDb.db.prepare(sql), invalidateGridStmtCache: () => {} }
+  return { ...actual, getDb: () => testDb.db,
+    upsertCell: (rowId: number, columnId: number, value: string | null) => testDb.db.prepare(`INSERT INTO cells (row_id, column_id, value) VALUES (?, ?, ?)
+      ON CONFLICT(row_id, column_id) DO UPDATE SET value = excluded.value`).run(rowId, columnId, value),
+    cachedStmt: (_k: string, sql: string) => testDb.db.prepare(sql), invalidateGridStmtCache: () => {} }
 })
 
 vi.mock('../src/main/logger', () => ({
@@ -51,7 +54,7 @@ vi.mock('../src/main/logger', () => ({
   },
 }))
 
-const fakeEvent = { senderFrame: { parent: null } }
+const fakeEvent = { senderFrame: { parent: null, url: 'app://bundle/index.html' } }
 type Res = { ok: boolean; error?: string; data?: unknown }
 const call = async (channel: string, ...args: unknown[]): Promise<Res> => {
   const h = handlers.get(channel)
@@ -62,7 +65,7 @@ const call = async (channel: string, ...args: unknown[]): Promise<Res> => {
 const MODULE_CHANNELS = {
   appointments: [IPC.APPT_LIST, IPC.APPT_FOR_RECORD, IPC.APPT_CREATE, IPC.APPT_UPDATE, IPC.APPT_END_SERIES, IPC.APPT_DELETE, IPC.APPT_RESTORE, IPC.APPT_SET_STATUS, IPC.APPT_UPCOMING_COUNT, IPC.APPT_CANCEL_UPCOMING, IPC.CALENDAR_ITEMS, IPC.CALENDAR_DEADLINE_OPTIONS],
   attachments: [IPC.ATTACHMENT_ADD, IPC.ATTACHMENT_ADD_PATHS, IPC.ATTACHMENT_LIST, IPC.ATTACHMENT_COUNT, IPC.ATTACHMENT_DESCRIBE, IPC.ATTACHMENT_DELETE, IPC.ATTACHMENT_RESTORE, IPC.ATTACHMENT_USAGE, IPC.ATTACHMENT_PURGE, IPC.ATTACHMENT_TRASH_LIST, IPC.ATTACHMENT_OPEN, IPC.ATTACHMENT_SAVE_AS, IPC.ATTACHMENT_PREVIEW],
-  links: [IPC.LINK_TYPE_GET_ALL, IPC.LINK_TYPE_SAVE, IPC.LINK_SETUP, IPC.LINK_TYPE_COUNT, IPC.LINK_TYPE_DELETE, IPC.RECORD_LINKS_GET, IPC.RECORD_LINK_ADD, IPC.RECORD_LINK_REMOVE, IPC.RECORD_LINK_CREATE, IPC.RECORD_LINKS_MOVE_CHECK, IPC.LINK_COUNTS_FOR_GRID, IPC.GRID_LINK_VALUES, IPC.RECORD_LINK_SEARCH],
+  links: [IPC.LINK_TYPE_GET_ALL, IPC.LINK_TYPE_SAVE, IPC.LINK_SETUP, IPC.LINK_TYPE_COUNT, IPC.LINK_TYPE_DELETE, IPC.RECORD_LINKS_GET, IPC.RECORD_LINK_ADD, IPC.RECORD_LINK_REMOVE, IPC.RECORD_LINK_REPLAY, IPC.RECORD_LINK_CREATE, IPC.RECORD_LINKS_MOVE_CHECK, IPC.LINK_COUNTS_FOR_GRID, IPC.GRID_LINK_VALUES, IPC.RECORD_LINK_SEARCH],
   forms: [IPC.FORM_LIST, IPC.FORM_SAVE, IPC.FORM_DELETE, IPC.FORM_SUBMIT, IPC.FORM_UNDO, IPC.FORM_REDO, IPC.FORM_PRINT],
   reports: [IPC.REPORT_FIELDS, IPC.REPORT_RUN, IPC.REPORT_RUN_SAVED, IPC.REPORT_LIST, IPC.REPORT_SAVE, IPC.REPORT_EXPORT, IPC.REPORT_DELETE],
 }
@@ -351,5 +354,127 @@ describe('wiring of purge / undo / import channels other tests only reach throug
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('linked form writes are one transaction', () => {
+  async function setup() {
+    const db = testDb.db
+    const other = seedGrid(db, { rowCount: 0, columnCount: 2 })
+    const type = await call(IPC.LINK_SETUP, { from_grid_id: gridId, to_grid_id: other.gridId, label_forward: 'Book', label_backward: 'Loans', cardinality: 'many_to_one' }, {})
+    const columnId = (type.data as { columnIds: number[] }).columnIds[0]!
+    const amount = (db.prepare('SELECT id FROM columns WHERE grid_id = ? ORDER BY position DESC LIMIT 1 OFFSET 1').get(gridId) as { id: number }).id
+    const balance = other.columnIds[1]!
+    db.prepare("UPDATE columns SET column_type = 'number' WHERE id IN (?, ?)").run(amount, balance)
+    db.prepare("UPDATE columns SET default_value = '100' WHERE id = ?").run(balance)
+    const form = await call(IPC.FORM_SAVE, { grid_id: gridId, name: 'Borrow', fields: [
+      { kind: 'column', columnId }, { kind: 'column', columnId: amount, also: { linkColumnId: columnId, columnId: balance, how: 'subtract' } },
+    ] })
+    expect(form.ok, form.error).toBe(true)
+    const submit = (row: number | null, value = '25', list = other.gridId) => call(IPC.FORM_SUBMIT, (form.data as { id: number }).id, row, { [columnId]: [-1], [amount]: value }, {}, null, [{ tempId: -1, name: 'Collected works', gridId: list }])
+    const child = () => db.prepare('SELECT r.id, r.deleted_at, c.value FROM rows r JOIN cells c ON c.row_id = r.id WHERE r.grid_id = ? AND c.column_id = ?').get(other.gridId, balance) as { id: number; deleted_at: string | null; value: string }
+    return { submit, child }
+  }
+
+  it('rolls back new names on a refused form or a stale destination', async () => {
+    const { submit } = await setup()
+    const before = snapshot()
+    expect((await submit(null, 'oops')).ok).toBe(false)
+    expect((await submit(null, '25', gridId)).ok).toBe(false)
+    expect(snapshot()).toEqual(before)
+  })
+
+  it('refuses to trash an unlinked record if the link changed after the form save', async () => {
+    const { submit, child } = await setup()
+    const saved = await submit(null)
+    expect(saved.ok, saved.error).toBe(true)
+    testDb.db.prepare('DELETE FROM record_links WHERE to_row_id = ?').run(child().id)
+    const before = snapshot()
+    expect((await call(IPC.FORM_UNDO, saved.data)).ok).toBe(false)
+    expect(snapshot()).toEqual(before)
+    expect(child()).toMatchObject({ value: '75', deleted_at: null })
+  })
+
+  it.each([true, false])('replays linked records with the same ids and balances (create %s)', async create => {
+    const { submit, child } = await setup()
+    const saved = await submit(create ? null : rowIds[0]!)
+    expect(saved.ok, saved.error).toBe(true)
+    const first = child()
+    expect(first).toMatchObject({ value: '75', deleted_at: null })
+    let change = saved.data
+    for (let i = 0; i < 2; ++i) {
+      expect((await call(IPC.FORM_UNDO, change)).ok).toBe(true)
+      expect(child()).toMatchObject({ id: first.id, deleted_at: expect.any(String), value: '100' })
+      expect((await call(IPC.FORM_UNDO, change)).ok).toBe(false)
+      const redone = await call(IPC.FORM_REDO, change)
+      expect(redone.ok, redone.error).toBe(true)
+      expect(child()).toEqual(first)
+      change = redone.data
+    }
+  })
+})
+
+describe('atomic link replay', () => {
+  async function setup() {
+    const other = seedGrid(testDb.db, { rowCount: 3 })
+    const res = await call(IPC.LINK_SETUP, { from_grid_id: gridId, to_grid_id: other.gridId, label_forward: 'Book', label_backward: 'Loan', cardinality: 'one_to_one' }, { logChanges: true, showOnOther: true })
+    const type = (res.data as { type: { id: number } }).type.id
+    const add = async (from: number, to: number) => {
+      const changed = await call(IPC.RECORD_LINK_ADD, type, rowIds[from], other.rowIds[to])
+      expect(changed.ok, changed.error).toBe(true)
+      return changed.data as { undoToken: string; sysLogIds: number[] }
+    }
+    const links = () => testDb.db.prepare('SELECT from_row_id, to_row_id FROM record_links ORDER BY from_row_id').all()
+    return { type, add, links, other }
+  }
+
+  it('restores both displaced links and the original notes, refusing a newer link without changing anything', async () => {
+    const { add, links } = await setup()
+    await add(0, 0)
+    await add(1, 1)
+    const initial = links()
+    const { undoToken, sysLogIds } = await add(0, 1)
+    const linked = links()
+    expect(sysLogIds.length).toBeGreaterThan(0)
+    const voided = () => testDb.db.prepare('SELECT id FROM case_log WHERE voided_at IS NOT NULL ORDER BY id').all().map(r => (r as { id: number }).id)
+    expect((await call(IPC.RECORD_LINK_REPLAY, undoToken, 'undo')).ok).toBe(true)
+    expect(links()).toEqual(initial)
+    expect(voided()).toEqual(sysLogIds)
+    expect((await call(IPC.RECORD_LINK_REPLAY, undoToken, 'redo')).ok).toBe(true)
+    expect(links()).toEqual(linked)
+    expect(voided()).toEqual([])
+    const later = await add(1, 2)
+    const before = links()
+    expect((await call(IPC.RECORD_LINK_REPLAY, undoToken, 'undo')).ok).toBe(false)
+    expect(links()).toEqual(before)
+    expect(voided()).toEqual([])
+    expect((await call(IPC.RECORD_LINK_REPLAY, later.undoToken, 'undo')).ok).toBe(true)
+    expect((await call(IPC.RECORD_LINK_REPLAY, undoToken, 'undo')).ok).toBe(true)
+    expect(links()).toEqual(initial)
+  })
+
+  it('rolls back changes when Trash fails and retries with the same id, including a displaced link in Trash', async () => {
+    const { type, add, links, other } = await setup()
+    await add(0, 0)
+    const db = testDb.db
+    db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now') WHERE id = ?").run(other.rowIds[0])
+    const original = links()
+    const result = await call(IPC.RECORD_LINK_CREATE, type, 'forward', rowIds[0], 'New book')
+    const { change, rowId } = result.data as { change: { undoToken: string }; rowId: number }
+    const linked = links()
+    const { registerReadOnlyChecker } = await import('../src/main/ipc/ipc-utils')
+    registerReadOnlyChecker(() => true)
+    try { expect((await call(IPC.RECORD_LINK_REPLAY, change.undoToken, 'undo')).ok).toBe(false) }
+    finally { registerReadOnlyChecker(null) }
+    db.exec("CREATE TEMP TRIGGER stop_trash BEFORE UPDATE OF deleted_at ON rows BEGIN SELECT RAISE(ABORT, 'busy'); END")
+    expect((await call(IPC.RECORD_LINK_REPLAY, change.undoToken, 'undo')).ok).toBe(false)
+    expect(links()).toEqual(linked)
+    db.exec('DROP TRIGGER stop_trash')
+    expect((await call(IPC.RECORD_LINK_REPLAY, change.undoToken, 'undo')).ok).toBe(true)
+    expect(links()).toEqual(original)
+    expect(db.prepare('SELECT deleted_at FROM rows WHERE id = ?').get(rowId)).toMatchObject({ deleted_at: expect.any(String) })
+    expect((await call(IPC.RECORD_LINK_REPLAY, change.undoToken, 'redo')).ok).toBe(true)
+    expect(links()).toEqual(linked)
+    expect(db.prepare('SELECT deleted_at FROM rows WHERE id = ?').get(rowId)).toMatchObject({ deleted_at: null })
   })
 })

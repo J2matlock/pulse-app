@@ -44,7 +44,7 @@ vi.mock('../src/main/login-item', () => ({ applyLoginItem: () => {}, startedHidd
 vi.mock('../src/main/attachment-files', () => ({ wipeOpenedFiles: () => {} }))
 vi.mock('../src/main/file-association', () => ({ extractPulseFileFromArgv: () => null, handleFileOpen: () => {} }))
 // Locked once the restore is over, so the quit has nothing more to back up
-vi.mock('../src/main/auth', () => ({ checkSafeStorageAvailability: () => {}, getDbKey: () => null, lockApp: () => {}, isUnlocked: () => false }))
+vi.mock('../src/main/auth', () => ({ getDbKey: () => null, lockApp: () => {}, isUnlocked: () => false }))
 vi.mock('../src/main/import', () => ({ clearImportCache: () => {} }))
 vi.mock('../src/main/logger', () => ({
   logger: { info: () => {}, warn: () => {}, error: () => {} }, formatForwardedLogData: (d: unknown) => d,
@@ -59,13 +59,17 @@ describe('quitting while a restore runs', () => {
     await import('../src/main/index')
     const beforeQuit = handlers.get('before-quit')
     expect(beforeQuit).toBeTypeOf('function')
-    void beforeQuit!({ preventDefault: () => {} })
+    const preventDefault = vi.fn()
+    void beforeQuit!({ preventDefault })
+    void beforeQuit!({ preventDefault })
+    expect(preventDefault).toHaveBeenCalledTimes(2)
     for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0))
     expect(calls.closeDatabase).not.toHaveBeenCalled()
     expect(calls.exit).not.toHaveBeenCalled()
     finishRestore()
     for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0))
     expect(calls.closeDatabase).toHaveBeenCalled()
+    expect(calls.exit).toHaveBeenCalledTimes(1)
     expect(calls.exit).toHaveBeenCalledWith(0)
   })
 })

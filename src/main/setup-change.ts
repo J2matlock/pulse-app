@@ -22,6 +22,7 @@ import { randomUUID } from 'crypto'
 import type { Database } from 'better-sqlite3-multiple-ciphers'
 import { getDb, registerCloseHook } from './database'
 import { invalidateColumnCache } from './column-cache'
+import { refreshDisplayNames } from './display-names'
 import { word } from './vocab'
 
 /** The setup tables an update may write, children before the tables they point at */
@@ -150,15 +151,24 @@ export function revertSetupChange(token: string, direction: 'undo' | 'redo', db:
     const order = SETUP_TABLES.map(t => t.table)
     const byOrder = (dir: 1 | -1) => (a: SetupRowChange, b: SetupRowChange) => dir * (order.indexOf(a.table) - order.indexOf(b.table))
     for (const c of [...changes].filter(c => !to(c)).sort(byOrder(1))) db.prepare(`DELETE FROM ${c.table} WHERE ${c.pk} = ?`).run(c.key)
+    const namesToRefresh = new Set<number>()
     for (const c of [...changes].filter(c => to(c)).sort(byOrder(-1))) {
       const row = to(c)!
       const cols = Object.keys(row)
-      if (from(c)) {
-        db.prepare(`UPDATE ${c.table} SET ${cols.map(k => `"${k}" = @${k}`).join(', ')} WHERE ${c.pk} = @__key`).run({ ...row, __key: c.key })
+      const previous = from(c)
+      if (previous) {
+        // SQLite's UPDATE OF triggers fire even when the value is unchanged.
+        // Writing an unchanged column name would reset the whole list to its default names.
+        const changed = cols.filter(k => row[k] !== previous[k])
+        if (!changed.length) continue
+        db.prepare(`UPDATE ${c.table} SET ${changed.map(k => `"${k}" = @${k}`).join(', ')} WHERE ${c.pk} = @__key`).run({ ...row, __key: c.key })
+        if (c.table === 'columns' && (changed.includes('name') || changed.includes('is_name_column'))) namesToRefresh.add(Number(row.grid_id))
+        if (c.table === 'grids' && changed.includes('display_format')) namesToRefresh.add(Number(row.id))
       } else {
         db.prepare(`INSERT INTO ${c.table} (${cols.map(k => `"${k}"`).join(', ')}) VALUES (${cols.map(k => `@${k}`).join(', ')})`).run(row)
       }
     }
+    for (const grid of namesToRefresh) refreshDisplayNames(grid)
   })()
   // Columns got their old names and settings back: value edits read them afresh
   invalidateColumnCache()

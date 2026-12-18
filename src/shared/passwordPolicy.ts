@@ -6,6 +6,12 @@
 
 export const MIN_PASSWORD_LENGTH = 12
 
+/** Hints are visible before sign-in. Never store a copy of the password there. */
+export function checkPasswordHint(password: string, hint: string): string | null {
+  const text = hint.trim().toLowerCase()
+  return text && text === password.trim().toLowerCase() ? 'Choose a hint that leaves your password a secret.' : null
+}
+
 // Common passwords and patterns that meet the length rule but are guessed first.
 const COMMON_PASSWORDS = new Set([
   'password1234', 'password12345', 'password123!', 'passwordpassword', 'password1234!',

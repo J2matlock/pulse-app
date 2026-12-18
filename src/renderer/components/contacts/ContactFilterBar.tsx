@@ -144,6 +144,7 @@ export function ContactFilterBar({ viewMode, onViewModeChange, searchInputRef }:
             style={{ minHeight: 44, minWidth: 44 }}
             title="Show as cards"
             aria-label="Show as cards"
+            aria-pressed={viewMode === 'cards'}
           >
             <LayoutGrid size={16} />
           </button>
@@ -153,6 +154,7 @@ export function ContactFilterBar({ viewMode, onViewModeChange, searchInputRef }:
             style={{ minHeight: 44, minWidth: 44 }}
             title="Show as a list"
             aria-label="Show as a list"
+            aria-pressed={viewMode === 'list'}
           >
             <List size={16} />
           </button>

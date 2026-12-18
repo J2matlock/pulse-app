@@ -8,9 +8,11 @@
  * counted and removed here. Nothing in this file creates sample data.
  */
 
+import { randomUUID } from 'node:crypto'
 import { getDb } from './database'
 import { word } from './vocab'
 import { trashList } from './list-trash'
+import { carryChanged } from './carry-hooks'
 import { parseSampleMarks, sampleFingerprintMatches, sampleRowHasUserAdditions, trackSampleRows } from './sample-marks'
 import { LIVE_GRID, NOT_TRASHED_ROW, liveGrid } from '../shared/liveRecords'
 import { autoNumberValue, parseAutoNumberConfig } from '../shared/autoNumber'
@@ -36,7 +38,7 @@ export function answerSampleRow(rowId: number, answer: 'keep' | 'sample' | 'late
 
 /** Start tracking rows a template file just added */
 export function markSampleRows(rowIds: number[]): void {
-  trackSampleRows(getDb(), rowIds)
+  trackSampleRows(getDb(), rowIds, true)
 }
 
 interface SampleRecord {
@@ -86,8 +88,10 @@ export function planSampleRemoval(): SampleRemovalPlan {
   const keep: number[] = []
   for (const r of rows) {
     const moved = r.grid_id !== r.loaded_in
-    // "It's just a sample" (when asked) outweighs edits; a move to another list never does
-    const touched = moved || (r.asked !== 1 && (!sampleFingerprintMatches(db, r.row_id, r.fingerprint) || sampleRowHasUserAdditions(db, r.row_id, parseSampleMarks(r.marks))))
+    // "It's just a sample" permits practice edits to the fields. It doesn't
+    // give up a note, file, link or other work attached to this record.
+    const touched = moved || (r.asked !== 1 && !sampleFingerprintMatches(db, r.row_id, r.fingerprint))
+      || sampleRowHasUserAdditions(db, r.row_id, parseSampleMarks(r.marks))
     ;(touched ? keep : remove).push(r.row_id)
   }
   const gridId = getSampleGridId()
@@ -95,6 +99,26 @@ export function planSampleRemoval(): SampleRemovalPlan {
     AND NOT EXISTS (SELECT 1 FROM sample_rows s WHERE s.row_id = r.id)`).get(gridId) as { n: number }).n
   return { remove, keep, ownInSampleList }
 }
+
+// A count alone cannot tell whether the same entries were reviewed. Keep one
+// preview per open database. A new preview supersedes it, and a lock, restore
+// or reopen gets a different database connection, even if row IDs recur.
+const reviewedRemovals = new WeakMap<ReturnType<typeof getDb>, { token: string; decision: string }>()
+
+function removalDecision(plan: SampleRemovalPlan, wholeList: number | null): string {
+  return JSON.stringify([getSampleGridId(), wholeList, plan.remove, plan.keep, plan.ownInSampleList])
+}
+
+export function reviewSampleRemoval() {
+  const db = getDb()
+  reviewedRemovals.delete(db)
+  const plan = planSampleRemoval()
+  const token = randomUUID()
+  reviewedRemovals.set(db, { token, decision: removalDecision(plan, sampleListIsAllSamples(plan.remove)) })
+  return { token, gridId: getSampleGridId(), remove: plan.remove.length, keep: plan.keep.length, ownInSampleList: plan.ownInSampleList }
+}
+
+export class SampleReviewChanged extends Error {}
 
 export interface SampleRemovalResult {
   removed: number
@@ -157,24 +181,23 @@ function giveBackSampleNumbers(db: ReturnType<typeof getDb>, gridIds: Iterable<n
  * sample entries go to the Trash, changed ones become real entries, and the
  * sample list stays (renamed) while it still holds anything of theirs.
  */
-export function removeSampleData(): SampleRemovalResult {
+export function removeSampleData(token?: string): SampleRemovalResult {
   const db = getDb()
+  const reviewed = reviewedRemovals.get(db)
+  if (token !== undefined && (!reviewed || token !== reviewed.token)) throw new SampleReviewChanged()
+  reviewedRemovals.delete(db)
   return db.transaction((): SampleRemovalResult => {
     const plan = planSampleRemoval()
     // When nothing in the sample list is the user's, the list goes to the Trash whole, its entries with it
     const wholeList = sampleListIsAllSamples(plan.remove)
-    // A list going to the Trash whole keeps its numbers: nothing new is numbered in it there
-    const affectedGrids = new Set<number>()
-    if (plan.remove.length > 0) {
-      const gridOf = db.prepare('SELECT grid_id FROM rows WHERE id = ?')
-      for (const id of plan.remove) {
-        const r = gridOf.get(id) as { grid_id: number } | undefined
-        if (r && r.grid_id !== wholeList) affectedGrids.add(r.grid_id)
-      }
-    }
-    const inList = db.prepare('SELECT 1 FROM rows WHERE id = ? AND grid_id = ?')
-    const trash = db.prepare("UPDATE rows SET is_active = 0, deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ?")
-    for (const id of plan.remove) if (wholeList === null || !inList.get(id, wholeList)) trash.run(id)
+    if (token !== undefined && reviewed?.decision !== removalDecision(plan, wholeList)) throw new SampleReviewChanged()
+    // A list trashed whole keeps its numbers and handles its own carried
+    // amounts. Individual samples must release theirs in this transaction too.
+    const trashed = db.prepare(`UPDATE rows SET is_active = 0, deleted_at = datetime('now'), updated_at = datetime('now')
+      WHERE id IN (SELECT value FROM json_each(?)) AND grid_id IS NOT ? AND deleted_at IS NULL
+      RETURNING id, grid_id`).all(JSON.stringify(plan.remove), wholeList) as Array<{ id: number; grid_id: number }>
+    const removedIds = trashed.map(r => r.id)
+    carryChanged(removedIds, { kind: 'trash' })
     // Their weekly sample series stop making new visits (visits already made come back with a restore)
     const delSeries = db.prepare("DELETE FROM appointment_series WHERE json_extract(template, '$.row_id') = ? AND id <= ?")
     const marksOf = db.prepare('SELECT marks FROM sample_rows WHERE row_id = ?')
@@ -182,7 +205,7 @@ export function removeSampleData(): SampleRemovalResult {
     const untrack = db.prepare('DELETE FROM sample_rows WHERE row_id = ?')
     for (const id of plan.keep) untrack.run(id)
     const keptListName = removeSampleCaseload(wholeList !== null)
-    giveBackSampleNumbers(db, affectedGrids, plan.remove)
+    giveBackSampleNumbers(db, trashed.map(r => r.grid_id), removedIds)
     return { removed: plan.remove.length, kept: plan.keep.length, keptListName }
   })()
 }
@@ -211,32 +234,36 @@ function sampleListIsAllSamples(removing: number[]): number | null {
  */
 function removeSampleCaseload(wholeList: boolean): string | null {
   const rec = readRecord()
+  // Removing samples from a different setup must leave a list already in
+  // the Trash intact, including its original sample status on restore.
   if (!rec) return null
   const db = getDb()
+  const grid = db.prepare(`SELECT name FROM grids WHERE id = ? AND ${liveGrid('')}`).get(rec.gridId) as { name: string } | undefined
+  if (!grid) return null
   let keptName: string | null = null
-  const grid = db.prepare('SELECT name, is_active FROM grids WHERE id = ?').get(rec.gridId) as { name: string; is_active: number } | undefined
   const delTask = db.prepare('DELETE FROM caseload_tasks WHERE id = ? AND updated_at = created_at')
-  if (grid && wholeList) {
-    for (const id of rec.taskIds) delTask.run(id)
+  for (const id of rec.taskIds) delTask.run(id)
+  if (wholeList) {
     trashList(rec.gridId)
-  } else if (grid?.is_active) {
+  } else {
     keptName = isSampleGridName(grid.name) ? `My ${word('record', { many: true, cap: true }, rec.gridId)}` : grid.name
     db.prepare("UPDATE grids SET name = ?, updated_at = datetime('now') WHERE id = ?").run(keptName, rec.gridId)
-    for (const id of rec.taskIds) delTask.run(id)
   }
-  // Sample contacts go unless the user edited them, linked them to someone or logged a call
+  // Restoring a record must bring its link notes back too. Tags and custom
+  // details also belong to the user and don't change the contact's timestamp.
   const delProvider = db.prepare(`DELETE FROM providers WHERE id = ? AND updated_at = created_at
-    AND NOT EXISTS (SELECT 1 FROM provider_client_links l JOIN rows r ON r.id = l.row_id JOIN grids g ON g.id = r.grid_id AND ${LIVE_GRID}
-      WHERE l.provider_id = providers.id AND ${NOT_TRASHED_ROW})
+    AND NOT EXISTS (SELECT 1 FROM provider_client_links l WHERE l.provider_id = providers.id)
+    AND NOT EXISTS (SELECT 1 FROM provider_tags t WHERE t.provider_id = providers.id)
+    AND NOT EXISTS (SELECT 1 FROM provider_custom_values v WHERE v.provider_id = providers.id AND trim(v.value) != '')
     AND NOT EXISTS (SELECT 1 FROM provider_interactions i WHERE i.provider_id = providers.id)`)
   for (const id of rec.providerIds) delProvider.run(id)
-  // Only delete sample rules no column of an open list still uses. Columns of the sample list in the
-  // Trash let go of them first, as when a rule is deleted, so none is left pointing at a missing rule.
+  // Other lists in the Trash need their rules on restore. Only the sample
+  // list being removed whole can let go of a rule here.
   const ruleCols = `SELECT c.id FROM columns c JOIN grids g ON g.id = c.grid_id WHERE CAST(json_extract(c.config, '$.alert_rule_id') AS INTEGER) = ?`
-  const inUse = db.prepare(`${ruleCols} AND ${LIVE_GRID} LIMIT 1`)
+  const inUse = db.prepare(`${ruleCols} AND g.id IS NOT ? LIMIT 1`)
   const unlink = db.prepare(`UPDATE columns SET config = json_remove(config, '$.alert_rule_id', '$.alert_rule_name') WHERE id IN (${ruleCols})`)
   const delRule = db.prepare('DELETE FROM alert_rules WHERE id = ?')
-  for (const id of rec.alertRuleIds) if (!inUse.get(id)) { unlink.run(id); delRule.run(id) }
+  for (const id of rec.alertRuleIds) if (!inUse.get(id, wholeList ? rec.gridId : null)) { unlink.run(id); delRule.run(id) }
   db.prepare('DELETE FROM app_meta WHERE key = ?').run(META_KEY)
   return keptName
 }

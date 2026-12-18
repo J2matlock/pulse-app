@@ -178,10 +178,12 @@ export interface DeletedRow {
 
 export interface AppInfo {
   version: string
-  dbPath: string
+  dbExists: boolean
   backupDir: string
   isPortable: boolean
   platform: string
+  /** Only on request. Null if the computer's vault couldn't be checked. */
+  passwordVaultAvailable?: boolean | null
 }
 
 // IPC result wrapper — every IPC response uses this shape

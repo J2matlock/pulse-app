@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { useSettingsStore } from '../../stores/settingsStore'
+import { usePasswordVault } from '../../hooks/usePasswordVault'
 import { IPC } from '../../../shared/ipc-channels'
 import { safeInvoke } from '../../utils/safeInvoke'
 import { friendlyError } from '../../utils/friendlyError'
@@ -10,7 +11,7 @@ import { SecurityCheckup, CHECKUP_TARGETS } from './SecurityCheckup'
 import { LeftoverDocumentsNotice } from './LeftoverDocumentsNotice'
 import { PasswordStrength } from '../shared/PasswordStrength'
 import { FieldError, fieldErrorProps } from '../shared/FieldError'
-import { checkNewPassword } from '../../../shared/passwordPolicy'
+import { checkNewPassword, checkPasswordHint } from '../../../shared/passwordPolicy'
 import { modHelp } from '../../utils/keys'
 import { saveBackupArchive } from '../../utils/saveBackupArchive'
 import { showBackupSaved } from '../shared/BackupSavedToast'
@@ -27,10 +28,11 @@ interface SecuritySectionProps {
 
 export function SecuritySection({ saveSetting, onGoToSection }: SecuritySectionProps): React.ReactElement {
   const autoLockMinutes = useSettingsStore(s => s.autoLockMinutes)
+  const vault = usePasswordVault()
   const [isChangingPassword, setIsChangingPassword] = useState(false)
   const [pwForm, setPwForm] = useState({ current: '', next: '', confirm: '', hint: '' })
   // Which box the error is about, so that box can point at it (audit A06-14)
-  const [pwError, setPwError] = useState<{ text: string; field: 'current' | 'next' | 'confirm' | null } | null>(null)
+  const [pwError, setPwError] = useState<{ text: string; field: 'current' | 'next' | 'confirm' | 'hint' | null } | null>(null)
   const [pwSaving, setPwSaving] = useState(false)
   const currentPwRef = useRef<HTMLInputElement>(null)
   const [hasRecovery, setHasRecovery] = useState<boolean | null>(null)
@@ -138,6 +140,8 @@ export function SecuritySection({ saveSetting, onGoToSection }: SecuritySectionP
     const check = checkNewPassword(pwForm.next)
     if (!check.ok) { setPwError({ text: check.message ?? 'Choose a stronger password.', field: 'next' }); return }
     if (pwForm.next !== pwForm.confirm) { setPwError({ text: 'Passwords do not match.', field: 'confirm' }); return }
+    const hintProblem = checkPasswordHint(pwForm.next, pwForm.hint) ?? checkPasswordHint(pwForm.current, pwForm.hint)
+    if (hintProblem) { setPwError({ text: hintProblem, field: 'hint' }); return }
     setPwSaving(true)
     try {
       const reencrypt = pwReencrypt
@@ -182,7 +186,7 @@ export function SecuritySection({ saveSetting, onGoToSection }: SecuritySectionP
     el.scrollIntoView?.({ block: 'center' })
   }, [pwError])
 
-  const pwErrorText = (field: 'current' | 'next' | 'confirm' | null): React.ReactElement | null =>
+  const pwErrorText = (field: 'current' | 'next' | 'confirm' | 'hint' | null): React.ReactElement | null =>
     pwError && pwError.field === field
       ? <p id="settings-pw-error" role="alert" className="mt-1 text-base text-red-600 dark:text-red-400 font-medium">{pwError.text}</p>
       : null
@@ -193,6 +197,15 @@ export function SecuritySection({ saveSetting, onGoToSection }: SecuritySectionP
     <>
       <h2 className="text-xl font-semibold text-slate-800 dark:text-slate-100">Security</h2>
       <SecurityCheckup hasRecovery={hasRecovery} recoveryUsed={recoveryUsed} onMakeRecoveryKey={makeNewRecoveryKey} onGoToBackup={onGoToSection ? () => onGoToSection('backup') : undefined} />
+      <p role="status" className="text-base text-slate-700 dark:text-slate-300">
+        {vault && (vault.available
+          ? "This computer's password vault is available for extra protection when Pulse saves sign-in details."
+          : <>
+              {vault.available === false ? "This computer's password vault is unavailable." : "Pulse couldn't check this computer's password vault."}{' '}
+              Your data stays encrypted, but a new password hint may be saved as plain text. Leave private details out.
+              {vault.platform === 'linux' && ' On Linux, check that your keyring is unlocked.'}
+            </>)}
+      </p>
       <LeftoverDocumentsNotice />
 
       <div className="space-y-2">
@@ -264,8 +277,10 @@ export function SecuritySection({ saveSetting, onGoToSection }: SecuritySectionP
                 Password hint <span className="font-normal text-slate-500 dark:text-slate-400">(optional)</span>
               </label>
               <input id="settings-pw-hint" type="text" className="input w-full" style={{ minHeight: 44 }}
+                aria-invalid={pwError?.field === 'hint' || undefined} aria-describedby={pwError?.field === 'hint' ? 'settings-pw-error' : undefined}
                 value={pwForm.hint} onChange={e => setPwForm(f => ({ ...f, hint: e.target.value }))}
                 placeholder="A hint shown on the lock screen (not your password)" />
+              {pwErrorText('hint')}
             </div>
             {/* For one situation only, so it sits under Advanced rather than beside the new password (E-31) */}
             <details open={pwReencrypt} className="rounded-lg border border-slate-200 dark:border-slate-600 px-3">
@@ -333,7 +348,7 @@ export function SecuritySection({ saveSetting, onGoToSection }: SecuritySectionP
                 {recoveryUsed ? 'Recovery key active, and it has been used once. Make a new one.' : 'Recovery key active'}
               </span>
             </div>
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-3">
               <button
                 type="button"
                 data-tour="settings-recovery-key"
@@ -418,8 +433,8 @@ export function SecuritySection({ saveSetting, onGoToSection }: SecuritySectionP
             {...fieldErrorProps('key-action-password', keyActionError)}
           />
           <FieldError fieldId="key-action-password" error={keyActionError} className="text-base text-red-600 dark:text-red-400" />
-          <div className="flex gap-3">
-            <button type="button" className="btn-secondary" style={{ minHeight: 44 }} onClick={closeKeyAction}>Cancel</button>
+          <div className="flex flex-wrap gap-3">
+            <button type="button" className="btn-secondary" style={{ minHeight: 44 }} onClick={closeKeyAction} disabled={keyActionBusy}>Cancel</button>
             <button
               type="submit"
               className={pendingKeyAction === 'revoke' ? 'btn-danger' : 'btn-primary'}
@@ -438,6 +453,7 @@ export function SecuritySection({ saveSetting, onGoToSection }: SecuritySectionP
           recoveryKey={generatedRecoveryKey}
           onClose={() => {
             setShowRecoveryKeyModal(false)
+            setGeneratedRecoveryKey('')
             setHasRecovery(true)
             setRecoveryUsed(false)
           }}

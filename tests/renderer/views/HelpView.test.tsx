@@ -15,6 +15,7 @@ const mockInvoke = vi.fn(async () => ({ ok: true, data: [] }))
 Object.defineProperty(window, 'api', { value: { invoke: mockInvoke, on: () => () => {} }, writable: true, configurable: true })
 
 import HelpView from '../../../src/renderer/views/HelpView'
+import { HelpHost } from '../../../src/renderer/components/help/HelpHost'
 import { IPC } from '../../../src/shared/ipc-channels'
 import { EMPTY_SETUP } from '../../../src/shared/help/setup'
 import { useHelpStore } from '../../../src/renderer/stores/helpStore'
@@ -47,6 +48,32 @@ beforeEach(() => {
 })
 
 describe('the Help page', () => {
+  it('announces each result count or miss only once with F1 open, even with Pip hidden', async () => {
+    render(<MemoryRouter><HelpView /><HelpHost /></MemoryRouter>)
+    await act(async () => useHelpStore.getState().ask())
+    const win = screen.getByRole('dialog', { name: 'How do I…?' })
+    const ask = within(win).getByLabelText('What do you want to do?')
+    const announcements = () => Array.from(document.querySelectorAll('[aria-live="polite"], [role="status"]'))
+      .filter(el => /I found|Nothing matches|couldn't match/.test(el.textContent ?? ''))
+    fireEvent.change(ask, { target: { value: 'add a client' } })
+    expect(announcements()).toHaveLength(1)
+    expect(announcements()[0]?.textContent).toContain('I found')
+    fireEvent.change(ask, { target: { value: 'zzqzzqqqz' } })
+    expect(announcements()).toHaveLength(1)
+    expect(announcements()[0]?.textContent).toContain('Nothing matches')
+    fireEvent.click(within(win).getByRole('button', { name: 'Hide companion' }))
+    fireEvent.change(ask, { target: { value: 'add a client' } })
+    expect(announcements()).toHaveLength(1)
+    expect(announcements()[0]?.textContent).toContain('I found')
+    fireEvent.click(within(win).getByRole('button', { name: 'Show companion' }))
+    // A guide keeps the F1 window open in the store but takes it off screen.
+    fireEvent.click(screen.getByRole('button', { name: 'Take the tour' }))
+    expect(win.isConnected).toBe(false)
+    fireEvent.change(screen.getByLabelText('What do you want to do?'), { target: { value: 'zzqzzqqqz' } })
+    expect(announcements()).toHaveLength(1)
+    expect(announcements()[0]?.textContent).toContain('Nothing matches')
+  })
+
   it('opens on the question box, with the paths and every area below', () => {
     renderHelp()
     expect(screen.getByRole('heading', { name: 'Help Center' })).toBeTruthy()
@@ -184,6 +211,28 @@ describe('the Help page', () => {
     fireEvent.click(showMeBtn)
     expect(useHelpStore.getState().guide?.title).toBe('Start here: your first hour')
     expect(screen.queryByTestId('diy-goal-picker')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show all setup steps and goals' }))
+    expect(screen.getByTestId('diy-goal-picker')).toBeTruthy()
+  })
+
+  it('keeps the form and output steps available after the first rule and second list', async () => {
+    window.localStorage.removeItem('pulse-launchpad-skipped')
+    const list = {
+      name: 'Jobs', kind: 'job', one: 'job', many: 'jobs', description: null, columns: ['Name', 'Due', 'Status'],
+      stage: { column: 'Status', stages: [] }, rules: [{ column: 'Due', rule: 'Due', summary: 'Due' }], forms: [],
+    }
+    mockInvoke.mockImplementation(async (channel: string) => channel === IPC.HELP_SETUP_SUMMARY
+      ? { ok: true, data: { ...EMPTY_SETUP, lists: [list, { ...list, name: 'Payments', links: ['Jobs'] }] } }
+      : { ok: true, data: [] })
+    renderHelp()
+    await screen.findByText(/Step 6 of 7/)
+    const pad = screen.getByTestId('diy-launchpad')
+    fireEvent.click(within(pad).getByRole('button', { name: /skip it/ }))
+    expect(pad.textContent).toContain('Step 7 of 7')
+    fireEvent.click(within(pad).getByRole('button', { name: /skip it/ }))
+    expect(pad.textContent).toContain('All 7 starter steps are done or skipped')
+    expect(within(pad).queryByRole('button', { name: 'Show me' })).toBeNull()
+    fireEvent.click(within(pad).getByRole('button', { name: /Show skipped steps again/ }))
   })
 
   it('lets a launchpad step be skipped, so a setup without a board still reaches its first deadline rule', async () => {

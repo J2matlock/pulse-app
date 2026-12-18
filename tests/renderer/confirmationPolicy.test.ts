@@ -35,6 +35,7 @@ const ALLOWED: Record<string, { kind: Kind; why: string; count?: number }> = {
   'components/links/LinkSetupDialog.tsx': { kind: 'C', why: 'Remove a link type: its links and their columns have no undo yet' },
   'views/PasswordSetupView.tsx': { kind: 'D', why: 'Skip the recovery key (a security warning)' },
   'views/ReportsView.tsx': { kind: 'D', why: 'Discard unsaved changes' },
+  'components/documents/BatchDocumentsDialog.tsx': { kind: 'D', why: 'Keep unfinished text in a batch PDF outside Pulse. Undo cannot withdraw an exported document.' },
   'views/letter-template/EditTemplateModal.tsx': { kind: 'D', why: 'Discard unsaved changes' },
   'components/contacts/ContactForm.tsx': { kind: 'D', why: 'Discard unsaved changes' },
   'components/forms/FillFormDialog.tsx': { kind: 'D', why: 'Discard unsaved changes' },
