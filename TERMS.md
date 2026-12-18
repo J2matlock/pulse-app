@@ -2,7 +2,7 @@
 
 Last updated: December 18, 2026 · [Privacy](PRIVACY.md)
 
-These terms cover Pulse, the free and open-source desktop app from BaringaSoft LLC ("we" or "us"), and the optional `.pulse` template files and services BaringaSoft sells. Pulse is free software: its license, the GNU General Public License, version 3 (`GPL-3.0-only`), is what lets you use, copy, modify, and share it. These terms add a few plain points about your data, deadline alerts, and optional template files.
+These terms cover Pulse, the free and open-source desktop app from BaringaSoft LLC ("we" or "us"), and the optional free and purchased `.pulse` files and services BaringaSoft provides. Pulse is free software: its license, the GNU General Public License, version 3 (`GPL-3.0-only`), is what lets you use, copy, modify, and share it. These terms add a few plain points about your data, deadline alerts, and optional template files.
 
 ## 1. The license: GNU GPL v3 (`GPL-3.0-only`)
 
@@ -41,7 +41,7 @@ This restates the license disclaimer in plain words; the license text is what ap
 
 Pulse is provided "as is", without any warranty, to the extent the law allows. That means no promise, stated or implied, that it will work without errors, that it's fit for your particular purpose, or that it will meet your needs. The whole risk of how well Pulse works for you is yours. If it turns out to be faulty, you bear the cost of any repair or correction.
 
-Optional `.pulse` template files and services sold by BaringaSoft are also provided "as is", without warranties of any kind, express or implied, including implied warranties of merchantability, fitness for a particular purpose, or non-infringement, to the extent the law allows. The refund and upgrade credit in section 7 still apply.
+Optional `.pulse` template files and services sold by BaringaSoft are also provided "as is", without warranties of any kind, express or implied, including implied warranties of merchantability, fitness for a particular purpose, or non-infringement, to the extent the law allows. Any service refund terms agreed in writing still apply.
 
 ## 6. Limitation of liability
 
@@ -53,7 +53,9 @@ For an optional `.pulse` template file or service you buy from BaringaSoft, to t
 
 - Get Pulse from [baringasoft.com](https://baringasoft.com) or our [GitHub releases](https://github.com/J2matlock/pulse-releases/releases/latest). We can't vouch for copies from anywhere else.
 - Windows builds are distributed without a paid Microsoft code-signing certificate. If Windows SmartScreen displays a warning, stop and verify the download source and checksum against `SHA256SUMS.txt`. Ask your IT team if unsure.
-- Everything Pulse does can be built by hand for free ($0) inside the app itself, including lists, columns, deadline rules, forms, letters, and reports. Optional Ready-Made ($79), Tailored ($349), Built From Scratch ($799), and Flat Adjustment ($95) setups and services are described on [baringasoft.com](https://baringasoft.com). A request for a setup takes no payment. The paid files are licensed to one buyer business on unlimited computers owned or operated by that business. Resale, public redistribution, sublicensing, sharing with other businesses, or use to build competing setups is not allowed. Ready-Made purchases carry a 14-day refund window and a 30-day 100% credit toward a Tailored Setup.
+- You can build your own lists, deadlines, forms, letters and reports and import spreadsheets for $0. All 14 [free business setups](https://baringasoft.com/download#free-business) are available under a separate [license for one business](https://baringasoft.com/setup-license#free). Keep the file and any adaptations within your business. Two [personal examples](https://baringasoft.com/download#demos) are free for personal use.
+- You can request paid tailoring, a new design, personalized training or an extra change. An inquiry takes no payment. We agree on the work, price, delivery date, cancellation and refund terms in writing before payment. See [services](https://baringasoft.com/setup?tier=tailored) and [refunds and revisions](https://baringasoft.com/refunds). We correct our setup errors for free.
+- The separate [commercial license](https://baringasoft.com/setup-license#tailored) covers a purchased setup for one business on computers that business owns or operates. You may edit the file for that business. Do not resell, distribute, publish, sublicense or share the purchased setup or a modified version with others, or use it to build commercial setups for others. A later adjustment keeps the original setup license. These conditions do not change the GPL license of the app.
 - Template files, their default fee and day counts, tax fields and outline letters, and the security summary inside Pulse are tracking aids only and aren't legal, tax, accounting, insurance, or compliance advice for your situation. Review any lien, lease, or legal notice with qualified local counsel or your accountant before you use it.
 
 ## 8. Governing law

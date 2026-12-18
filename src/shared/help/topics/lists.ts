@@ -14,7 +14,7 @@ export const LIST_TOPICS: HelpTopic[] = [
       'Check the words Pulse guessed for one of them and more than one.',
       'Choose to start with a few suggested columns or just a name column, and create it.',
     ],
-    asks: ['make a new list', 'create another list', 'start a list from scratch', 'add a second list', 'I want a separate list for my vehicles', 'start a list of lockers'],
+    asks: ['make a new list', 'create another list', 'start a list', 'start a list from scratch', 'add a second list', 'I want a separate list for my vehicles', 'start a list of lockers'],
     words: ['new list', 'blank', 'scratch', 'caseload', 'sheet', 'tab', 'new table', 'start a list'],
     screens: ['grid'],
     go: GRID,

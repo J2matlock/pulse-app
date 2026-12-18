@@ -22,17 +22,19 @@ When update checks are on, Pulse requests public version information from GitHub
 
 Direct Google Drive backup is not in Pulse 4.0. If an earlier build saved a Google Drive sign-in, Pulse forgets that sign-in on the next unlock and attempts to revoke access with Google. Erasing all data also attempts to revoke any remaining connection. Previously uploaded copies stay in Drive until you delete them.
 
-## 3. Email, public bug reports and optional purchases
+## 3. Email, public bug reports and optional services
 
 If you email baringasoft@tuta.com, we receive your address, message and any attachments. We use them to answer you and investigate reported problems. GitHub issues are public. Please describe a problem using invented examples. Keep personal records, workbooks, backups, passwords and recovery keys private.
 
-The optional [setup request](https://baringasoft.com/setup.html) is an inquiry. It takes no payment. Selecting a spreadsheet lets your browser examine the file locally and suggest column headings. The form does not attach your original file. Headings and notes can themselves contain private information. Review every item before submitting, remove anything sensitive and type generic headings instead if necessary.
+Free setup downloads require no request, payment or email address. Choosing an online setup link in Pulse opens a fixed page on baringasoft.com in your browser. The link contains no search text, headings or workspace records.
+
+The optional [service request](https://baringasoft.com/setup?tier=tailored) is an inquiry. It takes no payment. Selecting a spreadsheet lets your browser examine the file locally and suggest column headings. The form does not attach your original file. Headings and notes can themselves contain private information. Review every item before submitting, remove anything sensitive and type generic headings instead if necessary.
 
 You can review the request on your device, copy it or save a draft. These actions do not send it to BaringaSoft. Protect the clipboard and any saved draft like other unencrypted documents. If you choose email, paste the details you want to share into your email app and send the message there.
 
-When direct submission is available, submitting sends your contact email, business name, trade, requested service, any purchase reference, descriptions and approved headings to BaringaSoft. We store direct submissions with their reference and submission time in private Cloudflare R2 storage. When email alerts are enabled, Resend handles a notification to us containing the request reference. We use the information you send by either route to assess your request, contact you and prepare the agreed setup.
+When direct submission is available, submitting sends your contact email, business name, trade, requested service, descriptions and approved headings to BaringaSoft. We store direct submissions with their reference and submission time in private Cloudflare R2 storage. When email alerts are enabled, Resend handles a notification to us containing the request reference. We use the information you send by either route to assess your request, contact you and prepare the agreed setup.
 
-Where Payhip checkout is available, Payhip and its payment providers process the transaction. BaringaSoft uses order information for delivery, support, refunds and upgrade credits. Never send us card or bank details by email or through the setup form.
+For a paid service, we agree on the work separately. The invoicing and payment providers handle your payment. BaringaSoft uses order information for delivery, support and any agreed refunds. Never send us card or bank details by email or through the setup form.
 
 Email us to ask what information we have from your correspondence or order, or request deletion. We may have to keep certain information such as purchase records.
 

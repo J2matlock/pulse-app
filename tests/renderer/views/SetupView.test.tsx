@@ -82,6 +82,21 @@ describe('SetupView', () => {
     expect(screen.queryByRole('button', { name: /sample data/ })).toBeNull()
   })
 
+  it('keeps setup local until the user asks to browse, with a copyable address on failure', async () => {
+    toStart()
+    const browse = await screen.findByRole('button', { name: 'Browse free setups online' })
+    const url = 'https://baringasoft.com/download#free-business'
+    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.APP_OPEN_EXTERNAL, expect.anything())
+    mockInvoke.mockResolvedValueOnce({ ok: false, error: 'No browser' })
+    fireEvent.click(browse)
+    expect((await screen.findByRole('alert')).textContent).toContain(url)
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.APP_OPEN_EXTERNAL, url)
+    fireEvent.click(browse)
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(screen.getByText('How do you want to start?')).toBeTruthy()
+    expect(onComplete).not.toHaveBeenCalled()
+  })
+
   it('template file: opens the file chooser, then the template with sample data ticked, and finishes setup', async () => {
     toStart()
     fireEvent.click(await screen.findByRole('button', { name: /Open a template file…/ }))

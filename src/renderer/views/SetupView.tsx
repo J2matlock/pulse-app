@@ -22,6 +22,7 @@ import { ownWordsProblem } from '../../shared/listWords'
 import { currentSession } from '../utils/workspaceSession'
 import { safeInvoke } from '../utils/safeInvoke'
 import { useWorkspaceStore } from '../stores/workspaceStore'
+import { SetupLibraryLink } from '../components/starters/SetupLibraryLink'
 import { ApplyStarterDialog } from '../components/starters/ApplyStarterDialog'
 import { pickTemplateFile, TEMPLATE_FILE_REFUSED, type OpenedTemplate } from '../components/starters/openTemplateFile'
 import { DateRepeatPicker, dateRules, datesWithoutReminders, suggestRepeat, type DateAnswer } from './setup/DateRepeatPicker'
@@ -392,11 +393,12 @@ export default function SetupView({ start = 'welcome', onCancel, onComplete }: P
             <div className="p-8 space-y-4">
               <h2 className={h2}>How do you want to start?</h2>
               <StartCard icon={<FolderOpen className="w-6 h-6" aria-hidden="true" />} title="Open a template file…"
-                description="Bought or downloaded a ready-made .pulse setup? Click here or drag the .pulse file onto this window." onClick={() => { if (!busy) void openTemplate() }} />
+                description="Choose a .pulse setup saved on your computer, or drag the file onto this window." onClick={() => { if (!busy) void openTemplate() }} />
               <StartCard icon={<FileSpreadsheet className="w-6 h-6" aria-hidden="true" />} title="Bring in a spreadsheet"
                 description="Excel or CSV. We'll help you match the columns." onClick={() => go('sheet-name')} />
               <StartCard icon={<Pencil className="w-6 h-6" aria-hidden="true" />} title="Start blank"
                 description="Set up your first list step by step." onClick={() => go('blank')} />
+              <SetupLibraryLink />
               {error && <p role="alert" className="text-base text-red-700 dark:text-red-300">{error}</p>}
               {onCancel
                 ? <button type="button" onClick={onCancel} className="hit-44 text-base text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100">Not now</button>

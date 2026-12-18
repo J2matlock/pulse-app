@@ -20,6 +20,8 @@ import { featureOnMessage } from '../shared/FeatureOffer'
 import { EverydayModeBanner, isSetupBuilderTopic } from './everydayModeHelp'
 import { bestGridForTopic, ensureFirstRecordOpen, gridNamed, placeHash, type GridFeatureNeed } from './findTarget'
 import { faqFor } from './helpSearch'
+import { catalogPage, catalogTopic } from '../../../shared/help/catalog'
+import { SetupLibraryLink } from '../starters/SetupLibraryLink'
 import { TopicSections } from './TopicSections'
 import { useDelayedFlag } from '../../hooks/useBusyAction'
 import { currentSession } from '../../utils/workspaceSession'
@@ -94,6 +96,7 @@ export function TopicView({ topicId, section, onBack, onThinking }: Props): Reac
   }, [topicId])
 
   if (!topic) return null
+  const catalogUrl = catalogTopic(topicId) === topic ? catalogPage(topicId) : undefined
   const off = topic.feature && !isOn(features, topic.feature) ? topic.feature : null
   // What it needs that isn't here yet (a list, a date column, a record …); a feature is said below
   const missing = unmetPrereqs(topic, needStateFrom(setup, features, rows, sidebarLists)).filter(p => 'need' in p)
@@ -162,6 +165,7 @@ export function TopicView({ topicId, section, onBack, onThinking }: Props): Reac
       {topic.intro.split(/\n\s*\n/).map((para, i) => (
         <p key={i} className="text-base leading-relaxed text-slate-800 dark:text-slate-100">{modHelp(f(para))}</p>
       ))}
+      {(catalogUrl || topicId === 'start-template-file') && <SetupLibraryLink key={topicId} page={catalogUrl} />}
       {topic.when && (
         <p className="text-base text-slate-700 dark:text-slate-200"><span className="font-semibold">When you would do this: </span>{TIP_WHEN_LABELS[topic.when]}</p>
       )}

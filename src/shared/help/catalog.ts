@@ -1,6 +1,6 @@
 /**
- * Offline read-only catalog overview of ready-made .pulse setups and free
- * personal setups (metadata only—no paid template schemas or data). Kept
+ * Offline overview of free business and personal .pulse setups. Only the
+ * descriptions and public links are included in the app. Kept
  * separate from HELP_TOPICS so built-in how-to rankings stay clean while
  * trade discovery questions find clear answers and DIY guidance.
  */
@@ -11,9 +11,9 @@ export const CATALOG_PREFIX = 'catalog:'
 interface CatalogSpec {
   id: string
   name: string
-  tier: 'commercial' | 'free'
+  kind: 'business' | 'personal'
   tracks: string
-  /** Only the free setups keep a short, general outline; a ready-made one on sale points at Pip's own goals instead */
+  /** Personal setups have short outlines. Business setups point to the related goals in Help. */
   diySteps?: string[]
   asks: string[]
   words: string[]
@@ -21,38 +21,35 @@ interface CatalogSpec {
   extraRelated?: string[]
 }
 
-/** How to build something like a ready-made setup yourself: Pip's goals and questions, not an outline of the setup */
+/** The same steps work offline for every business. */
 const BUILD_IT_YOURSELF = [
   'To build your own, open Help and use "Build it yourself": follow "Build your own setup, step by step", or start from "Build by picking a goal".',
   'Then ask Pip for each piece in your own words, like "link two lists", "remind me before a date runs out" or "a form that takes a payment"; "Show me" points at every step.',
 ]
 
 function makeCatalogTopic(spec: CatalogSpec): HelpTopic {
-  const pricing = spec.tier === 'commercial'
-    ? 'or get the ready-made setup ($79, or $349 tailored to your workflow) as a .pulse file on baringasoft.com.'
-    : 'or download this free personal setup as a .pulse file on baringasoft.com.'
-  const tierSummary = spec.tier === 'commercial'
-    ? 'a $79 ready-made .pulse setup or $349 tailored setup on baringasoft.com'
-    : 'a free personal .pulse setup on baringasoft.com'
+  const download = spec.kind === 'business'
+    ? 'Get the free business setup and both guides on baringasoft.com. You can edit it for your own business. Hiring someone to tailor it is optional.'
+    : 'Get the free personal setup on baringasoft.com and edit it for your own use.'
 
   return {
     id: `${CATALOG_PREFIX}${spec.id}`,
     area: 'templates',
-    title: `${spec.name}: ready-made setup or build your own`,
-    intro: `${spec.tracks} You can build a simple version yourself right inside Pulse for free using lists, deadline rules, forms, letters and reports, ${pricing}`,
+    title: `${spec.name} · free setup or build your own`,
+    intro: `${spec.tracks}\n\n${download} You can also build your own in Pulse for free, even offline.`,
     steps: [
       ...(spec.diySteps ?? BUILD_IT_YOURSELF),
-      'Or download the .pulse file from baringasoft.com and open it via Settings → Words & features → "Open a template file…".',
+      'If you downloaded the .pulse file, choose "Open a template file…" at first setup or in Settings → Words & features. Review the preview and terms before adding it.',
     ],
     asks: spec.asks,
-    words: [...spec.words, 'baringasoft', 'baringasoft.com', 'ready-made', 'diy', spec.tier === 'commercial' ? '$79' : 'free'],
+    words: [...spec.words, 'baringasoft', 'baringasoft.com', 'ready-made', 'diy', 'free', 'download'],
     go: { screen: 'grid' },
     needs: [],
     guide: [
       {
         target: { tour: 'new-caseload' },
         do: 'Click the + next to {List:many} in the sidebar to start building your own {list} for free.',
-        why: `You can build a simple ${spec.name.toLowerCase()} setup yourself in Pulse at no cost, or load ${tierSummary}.`,
+        why: 'This starts a setup of your own. To use the free file, choose "Open a template file…" in Settings → Words & features.',
         next: 'A box opens asking what to call your first {list}.',
         place: { screen: 'grid' },
       },
@@ -60,7 +57,7 @@ function makeCatalogTopic(spec: CatalogSpec): HelpTopic {
     related: ['list-new', spec.blueprint, 'start-template-file', ...(spec.extraRelated ?? [])],
     sections: {
       why: [
-        `Build the core lists yourself right inside Pulse for free when you want a simple tracker, or save setup time with ${tierSummary}.`,
+        'Start with your own {list} for a simple tracker. A free .pulse file gives you a working setup with examples you can try first.',
       ],
       fits: [
         'Every ready-made setup uses standard Pulse lists, columns, deadline rules, forms, letters and reports, so you can customize anything after opening it.',
@@ -73,7 +70,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
   {
     id: 'self-storage',
     name: 'Self-storage',
-    tier: 'commercial',
+    kind: 'business',
     tracks: 'Tracks storage units, renters, monthly rent and balances, move-in/move-out checklists, late-rent reminders, payment forms, statements and occupancy reports.',
     asks: [
       'do you have something for self storage',
@@ -88,7 +85,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
   {
     id: 'boat-storage',
     name: 'Boat storage and winterizing',
-    tier: 'commercial',
+    kind: 'business',
     tracks: 'Tracks boats, owners, slip or yard spaces, winterizing and haul-out work stages, service checklists, seasonal billing, reminders and yard reports.',
     asks: [
       'do you have something for boat storage',
@@ -103,7 +100,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
   {
     id: 'dock-service',
     name: 'Dock install and removal',
-    tier: 'commercial',
+    kind: 'business',
     tracks: 'Tracks waterfront customers, dock and lift jobs, spring install and fall removal schedules, work-order stages, crew checklists, invoices and seasonal reports.',
     asks: [
       'do you have something for dock service',
@@ -117,7 +114,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
   {
     id: 'campground',
     name: 'Campground seasonal sites',
-    tier: 'commercial',
+    kind: 'business',
     tracks: 'Tracks seasonal campsites, campers, vehicle/trailer details, seasonal rent and utility balances, site inspection checklists, renewal rules and occupancy reports.',
     asks: [
       'do you have something for campgrounds',
@@ -132,7 +129,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
   {
     id: 'rental-properties',
     name: 'Rental properties',
-    tier: 'commercial',
+    kind: 'business',
     tracks: 'Tracks properties, units, leases, rent payments, maintenance requests, lease-renewal and inspection reminders, checklists, notice letters and income reports.',
     asks: [
       'do you have something for rental properties',
@@ -146,7 +143,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
   {
     id: 'house-watch',
     name: 'Caretaker and house watch',
-    tier: 'commercial',
+    kind: 'business',
     tracks: 'Tracks client homes, scheduled property checks, visit logs, alarm/utility details, issue follow-ups, inspection checklists, owner summary letters and visit reports.',
     asks: [
       'do you have something for house watch',
@@ -161,7 +158,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
   {
     id: 'chimney-sweep',
     name: 'Chimney sweep',
-    tier: 'commercial',
+    kind: 'business',
     tracks: 'Tracks homeowners, chimneys and stoves, annual sweep and inspection reminders, service jobs on a board, safety checklists, inspection letters and service reports.',
     asks: [
       'do you have something for chimney sweeps',
@@ -175,7 +172,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
   {
     id: 'driver-files',
     name: 'Driver files and small fleet',
-    tier: 'commercial',
+    kind: 'business',
     tracks: 'Tracks drivers, trucks/trailers, CDL and medical card expirations, drug/clearinghouse checks, vehicle inspections, driver qualification checklists and compliance reports.',
     asks: [
       'do you have something for driver files',
@@ -190,7 +187,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
   {
     id: 'grant-manager',
     name: 'Grant tracking for small nonprofits',
-    tier: 'commercial',
+    kind: 'business',
     tracks: 'Tracks funders, grant opportunities and awards, pipeline stages from prospect to awarded, reporting and renewal deadlines, deliverables checklists and award reports.',
     asks: [
       'do you have something for grant tracking',
@@ -204,7 +201,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
   {
     id: 'horse-barn',
     name: 'Horse boarding barn',
-    tier: 'commercial',
+    kind: 'business',
     tracks: 'Tracks horses, boarders/owners, stalls/pastures, Coggins/vaccine/farrier/dental schedules, monthly board and extra charges, care checklists and barn reports.',
     asks: [
       'do you have something for horse boarding',
@@ -218,7 +215,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
   {
     id: 'septic-service',
     name: 'Septic pumping and service',
-    tier: 'commercial',
+    kind: 'business',
     tracks: 'Tracks properties, tank sizes and locations, 2–5 year pumping recall reminders, pumping jobs on a board, inspection checklists, service forms and route reports.',
     asks: [
       'do you have something for septic service',
@@ -233,7 +230,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
   {
     id: 'staff-credentials',
     name: 'Staff certifications and training',
-    tier: 'commercial',
+    kind: 'business',
     tracks: 'Tracks staff members, licenses, CPR/first-aid and continuing-education renewals, onboarding checklists, expiration rules, reminder letters and compliance reports.',
     asks: [
       'do you have something for staff certifications',
@@ -247,7 +244,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
   {
     id: 'subcontractor-compliance',
     name: 'Subcontractor insurance and paperwork',
-    tier: 'commercial',
+    kind: 'business',
     tracks: 'Tracks subcontractors, trade categories, COI/general liability/workers comp and W-9 expirations, compliance status, request letters and vendor compliance reports.',
     asks: [
       'do you have something for subcontractor compliance',
@@ -261,7 +258,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
   {
     id: 'fire-company',
     name: 'Volunteer fire company',
-    tier: 'commercial',
+    kind: 'business',
     tracks: 'Tracks members, gear/SCBA/fit-test expirations, apparatus inspections, training hours, drill attendance, onboarding checklists and readiness reports.',
     asks: [
       'do you have something for volunteer fire companies',
@@ -275,7 +272,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
   {
     id: 'home-maintenance',
     name: 'Home maintenance',
-    tier: 'free',
+    kind: 'personal',
     tracks: 'Tracks home systems, appliances, warranties, seasonal maintenance tasks (HVAC filters, gutters, chimney, smoke detectors), contractor contacts and service history.',
     diySteps: [
       'Build it yourself for free: create a Home Systems list with Location, Brand/Model, Installed on, Warranty ends, and Next service.',
@@ -294,7 +291,7 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
   {
     id: 'personal-documents',
     name: 'Personal documents',
-    tier: 'free',
+    kind: 'personal',
     tracks: 'Tracks family passports, driver licenses, vehicle registrations, insurance policies, wills, emergency contacts and renewal reminders in one private offline place.',
     diySteps: [
       'Build it yourself for free: create a Family Members list and a Personal Records list (Category, Holder, Number, Where kept, Expires).',
@@ -313,6 +310,19 @@ const CATALOG_SPECS: readonly CatalogSpec[] = [
 ]
 
 export const CATALOG_TOPICS: readonly HelpTopic[] = CATALOG_SPECS.map(makeCatalogTopic)
+
+export const SETUP_LIBRARY_URL = 'https://baringasoft.com/download#free-business'
+
+// Only built-in entries can supply a destination. A search, imported topic or
+// workspace name must never become part of an address sent to the browser.
+const CATALOG_PAGES = new Map(CATALOG_SPECS.map(spec => [
+  CATALOG_PREFIX + spec.id,
+  spec.kind === 'business' ? 'https://baringasoft.com/trades/' + spec.id : 'https://baringasoft.com/download#demos',
+]))
+
+export function catalogPage(id: string): string | undefined {
+  return CATALOG_PAGES.get(id)
+}
 
 const CATALOG_BY_ID = new Map(CATALOG_TOPICS.map(t => [t.id, t]))
 

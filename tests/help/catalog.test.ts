@@ -1,12 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { CATALOG_PREFIX, CATALOG_TOPICS, catalogTopic, catalogTopics } from '../../src/shared/help/catalog'
+import { CATALOG_PREFIX, CATALOG_TOPICS, catalogPage, catalogTopic, catalogTopics, SETUP_LIBRARY_URL } from '../../src/shared/help/catalog'
 import { HELP_TOPICS, helpTopic } from '../../src/shared/help/topics'
 import { buildIndex, rankTopics } from '../../src/shared/help/rank'
 import { isReadyMade, rankHelp, topicDocs } from '../../src/shared/help/search'
 
-const EXPECTED_COMMERCIAL = [
+const EXPECTED_BUSINESS = [
   'self-storage',
   'boat-storage',
   'dock-service',
@@ -23,14 +23,14 @@ const EXPECTED_COMMERCIAL = [
   'fire-company',
 ] as const
 
-const EXPECTED_FREE = [
+const EXPECTED_PERSONAL = [
   'home-maintenance',
   'personal-documents',
 ] as const
 
 describe('offline catalog topics', () => {
-  it('contains all 14 commercial setups and 2 free personal setups', () => {
-    const expectedIds = [...EXPECTED_COMMERCIAL, ...EXPECTED_FREE].map(id => `${CATALOG_PREFIX}${id}`)
+  it('contains 14 free business setups and 2 free personal setups', () => {
+    const expectedIds = [...EXPECTED_BUSINESS, ...EXPECTED_PERSONAL].map(id => `${CATALOG_PREFIX}${id}`)
     expect(catalogTopics()).toHaveLength(16)
     expect(CATALOG_TOPICS.map(t => t.id)).toEqual(expectedIds)
     for (const id of expectedIds) {
@@ -54,15 +54,30 @@ describe('offline catalog topics', () => {
       const combined = [t.intro, ...t.steps].join(' ').toLowerCase()
       expect(combined, t.id).toContain('baringasoft.com')
       expect(combined, t.id).toContain('free')
-      if (EXPECTED_FREE.some(id => t.id === `${CATALOG_PREFIX}${id}`)) {
+      if (EXPECTED_PERSONAL.some(id => t.id === `${CATALOG_PREFIX}${id}`)) {
         expect(combined, t.id).toContain('free personal')
       } else {
-        expect(combined, t.id).toContain('$79')
-        expect(combined, t.id).toContain('$349')
+        expect(combined, t.id).toContain('free business setup')
+        expect(combined, t.id).toContain('both guides')
+        expect(combined, t.id).toContain('optional')
       }
+      expect(JSON.stringify(t), t.id).not.toMatch(/\$\d|payhip|upgrade credit|buy (?:this|the) setup/i)
       for (const rel of t.related ?? []) {
         expect(helpTopic(rel), `${t.id} -> ${rel}`).toBeDefined()
       }
+    }
+  })
+
+  it('uses only known public pages for catalog links and keeps private words out of URLs', () => {
+    expect(SETUP_LIBRARY_URL).toBe('https://baringasoft.com/download#free-business')
+    for (const id of EXPECTED_BUSINESS) {
+      expect(catalogPage('catalog:' + id)).toBe('https://baringasoft.com/trades/' + id)
+    }
+    for (const id of EXPECTED_PERSONAL) {
+      expect(catalogPage('catalog:' + id)).toBe('https://baringasoft.com/download#demos')
+    }
+    for (const id of ['catalog:private', 'catalog:self-storage?name=private', 'catalog:../other', 'note:1', '']) {
+      expect(catalogPage(id)).toBeUndefined()
     }
   })
 
@@ -73,7 +88,7 @@ describe('offline catalog topics', () => {
     }
   })
 
-  it('contains zero paid .pulse JSON schemas or forbidden strings', () => {
+  it('ships descriptions without .pulse schemas or setup data', () => {
     const src = readFileSync(join(__dirname, '../../src/shared/help/catalog.ts'), 'utf8')
     for (const schemaKey of [
       '"pulse_template"',
@@ -120,10 +135,10 @@ describe('offline catalog topics', () => {
     expect(rankTopics(index, 'how do i put in a new client')[0]?.id).toBe('rec-add')
   })
 
-  it('gives no outline of a setup on sale: each points at Pip\'s own goals, the same for all', () => {
-    const sold = CATALOG_TOPICS.filter(t => EXPECTED_COMMERCIAL.some(id => t.id === `${CATALOG_PREFIX}${id}`))
-    const first = sold[0]!.steps
-    for (const t of sold) {
+  it('keeps the same build-it-yourself route for each business', () => {
+    const business = CATALOG_TOPICS.filter(t => EXPECTED_BUSINESS.some(id => t.id === `${CATALOG_PREFIX}${id}`))
+    const first = business[0]!.steps
+    for (const t of business) {
       expect(t.steps, t.id).toEqual(first)
       expect(t.related ?? [], t.id).not.toContain(undefined)
     }

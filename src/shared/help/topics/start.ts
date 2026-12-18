@@ -91,7 +91,7 @@ export const START_TOPICS: HelpTopic[] = [
       'Read any "Made for" name and license terms. They apply to the whole workspace and go into template files you save. If they look wrong, cancel and check with the sender.',
       'If Pulse asks, tick "I checked the name and terms and want to continue." only after checking them. Click "Add". If you see "Update this setup…", use it for an update. Adding as new makes separate {list:many}.',
     ],
-    asks: ['someone gave me a template file', 'open a .pulse template file', 'how do I use a template', 'load a ready made setup', 'install the template I bought', 'will a template file change my words or features', 'drop a .pulse file', 'double-click to open a template', 'why is Add disabled on my template file'],
+    asks: ['where can I download free setups', 'download a setup', 'are templates free', 'find a free template', 'someone gave me a template file', 'open a .pulse template file', 'how do I use a template', 'load a ready made setup', 'install the template I bought', 'will a template file change my words or features', 'drop a .pulse file', 'double-click to open a template', 'why is Add disabled on my template file'],
     words: ['.pulse', 'template', 'starter', 'setup file', 'ready-made', 'bought'],
     screens: ['settings'],
     go: settings('workspace'),
@@ -102,7 +102,7 @@ export const START_TOPICS: HelpTopic[] = [
     ],
     related: ['tpl-update', 'tpl-share-setup', 'tpl-sample-data'],
     sections: {
-      why: ['A .pulse file can bring in several linked {list:many}, their rules, forms and reports at once. Only open files from a source you trust.'],
+      why: ['The business and personal setups on baringasoft.com are free to download. You can also start blank and build your own offline.', 'A .pulse file can bring in several linked {list:many}, their rules, forms and reports at once. Only open files from a source you trust.'],
       fits: [
         'Added to a workspace you already use, it can turn on features it uses and change the words it names if you select those options. Other features stay on and your other words stay the same. Its {list:many}, reports and help tips then show in "This setup" in Help.',
         'A report in the file with the same name as one Pulse makes by itself keeps the file\'s settings, description and dashboard pin. A rule, checklist or letter that only shares a name with one you have is added beside it with a 2 after its name, and Pulse says so.',

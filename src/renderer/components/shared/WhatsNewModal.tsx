@@ -18,6 +18,15 @@ interface ReleaseEntry {
 /** Items name records, lists and notes with {word} tokens, filled with the workspace's words */
 export const RELEASES: ReleaseEntry[] = [
   {
+    version: '4.0.1',
+    items: [
+      'All 14 business setups and both personal examples are free. Pip now shows the correct offer. Paid help with customization or training is optional.',
+      'Choose "Browse free setups online" when starting, or press F1 and ask Pip about a trade. Only your click opens baringasoft.com in your browser.',
+      'Already using a setup? Keep your current copy. You do not need to add it again. Back up your work before updating Pulse.',
+      'Moving from Pulse 3? Keep a backup made in Pulse 3. Use Pulse 4 to open new backups.',
+    ],
+  },
+  {
     version: '4.0.0',
     items: [
       'Upgrading from Pulse 3? Keep a backup made in Pulse 3. After Pulse 4 updates your sign-in, Pulse 3 may say your password is wrong. Use Pulse 4 on every computer that opens your new backups.',

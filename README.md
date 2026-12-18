@@ -123,7 +123,9 @@ Found a security issue? Please email `baringasoft@tuta.com` with **"SECURITY"** 
 
 ## Optional setup help
 
-[Ask BaringaSoft to build a setup around your spreadsheet headings](https://baringasoft.com/setup.html). Review the headings first and remove personal or confidential details. Keep your records on your computer. Ready-made setups are also available. Neither service is required to use any app feature.
+[Download any of the 14 free business setups](https://baringasoft.com/download#free-business) with both guides, or try [a free personal example](https://baringasoft.com/download#demos). No account, payment or email address is required. Open the downloaded `.pulse` file in Pulse. If you already use a setup, keep your existing copy. Adding it again makes separate lists.
+
+You can build or change a setup yourself for free. [Optional help with customization and training](https://baringasoft.com/setup?tier=tailored) is available by agreement. Review the headings first and remove personal or confidential details. Keep your records on your computer.
 
 You can [sponsor development](https://github.com/sponsors/J2matlock) to support maintenance and release costs.
 

@@ -258,6 +258,8 @@ const results = ASKS.map(([construct, q, expected]) => {
 
 describe('the help box answers plain questions about building a setup', () => {
   it.each([
+    ['Where can I find free setups?', 'start-template-file'],
+    ['download free templates', 'start-template-file'],
     ['How can I add a picture of my boat?', 'file-add'],
     ['Link a boat to its owner', 'link-setup'],
     ['How do I create a boat checklist?', 'cl-template'],

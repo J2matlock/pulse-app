@@ -226,7 +226,7 @@ export const NOTE_TOPICS: HelpTopic[] = [
     title: 'Set how many {activity:many} each {record} needs',
     intro: '{Requirement:many} say how many {activity:many} of a kind each {record} needs per week, month, quarter or year, like 1 visit and 2 calls a month. The dashboard shows who is behind.',
     steps: ['Go to Settings > "Deadlines & reminders".', 'Under {Requirement:many}, click "Set up…" next to the {list}.', 'Pick a ready-made choice or add your own, and choose the period for each.'],
-    asks: ['set how many contacts each client needs a month', 'minimum visits per month', 'required calls', 'monthly contact requirement', 'two check ins a week', 'monthly visits required for each person', 'behind on required visits per month', 'two visits per person per month', 'members need 2 visits monthly'],
+    asks: ['set how many contacts each client needs a month', 'minimum visits per month', 'required calls', 'monthly contact requirement', 'required drills per member each quarter', 'two check ins a week', 'monthly visits required for each person', 'behind on required visits per month', 'two visits per person per month', 'members need 2 visits monthly'],
     words: ['requirement', 'contacts per month', 'minimum', 'compliance', 'quota', 'face to face'],
     screens: ['settings', 'dashboard'],
     feature: 'requirements',

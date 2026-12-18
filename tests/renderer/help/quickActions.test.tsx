@@ -383,6 +383,20 @@ describe('TopicView quick actions and prerequisites', () => {
     } as never)
   })
 
+  it('offers public downloads only for the matching topic and only opens them on request', async () => {
+    const view = (topicId: string) => <MemoryRouter><TopicView topicId={topicId} section={null} /></MemoryRouter>
+    const { rerender } = render(view('catalog:campground'))
+    expect(screen.getByText(/free business setup/)).toBeTruthy()
+    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.APP_OPEN_EXTERNAL, expect.anything())
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'View free setup online' })) })
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.APP_OPEN_EXTERNAL, 'https://baringasoft.com/trades/campground')
+    rerender(view('start-template-file'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Browse free setups online' })) })
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.APP_OPEN_EXTERNAL, 'https://baringasoft.com/download#free-business')
+    rerender(view('list-new'))
+    expect(screen.queryByRole('button', { name: /free setups? online/ })).toBeNull()
+  })
+
   it('Take me there keeps the current record even when it is not first in the list', async () => {
     window.location.hash = '#/profile/55?gridId=1'
     useGridStore.setState({ activeGridId: 1, loadedGridId: 1, rows: [{ row_id: 1 }, { row_id: 55 }] } as never)

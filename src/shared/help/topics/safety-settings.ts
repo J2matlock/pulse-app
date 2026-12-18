@@ -500,7 +500,7 @@ export const TEMPLATE_TOPICS: HelpTopic[] = [
     title: 'Share your whole setup as a template file',
     intro: 'A template file holds your {list:many}, columns, deadline rules, checklists, forms, letters, saved reports, the dashboard\'s cards, words, feature switches, the month your year starts in, your template\'s help tips and your own help notes, never your {record:many}, {activity:many} or the files kept on them.',
     steps: ['Go to Settings > "Words & features".', 'Open "More settings" and click "Save my setup as a template file…".', 'Read the message that follows: "Not in the file" lists anything a template file has no place for.', 'Your coworker opens it with "Open a template file…".'],
-    asks: ['share my setup', 'save my setup as a template', 'give a coworker my setup', 'copy my setup to another computer'],
+    asks: ['share my setup', 'share a setup between offices', 'save my setup as a template', 'give a coworker my setup', 'copy my setup to another computer'],
     words: ['share', 'template', 'setup', 'coworker', 'export setup'],
     screens: ['settings'],
     go: settings('workspace'),
@@ -509,6 +509,7 @@ export const TEMPLATE_TOPICS: HelpTopic[] = [
     sections: {
       not: [
         'A template file has no place for color rules, saved views, filters and groups, snippets, {contact} categories and their extra details, or letter descriptions. Pulse names the ones you have under "Not in the file"; hidden columns go in the file and show on the other computer.',
+        'To recommend a free business setup to another business, share the public link on baringasoft.com. Keep your file and any changes within your own business.',
         'Anyone with the file can read the setup. Check the "Made for" name, license terms and anything typed into the setup, including letters, help notes and dropdown choices, before sharing it.',
         'A file holds at most 20 reports. The ready-made reports Pulse makes for a {list} by itself are left out unless you changed or pinned them, since opening the file makes them again; any report still over the limit is named under "Not in the file".',
       ],
